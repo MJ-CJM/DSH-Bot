@@ -22,6 +22,8 @@ Screenshots show basic workflows from an earlier version in a real, isolated DSH
 
 ## Start with one Bot
 
+**Credits.** The three built-in Bot roles come from [Grok Bot 小镇 (Grok Bot Town)](https://www.mdldm.club/grok-bots) on 麦当 mdldm’s knowledge site. We thank the original author for permission to use these cards and adapt them for DeepSeek Harness. Chief is based on [总管 Bot (M01)](https://www.mdldm.club/grok-bots/M01), Sidekick on [杂活哥 (OpenRouter, K01)](https://www.mdldm.club/grok-bots/K01), and Tally on [额度管家 (M05)](https://www.mdldm.club/grok-bots/M05).
+
 After installation, open Bots in the native DSH sidebar.
 
 1. Open **Bots** in the native sidebar, select or create a Bot, then open its native chat. For example: “Compare these two proposals. Ask the researcher and reviewer to help if needed.”

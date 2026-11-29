@@ -22,6 +22,8 @@
 
 ## 从一个 Bot 开始
 
+**来源与致谢**　这三个内置 Bot 的角色设计来自麦当 mdldm 知识站的 [Grok Bot 小镇](https://www.mdldm.club/grok-bots)。感谢原作者授权 DSH-Bot 使用这三张角色卡，并将其适配到 DeepSeek Harness。Chief 对应[总管 Bot（M01）](https://www.mdldm.club/grok-bots/M01)，Sidekick 对应[杂活哥（OpenRouter，K01）](https://www.mdldm.club/grok-bots/K01)，Tally 对应[额度管家（M05）](https://www.mdldm.club/grok-bots/M05)。
+
 安装后，从 DSH 原生侧栏进入 Bots。
 
 1. 打开原生侧栏 **Bots**，选择或新建一个 Bot，再打开它的原生聊天。例如：“比较这两份方案，需要时请研究员和审阅助手一起检查。”
