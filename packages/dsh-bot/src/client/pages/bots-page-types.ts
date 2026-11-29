@@ -66,6 +66,7 @@ export interface BotsPageInjected extends ChatLauncherActions {
   onRefresh(): Promise<void>;
   getCatalogSnapshot?: BotCatalog['getSnapshot'];
   onPollInterval(value: number): void;
+  onInstallBuiltin?(input: import('../../shared/schema.js').InstallBuiltin): Promise<void>;
   onCreate(input: BotCreateInput): Promise<void>;
   onCreateForChat?(input: BotCreateInput, operationId: string, language: 'en' | 'zh'): Promise<void>;
   onStartCreated?(id: string, operationId: string, signal?: AbortSignal): Promise<void>;

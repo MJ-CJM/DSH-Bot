@@ -56,7 +56,7 @@ export interface CollaborationResult {
   deliveryMode?: 'ask' | 'notify';
 }
 export interface CollaborationHooks {
-  peerTask?(agent: Agent, targetBotId: string, args: unknown): Promise<PeerTask | undefined>;
+  peerTask?(agent: Agent, targetBotId: string, args: unknown, signal: AbortSignal): Promise<PeerTask | undefined>;
   hasSharedWork?(agent: Agent, targetBotId: string): Promise<boolean>;
   authorize(agent: Agent, targetBotId: string, callId: string, signal: AbortSignal, argumentDigest: string, peer?: PeerTask): Promise<CollaborationScope>;
   reserve(scope: CollaborationScope): Promise<void>;
@@ -185,7 +185,7 @@ export class ScopedCollaboration {
   async preparePeer(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
     if (getScopedCollaborationBinding(agent)) return this.prepare(agent, targetBotId, callId, args, signal);
-    const peer = await this.hooks.peerTask?.(agent, targetBotId, args);
+    const peer = await this.hooks.peerTask?.(agent, targetBotId, args, signal);
     if (peer) return this.prepare(agent, targetBotId, callId, args, signal, peer);
     if (this.preparations.get(agent)?.has(callId))
       return this.prepare(agent, targetBotId, callId, args, signal);

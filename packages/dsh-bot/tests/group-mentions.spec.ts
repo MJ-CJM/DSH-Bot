@@ -60,3 +60,19 @@ describe('typed group mentions resolve against the current membership', () => {
     ).toHaveLength(1);
   });
 });
+
+it('matches both languages after a rename and rejects alias collisions and stale names', () => {
+  const roster = [
+    { id: 'one', name: 'Captain', builtinRole: 'chief' as const, botId: 'assistant' },
+    { id: 'two', name: 'Editor', builtinRole: 'sidekick' as const, botId: 'editor' },
+    { id: 'three', name: '账房', builtinRole: 'tally' as const, botId: 'books' },
+  ];
+  for (const [index, aliases] of [['总管 Bot', '总管', 'ＣＨＩＥＦ'], ['杂活哥', 'Sidekick'], ['额度管家', 'Tally']].entries()) {
+    for (const alias of aliases) expect(resolveGroupMentions('＠' + alias + ' hello', roster)).toEqual({ memberIds: [roster[index]!.id], issues: [] });
+  }
+  const conflict = [...roster, { id: 'four', name: 'Chief', botId: 'custom' }];
+  expect(resolveGroupMentions('@Chief hello', conflict).issues[0]?.reason).toEqual('ambiguous');
+  expect(resolveGroupMentions('@Tally2 hello', roster).memberIds).toEqual([]);
+  expect(resolveGroupMentions('tally the votes', roster).memberIds).toEqual([]);
+  expect(resolveGroupMentions('@总管 hello', roster.slice(1)).issues[0]?.reason).toEqual('unknown');
+});

@@ -32,7 +32,10 @@ describe('single main conversation launch', () => {
       } else expect(app.remote.methods.openConversation).toHaveBeenCalledExactlyOnceWith('alpha-bot');
       expect(app.openSession).toHaveBeenCalledExactlyOnceWith('test-created-session');
       expect(app.createSession).not.toHaveBeenCalled(); expect(app.createWorkspace).not.toHaveBeenCalled(); expect(app.openWorkspace).not.toHaveBeenCalled();
-      expect(container.querySelector('select')).toBeNull();
+      // Opening a main conversation must not prompt for a workspace. The collapsed
+      // built-in Bot installer has its own unrelated role and language selectors.
+      const openSelectors = Array.from(container.querySelectorAll('select')).filter(select => !select.closest('details:not([open])'));
+      expect(openSelectors).toHaveLength(0);
     });
   }
   it('reports Host refusal and retries the same main endpoint', async () => {

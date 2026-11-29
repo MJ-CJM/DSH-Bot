@@ -187,7 +187,7 @@ describe('single-source Remote contract', () => {
     expectTypeOf<DshBotRemoteMethods['delete']>()
       .toEqualTypeOf<(id: string, options: BotRemoveOptions | undefined) => Promise<RemoteResult<void>>>();
     expectTypeOf<keyof DshBotRemoteMethods>()
-      .toEqualTypeOf<'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'ensureHome' | 'ensureBotsWorkspace'
+      .toEqualTypeOf<'installBuiltin' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'ensureHome' | 'ensureBotsWorkspace'
         | 'create' | 'createForChat' | 'startOnboarding' | 'retryOnboarding' | 'onboardingStatus' | 'update' | 'duplicate' | 'delete' | 'memory' | 'activity'>();
     expectTypeOf<keyof DshBotMemoryRemoteMethods>().toEqualTypeOf<'list' | 'search' | 'save' | 'update' | 'delete' | 'count'
       | 'consolidationStatus' | 'consolidate' | 'decideConsolidation' | 'autoShareStatus' | 'setAutoShare' | 'query' | 'changes' | 'restore' | 'createManaged' | 'revise' | 'confirm' | 'resolve' | 'previewContribution' | 'previewShared'
@@ -200,7 +200,7 @@ describe('single-source Remote contract', () => {
     expect(() => require.resolve('dsh-botgroup/typert')).toThrow();
     expect(require.resolve('dsh-botgroup/remote')).toMatch(/lib\/typert\.remote-client\.js$/);
     expect(TYPERT.invocations).toBe(TYPERT_REMOTE.descriptors);
-    expect(TYPERT.invocations).toHaveLength(45);
+    expect(TYPERT.invocations).toHaveLength(47);
     expect(TYPERT.invocations.map((entry) => `${entry.namespace}/${entry.method}`))
       .toEqual(Object.keys(dshBotRemoteSpec.methods));
     for (const descriptor of TYPERT.invocations) {
@@ -346,6 +346,9 @@ describe('single-source Remote contract', () => {
         if (!value) throw new Error(`Missing memory result case ${descriptor.method}`);
         expect(codec.parse(value[0])).toEqual(value[0]);
         expect(() => codec.parse(value[1])).toThrow();
+      } else if (descriptor.method === 'teamUsage') {
+        expect(codec.parse('15 tokens')).toEqual('15 tokens');
+        expect(() => codec.parse({ total: -1 })).toThrow();
       } else if (descriptor.method === 'watch') {
         expect(codec.parse({ revision: 0 })).toEqual({ revision: 0 });
         expect(() => codec.parse({ revision: -1 })).toThrow();

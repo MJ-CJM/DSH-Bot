@@ -1,3 +1,4 @@
+import { builtinName } from '../../shared/builtin-team.js';
 import { GroupExportQueue } from './GroupExportQueue.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { ExecutionBridge } from '../group-execution.js';
@@ -714,11 +715,11 @@ export function GroupConversation({
   };
   const availableMembers = (view?.members ?? []).filter(m => m.enabled && m.removedAt === undefined && !view?.unavailableMemberIds.includes(m.id));
   const memberBots = bots.filter(bot => availableMembers.some(m => m.bot.botId === bot.id && m.bot.botCreatedAt === bot.createdAt));
-  const mentionTargets = availableMembers.map(m => ({
-    id: m.id,
-    botId: m.bot.botId,
-    name: memberBots.find(b => b.id === m.bot.botId && b.createdAt === m.bot.botCreatedAt)?.name ?? m.bot.botId,
-  }));
+  const mentionTargets = availableMembers.map(member => {
+    const bot = memberBots.find(candidate => candidate.id === member.bot.botId && candidate.createdAt === member.bot.botCreatedAt);
+    return { id: member.id, botId: member.bot.botId, builtinRole: bot?.builtinRole,
+      name: bot ? builtinName(bot, t('activity.locale')) : member.bot.botId };
+  });
   const guestCandidates = automaticGroup ? [] : bots.filter(bot => !view?.members.some(member =>
     member.removedAt === undefined && member.bot.botId === bot.id && member.bot.botCreatedAt === bot.createdAt));
   const author = replyTo?.speaker?.bot;

@@ -22,6 +22,10 @@ Screenshots show basic workflows from an earlier version in a real, isolated DSH
 
 ## Start with one Bot
 
+A fresh profile in this development version starts with **Chief**, **Sidekick** and **Tally**. Upgrading preserves existing Bots, conversations and memories. Under **My Bots → Add a built-in Bot**, preview either language and choose a new or existing Bot.
+
+Choose Sidekick's model in its settings. In Chief's main chat, try `Ask Sidekick: “Translate 周六下午两点在社区图书馆举办免费读书会 into English and suggest three headlines.”` The reply returns to Chief. Select **View usage for this task**, or ask Tally “How many tokens did this task use?” When several tasks qualify, include the desired task ID. In a group, reply to a message and mention `@Tally` to check that turn.
+
 After installation, open Bots in the native DSH sidebar.
 
 1. Open **Bots** in the native sidebar, select or create a Bot, then open its native chat. For example: “Compare these two proposals. Ask the researcher and reviewer to help if needed.”

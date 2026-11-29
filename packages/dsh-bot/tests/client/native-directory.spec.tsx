@@ -27,6 +27,18 @@ const activity = (patch: Partial<ActivitySession> = {}): ActivitySession => ({ b
   lastMessage: { role: 'assistant', preview: 'Current reply', at: 20 }, unread: true, ...patch });
 
 describe('native directory identity and display preferences', () => {
+  it('keeps the starter order and supports bilingual lookup after renaming', () => {
+    const entries = (['chief','sidekick','tally'] as const).map((builtinRole, order) => ({
+      bot: { ...bot({ id: ['assistant','sidekick','tally'][order]!, name: ['总管 Bot','杂活哥','额度管家'][order]! }), builtinRole, order, createdAt: 10 + order },
+    }));
+    for (const [locale, expected] of [['en',['Chief','Sidekick','Tally']], ['zh',['总管 Bot','杂活哥','额度管家']]] as const) {
+      const rows = nativeDirectoryRows(entries, [], [], locale);
+      expect(filterNativeDirectory(rows, '').map(row => row.name)).toEqual(expected);
+      for (const alias of ['Chief','总管']) expect(filterNativeDirectory(rows, alias)[0]?.id).toBe('assistant');
+    }
+    entries[0]!.bot.name = 'Captain';
+    expect(filterNativeDirectory(nativeDirectoryRows(entries, [], [], 'en'), '总管')[0]?.name).toBe('Captain');
+  });
   it('never borrows previews, unread, or recent order from another birthday or non-primary chat', () => {
     const record = { ...bot({ id: 'alpha', name: 'Alpha' }), createdAt: 2 };
     const entries = [{ bot: record, status: { mainSessionId: 'main-alpha' } as never }];

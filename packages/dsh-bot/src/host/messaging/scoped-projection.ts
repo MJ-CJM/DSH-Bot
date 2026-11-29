@@ -124,7 +124,7 @@ export class MessagingProjection extends MessagingRouting {
       const flowId = draft && await need(flow).admit(draft, undefined, input.signal);
       const save = () => this.store.accept({ envelope, nativeInput, outgoingInput,
         ...(flowId ? { flowId } : {}), execution: { kind: 'scoped', workId: input.workId, operationId: input.operationId,
-          phase: input.kind, nativeDigest: digest(nativeInput), outgoingDigest: digest(outgoingInput) },
+          phase: input.kind, childSessionId: input.labelSessionId, nativeDigest: digest(nativeInput), outgoingDigest: digest(outgoingInput) },
         invocationKey: invocation, invocationDigest, revision: 1, retryCount: 0,
         delivery: 'delivering', processing: mode === 'ask' ? 'claimed' : 'completed', response: mode === 'ask' ? 'waiting' : 'not-required' });
       const row = flowId ? await need(flow).persist(flowId, save, input.signal) : await save();

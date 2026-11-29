@@ -1,3 +1,4 @@
+import { installBuiltinSchema } from './schema.js';
 import { consolidationInputSchema, consolidationDecisionSchema, consolidationRunSchema, consolidationViewSchema } from './memory-consolidation.js';
 import { createForChatSchema, startOnboardingSchema, onboardingStatusSchema } from './onboarding.js';
 import { autoShareStatusSchema, autoShareToggleSchema } from './data-flow.js';
@@ -205,6 +206,11 @@ export const dshBotRemoteSpec = {
     'dshBot/catalogInfo': { ...owner, parameters: [], result: codec('CatalogInfo', catalogInfoSchema) },
     'dshBot/status': { ...owner, parameters: [], result: codec('BotStatus[]', z.array(botStatusSchema)) },
     'dshBot/get': { ...owner, parameters: [id], result: bot },
+    'dshBot/installBuiltin': { ...owner, parameters: [parameter('input', 'InstallBuiltin', installBuiltinSchema)], result: bot },
+    'dshBot/teamUsage': {
+      ...owner, parameters: [parameter('requestId', 'string', z.string().min(1)), parameter('sessionId', 'string', z.string().min(1)),
+        parameter('language', 'string', z.enum(['zh', 'en']))], result: codec('string', z.string()),
+    },
     'dshBot/openConversation': {
       ...owner,
       parameters: [botId],

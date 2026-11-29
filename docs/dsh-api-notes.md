@@ -2019,3 +2019,9 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 连接器通过 Cordis 公开 `Context.extend(meta)` 为本次原生 `mcp.apply` 提供工具注册包装，只观察公开 `ToolRuntime.register` 及返回的 disposer，登记该原生连接器实际注册的定义。重连产生新定义时更新归属，旧代 disposer 不移除新定义；未通过该注册路径的同名工具不能借用连接器权限。原 Agent scope、原生资源和卸载生命周期保留。
 
 群内容的有效已交付副本可在准确正文和目标的一次授权后交给 MCP；授权前仍核对副本来源、epoch、策略版本和限制，授权不能恢复失效来源或扩大群内读者。复用公开 `tools.restrict`、`tools.guard`、`tools/pre-execute`、`tools/execute`、`system-prompt/assemble` 和现有连接器生命周期；无新增 DSH 内部接口依赖。实际运行与限制见[群工具权限验证](verification/group-tool-permissions.md)。
+
+### 默认队友的模型选择与任务用量
+
+0.2.2-rc.5 的公开 Agent.model.select 在步骤准备前设定后续 provider/model。该宿主拒绝在 agent/request 中修改已固定的路线。插件在创建 Agent 时检测该接口，0.2.1-rc.2 继续使用已有的 assemble/request 组合。仅设置 Bot 默认值时保留已明确选择的会话模型，Sidekick 在实际流进入适配器前另行核验路线。
+
+主聊步骤从原生 turn/start 和 turn/end 归属到起始用户消息。读取子会话使用 SessionPersistence.open(id, 'read')，跳过 inheritedEventCount 并核验 parentSession。assistant/message.usage 与 assistant/attempt 中的原生 usage 回执提供计数。冷查主聊用公开 foldSurface 恢复可见序列，无需唤醒该 Bot 或调用供应商。

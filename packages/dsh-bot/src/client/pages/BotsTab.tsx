@@ -1,3 +1,5 @@
+import { builtinDescription } from '../builtin-cards.js';
+import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
 import {ResponsibilityWorkspace} from "../proactive/ResponsibilityWorkspace.js";
 import {GovernancePanel} from "../proactive/GovernancePanel.js";
 import {FeedbackWorkspace} from "../proactive/FeedbackWorkspace.js";
@@ -91,7 +93,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
       <Button ref={model.backElement} variant="ghost" onClick={back} disabled={busy || saving}>{t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}</Button>
       <header className={detailStyles.header}>
         <BotAvatar bot={bot} size={48} />
-        <div className={detailStyles.identity}><h1>{bot.name}</h1><p>{bot.description || t('persona.empty')}</p></div>
+        <div className={detailStyles.identity}><h1>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h1><p>{builtinDescription(bot, t('activity.locale')) || t('persona.empty')}</p></div>
         <div className={detailStyles.actions}>
           <Button variant="primary" disabled={busy || model.navigating || !model.ready} onClick={start}>{t('chat.openChat')}</Button>
           <Menu open={more} onClose={() => setMore(false)} align="end" portal autoFocus
@@ -117,6 +119,9 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
           {page.onEditPersona && <Button variant="ghost" disabled={busy || model.navigating || !model.ready} onClick={() => navigation.leave(() => { void model.navigate(async () => { await page.onEditPersona?.(bot); }, 'errors.start'); })}>{t('persona.edit')}</Button>}
           <dl className={detailStyles.facts}><dt>{t('manage.model')}</dt><dd>{bot.model ? `${bot.model.provider} / ${bot.model.model}` : t('capabilities.modelDefault')}</dd>
             <dt>{t('memory.title')}</dt><dd>{t(bot.memory.enabled ? 'detail.memoryEnabled' : 'memory.disabled')}</dd></dl>
+           {bot.builtinRole === 'sidekick' && !bot.model && <Button variant="ghost" onClick={() => {
+            setPanel('settings'); setSettingsPanel('profile');
+          }}>{t('teamUsage.chooseModel')}</Button>}
           <details><summary>{t('detail.identity')}</summary><code>{bot.id}</code></details>
         </section>
       </RetainedPanel>

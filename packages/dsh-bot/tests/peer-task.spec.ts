@@ -28,3 +28,14 @@ describe('user-directed peer text', () => {
     expect(addressedPeerTask('What is planning?你问下他。', 'ann', [{ id: 'ann', name: 'Ann' }])).toBeUndefined();
   });
 });
+
+it('retains the exact public text and separates an ambiguous clause from the reviewable full draft', () => {
+  const directory = [{ id:'helper', name:'Copy desk', builtinRole:'sidekick' as const }];
+  const text = '翻译成英文，再给三个标题。\n周六两点的读书会。';
+  for (const command of ['请让杂活哥：「' + text + '」', 'Ask ＠Ｓｉｄｅｋｉｃｋ: "' + text + '"']) {
+    expect(addressedPeerTask(command, 'helper', directory)).toBe(text);
+    expect(addressedPeerTask(command, 'helper', directory, true)).toBe(text);
+  }
+  expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory)).toBe('翻译成英文');
+  expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory, true)).toBe(text);
+});

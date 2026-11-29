@@ -364,6 +364,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       models.catalog.setPollIntervalMs(interval);
       for (const memory of memories) memory.setPollIntervalMs(interval);
     },
+    onInstallBuiltin: input => mutate(() => remote().installBuiltin(input)),
     onCreate: async (input) => {
       try { await mutate(() => remote().create(input)); }
       catch (error) {
@@ -504,7 +505,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       ctx.uiWorkspace.openSession(sessionId as SessionId);
     });
   };
-  registerMessaging(ctx, { groups, onOpenBot: (id) => openBot(id), onShowStatus: (id) => openBot(id, 'messages') });
+  registerMessaging(ctx, { groups, usage: async (id, session, language) => unwrap(await remote().teamUsage(id, session, language)), onOpenBot: (id) => openBot(id), onShowStatus: (id) => openBot(id, 'messages') });
   const firstChatInjected = () => ({
     hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe }, activity },
     onMarkRead: activity.markRead,

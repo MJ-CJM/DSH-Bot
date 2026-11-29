@@ -1,3 +1,5 @@
+import { builtinDescription } from '../builtin-cards.js';
+import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives';
 import { Button, IconSettingsOutlineRegular, Modal, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -137,8 +139,8 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
     <header className={styles.header}>
       <BotAvatar bot={bot} size={compact ? 40 : 56} />
       <div className={styles.identity}>
-        <h2 className={styles.name}>{bot.name}</h2>
-        <p className={styles.description}>{bot.description || t('persona.empty')}</p>
+        <h2 className={styles.name}>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h2>
+        <p className={styles.description}>{builtinDescription(bot, t('activity.locale')) || t('persona.empty')}</p>
       </div>
     </header>
     {state !== undefined && state !== 'ok' && <p role="status" className={styles.warning}>

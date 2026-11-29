@@ -1,3 +1,6 @@
+import en from '../../../locale/en.json' with { type: 'json' };
+import zh from '../../../locale/zh.json' with { type: 'json' };
+import { freeRouteRequired } from '../../shared/usage-query.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm';
@@ -227,7 +230,7 @@ export class Supergroup {
     if (!text.trim()) throw new OperationError('invalid');
     return { owner, bot, messageId: event.data.id, text };
   }
-  private async peerTask(agent: Agent, targetId: string, args: unknown): Promise<PeerTask | undefined> {
+  private async peerTask(agent: Agent, targetId: string, args: unknown, signal: AbortSignal): Promise<PeerTask | undefined> {
     if (!this.registry.config.messagingEnabled) return;
     // A real incoming peer message belongs to native messaging and its managed data outlet.
     const messaging = this.ctx.get('dshBotMessaging');
@@ -236,10 +239,30 @@ export class Supergroup {
     const directory = await this.registry.list();
     const bot = directory.find(row => row.id === targetId);
     if (!bot || bot.id === human.owner.botId) throw new OperationError('invalid');
+    if (bot.builtinRole === 'sidekick') {
+      const strings = (/\p{Script=Han}/u.test(human.text) ? zh : en).ui;
+      if (!bot.model) throw new Error(strings['teamUsage.chooseModel']);
+      if (freeRouteRequired(human.text)) throw new Error(strings['teamUsage.free']);
+    }
     const prior = precedingPeerAsk(agent, messaging, human.messageId);
     const samePeer = prior?.to.botId === targetId && prior.to.botCreatedAt === bot.createdAt;
     const aliases = samePeer ? [...directory, ...['他', '她', '对方', 'them'].map(name => ({ id: targetId, name }))] : directory;
-    const addressed = addressedPeerTask(human.text, targetId, aliases);
+    let addressed = addressedPeerTask(human.text, targetId, aliases);
+    if (addressed && human.bot.builtinRole === 'chief' && bot.builtinRole === 'sidekick') {
+      const material = addressedPeerTask(human.text, targetId, aliases, true);
+      if (!material) throw new OperationError('approval-denied');
+      if (material !== addressed) {
+        const preview = (dict: typeof en) => dict.ui['builtin.reviewDispatch'].replace('{target}', () => bot.name + ' (' + bot.id + ')')
+          .replace('{route}', () => bot.model!.provider + '/' + bot.model!.model).replace('{text}', () => material);
+        const displayReason = { en: preview(en), zh: preview(zh) };
+        const outcome = await agent.ctx.get('approval')?.request({ agent, signal, toolName: 'dsh_bot_review_dispatch',
+          reason: displayReason.en, displayReason });
+        signal.throwIfAborted();
+        if (outcome !== 'allowed-once' || (await this.registry.get(targetId)).updatedAt !== bot.updatedAt)
+          throw new OperationError('approval-denied');
+        addressed = material;
+      }
+    }
     const explicit = (args as { inReplyToContext?: string }).inReplyToContext;
     // A named follow-up or a short neutral elaboration can use the last shared answer.
     // Arbitrary new DM prose and the model's private draft are never spliced into it.
