@@ -10,11 +10,11 @@ English · [中文](README.md)
 
 **Download and install:** [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [Installation guide](#installation-and-compatibility)
 
-**Published version: 0.7.5 (npm package: `dsh-botgroup`).** See the [0.7.5 release notes](docs/releases/v0.7.5.md) for features and verification scope. [Changelog](CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
+**Version: 0.8.0 (npm package: `dsh-botgroup`).** See the [0.8.0 release notes](docs/releases/v0.8.0.md) for features and verification scope. [Changelog](CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
 
 ## Meet Chief, Sidekick and Tally
 
-In this development version, open **Bots** in a fresh installation to meet your three teammates. Each Bot introduces its role in its empty chat and gives you a prompt to try.
+Starting with 0.8.0, open **Bots** in a fresh installation to meet your three teammates. Each Bot introduces its role in its empty chat and gives you a prompt to try.
 
 ![Fresh Bot directory showing Chief, Sidekick and Tally](packages/dsh-bot/assets/showcase/en-team.png)
 
@@ -111,8 +111,8 @@ Native background tasks, result review, ordinary schedules, Bot messages, and op
 
 | Scope | Current status |
 | --- | --- |
-| This version | `0.7.5`; check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm](https://www.npmjs.com/package/dsh-botgroup) for publication status and available assets. |
-| Plugin archive | `dsh-botgroup-0.7.5.tgz`; `dsh-bot.tgz` within the same Release is a byte-identical alias. |
+| This version | `0.8.0`; check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm](https://www.npmjs.com/package/dsh-botgroup) for publication status and available assets. |
+| Plugin archive | `dsh-botgroup-0.8.0.tgz`; `dsh-bot.tgz` within the same Release is a byte-identical alias. |
 | Recommended target | Official macOS arm64 **DSH 0.2.2-rc.5 + official web-app + one dsh-botgroup product package**. See the release notes for package-specific verification and upgrade results. |
 | Other hosts | Declared range: `>=0.2.1-rc.2 <0.3.0`; development dependencies remain pinned to `0.2.1-rc.2`. This does not establish testing on every version or platform. |
 
@@ -122,7 +122,7 @@ The native design needs no replacement web-app, three-Client adapter package or 
 
 Open [DSH-Bot in the DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) for the plugin listing, download entry and npm installation information. Check the version shown there against the matching GitHub Release before installing.
 
-The public npm package is **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**. The DSH-Bot product brand, plugin ID and data directory remain DSH-Bot/`dsh-bot`. The archive for this version is `dsh-botgroup-0.7.5.tgz`. The fixed download name `dsh-bot.tgz` points to the actual latest release archive; check the version after downloading.
+The public npm package is **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**. The DSH-Bot product brand, plugin ID and data directory remain DSH-Bot/`dsh-bot`. The archive for this version is `dsh-botgroup-0.8.0.tgz`. The fixed download name `dsh-bot.tgz` points to the actual latest release archive; check the version after downloading.
 
 Open the relevant [Release](https://github.com/MJ-CJM/DSH-Bot/releases), read its compatibility notes, and download the plugin tgz and checksum file from that same release. On macOS, for example:
 
@@ -134,7 +134,7 @@ In DSH, use **Plugins → Add plugin → Install third-party plugin**, select th
 
 ### Upgrade and migration
 
-See the [0.7.5 release notes](docs/releases/v0.7.5.md) for installation and migration requirements. Verify the download using the matching checksum and install in the validated host configuration.
+See the [0.8.0 release notes](docs/releases/v0.8.0.md) for installation and migration requirements. Verify the download using the matching checksum and install in the validated host configuration.
 
 To migrate from the old `dsh-bot` package, stop the Host and back up the complete profile and data. Remove the old package through native plugin management, then install `dsh-botgroup`. Before restarting, inspect the profile's `cordis.patch.yml`: if the original `id: dsh-bot` override has `name: dsh-bot`, change only that name to `dsh-botgroup`. Keep its ID, config and dataDir; do not add a name where none exists. Keep only one package dependency/bundle selected, and review old references in custom includes/templates separately. See the [migration notes](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7).
 
@@ -142,7 +142,7 @@ Before upgrading, back up the original profile and complete data and keep the st
 
 ## Validation and limits
 
-See the [0.7.5 release notes](docs/releases/v0.7.5.md) for the published archive checksum, isolated Host and browser checks, and upgrade validation.
+See the [0.8.0 release notes](docs/releases/v0.8.0.md) for the published archive checksum, isolated Host and browser checks, and upgrade validation.
 
 These checks do not establish real paid-model quality, external account authentication, external IM messaging or automatic compatibility with future hosts. Tasks need a running local Host. Cloud hosting, execution after system exit, and system/mobile push are not provided. Uncertain execution outcomes are not automatically replayed.
 

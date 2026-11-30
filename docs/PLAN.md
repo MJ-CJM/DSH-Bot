@@ -1,6 +1,6 @@
 # DSH-Bot 开发计划（v1）
 
-本文保留 P1 阶段「通用助手、研究员」的初版规划。本开发版默认提供 Chief、Sidekick 和 Tally，当前行为见[三位默认队友方案](design/default-bot-team.md)与[首装和升级验收](acceptance/default-bot-team.md)。
+本文保留 P1 阶段「通用助手、研究员」的初版规划。从 0.8.0 起默认提供 Chief、Sidekick 和 Tally，当前行为见[三位默认队友方案](design/default-bot-team.md)与[首装和升级验收](acceptance/default-bot-team.md)。
 
 > 2026-11-16 记忆质量与持续任务优化：用户已批准[设计](design/continuous-agent/README.md)及[P0–P5 计划](../tasks/continuous-agent/README.md)。分支 `codex/agent-memory-reliability` 已实现评估机制、手动私有记忆整理和任务恢复投影；原生日程冷恢复失败，定时桥保持关闭。已完成隔离 Host/Browser 与本地安装自验，证据及未通过项见[实施验收](reports/continuous-agent/implementation.md)，真实模型质量仍未运行。
 
