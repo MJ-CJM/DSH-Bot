@@ -30,8 +30,8 @@ const record = bot({ id: 'new-bot', name: 'Migration helper', avatar: '🐙' });
 const catalog = { loaded: true, loading: false, pollIntervalMs: 5000, entries: [{ bot: record,
   status: { id: record.id, mainSessionId: sessionId, presetId: 'preset', preset: { state: 'ok' as const } } }] };
 const emptyActivity = { loaded: true, loading: false, pollIntervalMs: 5000, sessions: [], bots: [] };
-function props(language: 'en' | 'zh' = 'en'): SessionBotBadgeProps {
-  return { sessionId, useCatalog: (selector: Parameters<SessionBotBadgeProps['useCatalog']>[0]) => selector(catalog), useActivity: (selector: Parameters<SessionBotBadgeProps['useActivity']>[0]) => selector(emptyActivity),
+function props(language: 'en' | 'zh' = 'en', selectedBot = record): SessionBotBadgeProps {
+  return { sessionId, useCatalog: (selector: Parameters<SessionBotBadgeProps['useCatalog']>[0]) => selector({ ...catalog, entries: [{ ...catalog.entries[0]!, bot: selectedBot }] }), useActivity: (selector: Parameters<SessionBotBadgeProps['useActivity']>[0]) => selector(emptyActivity),
     t: (key: keyof typeof en.ui) => (language === 'en' ? en.ui : zh.ui)[key], onMarkRead: vi.fn(), onOpenBot: vi.fn() } as unknown as SessionBotBadgeProps;
 }
 it('uses the manual-create command and starts only after successful native navigation; model failure preserves navigation', async () => {
@@ -91,6 +91,18 @@ it.each(['en', 'zh'] as const)('keeps a readable failure fallback and only offer
   await act(async () => container.querySelector('button')?.click());
   expect(retry).toHaveBeenCalledExactlyOnceWith({ botId: record.id, operationId, sessionId });
   expect(container.querySelector('button')).toBeNull();
+});
+it.each(['en', 'zh'] as const)('introduces each built-in role and gives one example in %s', async language => {
+  const { root, container } = await surface();
+  const ui = (language === 'zh' ? zh : en).ui;
+  for (const role of ['chief', 'sidekick', 'tally'] as const) {
+    await act(async () => root.render(<FirstChatHint {...props(language, { ...record, builtinRole: role })} />));
+    const note = container.querySelector('[role="note"]')?.textContent;
+    expect(note).toBe(ui[`builtin.${role}.firstChat`]);
+    expect(note?.split('\n')).toHaveLength(2);
+  }
+  await act(async () => root.render(<FirstChatHint {...props(language, { ...record, name: 'Tally' })} />));
+  expect(container.querySelector('[role="note"]')?.textContent).toBe(ui['chat.firstMessage']);
 });
 it('never exposes a blind retry for uncertain delivery and releases pending status polling on unmount', async () => {
   vi.useFakeTimers();

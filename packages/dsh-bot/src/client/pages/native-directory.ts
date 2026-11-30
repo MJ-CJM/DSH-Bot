@@ -1,3 +1,4 @@
+import { builtinName, roleAliases } from '../../shared/builtin-team.js';
 import type { ActivitySession } from '../../shared/activity.js';
 import type { GroupSummary } from '../../shared/groups.js';
 import type { BotCatalogEntry } from '../state.js';
@@ -11,13 +12,13 @@ export type NativeDirectoryRow = DirectoryIdentity & {
 };
 const fold = (value: string) => value.normalize('NFKC').toLocaleLowerCase();
 /** Previews and unread belong only to a proven incarnation's primary conversation. */
-export function nativeDirectoryRows(entries: readonly BotCatalogEntry[], groups: readonly GroupSummary[], activity: readonly ActivitySession[]): NativeDirectoryRow[] {
+export function nativeDirectoryRows(entries: readonly BotCatalogEntry[], groups: readonly GroupSummary[], activity: readonly ActivitySession[], language?: string): NativeDirectoryRow[] {
   return [...entries.map(entry => {
     const { bot, status } = entry;
     const primary = activity.find(row => row.sessionId === status?.mainSessionId && row.botId === bot.id && row.botCreatedAt === bot.createdAt);
     const identity = { kind: 'bot' as const, id: bot.id, createdAt: bot.createdAt };
-    return { ...identity, key: directoryKey(identity), name: bot.name, entry, at: primary?.lastMessage.at ?? bot.createdAt,
-      unread: primary?.unread ? 1 : 0, preview: primary?.lastMessage.preview, search: `${bot.name} ${bot.id} ${bot.description}` };
+    return { ...identity, key: directoryKey(identity), name: language ? builtinName(bot, language) : bot.name, entry, at: primary?.lastMessage.at ?? (bot.builtinRole ? 0 : bot.createdAt),
+      unread: primary?.unread ? 1 : 0, preview: primary?.lastMessage.preview, search: `${roleAliases(bot.builtinRole).join(' ')} ${bot.name} ${bot.id} ${bot.description}` };
   }), ...groups.filter(row => !row.group.archived).map(group => {
     const identity = { kind: 'group' as const, id: group.group.id, createdAt: group.group.createdAt };
     return { ...identity, key: directoryKey(identity), name: group.group.name, group,
@@ -31,7 +32,7 @@ export function filterNativeDirectory(rows: readonly NativeDirectoryRow[], query
     && tokens.every(token => fold(row.search).includes(token)))
     .sort((a, b) => Number(Boolean(recentPreferences.get(b.key)?.pinned)) - Number(Boolean(recentPreferences.get(a.key)?.pinned))
       || Math.max(b.at, recentPreferences.get(b.key)?.openedAt ?? 0) - Math.max(a.at, recentPreferences.get(a.key)?.openedAt ?? 0)
-      || a.key.localeCompare(b.key));
+      || (a.entry?.bot.order ?? 0) - (b.entry?.bot.order ?? 0) || a.key.localeCompare(b.key));
 }
 
 type WindowStorage = Pick<Storage, 'getItem' | 'setItem'>;

@@ -1,3 +1,4 @@
+import { addressedPeerTask } from '../supergroup/peer-task.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { registerWorkerCapability } from '../groups/worker-capabilities.js';
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
@@ -44,7 +45,17 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
       // Checked collaborative execution or exact managed egress handles the ordinary data permission.
       // Return the upstream decision unchanged so host policy can still require a native approval.
       const ordinary = input.action === 'reply' || input.priority === 'normal';
-      if (ordinary && (getScopedCollaborationBinding(agent) || outlets(registry))) return decision;
+      const fromKey = getBotBinding(agent);
+      let reviewTeamDispatch = false;
+      if (input.action === 'send' && fromKey && !agent.session.header.parentSession && typeof target !== 'string' &&
+        registry.botSnapshot?.(fromKey.botId, fromKey.botCreatedAt)?.builtinRole === 'chief' &&
+        registry.botSnapshot?.(target.botId, target.botCreatedAt)?.builtinRole === 'sidekick' && !registry.config.supergroup.enabled) {
+        const messageId = current().provenance(agent).userMessageId;
+        const event = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && e.data.id === messageId);
+        const text = event?.type === 'user/message' ? event.data.content.map(block => block.type === 'text' ? block.text : '').join('\n') : '';
+        reviewTeamDispatch = !addressedPeerTask(text, target.botId, await registry.list());
+      }
+      if (ordinary && !reviewTeamDispatch && (getScopedCollaborationBinding(agent) || outlets(registry))) return decision;
       const from = getBotBinding(agent);
       const values = { from: from?.botId ?? '', to: typeof target === 'string' ? target : target.botId,
         mode: input.action === 'reply' ? 'reply' : input.mode, content: input.content,

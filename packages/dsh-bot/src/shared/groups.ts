@@ -106,7 +106,7 @@ export const groupTurnSchema = z.strictObject({
   inputFlowId: z.uuid().optional(),
   inputFlowSessionId: z.string().optional(),
   ownerFollowUp: ownerFollowUpBindingSchema.optional(),
-  guestQuestion: z.strictObject({ bot: botKeySchema, name, via: z.strictObject({ bot: botKeySchema, name, memberId: resourceId, botRevision: z.number(), presetId: z.string().min(1) }).optional() }).optional(),
+  guestQuestion: z.strictObject({ bot: botKeySchema, name, builtinRole: z.enum(['chief', 'sidekick', 'tally']).optional(), via: z.strictObject({ bot: botKeySchema, name, builtinRole: z.enum(['chief', 'sidekick', 'tally']).optional(), memberId: resourceId, botRevision: z.number(), presetId: z.string().min(1) }).optional() }).optional(),
   proactive: z.strictObject({
     ticketId: resourceId, assignmentId: resourceId,
     memberModels: groupMemberModelSelectionsSchema.optional(),

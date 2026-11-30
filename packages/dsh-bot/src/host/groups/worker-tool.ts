@@ -1,3 +1,4 @@
+import { registerGroupUsage } from './tally-usage.js';
 import { installWorkerApproval, workerApprovalMatches } from './worker-approval.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import { sameBot, type BotKey } from '../../shared/identity.js';
@@ -128,6 +129,8 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
       const mode = groupWorkerMode(agent, binding);
       if (!mode) return;
       if (turn.guestQuestion || turn.memoryStatusOnly) { activateWorkerMode(agent, binding, mode, state); return; }
+      if (bot.builtinRole === 'tally' && mode === 'member' && !turn.proactive && !turn.ownerFollowUp)
+        registerGroupUsage(state, agent, binding, group, turn, bot);
       if (group?.supergroup) agent.ctx.effect(() => agent.ctx.on('agent/request', async ({ agent: requesting }, next) => {
         if (requesting !== agent || !isLiveGroupWorker(agent)) throw new OperationError('approval-denied');
         await checkSupergroup(state, group);

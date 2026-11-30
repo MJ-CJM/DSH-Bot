@@ -1,3 +1,4 @@
+import { roleAliases, type BuiltinRole } from './builtin-team.js';
 // Only a direct instruction at the start of the human message can address a guest.
 const address = /^(?:[@＠]|(?:(?:请|麻烦)?(?:你)?(?:帮我)?(?:去)?问(?:一问|一下|下|问)?|(?:please\s+)?ask\b)\s*[@＠]?)/iu;
 
@@ -19,7 +20,7 @@ export function hasExplicitBotAddress(text: string): boolean {
   return Boolean(name && (/[下你去帮]/u.test(command[0]) || /^[A-Z][a-z]/u.test(name)));
 }
 
-type NamedBot = { name: string; id?: string; bot?: { botId: string } };
+type NamedBot = { builtinRole?: BuiltinRole; name: string; id?: string; bot?: { botId: string } };
 const normalize = (name: string) => name.normalize('NFKC').toLowerCase();
 
 export function matchAddressedBot<T extends NamedBot>(text: string, bots: readonly T[]):
@@ -30,7 +31,7 @@ export function matchAddressedBot<T extends NamedBot>(text: string, bots: readon
   const rest = trimmed.slice(command[0].length).trimStart();
   // Directory entries have an id; an already accepted handoff has an immutable BotKey.
   const at = /[@＠]/u.test(command[0]);
-  const aliases = bots.flatMap(bot => [...new Set([bot.name, at ? bot.id ?? bot.bot?.botId : undefined])]
+  const aliases = bots.flatMap(bot => [...new Set([bot.name, ...roleAliases(bot.builtinRole), at ? bot.id ?? bot.bot?.botId : undefined])]
     .flatMap(name => name ? [{ bot, name }] : []));
   const matches = aliases.filter(({ name }) => {
     if (normalize(rest.slice(0, name.length)) !== normalize(name)) return false;
@@ -46,7 +47,7 @@ export function matchAddressedBot<T extends NamedBot>(text: string, bots: readon
   if (!question || /^[@＠、]/u.test(question)) return { kind: 'ambiguous' };
   if (joined) {
     const next = question.slice(joined[0].length).toLowerCase();
-    if (/^[@＠]/u.test(next) || bots.some(other => next.startsWith(other.name.toLowerCase())))
+    if (/^[@＠]/u.test(next) || aliases.some(({ name }) => normalize(next).startsWith(normalize(name))))
       return { kind: 'ambiguous' };
   }
   return { kind: 'match', bot: match.bot, question };

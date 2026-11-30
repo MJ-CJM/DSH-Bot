@@ -1,3 +1,4 @@
+import { roleAliases } from '../shared/builtin-team.js';
 import { Context } from '@deepseek-ai/cordis';
 import { InputTriggerController, InputTriggerService, type InputTriggerCandidate, type InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
@@ -23,7 +24,7 @@ export function createGroupTrigger(sessionId: string, targets: () => MentionTarg
     async candidates(_session, request) {
       const query = fold(request.query);
       const label = everyoneLabel();
-      return [{ id: 'everyone', name: label, botId: 'everyone' }, ...targets()].filter(target => fold(`${target.name} ${target.botId}`).includes(query)).map(target => ({
+      return [{ id: 'everyone', name: label, botId: 'everyone' }, ...targets()].filter(target => fold([target.name, target.botId, ...roleAliases(target.builtinRole)].join(' ')).includes(query)).map(target => ({
         name: target.id,
         label: target.name,
         description: target.id === 'everyone'

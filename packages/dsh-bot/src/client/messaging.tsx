@@ -56,15 +56,17 @@ export function messageLabel(source: MessageSource): MessageLabel {
 }
 export interface MessageCardActions {
   groups?: GroupActions;
+  usage?(id: string, session: string, language: 'zh' | 'en'): Promise<string>;
   /** Open a Bot's details beside the conversation. */
   onOpenBot?(botId: string): void;
   /** Show this conversation's Bot with its delivery and reply status. */
   onShowStatus?(botId: string): void;
 }
 /** Centered marker for one teammate message; the content stays folded until asked for. */
-export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, groups }: { sessionId?: string; node: ChatNode<'dsh-bot-message'> } & MessageCardActions & PropsLocale<'dsh-bot'>) {
+export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, groups, usage }: { sessionId?: string; node: ChatNode<'dsh-bot-message'> } & MessageCardActions & PropsLocale<'dsh-bot'>) {
   useStyleSheet('messages', css);
   const [open, setOpen] = useState(false);
+  const [report, setReport] = useState<{ id: string; text: string }>();
   const bodyId = useId();
   const { source: s, text, time } = node.data;
   const content = messageText(text, s);
@@ -92,6 +94,13 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
         <IconChevronDownOutlineRegular size={14} className={open ? styles.chevronOpen : undefined} />
       </button>}
     </div>
+    {usage && !sent && s.mode === 'reply' && !s.groupRelayReceipt && s.replyTo?.startsWith('scoped:') && sessionId === s.toSessionId &&
+      <button type="button" className={styles.link} onClick={() => {
+        const id = s.messageId;
+        void usage(s.replyTo!, s.toSessionId, t('activity.locale').startsWith('zh') ? 'zh' : 'en')
+          .then(text => setReport({ id, text }), () => setReport({ id, text: t('teamUsage.unavailable') }));
+      }}>{t('teamUsage.action')}</button>}
+    {report && report.id === s.messageId && <pre aria-live="polite">{report.text}</pre>}
     {open && receipt && groups && <div id={bodyId} className={styles.body}><RelayDetails actions={groups} request={receipt} t={t} /></div>}
     {open && !s.groupRelayReceipt && <div id={bodyId} className={styles.body}>
       <p className={styles.content}>{content}</p>

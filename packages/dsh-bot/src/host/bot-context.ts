@@ -1,3 +1,4 @@
+import { freeRouteRequired } from '../shared/usage-query.js';
 import { protectOnboarding } from './onboarding/guard.js';
 import { protectDelegateContinuation } from './delegate/continuation.js';
 import { outlets, protectDataFlow } from './data-flow/tool-guard.js';
@@ -158,7 +159,12 @@ export function apply(ctx: Context, config: Config): void {
       if (standaloneDelegate) protectWorkerCapabilities(agent, () => undefined);
       const cleanTask = Boolean(scoped || standaloneDelegate || isSupergroupWorker(agent) || (groupChild && !groupBinding));
       const collaborationTools = scoped?.phase !== 'draft';
-      if (model && shouldUseBotModel(agent)) await validateModel();
+      // Newer Hosts freeze the route before agent/request. rc.2 uses the assembly hooks below.
+      const selection = (agent as Agent & { model?: { select(value: NonNullable<typeof model>): void } }).model;
+      if (model && (shouldUseBotModel(agent) || scoped && bot.builtinRole === 'sidekick')) {
+        await validateModel();
+        selection?.select(model);
+      }
       if (stopped) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unloading`);
       const admission = ctx.dshBots.memoryAdmission;
       admission?.protect(agent);
@@ -326,7 +332,22 @@ export function apply(ctx: Context, config: Config): void {
               text: en.tools['bot_delegate.guidance'].replace('{botId}', botId),
             }));
           }
-          if (model) {
+          if (bot.builtinRole === 'sidekick' || bot.builtinRole === 'chief') {
+            retainedGuards.push(agent.ctx.on('llm/stream', async function* (options, next) {
+              if (options.sessionId !== agent.id) { yield* next(); return; }
+              const input = agent.session.snapshotEvents().findLast(event => event.type === 'user/message');
+              const task = scoped?.scope.text ?? (input?.type === 'user/message' ? input.data.content.flatMap(block =>
+                block.type === 'text' ? [block.text] : []).join('\n') : '');
+              const wholeTask = /(?:整单|整笔|全程|whole (?:task|job)|entire (?:task|job))/iu.test(task);
+              if ((bot.builtinRole === 'sidekick' || wholeTask) && freeRouteRequired(task)) throw new Error(en.ui['teamUsage.free']);
+              if (bot.builtinRole !== 'sidekick') { yield* next(); return; }
+              const current = ctx.dshBots.botSnapshot(botId, binding.botCreatedAt)?.model;
+              if (!current || options.provider !== current.provider || options.model !== current.model)
+                throw new Error(en.ui['teamUsage.chooseModel']);
+              yield* next();
+            }, { prepend: true }));
+          }
+          if (model && !selection) {
             // Only alter route variables, never text/tools or other assembly
             // fields. Session history and explicit selection remain authoritative.
             let useBotModel = false;

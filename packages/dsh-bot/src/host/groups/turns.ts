@@ -142,7 +142,7 @@ export class GroupTurns {
         return bot ? [{ member, bot }] : [];
       });
       const mentions = checkMentions ? resolveGroupMentions(input.text, roster.map(({ member, bot }) => ({
-        id: member.id, botId: bot.id, name: bot.name,
+        id: member.id, botId: bot.id, builtinRole: bot.builtinRole, name: bot.name,
       })), input.memberIds) : undefined;
       if (mentions?.issues.some(issue => issue.reason === 'unknown')) throw new OperationError('mention-not-member');
       if (mentions?.issues.length) throw new OperationError('guest-ambiguous');
@@ -158,7 +158,7 @@ export class GroupTurns {
       if (addressable && !memberIds.length && !addressed && hasExplicitBotAddress(input.text)) throw new OperationError('guest-unavailable');
       const target = addressed?.kind === 'match' ? { botId: addressed.bot.id, botCreatedAt: addressed.bot.createdAt } : undefined;
       const namedMember = target && memberRows.find(m => m.removedAt === undefined && sameBot(m.bot, target));
-      const guest: GroupTurn['guestQuestion'] = target && !namedMember && addressed?.kind === 'match' ? { bot: target, name: addressed.bot.name } : undefined;
+      const guest: GroupTurn['guestQuestion'] = target && !namedMember && addressed?.kind === 'match' ? { bot: target, name: addressed.bot.name, ...(addressed.bot.builtinRole ? { builtinRole: addressed.bot.builtinRole } : {}) } : undefined;
       if (guest && !ownerInput) throw new OperationError('approval-denied');
       if (guest && replied?.speaker && !sameBot(replied.speaker.bot, guest.bot) && !/^[@＠]/u.test(input.text) &&
         addressed?.kind === 'match' && !addressed.via) throw new OperationError('guest-unavailable');
@@ -172,7 +172,7 @@ export class GroupTurns {
         if (!outlets(this.state.registry)) throw new OperationError('group-data-blocked');
         await this.state.validateMembers([bot]);
         const status = need((await this.state.registry.status()).find(s => s.id === via.id));
-        guest.via = { bot, name: via.name, memberId: member.id, botRevision: via.updatedAt, presetId: status.presetId };
+        guest.via = { bot, name: via.name, ...(via.builtinRole ? { builtinRole: via.builtinRole } : {}), memberId: member.id, botRevision: via.updatedAt, presetId: status.presetId };
       }
       if (guest && addressed?.kind === 'match' && !input.relayTopic && relayNeedsTopic(addressed.question)) throw new OperationError('relay-topic-required');
       if (input.expectedRelay && (!guest?.via || !sameBot(input.expectedRelay, guest.via.bot))) throw new OperationError('guest-changed');

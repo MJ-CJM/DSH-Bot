@@ -25,6 +25,8 @@ import {
   deleteBotMemories,
   deleteBotActivities,
 } from './domain.js';
+import type { BuiltinSeed } from '../../shared/builtin-team.js';
+
 export class BotStore {
   constructor(private readonly domain: BotDomain) {}
 
@@ -50,26 +52,29 @@ export class BotStore {
   /** A durable marker prevents reseeding after users deliberately remove every Bot.
    * A pending batch resumes missing examples after an interrupted initial write.
    */
-  async seedExamples(inputs: readonly BotCreateInput[]): Promise<void> {
-    const examples = inputs.map((input) => parseInput(botCreateSchema, input));
-    await Promise.all(examples.map((example) => validateDefaultCwd(example.defaultCwd)));
+  async seedExamples(legacy: readonly BotCreateInput[], team?: readonly BuiltinSeed[]): Promise<void> {
     await write(this.domain, async () => {
       const state = this.domain.table('registry_state');
       const bots = this.domain.table('bots');
       const previous = state.get('examples');
       if (previous?.status === 'complete') return;
-      if (previous === undefined && bots.size > 0) {
+      if (previous === undefined && (bots.size > 0 || this.domain.table('activities').size > 0)) {
         await state.put('examples', botRegistryStateSchema.parse({ status: 'complete' }));
         return;
       }
-      await state.put('examples', botRegistryStateSchema.parse({ status: 'pending' }));
+      const useTeam = team && (!previous || previous.seedVersion === 2);
+      const version = useTeam ? { seedVersion: 2 as const } : {};
+      const inputs: readonly BuiltinSeed[] = useTeam ? team : legacy;
+      const examples = inputs.map(({ builtinRole, ...input }) => ({ ...parseInput(botCreateSchema, input), builtinRole }));
+      await Promise.all(examples.map(example => validateDefaultCwd(example.defaultCwd)));
+      await state.put('examples', botRegistryStateSchema.parse({ status: 'pending', ...version }));
       for (const example of examples) {
         if (bots.get(example.id)) continue;
         const now = Date.now();
         const record = parseInput(botSchema, { ...example, createdAt: now, updatedAt: now, schemaVersion: 1 });
         await bots.put(record.id, record);
       }
-      await state.put('examples', botRegistryStateSchema.parse({ status: 'complete' }));
+      await state.put('examples', botRegistryStateSchema.parse({ status: 'complete', ...version }));
     });
   }
 
@@ -100,7 +105,7 @@ export class BotStore {
     );
   }
 
-  async create(input: BotCreateInput, createdAt = Date.now(), onboarding?: BotRecord['onboarding']): Promise<BotRecord> {
+  async create(input: BotCreateInput, createdAt = Date.now(), onboarding?: BotRecord['onboarding'], builtinRole?: BotRecord['builtinRole']): Promise<BotRecord> {
     const fields = parseInput(botCreateSchema, input);
     if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
     await validateDefaultCwd(fields.defaultCwd);
@@ -108,13 +113,13 @@ export class BotStore {
     return write(this.domain, async () => {
       const table = this.domain.table('bots');
       if (table.get(fields.id)) throw new DshBotError('bot/conflict', `Bot '${fields.id}' already exists`);
-      const record = parseInput(botSchema, { ...fields, createdAt: now, updatedAt: now, schemaVersion: 1, ...(onboarding ? { onboarding } : {}) });
+      const record = parseInput(botSchema, { ...fields, createdAt: now, updatedAt: now, schemaVersion: 1, ...(builtinRole ? { builtinRole } : {}), ...(onboarding ? { onboarding } : {}) });
       await table.put(record.id, record);
       return structuredClone(record);
     });
   }
 
-  async update(id: string, patch: BotPatch, expectedUpdatedAt?: number): Promise<BotRecord> {
+  async update(id: string, patch: BotPatch, expectedUpdatedAt?: number, builtinRole?: BotRecord['builtinRole']): Promise<BotRecord> {
     const key = parseInput(botIdSchema, id);
     const fields = normalizeBotPatch(parseInput(botPatchSchema, patch));
     if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
@@ -133,7 +138,7 @@ export class BotStore {
               'Stored avatar is unsupported; explicitly replace or clear the avatar before updating.',
             );
           }
-          return parseInput(botSchema, { ...current, ...fields, updatedAt: nextTimestamp(current.updatedAt) });
+          return parseInput(botSchema, { ...current, ...fields, ...(builtinRole ? { builtinRole } : {}), updatedAt: nextTimestamp(current.updatedAt) });
         }),
       ),
     );

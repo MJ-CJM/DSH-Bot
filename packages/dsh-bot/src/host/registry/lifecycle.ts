@@ -23,7 +23,9 @@ import { AutoShareQuota } from '../memory/quota.js';
 import { MemoryAdmission } from '../memory/admission.js';
 import type { MemoryForgetting } from '../memory/forget-service.js';
 
-const examples: readonly BotCreateInput[] = [
+import { builtinTeam } from './builtin-seed.js';
+
+const legacyExamples: readonly BotCreateInput[] = [
   {
     id: 'assistant',
     name: '通用助手',
@@ -208,7 +210,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
           this.ctx.logger.warn(
             `[dsh-bot] avatar/invalid bot=${id}: unsupported saved avatar hidden; replace or clear explicitly`,
           );
-        if (this.config.seedExamples) await this.stores.bots.seedExamples(examples);
+        if (this.config.seedExamples) await this.stores.bots.seedExamples(legacyExamples, builtinTeam());
         for (const bot of this.stores.bots.list()) {
           this.creationTime = Math.max(this.creationTime, bot.createdAt);
           try {

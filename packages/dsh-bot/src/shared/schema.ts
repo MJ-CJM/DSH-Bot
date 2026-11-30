@@ -39,6 +39,7 @@ const nonempty = z.string().trim().min(1);
 /** Existing example-seed rows remain valid; workspace identity is a separate row. */
 export const botRegistryStateSchema = z
   .strictObject({
+    seedVersion: z.literal(2).optional(),
     status: z.enum(['pending', 'complete']).optional(),
     botsWorkspaceId: nonempty.optional(),
     retiredCreationOperation: z.uuid().optional(),
@@ -103,6 +104,12 @@ export const channelBindingSchema = z.strictObject({
   }),
 });
 
+export const installBuiltinSchema = z.strictObject({
+  role: z.enum(['chief', 'sidekick', 'tally']), language: z.enum(['zh', 'en']), id: botIdSchema,
+  existing: z.strictObject({ createdAt: timestampSchema, updatedAt: timestampSchema, usePersona: z.boolean() }).optional(),
+});
+export type InstallBuiltin = z.infer<typeof installBuiltinSchema>;
+
 const botFields = z.strictObject({
   name: nonempty.refine((value) => [...value].length <= BOT_NAME_MAX_CHARS, 'Name exceeds 64 characters'),
   avatar: avatarSchema.optional(),
@@ -134,6 +141,7 @@ export const botRecordFields = botFields.extend({
   createdAt: timestampSchema,
   updatedAt: timestampSchema,
   schemaVersion: z.literal(1),
+  builtinRole: z.enum(['chief', 'sidekick', 'tally']).optional(),
   onboarding: onboardingIntentSchema.optional(),
 });
 export const botSchema = botRecordFields

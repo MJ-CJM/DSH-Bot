@@ -1,3 +1,7 @@
+import { roleAliases } from '../shared/builtin-team.js';
+import { builtinTeam } from './registry/builtin-seed.js';
+import { installBuiltinSchema, type InstallBuiltin } from '../shared/schema.js';
+import { teamUsage } from './messaging/team-usage.js';
 import { MemoryConsolidation } from './memory/consolidation.js';
 import { nativeConsolidation } from './memory/consolidation-native.js';
 import { createHash } from 'node:crypto';
@@ -65,7 +69,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
    * the Remote queue: register() activates rows while that queue is held. */
   directorySnapshot() {
     if (!this.initialized || this.stopping) return [];
-    return this.stores.bots.list().map(({ id, name, description }) => ({ id, name, description }))
+    return this.stores.bots.list().map(({ id, name, description, builtinRole }) => ({ id, name, description, ...(builtinRole ? { aliases: [...roleAliases(builtinRole)] } : {}) }))
       .sort((a, b) => a.id.localeCompare(b.id));
   }
   presetBot(botId: string): BotRecord {
@@ -319,6 +323,12 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   }
 
   @Remote
+  async teamUsage(requestId: string, sessionId: string, language: 'zh' | 'en') {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
+    return teamUsage(this.ctx, this, language, requestId, sessionId);
+  }
+
+  @Remote
   async openConversationExact(bot: BotKey) {
     const key = parseInput(botKeySchema, bot);
     return this.openMainConversation(key.botId, key.botCreatedAt);
@@ -390,6 +400,25 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   @Remote
   async create(input: BotCreateInput): Promise<BotRecord> {
     return this.enqueue(() => this.createRecord(input, 'create'), true);
+  }
+
+  @Remote
+  async installBuiltin(input: InstallBuiltin): Promise<BotRecord> {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
+    const { role, id, existing, language } = parseInput(installBuiltinSchema, input);
+    return this.enqueue(async () => {
+      if (this.stores.bots.list().some(bot => bot.builtinRole === role)) throw new DshBotError('bot/conflict', 'Role already installed');
+      const { builtinRole, ...card } = builtinTeam(language).find(entry => entry.builtinRole === role)!;
+      if (!existing) return this.createRecord({ ...card, id }, 'create', undefined, builtinRole);
+      const previous = this.stores.bots.get(id);
+      if (previous.builtinRole || previous.createdAt !== existing.createdAt || previous.updatedAt !== existing.updatedAt)
+        throw new DshBotError('bot/conflict', 'Review the current Bot before assigning a role');
+      const fields = existing.usePersona ? { persona: card.persona } : {};
+      const candidate = botSchema.parse({ ...previous, ...fields, builtinRole });
+      const record = await this.transition(id, candidate, () => this.stores.bots.update(id, fields, previous.updatedAt, builtinRole));
+      this.changed(id, 'update');
+      return record;
+    }, true);
   }
 
   @Remote
@@ -466,6 +495,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
         createdAt: _createdAt,
         updatedAt: _updatedAt,
         schemaVersion: _schemaVersion,
+        builtinRole: _builtinRole,
         onboarding: _onboarding,
         ...fields
       } = original;

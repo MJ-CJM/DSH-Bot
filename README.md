@@ -22,7 +22,11 @@
 
 ## 从一个 Bot 开始
 
-安装后，从 DSH 原生侧栏进入 Bots。
+此开发版本首次打开 **Bots** 时提供总管 Bot（Chief）、杂活哥（Sidekick）和额度管家（Tally）。升级保留原有 Bot、会话和记忆。可在「我的 Bots → 添加内置 Bot」预览职责，选择新建或给现有实例分配角色。
+
+**来源与致谢**　这三个内置 Bot 的角色设计来自麦当 mdldm 知识站的 [Grok Bot 小镇](https://www.mdldm.club/grok-bots)。感谢原作者授权 DSH-Bot 使用这三张角色卡，并将其适配到 DeepSeek Harness。Chief 对应[总管 Bot（M01）](https://www.mdldm.club/grok-bots/M01)，Sidekick 对应[杂活哥（OpenRouter，K01）](https://www.mdldm.club/grok-bots/K01)，Tally 对应[额度管家（M05）](https://www.mdldm.club/grok-bots/M05)。
+
+先在杂活哥的设置中选择执行模型，再在总管的主聊输入 `请让杂活哥：「把这条公开通知翻成英文，再给三个标题。通知：周六下午两点在社区图书馆举办免费读书会。」`。回复回到总管后，点「查看本次用量」，或在额度管家主聊问「这一单用了多少 token？」。有多笔时使用报告列出的任务 ID。群里可以中英文点名，也可以回复要查的那条群消息并输入 `@Tally 这次用了多少 token？`。
 
 1. 打开原生侧栏 **Bots**，选择或新建一个 Bot，再打开它的原生聊天。例如：“比较这两份方案，需要时请研究员和审阅助手一起检查。”
 2. 从 Bot／群目录查看职责、记忆、任务和资料；对话详情提供返回对应目录的入口。新建、搜索、分支和归档继续使用 DSH 原生命令。

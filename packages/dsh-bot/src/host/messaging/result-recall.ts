@@ -7,6 +7,12 @@ import { isNativeAmbientSource } from '../common/native-ambient-source.js';
 import type { DshBotRegistry } from '../registry.js';
 import type { Messaging } from './service.js';
 
+import { usageQuestion } from '../../shared/usage-query.js';
+import { teamUsage } from './team-usage.js';
+import { isCommittedLiveMain } from '../registry/snapshot.js';
+import { getBotBinding } from '../bot-context.js';
+import { matchAddressedBot } from '../../shared/addressed-bot.js';
+
 function visibleEvents(agent: Agent) {
   const visible = new Set(agent.session.surface?.nodes ?? []);
   return agent.session.snapshotEvents().filter(event => visible.has(event.seq));
@@ -42,6 +48,28 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
       const messaging = agent.ctx.get('dshBotMessaging');
       const events = visibleEvents(agent);
       const last = events.findLast(e => e.type === 'user/message' && !isNativeAmbientSource(e.data.source.kind));
+      const binding = getBotBinding(agent);
+      const bot = binding && registry.botSnapshot(binding.botId, binding.botCreatedAt);
+      if (messaging && binding && bot && (bot.builtinRole === 'tally' || bot.builtinRole === 'chief') &&
+        last?.type === 'user/message' && last.data.source.kind === 'user' && last.data.content.length === 1 &&
+        last.data.content[0]?.type === 'text' && !events.some(e => e.seq > last.seq && (e.type === 'assistant/message' || e.type === 'tool/result'))) {
+        const raw = last.data.content[0].text.trim();
+        const addressed = matchAddressedBot(raw, [bot]);
+        const question = addressed?.kind === 'match' ? addressed.question : raw;
+        const accountQuery = bot.builtinRole === 'tally' && /余额|免费.*(?:余次|还剩)|还剩.*免费|account balance|free requests.*left|remaining (?:credits|quota)/iu.test(question);
+        if ((accountQuery || usageQuestion(question)) && messaging.provenance(agent).userMessageId === last.data.id && await isCommittedLiveMain(registry, binding, agent)) {
+          const language = /\p{Script=Han}/u.test(question) ? 'zh' : 'en';
+          const id = question.match(/scoped:[a-f0-9]+/iu)?.[0];
+          const text = accountQuery ? (language === 'zh' ? zh : en).ui['teamUsage.account'] : await teamUsage(agent.ctx, registry, language, id, bot.builtinRole === 'chief' ? agent.id : undefined);
+          if (!registry.botSnapshot(binding.botId, binding.botCreatedAt) || !(await isCommittedLiveMain(registry, binding, agent))) throw Error('Stale task query');
+          options.signal?.throwIfAborted();
+          yield { type: 'block-start', index: 0, blockType: 'text' };
+          yield { type: 'text-delta', index: 0, text };
+          yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+          return;
+        }
+      }
       if (messaging && last?.type === 'user/message' && last.data.source.kind === 'user' &&
         last.data.content.length === 1 && last.data.content[0]?.type === 'text' && isResultQuestion(last.data.content[0].text) &&
         !events.some(e => e.seq > last.seq && (e.type === 'assistant/message' || e.type === 'tool/result'))) {

@@ -1,4 +1,5 @@
-export interface MentionTarget { id: string; name: string; botId: string }
+import { roleAliases, type BuiltinRole } from './builtin-team.js';
+export interface MentionTarget { builtinRole?: BuiltinRole; id: string; name: string; botId: string }
 export interface MentionBinding { start: number; end: number; text: string; memberId: string }
 export function ignoredMentionPosition(text: string, position: number) {
   const prefix = text.slice(0, position), line = prefix.slice(prefix.lastIndexOf('\n') + 1);
@@ -16,7 +17,7 @@ export function resolveGroupMentions(text: string, targets: MentionTarget[], sel
     else issues.push({ mention: binding.text.slice(1), reason: 'unknown' });
     unbound = unbound.slice(0, binding.start) + ' '.repeat(binding.end - binding.start) + unbound.slice(binding.end);
   }
-  const aliases = targets.flatMap(target => [target.name, target.botId].filter(Boolean).map(name => ({ target, name: normalize(name) }))).sort((a, b) => b.name.length - a.name.length);
+  const aliases = targets.flatMap(target => [target.name, target.botId, ...roleAliases(target.builtinRole)].filter(Boolean).map(name => ({ target, name: normalize(name) }))).sort((a, b) => b.name.length - a.name.length);
   const input = normalize(unbound);
   const repeated = new Map<string, { occurrences: number; selected: MentionTarget[] }>();
   for (const occurrence of input.matchAll(/(^|[\s(（，,。:：])@/gu)) {

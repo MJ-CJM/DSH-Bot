@@ -1,3 +1,5 @@
+import { builtinDescription } from '../builtin-cards.js';
+import { builtinName } from '../../shared/builtin-team.js';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { type RefObject, useEffect, useId, useRef } from 'react';
@@ -92,7 +94,7 @@ export function BotList({
         const latest = activityByBot.get(bot.id);
         const preview = latest?.mainSessionState === 'unavailable' || status?.mainSessionState === 'unavailable' ? t('activity.mainUnavailable') : latest?.latest
           ? previewText(latest.latest.preview, t)
-          : bot.description || t('bots.noSessions');
+          : builtinDescription(bot, t('activity.locale')) || t('bots.noSessions');
         const option = (
           <button
             type="button"
@@ -113,7 +115,7 @@ export function BotList({
               if (!disabled) onActivate(bot.id);
             }}
           >
-            <BotIdentity bot={bot} size={compact ? 32 : 40} preview={preview}
+            <BotIdentity bot={{ ...bot, name: builtinName(bot, locale) }} size={compact ? 32 : 40} preview={preview}
               disambiguate={entries.filter(entry => entry.bot.name === bot.name).length > 1}
               trailing={<>{!!latest?.lastActivityAt && <time className={styles.relativeTime} dateTime={new Date(latest.lastActivityAt).toISOString()}>{relativeTime(latest.lastActivityAt, locale)}</time>}
                 {!!latest?.unreadCount && <span className={styles.unreadDot} data-unread="" role="img" aria-label={t('activity.unreadCount', { count: latest.unreadCount })} />}</>} />
