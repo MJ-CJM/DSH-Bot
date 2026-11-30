@@ -83,6 +83,10 @@ export function apply(ctx, config) {
       const roster = await ctx.dshBots.list();
       assert.deepEqual(roster.map(bot => [bot.id, bot.builtinRole]), [['assistant','chief'],['sidekick','sidekick'],['tally','tally']]);
       assert.deepEqual(ctx.llm.listProviders(), []);
+      if (config.suite === 'default-team-directory') {
+        console.log('B4_WEB_READY');
+        return;
+      }
       const prior = await readFile(join(config.outputDir, 'verified.json'), 'utf8').then(JSON.parse).catch(error => {
         if (error.code !== 'ENOENT') throw error;
       });
