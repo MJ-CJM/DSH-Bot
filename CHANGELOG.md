@@ -1,5 +1,11 @@
 # Changelog
 
+## 未发布
+
+- 首装默认提供总管 Bot（Chief）、杂活哥（Sidekick）和额度管家（Tally）。三位的空白主聊各有职责和示例，群内支持中英文点名。角色卡经麦当 mdldm 知识站原作者授权使用。[Grok Bot 小镇](https://www.mdldm.club/grok-bots)
+- 可让 Chief 把文本任务交给 Sidekick，在原对话接收结果，并通过回执或 Tally 核对本单已记录的用量。
+- 升级保留原有 Bot、会话和记忆。可从「我的 Bots → 添加内置 Bot」按需添加角色。
+
 ## 0.7.5 — 发布准备
 
 - 正常群成员、自动协作成员和受邀 Bot 沿用单 Bot 的原生工具策略，可使用已配置的搜索、网页读取、文件、Shell 和 MCP 工具；继续执行 Bot 工具禁用、宿主审批与沙箱限制（#68）。

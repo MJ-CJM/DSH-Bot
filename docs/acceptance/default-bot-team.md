@@ -38,6 +38,17 @@ git diff --check
 
 设置 `rc2_dsh_cli` 为本机 rc.2 CLI 路径。升级脚本的前两个参数是原版归档及与其 SHA-256 相符的旧审计清单。浏览器脚本接受 rc.5 Host 验收的输出目录，或用 `--first-chat` 启动新配置。
 
+README 和社区图集使用两种隔离场景。`--directory` 在打开任何 Bot 会话之前捕获首装名册，检查三条职责均已显示。`--first-chat` 捕获交付和用量。每个场景可在归档路径后传入 `zh-CN` 或 `en-US`，让不同语言的内容各自从空白配置开始。例如：
+
+```sh
+for locale in zh-CN en-US; do
+  node scripts/default-team-browser.mjs --directory "$archive" "$locale"
+  node scripts/default-team-browser.mjs --first-chat "$archive" "$locale"
+done
+```
+
+输出目录中名册场景的 `-bots.png` 和首单场景的 `-handoff.png`、`-tally.png`，分别对应图集的 `-team.png`、`-handoff.png`、`-usage.png`。
+
 每次运行后，可在脚本打印的目录查看 Host 的 `verified.json` 和 `verified-cold.json`、升级的 `upgrade.json`、浏览器的 `browser.json` 和截图。
 
 ## 改动文件

@@ -10,28 +10,38 @@
 
 **下载与安装：** [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub 发布](https://github.com/MJ-CJM/DSH-Bot/releases) · [安装指南](#安装与兼容性)
 
-**本版本：0.7.5（npm 包名 `dsh-botgroup`）。** 功能与验收范围见 [0.7.5 发布说明](docs/releases/v0.7.5.md)。[更新记录](CHANGELOG.md)。公开发布状态和下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 与 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准。
+**已发布版本：0.7.5（npm 包名 `dsh-botgroup`）。** 功能与验收范围见 [0.7.5 发布说明](docs/releases/v0.7.5.md)。[更新记录](CHANGELOG.md)。公开发布状态和下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 与 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准。
 
-### 群聊也能使用已配置工具
+## 认识总管、杂活哥和额度管家
 
-普通群成员、自动协作成员和受邀 Bot 可使用已配置的搜索、网页读取、文件、Shell 和 MCP 工具。Bot 工具禁用、群根会话审批策略和宿主沙箱继续生效；需要批准时仍由原生审批入口确认，等待期间撤销会阻止执行。群发送、保存恢复和编辑流程也有改进。见 [0.7.5 发布说明](docs/releases/v0.7.5.md)。
+在这个开发版本中，全新安装后打开侧栏 **Bots**，就能看到三位队友。点开任意一位，空白会话里都有它的职责介绍和一句可以直接试的例子。
 
-![个人 Bot 工作区示例](packages/dsh-bot/assets/showcase/zh-bots.png)
+![首次打开 Bots，目录中显示总管 Bot、杂活哥和额度管家](packages/dsh-bot/assets/showcase/zh-team.png)
 
-截图来自此前版本的真实隔离 DSH，使用虚构资料与脚本化回复，展示基础功能；当前入口以下文为准。截图不代表真实模型的任务质量。
-
-## 从一个 Bot 开始
-
-此开发版本首次打开 **Bots** 时提供总管 Bot（Chief）、杂活哥（Sidekick）和额度管家（Tally）。升级保留原有 Bot、会话和记忆。可在「我的 Bots → 添加内置 Bot」预览职责，选择新建或给现有实例分配角色。
+| Bot | 适合交给它的事 | 群内点名 |
+| --- | --- | --- |
+| 总管 Bot · Chief | 接任务，把适合的工作交给杂活哥，再把结果带回原对话。 | `@总管` / `@Chief` |
+| 杂活哥 · Sidekick | 用你选的模型做摘要、翻译或写初稿。 | `@杂活哥` / `@Sidekick` |
+| 额度管家 · Tally | 按任务核对已记录的 token，列出各阶段用量和缺数。 | `@额度管家` / `@Tally` |
 
 **来源与致谢**　这三个内置 Bot 的角色设计来自麦当 mdldm 知识站的 [Grok Bot 小镇](https://www.mdldm.club/grok-bots)。感谢原作者授权 DSH-Bot 使用这三张角色卡，并将其适配到 DeepSeek Harness。Chief 对应[总管 Bot（M01）](https://www.mdldm.club/grok-bots/M01)，Sidekick 对应[杂活哥（OpenRouter，K01）](https://www.mdldm.club/grok-bots/K01)，Tally 对应[额度管家（M05）](https://www.mdldm.club/grok-bots/M05)。
 
-先在杂活哥的设置中选择执行模型，再在总管的主聊输入 `请让杂活哥：「把这条公开通知翻成英文，再给三个标题。通知：周六下午两点在社区图书馆举办免费读书会。」`。回复回到总管后，点「查看本次用量」，或在额度管家主聊问「这一单用了多少 token？」。有多笔时使用报告列出的任务 ID。群里可以中英文点名，也可以回复要查的那条群消息并输入 `@Tally 这次用了多少 token？`。
+### 试一单派活，再查这单用量
 
-1. 打开原生侧栏 **Bots**，选择或新建一个 Bot，再打开它的原生聊天。例如：“比较这两份方案，需要时请研究员和审阅助手一起检查。”
-2. 从 Bot／群目录查看职责、记忆、任务和资料；对话详情提供返回对应目录的入口。新建、搜索、分支和归档继续使用 DSH 原生命令。
-3. 在对话里直接让 Bot 向另一只 Bot 提问或追问，回复会回到原对话。分享私有记忆或私聊内容时，会先请你确认。需要自动组队时，在 **Bots → 我的 Bots → 自动协作** 查看当前状态，点开即可修改开关。
-4. 在原任务添加资料、继续或停止。切换页面、查看目录和关闭详情不会开启或停止自动协作；文件权限、工具审批与模型配置沿用宿主。
+1. 在**杂活哥**的设置里选好执行模型。
+2. 打开**总管 Bot** 的主聊，发送下面这句话。杂活哥完成后，译文和三个标题会回到这个对话。
+
+   > 请让杂活哥：「把这条公开通知翻成英文，再给三个英文标题。通知原文：周六下午两点，社区图书馆有免费读书会。」
+
+   ![杂活哥的英文译文和三个标题回到总管的对话](packages/dsh-bot/assets/showcase/zh-handoff.png)
+
+3. 点回执上的**查看本次用量**，也可以打开**额度管家**问「刚才这单用了多少 token？」。如果有多笔候选，就带上要查的任务 ID。在额度管家所在的群里，可以回复目标消息并输入 `@额度管家 这次用了多少 token？`。
+
+   ![额度管家按同一单任务列出各阶段 token 用量和费用上报情况](packages/dsh-bot/assets/showcase/zh-usage.png)
+
+这三张图截自隔离的 DSH，使用脚本模型演示一单任务。实际用量以该单记录为准，缺失的用量和供应商费用会在报告里标明。
+
+**从旧版升级？** 原有 Bot、聊天和记忆会保留。打开**我的 Bots → 添加内置 Bot**，可先预览职责，再选择新建 Bot，或给已有 Bot 分配这个角色。
 
 聊天需要 DSH 中可用的模型，模型服务可能产生费用。主动跟进和自动协作分别设置，不因打开 Bots 而自动开启。
 
@@ -92,6 +102,8 @@ Supergroup 复用 DSH 原生子任务、模型、工具和审批能力。已有 
 群里的提问和每条回复都可以单独展开、收起。多人回复时，长回复默认折成一行。短回复和单独点名的答复默认展开。同一轮收到两条或更多 Bot 回复后，可以一起展开或收起。
 
 ![普通群协作与成员执行过程示例](packages/dsh-bot/assets/showcase/zh-group.png)
+
+这张旧版截图库中的示例展示的是用户自建普通群，成员由建群者选择。
 
 原生后台任务、结果验收、普通日程、Bot 消息以及可选的文档快照分析与工作方法评估仍保留在任务／管理入口。高级执行和外部连接按需配置，不是开始 Bot 对话的前置步骤。
 

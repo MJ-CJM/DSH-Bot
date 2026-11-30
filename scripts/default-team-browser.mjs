@@ -9,12 +9,16 @@ import { webHost } from './deepening/b4-web-host.mjs';
 import { openBotsPanel, openSidebarSession } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 
-const [proofDirectory, archive] = process.argv.slice(2);
-assert.ok(proofDirectory && archive, 'Supply --first-chat or a default-team Host proof directory, followed by the .tgz');
+const [proofDirectory, archive, captureLocale] = process.argv.slice(2);
+assert.ok(proofDirectory && archive, 'Supply --first-chat, --directory or a default-team Host proof directory, followed by the .tgz');
 const firstChat = proofDirectory === '--first-chat';
-const dir = firstChat ? await scratch('default-team-first-chat') : resolve(proofDirectory);
+const directoryOnly = proofDirectory === '--directory';
+const fresh = firstChat || directoryOnly;
+assert.ok(!captureLocale || (fresh && ['zh-CN', 'en-US'].includes(captureLocale)), 'Select zh-CN or en-US for a fresh profile');
+const suite = directoryOnly ? 'default-team-directory' : 'default-team-first-chat';
+const dir = fresh ? await scratch(suite) : resolve(proofDirectory);
 console.log(dir);
-const proof = firstChat ? undefined : JSON.parse(await readFile(join(dir, 'verified.json')));
+const proof = fresh ? undefined : JSON.parse(await readFile(join(dir, 'verified.json')));
 const { chromium } = createRequire(resolve('packages/dsh-bot/package.json'))('playwright-core');
 const cache = join(homedir(), 'Library/Caches/ms-playwright');
 const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH || (existsSync(cache) && (await readdir(cache))
@@ -22,8 +26,8 @@ const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH || (existsSync(cache
   .flatMap(name => ['arm64', 'x64'].map(arch => join(cache, name, 'chrome-headless-shell-mac-' + arch, 'chrome-headless-shell')))
   .find(existsSync)) || undefined;
 const checks = [];
-const host = firstChat
-  ? await webHost(dir, 'default-team-first-chat', resolve(archive), resolve('packages/dsh-bot/tests/default-team-profile.mjs'),
+const host = fresh
+  ? await webHost(dir, suite, resolve(archive), resolve('packages/dsh-bot/tests/default-team-profile.mjs'),
     ['- id: dsh-bot', '  config:', '    seedExamples: true'])
   : await webHost(dir, 'default-team', resolve(archive), join(dir, 'entry.mjs'), [], {
     preserveProfile: true, artifactAudit: JSON.parse(await readFile(join(dir, 'artifact-manifest.json'))),
@@ -36,7 +40,8 @@ try {
     ['zh-CN', 'light', ['总管 Bot', '杂活哥', '额度管家'], '查看本次用量'],
     ['en-US', 'dark', ['Chief', 'Sidekick', 'Tally'], 'View usage for this task'],
   ]) {
-    const page = await browser.newPage({ locale, colorScheme: theme, viewport: { width: 1360, height: 900 } });
+    if (captureLocale && locale !== captureLocale) continue;
+    const page = await browser.newPage({ locale, colorScheme: theme, viewport: directoryOnly ? { width: 1140, height: 540 } : { width: 1360, height: 900 } });
     page.setDefaultTimeout(15000);
     try {
       await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
@@ -50,9 +55,21 @@ try {
       for (const [i, id] of ['assistant', 'sidekick', 'tally'].entries()) {
         assert.ok((await rows.and(page.locator('[data-directory-id="' + id + '"]')).innerText()).includes(names[i]));
       }
+      if (directoryOnly) {
+        const ui = JSON.parse(await readFile(resolve('packages/dsh-bot/locale', locale.slice(0, 2) + '.json'))).ui;
+        for (const role of ['chief', 'sidekick', 'tally']) {
+          await rows.getByText(ui['builtin.' + role + '.description'], { exact: true }).waitFor();
+        }
+      }
       await page.screenshot({ path: join(dir, locale + '-bots.png') });
+      if (directoryOnly) {
+        checks.push({ locale, names });
+        continue;
+      }
       if (firstChat) {
         const index = checks.length;
+        const english = locale === 'en-US';
+        const waitForCompletion = chat => chat.getByText(/^(?:已完成[，,]\s*用时|Completed in)\s*\d/i).nth(index).waitFor();
         const openChat = async (id, session) => {
           await openBotsPanel(page, 'Bots');
           await page.locator('[data-bots-list="bots"]:visible [data-directory-id="' + id + '"] [data-directory-open]').click();
@@ -66,9 +83,13 @@ try {
           await editor.press('Enter');
         };
         const chief = await openChat('assistant', inputFixture.chief);
-        await send(inputFixture.instructions[index]);
+        const instruction = inputFixture.instructions[english ? 1 : 0];
+        await send(instruction);
         await chief.getByText('Join the 2 p.m. Book Club', { exact: true }).nth(index).waitFor();
         const button = chief.getByRole('button', { name: action, exact: true }).nth(index);
+        await waitForCompletion(chief);
+        await button.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: join(dir, locale + '-handoff.png') });
         await button.click();
         // A new browser context starts with all earlier receipt disclosures closed.
         const text = await chief.locator('pre[aria-live="polite"]').innerText();
@@ -76,13 +97,14 @@ try {
         const id = text.match(/scoped:[a-f0-9]{64}/)?.[0];
         assert.ok(id);
         const tally = await openChat('tally', inputFixture.tally);
-        await send(index ? '@Tally How many tokens did this task use? ' + id : '@额度管家 刚才这单用了多少 token？');
-        const answer = tally.getByText(index ? /^Known total 60 tokens/ : /^已知总量 60 tokens/).filter({ hasText: id });
+        await send(english ? '@Tally How many tokens did this task use? ' + id : '@额度管家 刚才这单用了多少 token？');
+        const answer = tally.getByText(english ? /^Known total 60 tokens/ : /^已知总量 60 tokens/).filter({ hasText: id });
         await answer.waitFor();
+        await waitForCompletion(tally);
         const reply = await answer.innerText();
         assert.ok(reply.includes(id) && reply.includes('4/4'));
         await page.screenshot({ path: join(dir, locale + '-tally.png') });
-        checks.push({ locale, names, instruction: inputFixture.instructions[index], id, text });
+        checks.push({ locale, names, instruction, id, text });
         continue;
       }
       await openSidebarSession(page, proof.chiefSession);

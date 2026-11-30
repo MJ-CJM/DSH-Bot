@@ -10,26 +10,38 @@ English · [中文](README.md)
 
 **Download and install:** [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [Installation guide](#installation-and-compatibility)
 
-**This version: 0.7.5 (npm package: `dsh-botgroup`).** See the [0.7.5 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.7.5.md) for features and verification scope. [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/main/CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
+**Published version: 0.7.5 (npm package: `dsh-botgroup`).** See the [0.7.5 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.7.5.md) for features and verification scope. [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/main/CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
 
-### Configured tools in group work
+## Meet Chief, Sidekick and Tally
 
-Ordinary group members, automatic collaborators and invited Bots can use their configured search, web, file, Shell and MCP tools. Bot tool restrictions, the group root’s approval policy and native sandbox remain in force. Requests needing approval use the native approval UI; revocation while waiting blocks execution. Sending, save recovery and editing flows are also improved. See the [0.7.5 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.7.5.md).
+In this development version, open **Bots** in a fresh installation to meet your three teammates. Each Bot introduces its role in its empty chat and gives you a prompt to try.
 
-![Personal Bot workspace example](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-bots.png)
+![Fresh Bot directory showing Chief, Sidekick and Tally](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-team.png)
 
-Screenshots show basic workflows from an earlier version in a real, isolated DSH environment, with fictional data and scripted replies. Current entry points are described below. Screenshots do not establish real-model task quality.
-
-## Start with one Bot
+| Bot | What to ask for | Group mentions |
+| --- | --- | --- |
+| Chief · 总管 Bot | Give Chief a task. Chief can send work to Sidekick and bring the result back to your chat. | `@Chief` / `@总管` |
+| Sidekick · 杂活哥 | Give Sidekick text to summarize, translate or turn into a draft using the model you choose. | `@Sidekick` / `@杂活哥` |
+| Tally · 额度管家 | Ask for a task’s recorded token usage, including which stages have missing data. | `@Tally` / `@额度管家` |
 
 **Credits.** The three built-in Bot roles come from [Grok Bot 小镇 (Grok Bot Town)](https://www.mdldm.club/grok-bots) on 麦当 mdldm’s knowledge site. We thank the original author for permission to use these cards and adapt them for DeepSeek Harness. Chief is based on [总管 Bot (M01)](https://www.mdldm.club/grok-bots/M01), Sidekick on [杂活哥 (OpenRouter, K01)](https://www.mdldm.club/grok-bots/K01), and Tally on [额度管家 (M05)](https://www.mdldm.club/grok-bots/M05).
 
-After installation, open Bots in the native DSH sidebar.
+### Try a handoff and check its usage
 
-1. Open **Bots** in the native sidebar, select or create a Bot, then open its native chat. For example: “Compare these two proposals. Ask the researcher and reviewer to help if needed.”
-2. Use the Bot/group directory for roles, memory, tasks and materials. Conversation details link back to the corresponding directory. New, search, branch and archive remain native DSH commands.
-3. Ask your Bot to contact another Bot or ask a follow-up. The reply appears in the original conversation. Sharing private memory or private chat content requires your confirmation. To let Bots form teams, open **Bots → My Bots → Automatic collaboration**. The button shows the current state and expands the setting in place.
-4. Add materials, continue or stop through the existing work controls. Navigation and closing details do not enable or stop collaboration. File permissions, tool approvals and model configuration remain those of the host.
+1. Choose an execution model in **Sidekick**’s settings.
+2. Open **Chief**’s chat and send the message below. Sidekick returns the translation and three headlines to the same chat.
+
+   > Ask Sidekick: “Translate this public notice into English and suggest three English headlines. Source text: 周六下午两点，社区图书馆有免费读书会。”
+
+   ![Sidekick’s translation and three headlines delivered in Chief’s chat](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-handoff.png)
+
+3. Select **View usage for this task** on the receipt, or open **Tally** and ask “How many tokens did this task use?” If more than one task matches, include its task ID. In a group that includes Tally, reply to the message you want to check and type `@Tally How many tokens did this turn use?`
+
+   ![Tally’s report for the same task showing the token breakdown and whether charges were reported](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-usage.png)
+
+These screenshots come from an isolated DSH profile with a scripted model. The numbers illustrate a single task. Tally reports the available measurements and identifies missing usage or provider charges.
+
+**Upgrading an existing installation?** Your Bots, conversations and memories stay in place. Open **My Bots → Add a built-in Bot** to preview a role and choose whether to create a Bot or assign the role to an existing one.
 
 Chat requires an available DSH model, and model services may charge for usage. Follow-up and collaboration have separate settings; opening Bots enables neither.
 
@@ -90,6 +102,8 @@ Preview same-round replies going to the same group readers together, deselect an
 You can expand or collapse each question and reply. In multi-member rounds, long replies start as a single line. Short replies and individually addressed answers start open. Once two Bot replies have arrived, you can expand or collapse all replies in that round.
 
 ![Ordinary group collaboration and member execution example](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-group.png)
+
+This earlier screenshot shows a custom group with its own members.
 
 Native background tasks, result review, ordinary schedules, Bot messages, and optional document-snapshot analysis and working-method evaluation remain available through task/management entry points. Configure advanced execution and external connections when needed; neither is required to start a Bot conversation.
 
