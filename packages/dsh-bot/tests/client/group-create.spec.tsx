@@ -27,7 +27,8 @@ it('saved group survives open failure: retry opens the same identity without cre
     const form = element.querySelector('form'); if (!form) throw new Error('Missing group form');
     const checks = form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     for (const check of checks) if (!check.checked) await click(check);
-    expect(form.querySelector('ol')?.closest('details')?.open).toBe(false);
+    expect(form.querySelector('ol')?.closest('details')).toBeNull();
+    expect(form.querySelector<HTMLDetailsElement>('[data-group-collaboration-details]')?.open).toBe(false);
     expect(button(element, en.ui['integrations.save']).disabled).toBe(false);
     await click(button(element, en.ui['integrations.save']));
     expect(create).toHaveBeenCalledTimes(1);

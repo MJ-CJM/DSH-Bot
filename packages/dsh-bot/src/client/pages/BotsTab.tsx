@@ -8,7 +8,7 @@ import { FollowUpPanel } from '../proactive/FollowUpPanel.js';
 import { followUpSessionTarget, useFollowUpPolicyRevision } from '../proactive/follow-up-state.js';
 import { ProactiveSetup } from '../proactive/ProactiveSetup.js';
 import { Button, SegmentedTabs, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from 'react';
 import { CapabilitiesPanel } from '../components/CapabilitiesPanel.js';
 import { MessageOverviewPanel } from '../components/MessageOverview.js';
 import { BackgroundTasksPanel } from '../components/BackgroundTasksPanel.js';
@@ -33,6 +33,9 @@ import workspaceStyles from '../proactive/workspace.module.css';
 
 type Section = 'overview' | 'work' | 'memory' | 'settings' | 'history';
 type SettingsSection = 'profile' | 'capabilities' | 'connectors' | 'notifications';
+const emptyGroupCatalog = { groups: [], loading: false, loaded: true, pollIntervalMs: 0 };
+const subscribeNoGroups = () => () => {};
+const getEmptyGroupCatalog = () => emptyGroupCatalog;
 function WorkDraftScope({ leaveRef, t, children }: {
   leaveRef: MutableRefObject<(run: () => void) => void>;
   t: BotsPageProps['t'];
@@ -52,6 +55,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const leaveWork = useRef<(run: () => void) => void>(run => run());
   const [saving, setSaving] = useState(false);
+  const [savingTown, setSavingTown] = useState(false);
   const destination = model.detailDestination;
   const requestId = destination?.requestId;
   const destinationSection = destination?.section;
@@ -76,6 +80,11 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
     if (profileActive) setProfileMounted(true);
   }, [profileActive]);
   const uid = useId(), { t } = page, navigation = useSettingsNavigation(t);
+  const groupsSnapshot = useSyncExternalStore(
+    page.groups?.catalog.subscribe ?? subscribeNoGroups,
+    page.groups?.catalog.getSnapshot ?? getEmptyGroupCatalog,
+    page.groups?.catalog.getSnapshot ?? getEmptyGroupCatalog,
+  );
   const { selected, showDetail, tab, busy } = model;
   const activeDetail = !(tab === 'management' || !showDetail || !selected);
   useStyleSheet('detail', css, activeDetail);
@@ -90,16 +99,41 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   return <SettingsDrafts.Provider value={navigation.registry}>
     <SettingsBotContext.Provider value={{ bot, select: () => {} }}>
     <article className={detailStyles.page} data-bot-detail={bot.id} data-bot-identity={`${bot.id}:${bot.createdAt}`}>
-      <Button ref={model.backElement} variant="ghost" onClick={back} disabled={busy || saving}>{t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}</Button>
+      <Button ref={model.backElement} variant="ghost" onClick={back} disabled={busy || saving}>{t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'town' ? 'town.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}</Button>
       <header className={detailStyles.header}>
         <BotAvatar bot={bot} size={48} />
         <div className={detailStyles.identity}><h1>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h1><p>{builtinDescription(bot, t('activity.locale')) || t('persona.empty')}</p></div>
         <div className={detailStyles.actions}>
           <Button variant="primary" disabled={busy || model.navigating || !model.ready} onClick={start}>{t('chat.openChat')}</Button>
+          {page.town && (
+            <Button
+              variant="outline"
+              data-bot-save-town=""
+              disabled={busy || saving || savingTown}
+              onClick={() => {
+                if (!page.town) return;
+                setSavingTown(true);
+                void page.town.captureBot({ bot: { botId: bot.id, botCreatedAt: bot.createdAt } })
+                  .then(
+                    () => model.setToast({ text: t('town.savedNotice'), error: false }),
+                    () => model.setToast({ text: t('town.errorGeneric'), error: true }),
+                  )
+                  .finally(() => { if (live.current) setSavingTown(false); });
+              }}
+            >
+              {t('town.saveBotToTown')}
+            </Button>
+          )}
           <Menu open={more} onClose={() => setMore(false)} align="end" portal autoFocus
             anchor={<Button variant="ghost" aria-haspopup="menu" aria-expanded={more} disabled={busy || saving} onClick={() => setMore(!more)}>{t('card.more')}</Button>}
-            items={[{ id: 'duplicate', label: t('card.duplicate') }, { id: 'delete', label: t('actions.delete'), danger: true }]}
-            onSelect={id => { setMore(false); navigation.leave(() => model.open({ kind: id === 'delete' ? 'delete' : 'duplicate', bot })); }} />
+            items={[
+              { id: 'duplicate', label: t('card.duplicate') },
+              { id: 'delete', label: t('actions.delete'), danger: true },
+            ]}
+            onSelect={id => {
+              setMore(false);
+              navigation.leave(() => model.open({ kind: id === 'delete' ? 'delete' : 'duplicate', bot }));
+            }} />
         </div>
       </header>
       {selected.status?.preset.state !== 'ok' && <p role="status">{t(selected.status?.preset.state === 'broken' ? 'card.statusBroken' : selected.status?.preset.state === 'missing' ? 'card.statusMissing' : 'card.statusUnknown')} {selected.status?.preset.reason}</p>}
@@ -124,6 +158,44 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
           }}>{t('teamUsage.chooseModel')}</Button>}
           <details><summary>{t('detail.identity')}</summary><code>{bot.id}</code></details>
         </section>
+        {page.groups && (() => {
+          const memberGroups = groupsSnapshot.groups.filter(row =>
+            !row.group.archived &&
+            !row.group.supergroup &&
+            row.members.some(member => member.removedAt === undefined && member.bot.botId === bot.id && member.bot.botCreatedAt === bot.createdAt),
+          );
+          return (
+            <section className={detailStyles.section} data-bot-groups={bot.id} aria-label={t('bots.groupsTitle')}>
+              <h2>{t('bots.groupsTitle')}</h2>
+              {memberGroups.length === 0 ? (
+                <p className={detailStyles.notice}>{t('bots.groupsEmpty')}</p>
+              ) : (
+                <ul className={detailStyles.groupList}>
+                  {memberGroups.map(row => {
+                    const role = row.group.memberRoles?.find(item => item.bot.botId === bot.id && item.bot.botCreatedAt === bot.createdAt)?.role.trim();
+                    return (
+                      <li key={`${row.group.id}:${row.group.createdAt}`}>
+                        <button
+                          type="button"
+                          className={detailStyles.groupItem}
+                          data-bot-group={row.group.id}
+                          onClick={() => navigation.leave(() => {
+                            model.setSelectedGroup({ id: row.group.id, createdAt: row.group.createdAt });
+                            model.setTab('groups');
+                            model.setShowDetail(false);
+                          })}
+                        >
+                          <span className={detailStyles.groupItemName}>{row.group.name}</span>
+                          <span className={detailStyles.groupItemRole} data-bot-group-role={row.group.id}>{role || t('bots.groupRoleNone')}</span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </section>
+          );
+        })()}
       </RetainedPanel>
       <RetainedPanel active={panel === 'work'} id={`${uid}-work-panel`} labelledBy={`${uid}-work`}>
         <WorkDraftScope leaveRef={leaveWork} t={t}>

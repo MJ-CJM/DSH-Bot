@@ -17,6 +17,7 @@ import type { BotsPageProps } from './bots-page-types.js';
 import { useBotsPage } from './use-bots-page.js';
 import { BotsTab } from './BotsTab.js';
 import { BotDialogs } from './BotDialogs.js';
+import { TownPage } from './TownPage.js';
 export type { BotsPageInjected, BotsPageProps } from './bots-page-types.js';
 
 const noPageRequest = () => undefined;
@@ -46,7 +47,7 @@ export function BotsPage(page: BotsPageProps) {
   const text = (key: string) => t(key as Parameters<typeof t>[0]);
   const { snapshot, pageElement, compact, tab, setTab, section, busy, open, entries, unavailable, toast, setToast } = model;
   const selectedGroup = groups?.catalog.getSnapshot().groups.find(row => row.group.id === model.selectedGroup?.id && row.group.createdAt === model.selectedGroup.createdAt);
-  const sectionLabel = section === 'bots' ? t('navigation.myBots') : section === 'groups' ? (selectedGroup?.group.name ?? t('groups.title')) : t('chat.recent');
+  const sectionLabel = section === 'bots' ? t('navigation.myBots') : section === 'groups' ? (selectedGroup?.group.name ?? t('groups.title')) : section === 'town' ? t('town.title') : t('chat.recent');
   useStyleSheet('bots', css);
   useStyleSheet('identity', identityCss);
   return (
@@ -68,13 +69,13 @@ export function BotsPage(page: BotsPageProps) {
             </div>
           </header>
           <nav hidden={model.showDetail && tab !== 'management'} className={styles.sectionNavigation} aria-label={t('navigation.sections')}>
-            {(['bots', 'groups', 'recent'] as const).filter(key => key !== 'groups' || groups).map(key => <button
+            {(['bots', 'groups', 'town', 'recent'] as const).filter(key => key !== 'groups' || groups).map(key => <button
               type="button" key={key} className={styles.button} aria-current={tab !== 'management' && section === key ? 'page' : undefined}
               onClick={() => {
                 if (tab === key && !creatingGroup && !model.showDetail) return;
                 settings.leave(() => { setTab(key); setCreatingGroup(false); model.setShowDetail(false); });
               }}>
-              {t(key === 'bots' ? 'navigation.myBots' : key === 'groups' ? 'groups.title' : 'chat.recent')}
+              {t(key === 'bots' ? 'navigation.myBots' : key === 'groups' ? 'groups.title' : key === 'town' ? 'navigation.town' : 'chat.recent')}
             </button>)}
           </nav>
           {tab === 'management' && (<>
@@ -100,6 +101,28 @@ export function BotsPage(page: BotsPageProps) {
           {section === 'bots' && page.onInstallBuiltin && snapshot.loaded &&
             <BuiltinPicker bots={entries.map(entry => entry.bot)} install={page.onInstallBuiltin} t={t} />}
           {(section === 'bots' || section === 'recent') && <RecentConversations key={section} page={page} model={model} mode={section} />}
+          {section === 'town' && (
+            <TownPage
+              bots={entries.map((entry) => entry.bot)}
+              groups={groups?.catalog.getSnapshot().groups ?? []}
+              town={page.town}
+              onOpenBotChat={(bot) => {
+                void model.navigate((signal) => (page.onStartExact ? page.onStartExact(bot, signal) : page.onStart(bot.id, signal)), 'errors.start');
+              }}
+              onOpenGroup={(group) => {
+                model.setSelectedGroup({ id: group.id, createdAt: group.createdAt });
+                if (groups) {
+                  void groups.open({ groupId: group.id, groupCreatedAt: group.createdAt }).catch(() => {
+                    setTab('groups');
+                  });
+                } else {
+                  setTab('groups');
+                }
+              }}
+              onNotice={(text, error) => setToast({ text, error: Boolean(error) })}
+              t={t}
+            />
+          )}
           {groups && section === 'groups' && (
             <GroupsPanel
               key={creatingGroup ? 'create' : 'manage'}
@@ -109,6 +132,7 @@ export function BotsPage(page: BotsPageProps) {
               onSelectGroup={model.setSelectedGroup}
               onOpenBot={model.showBot}
               onCreateFinished={() => setCreatingGroup(false)}
+              onNotice={(text, error) => setToast({ text, error: Boolean(error) })}
               actions={groups}
               bots={entries.map((entry) => entry.bot)}
               workspaces={model.workspaces.items}

@@ -1,7 +1,7 @@
 import type { GroupMember } from '../../shared/groups.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { BotAvatar } from './BotAvatar.js';
-import { BotBrandGlyph } from './BotBrandGlyph.js';
+import { BrandMark } from './BrandMark.js';
 
 export function GroupAvatar({ size = 24, label, members, bots = [] }: {
   size?: number;
@@ -29,7 +29,7 @@ export function GroupAvatar({ size = 24, label, members, bots = [] }: {
   }
   return <span
     data-group-avatar="whales" role="img" aria-label={label} aria-hidden={label ? undefined : true}
-    style={{ display: 'inline-flex', width: size, height: size, flexShrink: 0, verticalAlign: 'middle', color: 'var(--dsw-alias-label-primary)' }}>
-    <BotBrandGlyph size={size} />
+    style={{ display: 'inline-flex', width: size, height: size, flexShrink: 0, verticalAlign: 'middle' }}>
+    <BrandMark size={size} />
   </span>;
 }

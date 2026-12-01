@@ -44,6 +44,7 @@ export class GroupMembers {
         return prior;
       }
       if (authority) {
+        if (input.autoAllowExport) throw new OperationError('approval-denied');
         await validateSupergroupAuthority(this.state, authority);
         if (input.members.some(key => !authority.readers.some(reader => sameBot(key, reader)))) throw new OperationError('approval-denied');
       }
@@ -68,7 +69,18 @@ export class GroupMembers {
         mode: input.mode,
         ...(input.onDemand !== undefined ? { onDemand: input.onDemand } : {}),
         ...(input.memberRoles ? { memberRoles: input.memberRoles } : {}),
+        ...(input.townCardId !== undefined ? { townCardId: input.townCardId } : {}),
+        ...(input.playbook !== undefined ? { playbook: input.playbook } : {}),
+        ...(input.starterPrompt !== undefined ? { starterPrompt: input.starterPrompt } : {}),
         membershipRevision: 1,
+        ...(input.autoAllowExport ? {
+          exportApprovals: input.members.map(bot => ({
+            bot,
+            members: [...input.members],
+            membershipRevision: 1,
+            enabledAt: at,
+          })),
+        } : {}),
         revision: 1,
         archived: false,
         state: 'creating',
@@ -169,6 +181,8 @@ export class GroupMembers {
   }
   async editMembers(key: GroupKey, value: unknown): Promise<GroupMemberEditResult> {
     const input = parse(groupMemberEditSchema, value);
+    if (input.memberRoles?.some(row => !input.members.some(bot => sameBot(bot, row.bot))) ||
+        new Set(input.memberRoles?.map(row => JSON.stringify(row.bot))).size !== (input.memberRoles?.length ?? 0)) throw new OperationError('invalid');
     return this.state.queue.run(async () => {
       const g = await this.roots.reconcilePendingRename(this.state.record(key));
       return this.saveEdit(key, { ...input, name: g.name, mode: g.mode }, undefined,
@@ -233,7 +247,9 @@ export class GroupMembers {
       const addedMembers = input.members.some(bot => !old.some(m => m.removedAt === undefined && sameBot(m.bot, bot)));
       const membershipChanged = removedMembers || addedMembers;
       const removedSelections = (memberSelections?.length ?? 0) !== (g.memberModelSelections?.length ?? 0);
-      const { memberModelSelections: _selections, ...record } = g;
+      const { memberModelSelections: _selections, playbook: _oldPlaybook, starterPrompt: _oldStarterPrompt, ...record } = g;
+      const resolvedPlaybook = input.playbook === undefined ? g.playbook : (input.playbook ?? undefined);
+      const resolvedStarterPrompt = input.starterPrompt === undefined ? g.starterPrompt : (input.starterPrompt ?? undefined);
       // Write intent revision first. A partial multi-table failure makes the group unavailable until reconciled.
       const next = {
         ...record,
@@ -243,6 +259,9 @@ export class GroupMembers {
         mode: input.mode,
         ...(input.onDemand !== undefined ? { onDemand: input.onDemand } : {}),
         memberRoles: (input.memberRoles ?? g.memberRoles ?? []).filter(row => input.members.some(bot => sameBot(bot, row.bot))),
+        ...(input.townCardId !== undefined ? { townCardId: input.townCardId } : {}),
+        ...(resolvedPlaybook !== undefined ? { playbook: resolvedPlaybook } : {}),
+        ...(resolvedStarterPrompt !== undefined ? { starterPrompt: resolvedStarterPrompt } : {}),
         revision: g.revision + 1,
         membershipRevision: g.membershipRevision + Number(membershipChanged),
         ...(membershipChanged ? { exportApprovals: [] } : {}),

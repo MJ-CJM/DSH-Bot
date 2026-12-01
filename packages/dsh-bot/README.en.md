@@ -10,11 +10,11 @@ English · [中文](README.md)
 
 **Download and install:** [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [Installation guide](#installation-and-compatibility)
 
-**Version: 0.7.6 (npm package: `dsh-botgroup`).** See the [0.7.6 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.6/docs/releases/v0.7.6.md) for features and verification scope. [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.6/CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
+**Version: 0.7.7 (npm package: `dsh-botgroup`).** See the [0.7.7 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.7/docs/releases/v0.7.7.md) for features and verification scope. [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.7/CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
 
 ## Meet Chief, Sidekick and Tally
 
-Starting with 0.7.6, open **Bots** in a fresh installation to meet your three teammates. Each Bot introduces its role in its empty chat and gives you a prompt to try.
+Starting with 0.7.6, open **Bots** in a fresh installation to meet your three teammates. In **My Bots** or **Groups**, select a row to inspect details, roles and settings, or select **Chat** on the right to jump straight into the conversation (**Recent conversations** still opens chats on click); each empty chat introduces the Bot’s role with a prompt to try.
 
 ![Fresh Bot directory showing Chief, Sidekick and Tally](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-team.png)
 
@@ -43,24 +43,33 @@ These screenshots come from an isolated DSH profile with a scripted model. The n
 
 **Upgrading an existing installation?** Your Bots, conversations and memories stay in place. Open **My Bots → Add a built-in Bot** to preview a role and choose whether to create a Bot or assign the role to an existing one.
 
+### Browse Bot & Group Town for one-click Bots and teams
+
+Open **Bots → Town** to browse and search **126 built-in offline cards** (116 individual Bot cards and 10 team group cards, also adapted with permission from [Grok Bot 小镇 (Grok Bot Town)](https://www.mdldm.club/grok-bots)) across 10 districts (Teams, Essentials, Compute & Data, Office, Creator, Daily Life, E-commerce, Design, Finance and Coding):
+
+- **One-click Bot setup**: fill in any card parameters to create a dedicated Bot. Its empty chat displays a starter prompt for one-click draft fill without sending messages or calling models automatically.
+- **Reuse-first team assembly**: team previews automatically match and reuse compatible Bots you already have, create only the missing teammates, and save per-group roles, the collaboration playbook and a starter prompt.
+- **My Town and portable bundles**: view lit cards alongside your saved custom Bots and teams. Save any Bot or ordinary group to **My Town** from its detail view or `···` menu, and export or import credential-checked portable JSON bundles (excluding chat history, private memories and execution authority).
+
 Chat requires an available DSH model, and model services may charge for usage. Follow-up and collaboration have separate settings; opening Bots enables neither.
 
 ## Find everyday features
 
-0.7.5 improves group tools and approvals, sending and save recovery, Bot/group editing, accessibility, client performance and Host concurrency. See the [0.7.5 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.7.5.md) for details.
+0.7.7 adds offline Bot & Group Town, per-group roles and collaboration playbooks, and unified four-tab group details; 0.7.6 adds the default trio (see the [0.7.6 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.7.6.md) for details).
 
 | What you want to do | Where and what happens |
 | --- | --- |
+| Browse Town or save your lineup | Bots → Town. Install from 126 offline Bot and team cards, or manage, import and export custom cards in My Town. |
 | Use search, files, Shell or MCP in a group | Use the selected Bot’s configured tools under native approval and sandbox rules; private results still pass checked return boundaries. |
 | Ask a Bot outside the group | In an ordinary group, ask the Bot directly or ask a member to consult it and report back. Expand the relay to inspect the actual exchange. |
-| Review and read group replies | Preview and select replies from the same round, then approve this send. Fold individual replies or the whole round while keeping your reading position. |
+| Review and read group replies | Held private-memory or local-tool replies auto-expand above the composer for batch approval or one-click always-allow. Fold individual replies or the whole round while keeping your reading position. |
 | Record a group message as memory | Use “Just note this down: …” or select **Record memory only** from `+`. Members save separate private memories; the group receives status only. |
 | Set up automatic collaboration | Bots → My Bots → Automatic collaboration. View the current state and expand the setting to change it. |
-| View tasks and follow-up | Bots → the Bot/group → Tasks. Explicitly enable follow-up for that Bot/group. |
+| View tasks and follow-up | Bots → select the Bot (Tasks & messages) or group (Activity). Explicitly enable follow-up for that Bot/group. |
 | Add materials and continue | The Bot/group → Materials. Select the exact task and text file; the original question is kept by default, with optional additional requirements. |
 | Find pending work | Bots → Tasks needing your attention. Return to the original conversation to provide input, verify results or use native questions/approvals. |
-| Manage roles and memory | Bots → the Bot’s details, then full settings or Manage saved memories. |
-| Manage groups and reuse teams | Bots → the group. Add, remove or reorder members from management or the member sidebar, check capacity, pin or delete the group, and use Team recipes in settings. |
+| Manage roles, groups and memory | Bots → My Bots → select a Bot for its details (or select Chat on the row to open its chat), inspect Groups & roles in Overview, and manage its persona and saved memories. |
+| Manage groups and collaboration | Bots → Groups → select a group row (or Manage group / right-side Materials and details in chat). Use the unified Members & roles, Collaboration rules, Activity and Settings tabs to edit members and per-group roles inline, manage direct reply permissions, save routing and playbooks in one step, or use Team recipes and Save Team to My Town. |
 | Configure optional services | Advanced settings in Bots. Continue everyday tasks in the Bot/group conversation. |
 
 ### Automatic collaboration, results in the original chat
@@ -91,13 +100,13 @@ With the Bot's memory enabled, use **Memory → Group work this Bot joined** to 
 
 ### Save team preferences and use ordinary groups on demand
 
-**Team recipes** in group settings previews the current team automatically and lets you save it directly. Import and JSON editing are under advanced controls; export remains available in the preview. Preview role mappings and explicitly confirm membership changes before applying. Recipes contain team preferences without chats, memories, credentials or execution authorization. **New members may read only records explicitly authorized for the current audience; joining does not grant all earlier history.**
+In a group’s **Members & roles** tab, select **Edit members & roles** to add, remove, reorder members and edit **per-group roles** inline (without a modal dialog, with unsaved-changes leave protection), and manage per-member **direct group reply permissions** in the same tab. **Team recipes** and **Save Team to My Town** live under **Settings**; Team recipes previews the current team automatically so you can save directly, with import and JSON editing under advanced controls and export in the preview. Preview role mappings and explicitly confirm membership changes before applying. Recipes contain team preferences without chats, memories, credentials or execution authorization. **New members may read only records explicitly authorized for the current audience; joining does not grant all earlier history.**
 
-New manually created ordinary groups select relevant speakers locally for each question by default; turn this off in settings if preferred. Explicit mentions, replies and rounds take priority. Unmatched questions use the existing route. Selection makes no decider-model call; member answers still use models. Existing groups keep their preferences. Automatic Supergroup teams collaborate around the task without ordinary-group routing configuration.
+In **Collaboration rules**, configure routing mode, local on-demand speaker selection, the **collaboration playbook** (shared workflow guidance that never overrides user instructions or permissions) and the **starter prompt** in one draft saved together. Newly created ordinary groups (including Town assemblies) default to local on-demand selection: when no member is @mentioned, the group matches keywords across per-group roles and Bot descriptions locally without calling a decider model, while the playbook guides how teammates split work after pickup. Explicit mentions, replies and rounds take priority; unmatched questions use the existing route, and member answers still use models. Existing groups keep their preferences. Automatic Supergroup teams collaborate around the task without ordinary-group routing configuration.
 
 The group @ menu lists available members and @everyone. In an ordinary group, write “Ask Jarvis: which migration tasks are still open?” for a reply from Jarvis in the group. To have a member report back, reply to that member’s message with “Ask Jarvis which migration tasks are still open.” Jarvis answers the member, who then replies in the group. Expand the relay in the group to inspect the delivered question, intermediate answer, and final report within the current readers’ permissions. Jarvis’s incoming and outgoing markers open the original text for that delivery. If the question refers to “this,” enter the topic you want to share, or select “Use the quoted excerpt” and edit it before sending. Guest queries use shared material by default. If an answer uses private material, sharing it with the member and then with the whole group requires a separate decision for each audience.
 
-Preview same-round replies going to the same group readers together, deselect any replies to hold back, and confirm the send. Replies that arrive during review wait for the next batch. In an ordinary group, write “Just note this down: …” or reply to a message with “Just note this down” to save it in members’ own memories and report the write status in the group.
+Newly created ordinary groups (including Town teams) enable direct group replies for initial members by default so they can reply directly after using local tools or memory while private chats and private memory stores remain isolated; adjust any member’s permission anytime in **Members & roles**. When unapproved private-memory or local-tool replies are held for owner review, the composer review queue expands automatically so you can preview same-round replies together, deselect any replies to hold back, send once, or choose one-click **Send and always allow in this group**. Replies that arrive during review wait for the next batch. In an ordinary group, write “Just note this down: …” or reply to a message with “Just note this down” to save it in members’ own memories and report the write status in the group.
 
 You can expand or collapse each question and reply. In multi-member rounds, long replies start as a single line. Short replies and individually addressed answers start open. Once two Bot replies have arrived, you can expand or collapse all replies in that round.
 
@@ -111,8 +120,8 @@ Native background tasks, result review, ordinary schedules, Bot messages, and op
 
 | Scope | Current status |
 | --- | --- |
-| This version | `0.7.6`; check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm](https://www.npmjs.com/package/dsh-botgroup) for publication status and available assets. |
-| Plugin archive | `dsh-botgroup-0.7.6.tgz`; `dsh-bot.tgz` within the same Release is a byte-identical alias. |
+| This version | `0.7.7`; check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm](https://www.npmjs.com/package/dsh-botgroup) for publication status and available assets. |
+| Plugin archive | `dsh-botgroup-0.7.7.tgz`; `dsh-bot.tgz` within the same Release is a byte-identical alias. |
 | Recommended target | Official macOS arm64 **DSH 0.2.2-rc.5 + official web-app + one dsh-botgroup product package**. See the release notes for package-specific verification and upgrade results. |
 | Other hosts | Declared range: `>=0.2.1-rc.2 <0.3.0`; development dependencies remain pinned to `0.2.1-rc.2`. This does not establish testing on every version or platform. |
 
@@ -122,7 +131,7 @@ The native design needs no replacement web-app, three-Client adapter package or 
 
 Open [DSH-Bot in the DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) for the plugin listing, download entry and npm installation information. Check the version shown there against the matching GitHub Release before installing.
 
-The public npm package is **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**. The DSH-Bot product brand, plugin ID and data directory remain DSH-Bot/`dsh-bot`. The archive for this version is `dsh-botgroup-0.7.6.tgz`. The fixed download name `dsh-bot.tgz` points to the actual latest release archive; check the version after downloading.
+The public npm package is **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**. The DSH-Bot product brand, plugin ID and data directory remain DSH-Bot/`dsh-bot`. The archive for this version is `dsh-botgroup-0.7.7.tgz`. The fixed download name `dsh-bot.tgz` points to the actual latest release archive; check the version after downloading.
 
 Open the relevant [Release](https://github.com/MJ-CJM/DSH-Bot/releases), read its compatibility notes, and download the plugin tgz and checksum file from that same release. On macOS, for example:
 
@@ -134,7 +143,7 @@ In DSH, use **Plugins → Add plugin → Install third-party plugin**, select th
 
 ### Upgrade and migration
 
-See the [0.7.6 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.6/docs/releases/v0.7.6.md) for installation and migration requirements. Verify the download using the matching checksum and install in the validated host configuration.
+See the [0.7.7 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.7/docs/releases/v0.7.7.md) for installation and migration requirements. Verify the download using the matching checksum and install in the validated host configuration.
 
 To migrate from the old `dsh-bot` package, stop the Host and back up the complete profile and data. Remove the old package through native plugin management, then install `dsh-botgroup`. Before restarting, inspect the profile's `cordis.patch.yml`: if the original `id: dsh-bot` override has `name: dsh-bot`, change only that name to `dsh-botgroup`. Keep its ID, config and dataDir; do not add a name where none exists. Keep only one package dependency/bundle selected, and review old references in custom includes/templates separately. See the [migration notes](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7).
 
@@ -142,7 +151,7 @@ Before upgrading, back up the original profile and complete data and keep the st
 
 ## Validation and limits
 
-See the [0.7.6 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.6/docs/releases/v0.7.6.md) for the published archive checksum, isolated Host and browser checks, and upgrade validation.
+See the [0.7.7 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.7/docs/releases/v0.7.7.md) for the published archive checksum, isolated Host and browser checks, and upgrade validation.
 
 These checks do not establish real paid-model quality, external account authentication, external IM messaging or automatic compatibility with future hosts. Tasks need a running local Host. Cloud hosting, execution after system exit, and system/mobile push are not provided. Uncertain execution outcomes are not automatically replayed.
 

@@ -462,7 +462,7 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
       }),
     } as unknown as GroupMethods);
     const actions = createGroupActions(ctx, {});
-    const app = await mountNode(<GroupOverview summary={data} actions={actions} bots={fixtureBots} section="settings" t={t} />);
+    const app = await mountNode(<GroupOverview summary={data} actions={actions} bots={fixtureBots} section="rules" t={t} />);
     cleanups.push(() => ctx.fiber.dispose());
 
     await vi.waitFor(() => expect(app.container.querySelector('[data-group-ondemand-note]')).toBeTruthy());

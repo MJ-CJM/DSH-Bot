@@ -53,7 +53,7 @@ it('uses all six roster places and hides roster edits on archived or automatic g
     for (let n = 2; n < 6; n++) data.members.push({ ...owner, id: `member-${n}`, bot: { ...owner.bot, botId: `bot-${n}` }, order: n, enabled: false });
     await f.render();
     const entry = () => f.element.querySelector<HTMLButtonElement>('[data-group-edit-members]');
-    expect(entry()?.textContent).toBe(f.t('groups.roster.manage'));
+    expect(entry()?.textContent).toBe(f.t('groups.roster.editInline'));
     await click(entry()!);
     expect(onEdit).toHaveBeenCalledExactlyOnceWith(data);
     data.group.archived = true;

@@ -190,7 +190,7 @@ try {
   try {
     await burst.openGroup();
     const group = burst.page.locator(`[data-bots-page]:visible [data-group-overview="${initial.group.group.groupId}"]`);
-    await group.getByRole('tab', { name: burst.t['groups.view.members'], exact: true }).click();
+    await group.getByRole('tab', { name: burst.t['groups.view.membersRoles'], exact: true }).click();
     const summary = group.locator('[data-follow-up="summary"]:visible');
     await summary.waitFor();
     const failures = summary.locator('[data-follow-up-card]').filter({ hasText: burst.t['followUp.condition.failed'] });

@@ -12,6 +12,9 @@ import { ReferenceMemory, referenceMemoryDomain } from './reference-memory/servi
 import { WorkspaceManagement, workspaceDomain } from './workspace/service.js';
 import { WorkspaceRemote, ReferenceMemoryRemote, WORKSPACE_HOST } from './workspace/remote.js';
 import { GroupsRemote, GROUPS_HOST } from './groups/remote.js';
+import { townDomain } from './town/model.js';
+import { TownService } from './town/service.js';
+import { TownRemote, TOWN_HOST } from './town/remote.js';
 import { Collaboration, collaborationDomain } from './collaboration/service.js';
 import { CollaborationRemote, ImRemote, COLLABORATION_HOST } from './collaboration/remote.js';
 import { openIntegrationStores } from './common/integration-stores.js';
@@ -96,6 +99,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   let integrations: { close(): Promise<void> } | undefined;
   let collaboration: Collaboration | undefined;
   let groups: Groups | undefined;
+  let town: TownService | undefined;
   let referenceMemory: ReferenceMemory | undefined;
   let management: WorkspaceManagement | undefined;
   let messaging: Messaging | undefined;
@@ -253,6 +257,15 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       ctx.get('dshBotProactive')?.scheduleGroupFollowUps();
       new GroupsRemote(ctx, groups);
       await ctx.effect(() => ctx.typert.register(GROUPS_HOST), 'dsh-bot: groups Remote');
+      await ctx.effect(async () => {
+        const domain = await ctx.storageDomain.open(townDomain);
+        town = new TownService(ctx, registry, groups as Groups, domain);
+        return () => town?.close();
+      }, 'dsh-bot: town');
+      if (!town) throw new Error('Town startup failed');
+      new TownRemote(ctx, town);
+      await ctx.effect(() => ctx.typert.register(TOWN_HOST), 'dsh-bot: town Remote');
+      ctx.effect(() => ctx.provide('dshBotTown', town as TownService), 'dsh-bot: town service');
       new CapabilitiesRemote(ctx, capabilities);
       await ctx.effect(() => ctx.typert.register(CAPABILITIES_HOST), 'dsh-bot: capabilities Remote');
       automation = await startAutomation(ctx, registry);
@@ -285,6 +298,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         () => referenceMemory?.close(),
         () => management?.close(),
         () => supergroup?.close(),
+        () => town?.close(),
         () => groups?.close(),
         () => collaboration?.close(),
         () => integrations?.close(),

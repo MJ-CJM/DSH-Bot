@@ -173,7 +173,7 @@ try {
 
         await openSidebarSession(page, rootSessionId);
         await page.getByRole('tab', { name: t['groups.manage'], exact: true }).click();
-        await page.getByRole('tab', { name: t['groups.view.members'], exact: true }).click();
+        await page.getByRole('tab', { name: t['groups.view.membersRoles'], exact: true }).click();
         await page.locator(`[data-group-member="${oldMember}"]`).getByRole('button',
           { name: label(t, 'execution.memberActions', { name: alpha.botId }), exact: true }).click();
         await page.getByRole('menuitem', { name: t['groups.askInChat'], exact: true }).click();

@@ -65,9 +65,13 @@ export class GroupExportReview {
       const recipients = await Promise.all((p.expectedTarget.kind === 'bot' ? [p.expectedTarget.bot] : p.expectedTarget.members).map(async bot => ({ bot, name: (await this.state.bot(bot)).name })));
       // Names require async reads. Recheck revocation immediately before returning private text.
       if (p.flow.review(need(p.d.exportFlowId), signal).digest !== p.review.digest) throw new OperationError('conflict');
+      const sourceKind = (p.review.envelope.binding.sourceVersions?.length ?? 0) > 0
+        ? 'private-memory' as const
+        : 'local-tool' as const;
       // Render as plain text in an owner-only panel; no Markdown, remote images or model dispatch.
       return { token: p.token, deliveryRevision: p.d.revision, flowId: need(p.d.exportFlowId), groupName: p.g.name, recipients,
-        content: p.message.content.map(block => block.type === 'text' ? block.text : JSON.stringify(block, null, 2)).join('\n\n') };
+        content: p.message.content.map(block => block.type === 'text' ? block.text : JSON.stringify(block, null, 2)).join('\n\n'),
+        sourceKind };
     });
   }
   private async reconcileLegacy(key: GroupKey, deliveryId: string, signal: AbortSignal) {

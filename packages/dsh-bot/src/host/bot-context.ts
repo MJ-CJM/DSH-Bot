@@ -2,6 +2,7 @@ import { freeRouteRequired } from '../shared/usage-query.js';
 import { protectOnboarding } from './onboarding/guard.js';
 import { protectDelegateContinuation } from './delegate/continuation.js';
 import { outlets, protectDataFlow } from './data-flow/tool-guard.js';
+import { MemoryLineage } from './data-flow/lineage.js';
 import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
 import { executionWorkerMode, groupWorkerPermits, protectWorkerCapabilities, registerWorkerCapability } from './groups/worker-capabilities.js';
 import { getScopedCollaborationBinding, protectScopedCollaboration } from './supergroup/collaboration.js';
@@ -269,7 +270,16 @@ export function apply(ctx: Context, config: Config): void {
                 const version = kernel.snapshot.versions.get(row.id);
                 if (!version) throw new Error('Memory changed during read'); return version.versionId;
               }));
-            }, Boolean(groupBinding?.guestQuestion))) {
+            }, Boolean(groupBinding?.guestQuestion), async saved => {
+              const kernel = ctx.dshBots.memoryKernel;
+              if (!kernel || !admission || !saved.deduplicated) return;
+              const version = kernel.snapshot.versions.get(saved.id);
+              if (!version) return;
+              const seen = new MemoryLineage(kernel).seen(agent.session.id);
+              if (seen.some(id => version.labels.sourceVersions.includes(id))) {
+                await admission.recordRead(agent.session.id, [version.versionId]);
+              }
+            })) {
               if (!readOnlyGroupFollowUp && !deniedMemory.has(tool.name) && canRegister(tool.name))
                 releases.push(registerWorkerCapability(agent, tool));
             }

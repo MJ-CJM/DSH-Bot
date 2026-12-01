@@ -227,8 +227,7 @@ describe('workspace group composer and management', () => {
     const app = await mountClient(bots, 'en', configure);
     try {
       await click(button(app.container, en.ui['groups.title']));
-      await click(button(app.container, en.ui['card.more'] + ' · Synthetic group'));
-      await click(button(app.container, en.ui['chat.profile']));
+      await click(app.container.querySelector('[data-group-directory-row="group:one"]') as HTMLElement);
       await vi.waitFor(() => expect(app.container.textContent).toContain('Synthetic group'));
       expect(app.container.querySelector('[role="log"]')).toBeNull();
       expect(app.container.querySelector('textarea')).toBeNull();

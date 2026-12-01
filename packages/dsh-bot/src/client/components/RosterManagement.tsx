@@ -1,7 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { groupKey, groupMemberEditResultSchema, type GroupView } from '../../shared/groups.js';
+import { GROUP_ROLE_MAX_CHARS, groupKey, groupMemberEditResultSchema, type GroupView } from '../../shared/groups.js';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
@@ -9,7 +9,7 @@ import type { BotRecord } from '../../shared/schema.js';
 import { unwrapGroup, type GroupActions } from '../groups-state.js';
 import { formatList } from '../format.js';
 import { BotAvatar } from './BotAvatar.js';
-import { SettingsDrafts, useSettingsNavigation } from './SettingsNavigation.js';
+import { SettingsDrafts, useSettingsDraft, useSettingsLeave, useSettingsNavigation } from './SettingsNavigation.js';
 import type { GroupMethods } from '../../shared/groups-contract.js';
 import { Modal } from './Modal.js';
 import { SearchField } from './SearchField.js';
@@ -30,9 +30,14 @@ export function memberEditingReason(view: GroupView) {
     : view.group.state !== 'ready' ? 'groups.roster.recovery' : undefined;
 }
 
+const botIdentity = (key: BotKey) => `${key.botId}:${key.botCreatedAt}`;
+const roleMapOf = (roles?: ReadonlyArray<{ bot: BotKey; role: string }>) =>
+  Object.fromEntries((roles ?? []).map(row => [botIdentity(row.bot), row.role]));
+
 /** The same explicit audience review is used by the roster editor and saved-team application. */
-export function MemberChangeReview({ view, target, bots, t }: {
+export function MemberChangeReview({ view, target, bots, membersChanged = true, rolesChanged = false, t }: {
   view: GroupView; target: readonly BotKey[]; bots: readonly BotRecord[];
+  membersChanged?: boolean; rolesChanged?: boolean;
 } & Localized) {
   const added = rosterAddedMembers(view, target);
   const removed = rosterMembers(view).filter(member => !target.some(key => sameBot(key, member.bot)));
@@ -47,14 +52,17 @@ export function MemberChangeReview({ view, target, bots, t }: {
     {removed.length > 0 && <><p>{t('groups.roster.removeSummary', { names: names(removed.map(member => member.bot)) })}</p>
       <p>{t('groups.roster.removeImpact')}</p></>}
     {(added.length > 0 || removed.length > 0) && <p>{t('groups.roster.exportsChanged')}</p>}
-    {!added.length && !removed.length && <p>{t('groups.roster.orderSummary')}</p>}
+    {!added.length && !removed.length && <p>{t(rolesChanged && !membersChanged
+      ? 'groups.roster.roleSummary'
+      : rolesChanged ? 'groups.roster.orderAndRoleSummary' : 'groups.roster.orderSummary')}</p>}
   </div>;
 }
 
 type SavePhase = 'idle' | 'saving' | 'saved' | 'unknown' | 'conflict' | 'failed';
 /** A transport failure never replays a mutation: query its persisted operation receipt first. */
 export function useRosterSave(actions: GroupActions, view: GroupView, target: readonly BotKey[], onClose: () => void,
-  submit?: (operationId: string) => Promise<Awaited<ReturnType<GroupMethods['editMembers']>>>, afterRefresh?: () => Promise<unknown>) {
+  submit?: (operationId: string) => Promise<Awaited<ReturnType<GroupMethods['editMembers']>>>, afterRefresh?: () => Promise<unknown>,
+  memberRoles?: ReadonlyArray<{ bot: BotKey; role: string }>) {
   const key = groupKey(view.group);
   const identity = JSON.stringify(key);
   actions.memberEdits ??= new Map();
@@ -117,12 +125,14 @@ export function useRosterSave(actions: GroupActions, view: GroupView, target: re
     if (lock.current || phase === 'saved' || phase === 'unknown' || phase === 'conflict') return;
     if (pending.has(identity)) { setPhase('unknown'); return; }
     operation.current = `members:${crypto.randomUUID()}`;
-    pending.set(identity, { operationId: operation.current, phase: 'pending', view, target: [...target] });
+    pending.set(identity, { operationId: operation.current, phase: 'pending', view, target: [...target],
+      ...(memberRoles !== undefined ? { memberRoles: [...memberRoles] } : {}) });
     lock.current = true; setPhase('saving');
     try {
       const receipt = receiptValue(await (submit ? submit(operation.current) : actions.remote().editMembers(key, {
         operationId: operation.current, expectedRevision: view.group.revision,
         expectedMembershipRevision: view.group.membershipRevision, members: [...target],
+        ...(memberRoles !== undefined ? { memberRoles: [...memberRoles] } : {}),
         ...(rosterAddedMembers(view, target).length ? { historyConfirmed: true as const } : {}),
       })));
       if (receipt.status === 'not-found') { markNotFound(); return; }
@@ -157,25 +167,45 @@ export function RosterSaveNotice({ mutation, t }: { mutation: ReturnType<typeof 
   </>;
 }
 
-export function RosterManagement({ initial, actions, bots, onClose, t }: {
-  initial: GroupView; actions: GroupActions; bots: readonly BotRecord[]; onClose(): void;
-} & Localized) {
+interface RosterEditorProps extends Localized {
+  initial: GroupView;
+  actions: GroupActions;
+  bots: readonly BotRecord[];
+  onClose(): void;
+  afterRefresh?(): Promise<unknown>;
+}
+
+function RosterEditorCore({ variant, initial, actions, bots, onClose, onCancel, afterRefresh, onBusyChange, t }: RosterEditorProps & {
+  variant: 'modal' | 'inline';
+  onCancel?(): void;
+  onBusyChange?(busy: boolean): void;
+}) {
   const persisted = actions.memberEdits?.get(JSON.stringify(groupKey(initial.group)));
   const [baseline, setBaseline] = useState(persisted?.view ?? initial);
   const [target, setTarget] = useState(() => persisted?.target ?? rosterMembers(initial).map(member => member.bot));
-  const navigation = useSettingsNavigation(t);
+  const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>(() =>
+    roleMapOf(persisted?.memberRoles ?? initial.group.memberRoles));
   const [query, setQuery] = useState('');
-  const mutation = useRosterSave(actions, baseline, target, onClose);
   const current = rosterMembers(baseline);
+  const baselineRoleFor = (key: BotKey) =>
+    baseline.group.memberRoles?.find(row => sameBot(row.bot, key))?.role.trim() ?? '';
+  const membersChanged = JSON.stringify(current.map(member => member.bot)) !== JSON.stringify(target);
+  const rolesChanged = target.some(key => (roleDrafts[botIdentity(key)]?.trim() ?? '') !== baselineRoleFor(key));
+  const normalizedRoles = target.flatMap(key => {
+    const role = roleDrafts[botIdentity(key)]?.trim();
+    return role ? [{ bot: key, role: role.slice(0, GROUP_ROLE_MAX_CHARS) }] : [];
+  });
+  const mutation = useRosterSave(actions, baseline, target, onClose, undefined, afterRefresh,
+    rolesChanged ? normalizedRoles : undefined);
   const limit = baseline.memberLimit ?? GROUP_MEMBER_LIMIT;
   const added = rosterAddedMembers(baseline, target);
   const removed = current.filter(member => !target.some(key => sameBot(key, member.bot)));
-  const changed = JSON.stringify(current.map(member => member.bot)) !== JSON.stringify(target);
+  const changed = membersChanged || rolesChanged;
   const dirty = changed && !['saved', 'unknown'].includes(mutation.phase);
-  useLayoutEffect(() => {
-    navigation.registry.set('roster-local', dirty);
-    return () => navigation.registry.set('roster-local', false);
-  }, [navigation.registry, dirty]);
+  useSettingsDraft(dirty);
+  useEffect(() => {
+    onBusyChange?.(mutation.phase === 'saving');
+  }, [mutation.phase, onBusyChange]);
   const blocked = memberEditingReason(baseline);
   const locked = mutation.phase === 'saving' || mutation.phase === 'saved' || mutation.phase === 'unknown' || mutation.phase === 'conflict';
   const valid = target.length >= 2 && (current.length > limit ? target.length < current.length && !added.length : target.length <= limit);
@@ -189,60 +219,103 @@ export function RosterManagement({ initial, actions, bots, onClose, t }: {
     `${bot.name} ${bot.id}`.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
   const latest = mutation.latest;
   useStyleSheet('roster', css);
+  const saveLabel = added.length
+    ? t('groups.roster.confirmAddSave')
+    : variant === 'inline'
+      ? t('groups.roster.saveInline')
+      : t('integrations.save');
+  const body = <div className={variant === 'inline' ? styles.inlineBody : styles.body} data-roster-management={variant === 'modal' ? '' : undefined}>
+    <div className={styles.heading}><strong>{t('groups.memberCapacity', { count: target.length, limit })}</strong><span>{t('groups.roster.minimum')}</span></div>
+    {blocked && <p role="status">{t(blocked)}</p>}
+    {current.length > limit && <p role="status">{t('groups.memberLimitLegacy', { count: target.length, limit })}</p>}
+    <ul className={styles.list} aria-label={t('groups.members')}>
+      {allKeys.map(key => {
+        const member = current.find(member => sameBot(member.bot, key));
+        const bot = bots.find(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt);
+        const selected = target.some(peer => sameBot(peer, key));
+        const pendingAdd = !member;
+        const speaker = baseline.messages.find(message => message.speaker && sameBot(message.speaker.bot, key))?.speaker;
+        const unavailable = !bot || (member && baseline.unavailableMemberIds.includes(member.id));
+        const index = target.findIndex(peer => sameBot(peer, key));
+        const keyId = botIdentity(key);
+        return <li key={keyId} className={styles.row} data-roster-member={key.botId}>
+          <BotAvatar size={32} bot={bot ?? { id: key.botId, avatar: speaker?.avatar, avatarColor: speaker?.avatarColor, avatarVariant: speaker?.avatarVariant }} />
+          <div className={styles.identity}>
+            <strong>{name(key)}</strong>
+            <span>{pendingAdd ? t('groups.roster.pendingAdd') : !selected ? t('groups.roster.pendingRemove') : unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : t('groups.ready')}</span>
+            {selected && <input
+              type="text"
+              className={styles.roleInput}
+              data-roster-member-role={key.botId}
+              maxLength={GROUP_ROLE_MAX_CHARS}
+              disabled={locked || !!blocked}
+              aria-label={`${t('groups.collaboration.memberRole')} ${name(key)}`}
+              placeholder={t('groups.collaboration.memberRolePlaceholder')}
+              value={roleDrafts[keyId] ?? ''}
+              onChange={event => {
+                const value = event.currentTarget.value;
+                setRoleDrafts(prev => ({ ...prev, [keyId]: value }));
+                if (mutation.phase === 'failed') mutation.reset();
+              }}
+            />}
+          </div>
+          <div className={styles.rowActions}>
+            {selected && <Button variant="ghost" size="sm" disabled={locked || !!blocked || index <= 0} aria-label={`${t('groups.moveUp')} ${name(key)}`} onClick={() => {
+              const next = [...target], previous = next[index - 1], item = next[index];
+              if (!previous || !item) return;
+              [next[index - 1], next[index]] = [item, previous]; change(next);
+            }}>{t('groups.moveUp')}</Button>}
+            {selected && <Button variant="ghost" size="sm" disabled={locked || !!blocked || index < 0 || index >= target.length - 1} aria-label={`${t('groups.moveDown')} ${name(key)}`} onClick={() => {
+              const next = [...target], following = next[index + 1], item = next[index];
+              if (!following || !item) return;
+              [next[index], next[index + 1]] = [following, item]; change(next);
+            }}>{t('groups.moveDown')}</Button>}
+            <Button variant="ghost" size="sm" disabled={locked || !!blocked} aria-label={`${t(pendingAdd || !selected ? 'groups.roster.undo' : 'groups.roster.remove')} ${name(key)}`}
+              onClick={() => change(selected ? target.filter(peer => !sameBot(peer, key)) : [...target, key])}>{t(pendingAdd || !selected ? 'groups.roster.undo' : 'groups.roster.remove')}</Button>
+          </div>
+        </li>;
+      })}
+    </ul>
+    <section aria-label={t('groups.addMembers')}>
+      <h3>{t('groups.addMembers')}</h3>
+      <SearchField className={styles.search} label={t('groups.roster.search')} clearLabel={t('detail.clearSearch')} value={query} disabled={locked || !!blocked} onChange={setQuery} />
+      <ul className={styles.list}>{candidates.map(bot => <li className={styles.row} key={`${bot.id}:${bot.createdAt}`}>
+        <BotAvatar bot={bot} size={32} /><div className={styles.identity}><strong>{bot.name}</strong>{bots.some(other => (other.id !== bot.id || other.createdAt !== bot.createdAt) && other.name === bot.name) && <span>{bot.id}</span>}</div>
+        <Button size="sm" variant="ghost" disabled={locked || !!blocked || target.length >= limit || current.length > limit} onClick={() => change([...target, { botId: bot.id, botCreatedAt: bot.createdAt }])}>{t('groups.roster.add')}</Button>
+      </li>)}</ul>
+      {!candidates.length && <p>{t('groups.roster.noCandidates')}</p>}
+    </section>
+    {mutation.phase === 'conflict' && latest && <section data-roster-conflict=""><h3>{t('groups.roster.currentRoster')}</h3><p>{formatList(rosterMembers(latest).map(member => rosterMemberName(latest, member.bot, bots)), t('activity.locale'))}</p>
+      <MemberChangeReview view={latest} target={target} bots={bots}
+        membersChanged={JSON.stringify(rosterMembers(latest).map(member => member.bot)) !== JSON.stringify(target)}
+        rolesChanged={target.some(key => (roleDrafts[botIdentity(key)]?.trim() ?? '') !== (latest.group.memberRoles?.find(row => sameBot(row.bot, key))?.role.trim() ?? ''))}
+        t={t} />
+      <Button onClick={() => { if (latest) { setBaseline(latest); mutation.reset(); } }}>{t('groups.roster.reviewLatest')}</Button></section>}
+    <RosterSaveNotice mutation={mutation} t={t} />
+  </div>;
+  const footer = <footer className={variant === 'inline' ? styles.inlineFooter : `${dialogStyles.dialogFooter} ${styles.footer}`}>
+    <div className={styles.summary}>{changed ? <><strong>{t('groups.roster.changeCount', { added: added.length, removed: removed.length })}</strong><MemberChangeReview view={baseline} target={target} bots={bots} membersChanged={membersChanged} rolesChanged={rolesChanged} t={t} /></> : <p>{t('groups.roster.noChanges')}</p>}
+      {!valid && <p role="status">{t('groups.roster.invalidCount', { limit })}</p>}</div>
+    <div className={styles.footerActions}><Button disabled={mutation.phase === 'saving'} onClick={onCancel ?? onClose}>{t('actions.cancel')}</Button>
+      <Button variant="primary" data-roster-save="" disabled={locked || !!blocked || !changed || !valid} onClick={() => void mutation.save()}>{saveLabel}</Button></div>
+  </footer>;
+  if (variant === 'inline') {
+    return <section className={styles.inlinePanel} data-roster-management="" data-roster-inline="" aria-label={t('groups.roster.editInline')}>{body}{footer}</section>;
+  }
+  return <>{body}{footer}</>;
+}
+
+export function InlineRosterManagement(props: RosterEditorProps) {
+  const leave = useSettingsLeave();
+  return <RosterEditorCore {...props} variant="inline" onCancel={() => leave(props.onClose)} />;
+}
+
+export function RosterManagement(props: RosterEditorProps) {
+  const { initial, onClose, t } = props;
+  const navigation = useSettingsNavigation(t);
+  const [busy, setBusy] = useState(false);
   const leave = () => navigation.leave(onClose);
-  return <SettingsDrafts.Provider value={navigation.registry}><Modal title={t('groups.roster.manage')} description={baseline.group.name} busy={mutation.phase === 'saving'} onClose={leave} t={t}>
-    <div className={styles.body} data-roster-management="">
-      <div className={styles.heading}><strong>{t('groups.memberCapacity', { count: target.length, limit })}</strong><span>{t('groups.roster.minimum')}</span></div>
-      {blocked && <p role="status">{t(blocked)}</p>}
-      {current.length > limit && <p role="status">{t('groups.memberLimitLegacy', { count: target.length, limit })}</p>}
-      <ul className={styles.list} aria-label={t('groups.members')}>
-        {allKeys.map(key => {
-          const member = current.find(member => sameBot(member.bot, key));
-          const bot = bots.find(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt);
-          const selected = target.some(peer => sameBot(peer, key));
-          const pendingAdd = !member;
-          const speaker = baseline.messages.find(message => message.speaker && sameBot(message.speaker.bot, key))?.speaker;
-          const unavailable = !bot || (member && baseline.unavailableMemberIds.includes(member.id));
-          const index = target.findIndex(peer => sameBot(peer, key));
-          return <li key={`${key.botId}:${key.botCreatedAt}`} className={styles.row} data-roster-member={key.botId}>
-            <BotAvatar size={32} bot={bot ?? { id: key.botId, avatar: speaker?.avatar, avatarColor: speaker?.avatarColor, avatarVariant: speaker?.avatarVariant }} />
-            <div className={styles.identity}><strong>{name(key)}</strong><span>{pendingAdd ? t('groups.roster.pendingAdd') : !selected ? t('groups.roster.pendingRemove') : unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : t('groups.ready')}</span></div>
-            <div className={styles.rowActions}>
-              {selected && <Button variant="ghost" size="sm" disabled={locked || !!blocked || index <= 0} aria-label={`${t('groups.moveUp')} ${name(key)}`} onClick={() => {
-                const next = [...target], previous = next[index - 1], item = next[index];
-                if (!previous || !item) return;
-                [next[index - 1], next[index]] = [item, previous]; change(next);
-              }}>{t('groups.moveUp')}</Button>}
-              {selected && <Button variant="ghost" size="sm" disabled={locked || !!blocked || index < 0 || index >= target.length - 1} aria-label={`${t('groups.moveDown')} ${name(key)}`} onClick={() => {
-                const next = [...target], following = next[index + 1], item = next[index];
-                if (!following || !item) return;
-                [next[index], next[index + 1]] = [following, item]; change(next);
-              }}>{t('groups.moveDown')}</Button>}
-              <Button variant="ghost" size="sm" disabled={locked || !!blocked} aria-label={`${t(pendingAdd || !selected ? 'groups.roster.undo' : 'groups.roster.remove')} ${name(key)}`}
-                onClick={() => change(selected ? target.filter(peer => !sameBot(peer, key)) : [...target, key])}>{t(pendingAdd || !selected ? 'groups.roster.undo' : 'groups.roster.remove')}</Button>
-            </div>
-          </li>;
-        })}
-      </ul>
-      <section aria-label={t('groups.addMembers')}>
-        <h3>{t('groups.addMembers')}</h3>
-        <SearchField className={styles.search} label={t('groups.roster.search')} clearLabel={t('detail.clearSearch')} value={query} disabled={locked || !!blocked} onChange={setQuery} />
-        <ul className={styles.list}>{candidates.map(bot => <li className={styles.row} key={`${bot.id}:${bot.createdAt}`}>
-          <BotAvatar bot={bot} size={32} /><div className={styles.identity}><strong>{bot.name}</strong>{bots.some(other => (other.id !== bot.id || other.createdAt !== bot.createdAt) && other.name === bot.name) && <span>{bot.id}</span>}</div>
-          <Button size="sm" variant="ghost" disabled={locked || !!blocked || target.length >= limit || current.length > limit} onClick={() => change([...target, { botId: bot.id, botCreatedAt: bot.createdAt }])}>{t('groups.roster.add')}</Button>
-        </li>)}</ul>
-        {!candidates.length && <p>{t('groups.roster.noCandidates')}</p>}
-      </section>
-      {mutation.phase === 'conflict' && latest && <section data-roster-conflict=""><h3>{t('groups.roster.currentRoster')}</h3><p>{formatList(rosterMembers(latest).map(member => rosterMemberName(latest, member.bot, bots)), t('activity.locale'))}</p>
-        <MemberChangeReview view={latest} target={target} bots={bots} t={t} />
-        <Button onClick={() => { if (latest) { setBaseline(latest); mutation.reset(); } }}>{t('groups.roster.reviewLatest')}</Button></section>}
-      <RosterSaveNotice mutation={mutation} t={t} />
-    </div>
-    <footer className={`${dialogStyles.dialogFooter} ${styles.footer}`}>
-      <div className={styles.summary}>{changed ? <><strong>{t('groups.roster.changeCount', { added: added.length, removed: removed.length })}</strong><MemberChangeReview view={baseline} target={target} bots={bots} t={t} /></> : <p>{t('groups.roster.noChanges')}</p>}
-        {!valid && <p role="status">{t('groups.roster.invalidCount', { limit })}</p>}</div>
-      <div className={styles.footerActions}><Button disabled={mutation.phase === 'saving'} onClick={leave}>{t('actions.cancel')}</Button>
-        <Button variant="primary" disabled={locked || !!blocked || !changed || !valid} onClick={() => void mutation.save()}>{t(added.length ? 'groups.roster.confirmAddSave' : 'integrations.save')}</Button></div>
-    </footer>
+  return <SettingsDrafts.Provider value={navigation.registry}><Modal title={t('groups.roster.manage')} description={initial.group.name} busy={busy} onClose={leave} t={t}>
+    <RosterEditorCore {...props} variant="modal" onCancel={leave} onBusyChange={setBusy} />
   </Modal>{navigation.confirmation}</SettingsDrafts.Provider>;
 }

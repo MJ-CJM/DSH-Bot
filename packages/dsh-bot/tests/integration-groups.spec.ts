@@ -14,6 +14,8 @@ import { groupDeliverySchema, groupKey, groupViewSchema, GROUP_ROOT_PRESET, type
 import { groupExportReviewStatus } from '../src/shared/group-export-review.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
 import { flowFixture } from './deepening/managed-flow-fixture.js';
+import { MemoryLineage } from '../src/host/data-flow/lineage.js';
+import { createMemoryTools } from '../src/host/memory/tools.js';
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], verifyRoot = false) {
   const roots = new Map<string, AgentHandle>(); const persisted = new Map<string, AgentHandle>(); const sequence: string[] = [];
   const config = Config({ dataDir: f.root, seedExamples: false, groupRoundTimeoutMs: 1000, groupTaskTimeoutMs: 1000 });
@@ -1204,4 +1206,101 @@ describe('member management — durable intent, exact audience and safe removal'
       expect((await s.groups.getMemberEditResult(key, 'archived')).status).toBe('not-found');
     } finally { await s.close(); }
   }));
+
+  it('handles multi-revision private memories and same-turn deduplicated save without export-blocked failure', async () => {
+    const x = await flowFixture();
+    x.current.set('beta', beta.botCreatedAt);
+    try {
+      await withIntegrations(async f => {
+        const s = await fixture(f);
+        try {
+          Object.assign(f.registry, x.registry());
+          const { id } = await x.f.alpha.save({ content: 'Loop transformer prior notes' });
+          await x.f.alpha.update(id, { tags: ['ml'] });
+          await x.f.alpha.save({ content: 'Loop transformer prior notes', tags: ['ml', 'revised'] });
+          const revisedVersion = need(x.f.kernel.snapshot.versions.get(id));
+          expect(revisedVersion.revision).toBe(3);
+
+          // 1. Strict group (autoAllowExport omitted): holds revised-memory reply for owner review instead of export-blocked.
+          const strictGroup = await s.groups.create({
+            operationId: 'revised-hold', name: 'Revised Hold Group', mode: 'mention',
+            members: [alpha, beta], historyConfirmed: true,
+          });
+          const strictKey = groupKey(strictGroup);
+          s.start.mockImplementationOnce(async ({ childId }) => {
+            const sessionId = need(childId);
+            const label = await new MemoryLineage(x.f.kernel).record(sessionId, [revisedVersion.versionId]);
+            await x.flow.inherit(sessionId, label);
+            return {
+              childId: sessionId,
+              result: Promise.resolve({ output: [{ type: 'text', text: 'REVISED_MEMORY_HELD_REPLY' }], stopReason: 'completed' }),
+              dispose: vi.fn(async () => {}),
+            };
+          });
+          const strictTurn = await s.groups.sendOwner(strictKey, {
+            operationId: 'turn-revised-hold', text: '@alpha 你们谁以前了解 loop transformer ？',
+            expectedMembershipRevision: strictGroup.membershipRevision,
+          });
+          const strictView = await s.settle(strictGroup);
+          const strictDelivery = need(strictView.deliveries.find(d => d.turnId === strictTurn.id));
+          expect(strictDelivery.reasonCode).toBe('export-approval-required');
+          const preview = await s.groups.exportReview.review(strictKey, strictDelivery.id);
+          expect(preview.sourceKind).toBe('private-memory');
+          expect(preview.content).toBe('REVISED_MEMORY_HELD_REPLY');
+          await s.groups.exportReview.decide(strictKey, strictDelivery.id, preview.token, true);
+          expect((await s.groups.view(strictKey)).messages.some(m => m.text === 'REVISED_MEMORY_HELD_REPLY')).toBe(true);
+
+          // 2. Trusted group (autoAllowExport: true): publishes directly even across revised memory AND same-turn dedup save.
+          const autoGroup = await s.groups.create({
+            operationId: 'revised-auto', name: 'Revised Auto Group', mode: 'mention',
+            members: [alpha, beta], autoAllowExport: true, historyConfirmed: true,
+          });
+          const autoKey = groupKey(autoGroup);
+          s.start.mockImplementationOnce(async ({ childId }) => {
+            const sessionId = need(childId);
+            const mockOwner = { session: { id: sessionId } } as unknown as Agent;
+            const tools = createMemoryTools(
+              x.f.alpha,
+              mockOwner,
+              async rows => {
+                const versionIds = rows.map(row => need(x.f.kernel.snapshot.versions.get(row.id)).versionId);
+                await new MemoryLineage(x.f.kernel).record(sessionId, versionIds);
+              },
+              false,
+              async saved => {
+                if (!saved.deduplicated) return;
+                const version = x.f.kernel.snapshot.versions.get(saved.id);
+                if (!version) return;
+                const seen = new MemoryLineage(x.f.kernel).seen(sessionId);
+                if (seen.some(v => version.labels.sourceVersions.includes(v))) {
+                  await new MemoryLineage(x.f.kernel).record(sessionId, [version.versionId]);
+                }
+              },
+            );
+            const signal = new AbortController().signal;
+            const exec = { agent: mockOwner, signal, callId: 'c1', name: 'bot_memory_list', rootCallId: 'c1', parent: undefined } as never;
+            const listTool = need(tools.find(tool => tool.name === 'bot_memory_list'));
+            const saveTool = need(tools.find(tool => tool.name === 'bot_memory_save'));
+            await listTool.execute({}, exec);
+            await saveTool.execute({ content: 'Loop transformer prior notes', pinned: true }, exec);
+            return {
+              childId: sessionId,
+              result: Promise.resolve({ output: [{ type: 'text', text: 'REVISED_SAME_TURN_AUTO_REPLY' }], stopReason: 'completed' }),
+              dispose: vi.fn(async () => {}),
+            };
+          });
+          const autoTurn = await s.groups.sendOwner(autoKey, {
+            operationId: 'turn-revised-auto', text: '@alpha 你们谁以前了解 loop transformer ？',
+            expectedMembershipRevision: autoGroup.membershipRevision,
+          });
+          const autoView = await s.settle(autoGroup);
+          const autoDelivery = need(autoView.deliveries.find(d => d.turnId === autoTurn.id));
+          expect(autoDelivery.state).toBe('completed');
+          expect(autoDelivery.reasonCode).toBeUndefined();
+          expect(autoView.exportPendingCount ?? 0).toBe(0);
+          expect(autoView.messages.some(m => m.text === 'REVISED_SAME_TURN_AUTO_REPLY')).toBe(true);
+        } finally { await s.close(); }
+      });
+    } finally { await x.close(); }
+  });
 });

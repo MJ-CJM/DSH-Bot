@@ -405,9 +405,10 @@ describe('Area 4: Stuck, swallowed, and misdirected client state errors', () => 
     } as unknown as GroupMethods);
     const actions = createGroupActions(ctx, {});
     const { element, root } = mountNode();
-    await act(async () => root.render(<GroupOverview summary={summary()} actions={actions} bots={bots} section="settings" t={t} />));
+    await act(async () => root.render(<GroupOverview summary={summary()} actions={actions} bots={bots} section="rules" t={t} />));
     const toggle = requireValue([...element.querySelectorAll('label')].find(l => l.textContent === en.ui['teams.onDemand'])?.querySelector('input'));
     await click(toggle);
+    await click(requireValue(element.querySelector<HTMLButtonElement>('[data-group-collaboration-save]')));
     expect(edit).toHaveBeenCalledExactlyOnceWith(
       { groupId: data.group.id, groupCreatedAt: data.group.createdAt },
       expect.objectContaining({

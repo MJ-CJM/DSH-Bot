@@ -421,6 +421,16 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     }, true);
   }
 
+  /** Internal helper for installing Bot & Group Town cards with explicit avatar/metadata and optional built-in role. */
+  async installTownBot(input: BotCreateInput, builtinRole?: BotRecord['builtinRole']): Promise<BotRecord> {
+    return this.enqueue(async () => {
+      if (builtinRole && this.stores.bots.list().some(bot => bot.builtinRole === builtinRole)) {
+        throw new DshBotError('bot/conflict', 'Role already installed');
+      }
+      return this.createRecord(input, 'create', undefined, builtinRole);
+    }, true);
+  }
+
   @Remote
   async createForChat(input: CreateForChatInput): Promise<BotRecord> {
     const f = createForChatSchema.parse(input);
@@ -497,6 +507,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
         schemaVersion: _schemaVersion,
         builtinRole: _builtinRole,
         onboarding: _onboarding,
+        townCardId: _townCardId,
         ...fields
       } = original;
       const duplicate = await this.createRecord({ ...fields, id: newId }, 'duplicate');

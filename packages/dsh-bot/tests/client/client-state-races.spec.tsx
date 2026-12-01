@@ -607,9 +607,17 @@ describe('Area 3: All 7 SettingsNavigation draft guards', () => {
     const TabComponent = requireValue(registeredTab);
     const { element, root } = mountNode();
     await act(async () => root.render(<TabComponent sessionId={data.group.rootSessionId} useTabInfo={() => ({ tab: { visible: true, navigation: { revision: 1, params: { id: data.group.id, createdAt: data.group.createdAt } } } })} t={t} />));
-    await click(button(element, en.ui['groups.members']));
+    const tabLabels = [...element.querySelectorAll('[role="tab"]')].map(tab => tab.textContent?.trim());
+    expect(tabLabels).toEqual([
+      en.ui['groups.view.membersRoles'],
+      en.ui['groups.view.rules'],
+      en.ui['groups.view.activity'],
+      en.ui['botMode.materials'],
+      en.ui['groups.view.settings'],
+    ]);
     await vi.waitFor(() => expect(element.querySelector('[data-group-edit-members]')).toBeTruthy());
     await click(requireValue(element.querySelector<HTMLButtonElement>('[data-group-edit-members]')));
+    expect(element.querySelector('[data-roster-inline]')).toBeTruthy();
     await click(requireValue(element.querySelector<HTMLButtonElement>('[data-roster-member="gamma"] button:last-child')));
 
     // Clicking Close on GroupDetails header must prompt instead of closing immediately!

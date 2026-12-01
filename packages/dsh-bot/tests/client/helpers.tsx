@@ -130,6 +130,7 @@ export async function mountClient(
         throw new Error('Unexpected Groups fixture Remote contract');
       return ctx.provide('remote.dshBot.groups', remote.groups);
     }
+    if (contribution?.package === 'dsh-bot/town') return ctx.provide('remote.dshBot.town', remote.town);
     if (contribution?.package === 'dsh-bot/supergroup') {
       const endpoints = contribution.descriptors?.map(row => `${row.namespace}/${row.method}`).sort();
       if (JSON.stringify(endpoints) !== JSON.stringify(['dshBotSupergroup/addMaterial', 'dshBotSupergroup/pendingTasks', 'dshBotSupergroup/resumeWork', 'dshBotSupergroup/taskSupport', 'dshBotSupergroup/byGroup', 'dshBotSupergroup/cancel', 'dshBotSupergroup/catalog', 'dshBotSupergroup/configure', 'dshBotSupergroup/forSession', 'dshBotSupergroup/sendGroupInput', 'dshBotSupergroup/settings'].sort()))

@@ -155,11 +155,12 @@ describe('Bots editor, explicit launch and lifecycle', () => {
   it('awaits an asynchronous Host refusal and displays the reason on the page', async () => {
     const app = await mount([bot()]);
     app.remote.methods.openConversationExact.mockRejectedValueOnce(new Error('Host refused the selected preset'));
-    await click(button(app.container, 'Alpha Bot'));
+    const chatBtn = () => requireValue(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]'));
+    await click(chatBtn());
     expect(app.container.querySelector('[role="alert"]')).not.toBeNull();
     expect(app.container.querySelector('[role="alert"]')?.textContent).toContain('Host refused the selected preset');
-    expect(button(app.container, 'Alpha Bot').disabled).toBe(false);
-    await click(button(app.container, 'Alpha Bot'));
+    expect(chatBtn().disabled).toBe(false);
+    await click(chatBtn());
     expect(app.remote.methods.openConversationExact).toHaveBeenCalledTimes(2);
     expect(app.container.querySelector('[role="alert"]')).toBeNull();
   });
@@ -167,7 +168,7 @@ describe('Bots editor, explicit launch and lifecycle', () => {
   it('starts immediately with no workspace and no workspace chooser', async () => {
     const app = await mount([bot()]);
     await app.setWorkspaces({ items: [] });
-    await click(button(app.container, 'Alpha Bot'));
+    await click(requireValue(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
     expect(app.remote.methods.ensureHome).not.toHaveBeenCalled();
     expect(app.remote.methods.openConversationExact).toHaveBeenCalledExactlyOnceWith({ botId: 'alpha-bot', botCreatedAt: 1 });
     expect(app.createSession).not.toHaveBeenCalled();

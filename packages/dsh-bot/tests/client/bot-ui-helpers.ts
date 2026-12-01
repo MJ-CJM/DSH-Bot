@@ -6,6 +6,11 @@ import { button, click, type mountClient } from './helpers.js';
 import type { BotsPageInjected } from '../../src/client/pages/BotsPage.js';
 type App = Awaited<ReturnType<typeof mountClient>>;
 export async function openProfile(app: App, language: 'en' | 'zh' = 'en', id = 'alpha-bot') {
+  const detailBtn = app.container.querySelector<HTMLButtonElement>(`[data-bot-id="${id}"][data-directory-detail]`);
+  if (detailBtn) {
+    await click(detailBtn);
+    return;
+  }
   const row = app.container.querySelector(`[data-bot-id="${id}"]`)?.closest('li');
   if (!row) throw new Error(`Missing recent Bot ${id}`);
   await click(requireValue(row.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')));

@@ -6,6 +6,7 @@ import type { MemoryKernel, Commit } from '../memory/op-log.js';
 import type { OnceGrants, OnceGrant } from './grants.js';
 import { canReadLabel, mergeLabels } from './labels.js';
 import { MemoryLineage } from './lineage.js';
+import { consolidationReadable } from '../memory/consolidation-source.js';
 
 export interface EgressEnvelope { binding: FlowBinding; content: string; label: DataLabel }
 export interface DispatchTicket { readonly id: string; state: 'admitted' | 'dispatching' | 'delivered' | 'unknown' | 'cancelled' }
@@ -59,14 +60,53 @@ export class EgressChecker {
       throw new Error('Egress omitted previously observed session lineage');
     const sessionLabel = sessionId ? this.kernel.domain.table('flow_sessions').get(sessionId)?.label : undefined;
     if (!b.sourceVersions.length && !sessionLabel) throw new Error('Unknown egress lineage');
-    const live = [...this.kernel.snapshot.versions.values()];
-    if (b.sourceVersions.some(id => !live.some(v => v.versionId === id && this.kernel.domain.table('payloads').get(v.contentRef))))
-      throw new Error('Egress source version changed or disappeared');
-    const refs = live.filter(v => b.sourceVersions.includes(v.versionId)).flatMap(v => v.sourceRefs);
+    const lineageStore = new MemoryLineage(this.kernel);
+    const committed = lineageStore.versions(b.sourceVersions);
+    const heads = this.kernel.snapshot.versions, { forgotten, retired } = this.kernel.snapshot;
+    const activeHeads = b.sourceVersions.flatMap(id => {
+      const v = committed.get(id);
+      return v && heads.get(v.memoryId)?.versionId === id ? [v] : [];
+    });
+    const reachableAncestors = new Set<string>();
+    const ancestorQueue = activeHeads.flatMap(v => v.labels.sourceVersions);
+    while (ancestorQueue.length) {
+      const ancestorId = ancestorQueue.pop();
+      if (!ancestorId || reachableAncestors.has(ancestorId)) continue;
+      const ancestor = committed.get(ancestorId);
+      if (!ancestor) continue;
+      reachableAncestors.add(ancestorId);
+      ancestorQueue.push(...ancestor.labels.sourceVersions);
+    }
+    for (const id of b.sourceVersions) {
+      const v = committed.get(id);
+      if (!v || forgotten.has(v.memoryId) || !this.kernel.domain.table('payloads').get(v.contentRef))
+        throw new Error('Egress source version changed or disappeared');
+      const currentHead = heads.get(v.memoryId);
+      if (!currentHead || !this.kernel.domain.table('payloads').get(currentHead.contentRef))
+        throw new Error('Egress source version changed or disappeared');
+      if (currentHead.versionId !== id && !reachableAncestors.has(id))
+        throw new Error('Egress source version changed or disappeared');
+      if (v.shard !== 'user' && retired.has(JSON.stringify(v.shard)))
+        throw new Error('Stale egress identity, epoch or policy');
+    }
+    const refs = b.sourceVersions.flatMap(id => committed.get(id)?.sourceRefs ?? []);
     if (!isDeepStrictEqual(refs, b.sourceRefs)) throw new Error('Egress source references changed');
-    const lineage = b.sourceVersions.length ? new MemoryLineage(this.kernel).label(b.sourceVersions) : sessionLabel;
+    const lineage = b.sourceVersions.length ? lineageStore.label(activeHeads.map(v => v.versionId)) : sessionLabel;
     if (!lineage) throw new Error('Unknown egress lineage');
-    const effective = mergeLabels(l, lineage, ...(sessionLabel ? [sessionLabel] : []));
+    const ancestorRestrictions = b.sourceVersions.flatMap((id): DataLabel['restrictions'] => {
+      const v = committed.get(id);
+      if (!v) return [];
+      return !consolidationReadable(this.kernel, v) ? [...v.labels.restrictions, 'revoked'] : v.labels.restrictions;
+    });
+    const effective = mergeLabels(
+      l,
+      {
+        ...lineage,
+        sourceVersions: [...new Set([...lineage.sourceVersions, ...b.sourceVersions])],
+        restrictions: [...new Set([...lineage.restrictions, ...ancestorRestrictions])],
+      },
+      ...(sessionLabel ? [sessionLabel] : []),
+    );
     // Validate the supplied exact grant before it can authorize a group-copy export.
     if (grant) this.grants.check(grant, b, envelope.content, admitted);
     this.checkGroupCopies(effective.groupCopies ?? [], b.target, Boolean(grant));

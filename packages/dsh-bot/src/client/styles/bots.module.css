@@ -671,6 +671,8 @@
 .recentOpen:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .recentOpen:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .recentRow .quietAction { border: 0; padding-inline: 6px; color: var(--dsw-alias-label-secondary); background: transparent; }
+.recentRow .directoryChat { flex: none; padding-inline: 10px; border-radius: 999px; color: var(--dsw-alias-label-secondary); font-size: 12px; white-space: nowrap; }
+.recentRow .directoryChat:hover:enabled { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
 .directoryPinned { flex: none; color: var(--dsw-alias-label-secondary); font-size: 11px; }
 .page .pendingLocator { max-width: 100%; min-height: 36px; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .recentRow > div { min-width: 0; }

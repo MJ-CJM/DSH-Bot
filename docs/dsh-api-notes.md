@@ -2025,3 +2025,7 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 0.2.2-rc.5 的公开 Agent.model.select 在步骤准备前设定后续 provider/model。该宿主拒绝在 agent/request 中修改已固定的路线。插件在创建 Agent 时检测该接口，0.2.1-rc.2 继续使用已有的 assemble/request 组合。仅设置 Bot 默认值时保留已明确选择的会话模型，Sidekick 在实际流进入适配器前另行核验路线。
 
 主聊步骤从原生 turn/start 和 turn/end 归属到起始用户消息。读取子会话使用 SessionPersistence.open(id, 'read')，跳过 inheritedEventCount 并核验 parentSession。assistant/message.usage 与 assistant/attempt 中的原生 usage 回执提供计数。冷查主聊用公开 foldSurface 恢复可见序列，无需唤醒该 Bot 或调用供应商。
+
+### 离线 Bot & Group 小镇（Bot & Group Town）
+
+离线小镇直接复用已记录的公开 API，不增加新的 DSH 内部依赖：Host 侧通过公开 `storageDomain` 打开独立表域 `dsh_bot_town` 保存本地自定义卡，通过 `TypertRemoteService` 暴露 `dsh-bot/town`（`dshBot.town/*`）owner 鉴权接口，并复用 `DshBotRegistry` 与 `Groups` 队列完成单卡入驻与缺失成员一键组队；群级协作章程 `playbook` 仅透传进现有 `groupContext` 提示前缀，不写入 Bot 私有记忆。Client 侧继续通过公开 `slots`、`locale`（中英键严格对齐）、`remote.$mount` 与 `--dsw-alias-*` 主题 token 扩展 `BotsPage`、空白会话 `FirstChatHint` 与群对话起始提示；`BrandMark.tsx` 复用共享 `BOT_BRAND_PARTS` 轮廓与 `assets/logo.svg` 经批准的品牌四色（`#53D4AF`、`#777AF5`、`#3167FA`、`#0B1739`），将左侧栏 `Bots`、小镇标题与 `团队群组` 街区、无头像群回退及透明底彩色 `icon.svg` 统一为彩色三鲸标识（`bundle.spec.ts` sourcemap 校验继续保证其余所有 UI 模块保持零字面量颜色、全量继承 `--dsw-alias-*`）。手动建群与群设置增补方案另行记录于 [manual-group-collaboration-ui.md](design/manual-group-collaboration-ui.md)（待用户审批，未实施）。

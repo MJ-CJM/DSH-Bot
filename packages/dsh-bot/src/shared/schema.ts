@@ -130,6 +130,8 @@ const botFields = z.strictObject({
   mcpServers: z.array(mcpServerRefSchema),
   channels: z.array(channelBindingSchema),
   order: z.number().finite().optional(),
+  townCardId: z.string().trim().min(1).max(64).optional(),
+  starterPrompt: z.string().trim().min(1).max(512).optional(),
 });
 
 export const onboardingIntentSchema = z.strictObject({
@@ -173,6 +175,8 @@ export const botPatchSchema = botPatchFields.extend({
   model: botFields.shape.model.nullable(),
   defaultCwd: botFields.shape.defaultCwd.nullable(),
   order: botFields.shape.order.nullable(),
+  townCardId: botFields.shape.townCardId.nullable(),
+  starterPrompt: botFields.shape.starterPrompt.nullable(),
 });
 export const botRemoveOptionsSchema = z.strictObject({
   deleteMemories: z.boolean().default(true),
@@ -229,7 +233,7 @@ export type BotRecord = z.infer<typeof botSchema>;
 export type BotCreateInput = z.input<typeof botCreateSchema>;
 export type BotPatch = z.input<typeof botPatchSchema>;
 export function normalizeBotPatch(patch: BotPatch): z.output<typeof botPatchFields> {
-  const { avatar, avatarColor, avatarVariant, model, defaultCwd, order, expectedCreatedAt: _createdAt, expectedUpdatedAt: _updatedAt, ...fields } = patch;
+  const { avatar, avatarColor, avatarVariant, model, defaultCwd, order, townCardId, starterPrompt, expectedCreatedAt: _createdAt, expectedUpdatedAt: _updatedAt, ...fields } = patch;
   return {
     ...fields,
     ...('avatar' in patch ? { avatar: avatar ?? undefined } : {}),
@@ -238,6 +242,8 @@ export function normalizeBotPatch(patch: BotPatch): z.output<typeof botPatchFiel
     ...('model' in patch ? { model: model ?? undefined } : {}),
     ...('defaultCwd' in patch ? { defaultCwd: defaultCwd ?? undefined } : {}),
     ...('order' in patch ? { order: order ?? undefined } : {}),
+    ...('townCardId' in patch ? { townCardId: townCardId ?? undefined } : {}),
+    ...('starterPrompt' in patch ? { starterPrompt: starterPrompt ?? undefined } : {}),
   };
 }
 export type MemoryRecord = z.infer<typeof memorySchema>;

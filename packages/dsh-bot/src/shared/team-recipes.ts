@@ -1,12 +1,16 @@
 import { z } from 'zod';
 import { botKeySchema } from './identity.js';
-import { groupModeSchema } from './groups.js';
+import { GROUP_PLAYBOOK_MAX_BYTES, GROUP_STARTER_MAX_CHARS, groupModeSchema } from './groups.js';
 import { GROUP_MEMBER_LIMIT } from './group-limits.js';
+import { utf8Bytes } from './schema.js';
 /** Portable preferences only. Strict objects reject history, credentials and authority. */
 export const teamRecipeSchema = z.strictObject({
   format: z.literal('dsh-bot-team'), version: z.literal(1),
   name: z.string().trim().min(1).max(64), mode: groupModeSchema,
   onDemand: z.boolean(),
+  townCardId: z.string().trim().min(1).max(64).optional(),
+  playbook: z.string().trim().min(1).refine(v => utf8Bytes(v) <= GROUP_PLAYBOOK_MAX_BYTES, 'Playbook exceeds 4 KiB').optional(),
+  starterPrompt: z.string().trim().min(1).max(GROUP_STARTER_MAX_CHARS).optional(),
   roles: z.array(z.strictObject({
     id: z.string().regex(/^role-[0-9]+$/), role: z.string().trim().min(1).max(64),
     preferredBotId: z.string().min(1).max(64), template: z.enum(['standard', 'minimal']),

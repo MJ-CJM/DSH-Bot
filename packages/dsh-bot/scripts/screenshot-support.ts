@@ -62,21 +62,29 @@ export function readNavigationBrand() {
     bodyTheme: getComputedStyle(document.body).getPropertyValue('--dsw-alias-bg-base').trim(),
     rows: Array.from(nav?.querySelectorAll<HTMLButtonElement>('button') ?? []).map((row) => {
       const svg = row.querySelector('svg');
-      const paths = Array.from(svg?.querySelectorAll('path') ?? []);
-      const style = svg ? getComputedStyle(svg) : null;
+      const groups = Array.from(svg?.querySelectorAll('g[data-bot-brand-part]') ?? []);
       return {
         label: row.getAttribute('aria-label'), text: row.textContent?.trim(),
         row: box(row), icon: box(svg), visible: row.checkVisibility(),
         svg: svg?.outerHTML ?? '', viewBox: svg?.getAttribute('viewBox'),
-        brand: svg?.getAttribute('data-bot-brand'), ariaHidden: svg?.getAttribute('aria-hidden'),
-        fill: svg?.getAttribute('fill'), color: style?.color, computedFill: style?.fill,
-        otherElementCount: svg?.querySelectorAll(':not(path)').length ?? 0,
-        paths: paths.map((path) => {
-          const paint = getComputedStyle(path);
+        brand: svg?.getAttribute('data-bot-brand'), brandColor: svg?.hasAttribute('data-bot-brand-color') ?? false,
+        fillRule: svg?.getAttribute('fill-rule'), ariaHidden: svg?.getAttribute('aria-hidden'),
+        otherElementCount: svg?.querySelectorAll(':not(g):not(path)').length ?? 0,
+        parts: groups.map((group) => {
+          const paths = Array.from(group.querySelectorAll('path')).map((path) => {
+            const paint = getComputedStyle(path);
+            return {
+              d: path.getAttribute('d'),
+              fill: path.getAttribute('fill'),
+              computedFill: paint.fill,
+              stroke: paint.stroke,
+              bounds: box(path),
+            };
+          });
           return {
-            id: path.getAttribute('data-bot-brand-part'), d: path.getAttribute('d'),
-            fill: path.getAttribute('fill'), fillRule: path.getAttribute('fill-rule'),
-            computedFill: paint.fill, stroke: paint.stroke, bounds: box(path),
+            id: group.getAttribute('data-bot-brand-part'),
+            bounds: box(group),
+            paths,
           };
         }),
       };
@@ -84,11 +92,17 @@ export function readNavigationBrand() {
   };
 }
 
+const EXPECTED_BRAND_COMPUTED_FILLS: Record<string, [string, string]> = {
+  glasses: ['rgb(83, 212, 175)', 'rgb(11, 23, 57)'],
+  sleeping: ['rgb(119, 122, 245)', 'rgb(11, 23, 57)'],
+  classic: ['rgb(49, 103, 250)', 'rgb(11, 23, 57)'],
+};
+
 export function verifyNavigationBrand(
   evidence: ReturnType<typeof readNavigationBrand>,
   theme: 'light' | 'dark',
   expectedViewBox: string,
-  expectedParts: readonly { id: string; d: string }[],
+  expectedParts: readonly { id: string; bodyD: string; detailsD: string }[],
 ): void {
   if (!evidence.language.startsWith('zh') || !evidence.bodyTheme || evidence.darkPreferred !== (theme === 'dark')) {
     throw new Error('Navigation screenshot requires an active Chinese locale and the requested browser theme');
@@ -113,17 +127,21 @@ export function verifyNavigationBrand(
       throw new Error('Navigation icon size or row alignment differs from its native neighbors');
     }
   }
-  if (bots.brand !== 'companions' || bots.ariaHidden !== 'true' || bots.viewBox !== expectedViewBox
-    || bots.fill !== 'currentColor' || bots.computedFill !== bots.color || bots.otherElementCount !== 0
-    || bots.paths.length !== expectedParts.length || /#[\da-f]{3,8}\b|(?:rgb|hsl)a?\s*\(/iu.test(bots.svg)
-    || bots.paths.some((path, index) => {
+  if (bots.brand !== 'companions' || !bots.brandColor || bots.ariaHidden !== 'true' || bots.viewBox !== expectedViewBox
+    || bots.fillRule !== 'evenodd' || bots.otherElementCount !== 0
+    || bots.parts.length !== expectedParts.length
+    || bots.parts.some((part, index) => {
       const expected = expectedParts[index];
-      return path.id !== expected?.id || path.d !== expected?.d || path.fillRule !== 'evenodd'
-        || path.fill !== null || path.computedFill !== bots.color || path.stroke !== 'none';
+      const fills = expected ? EXPECTED_BRAND_COMPUTED_FILLS[expected.id] : undefined;
+      if (!expected || !fills || part.id !== expected.id || part.paths.length !== 2) return true;
+      const [body, details] = part.paths;
+      return body?.d !== expected.bodyD || details?.d !== expected.detailsD
+        || body.computedFill !== fills[0] || details.computedFill !== fills[1]
+        || body.stroke !== 'none' || details.stroke !== 'none';
     })) {
-    throw new Error('Bots navigation must render the three companion whales in currentColor without a background or fixed colors');
+    throw new Error('Bots navigation must render the colorful three-whale companion artwork without clipping or missing palette fills');
   }
-  const bounds = bots.paths.flatMap(({ bounds }) => bounds ? [bounds] : []);
+  const bounds = bots.parts.flatMap(({ bounds }) => bounds ? [bounds] : []);
   if (bounds.length !== expectedParts.length || bounds.some(({ width, height }) => width <= 0 || height <= 0)) {
     throw new Error('A companion whale has no visible bounds');
   }

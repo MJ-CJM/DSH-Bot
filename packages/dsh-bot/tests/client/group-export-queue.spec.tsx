@@ -4,6 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { GroupExportQueue } from '../../src/client/components/GroupExportQueue.js';
+import { GroupExportSettings } from '../../src/client/components/GroupExportSettings.js';
 import { formatList } from '../../src/client/format.js';
 import type { GroupActions } from '../../src/client/groups-state.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
@@ -55,7 +56,7 @@ it.each(['en', 'zh'] as const)('%s groups six pending replies by turn and batche
     expect(f.element.querySelectorAll('h4')).toHaveLength(2);
     expect(f.element.textContent).toContain('Question 1'); expect(f.element.textContent).toContain('Question 2');
     expect(f.element.textContent).not.toContain('PRIVATE');
-    expect(f.element.querySelectorAll('input:disabled')).toHaveLength(6);
+    expect(f.element.querySelectorAll('input')).toHaveLength(0);
     await f.preview(0); await f.preview(1);
     expect(f.row(0).querySelector('pre')?.textContent).toContain('PRIVATE delivery:0');
     expect(f.element.querySelector('img')).toBeNull();
@@ -110,7 +111,7 @@ it('freezes the displayed list and reading position while additional replies arr
     expect(f.reviewExport).toHaveBeenCalledTimes(3);
     await click(f.element.querySelector<HTMLButtonElement>('[data-other-replies]')!);
     expect(f.row(6).querySelector('pre')).toBeNull();
-    expect(f.row(6).querySelector<HTMLInputElement>('input')?.checked).toBe(false);
+    expect(f.row(6).querySelector('input')).toBeNull();
     expect(f.decideExport).not.toHaveBeenCalled();
   } finally { await f.close(); }
 });
@@ -244,7 +245,7 @@ it('defers a reply without granting or denying it and restores the pending item 
     expect(f.decideExport).not.toHaveBeenCalled(); expect(f.discardExport).not.toHaveBeenCalled();
     await click(button(f.element, f.t('groups.export.showLater', { count: 1 })));
     expect(f.row(0).querySelector('pre')).toBeNull();
-    expect((f.row(0).querySelector('input') as HTMLInputElement).disabled).toBe(true);
+    expect(f.row(0).querySelector('input')).toBeNull();
     await f.preview(0);
     expect(f.reviewExport).toHaveBeenCalledTimes(2);
     expect((f.row(0).querySelector('input') as HTMLInputElement).checked).toBe(false);
@@ -366,4 +367,134 @@ it('separates a private outside answer for the requesting member from that membe
     expect(f.row(1).textContent).toContain(f.t('groups.export.scope', { group: f.data.group.name, members: formatList(['alpha', 'beta'], f.t('activity.locale')) }));
     expect(f.row(1).textContent).not.toContain(f.t('groups.relay.handoffScope', { sender: via.name }));
   } finally { await f.close(); }
+});
+
+it('auto-previews latest held replies without stealing focus and supports single/batch always-allow and batch reject', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const data = view(), key = { groupId: data.group.id, groupCreatedAt: data.group.createdAt };
+  data.turns = [{ id: 'turn:1', group: key, operationId: 'op:1', requestDigest: 'digest',
+    inputMessageId: 'question:1', createdAt: 1, updatedAt: 1, revision: 1, schemaVersion: 1,
+    membershipRevision: 1, orderedMemberIds: ['member:alpha', 'member:beta'], mode: 'natural', state: 'partial', contextThroughSeq: 1 }];
+  data.messages = [{ id: 'question:1', seq: 1, at: 1, text: 'Question 1', turnId: 'turn:1', authorKind: 'user' }];
+  data.deliveries = [0, 1].map((index) => ({
+    id: `delivery:${index}`, turnId: 'turn:1', revision: 1,
+    memberId: index === 0 ? 'member:alpha' : 'member:beta', ordinal: index,
+    bot: { botId: index === 0 ? 'alpha' : 'beta', botCreatedAt: bots[index]?.createdAt ?? 1 },
+    botRevision: 1, presetId: 'bot-alpha', contextOutputMessageIds: [], contextTruncated: false,
+    state: 'failed', reasonCode: 'export-approval-required', exportFlowId: crypto.randomUUID(), stopReason: 'completed',
+  }));
+  const reviewExport = vi.fn<GroupMethods['reviewExport']>(async (_key, id) => ({ ok: true, value: {
+    token: id.padEnd(64, '0'), deliveryRevision: 1, flowId: data.deliveries.find(row => row.id === id)?.exportFlowId ?? crypto.randomUUID(),
+    groupName: data.group.name, recipients: data.members.map(member => ({ bot: member.bot, name: member.bot.botId })),
+    content: `REPLY ${id}`, sourceKind: id === 'delivery:0' ? 'private-memory' : 'local-tool',
+  } }));
+  const decideExport = vi.fn<GroupMethods['decideExport']>(async () => ({ ok: true, value: true }));
+  const actions = {
+    remote: () => ({ reviewExport, decideExport, discardExport: vi.fn(), closeStaleExports: vi.fn() }),
+    messageView: () => ({ refresh: vi.fn(async () => {}) }),
+    catalog: { refresh: vi.fn(async () => {}) },
+  } as unknown as GroupActions;
+  const t = ((keyName: keyof typeof en.ui, params?: Record<string, unknown>) =>
+    zh.ui[keyName].replace(/\{(\w+)\}/g, (_match, name) => String(params?.[name] ?? `{${name}}`))) as PropsLocale<'dsh-bot'>['t'];
+  const element = document.createElement('div'), input = document.createElement('textarea'), root = createRoot(element);
+  document.body.append(element, input);
+  try {
+    input.focus();
+    await act(async () => {
+      root.render(<GroupExportQueue view={data} bots={[...bots]} actions={{ ...actions }} autoPreviewLatest t={t} />);
+      root.render(<GroupExportQueue view={data} bots={[...bots]} actions={{ ...actions }} autoPreviewLatest t={t} />);
+    });
+    await vi.waitFor(() => expect(element.querySelectorAll('pre')).toHaveLength(2));
+    expect(document.activeElement).toBe(input);
+    const header = element.querySelector('[data-export-queue-header]');
+    expect(header?.querySelector('[data-export-batch-summary]')).toBeNull();
+    const toggle = element.querySelector<HTMLButtonElement>('[data-export-queue-toggle]');
+    if (!toggle) throw new Error('Missing export queue toggle');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    await click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(element.querySelectorAll('pre')).toHaveLength(0);
+    await click(toggle);
+    await vi.waitFor(() => expect(element.querySelectorAll('pre')).toHaveLength(2));
+    expect(element.textContent).toContain(zh.ui['groups.export.noticeMemory']);
+    const sendAlwaysBtn = element.querySelector<HTMLButtonElement>('[data-send-selection-always="2"]');
+    if (!sendAlwaysBtn) throw new Error('Missing send-selection-always button');
+    await click(sendAlwaysBtn);
+    expect(decideExport.mock.calls.map(call => [call[1], call[3]])).toEqual([['delivery:0', 'always'], ['delivery:1', 'always']]);
+  } finally { input.remove(); await act(async () => root.unmount()); element.remove(); }
+
+  // Single-item round shows [data-send-always]; batch mode also supports [data-reject-selection].
+  const firstDelivery = data.deliveries[0];
+  if (!firstDelivery) throw new Error('Missing first delivery');
+  data.deliveries = [firstDelivery];
+  decideExport.mockClear();
+  const singleEl = document.createElement('div'), singleRoot = createRoot(singleEl);
+  document.body.append(singleEl);
+  try {
+    await act(async () => singleRoot.render(<GroupExportQueue view={data} bots={bots} actions={actions} autoPreviewLatest t={t} />));
+    await vi.waitFor(() => expect(singleEl.querySelectorAll('pre')).toHaveLength(1));
+    const singleAlwaysBtn = singleEl.querySelector<HTMLButtonElement>('[data-send-always]');
+    if (!singleAlwaysBtn) throw new Error('Missing send-always button');
+    await click(singleAlwaysBtn);
+    expect(decideExport).toHaveBeenCalledWith(key, 'delivery:0', 'delivery:0'.padEnd(64, '0'), 'always');
+  } finally { await act(async () => singleRoot.unmount()); singleEl.remove(); }
+
+  const batchEl = document.createElement('div'), batchRoot = createRoot(batchEl);
+  document.body.append(batchEl);
+  data.deliveries = [0, 1].map((index) => ({
+    id: `delivery:${index + 10}`, turnId: 'turn:1', revision: 1,
+    memberId: index === 0 ? 'member:alpha' : 'member:beta', ordinal: index,
+    bot: { botId: index === 0 ? 'alpha' : 'beta', botCreatedAt: bots[index]?.createdAt ?? 1 },
+    botRevision: 1, presetId: 'bot-alpha', contextOutputMessageIds: [], contextTruncated: false,
+    state: 'failed', reasonCode: 'export-approval-required', exportFlowId: crypto.randomUUID(), stopReason: 'completed',
+  }));
+  decideExport.mockClear();
+  try {
+    await act(async () => batchRoot.render(<GroupExportQueue view={data} bots={bots} actions={actions} autoPreviewLatest t={t} />));
+    await vi.waitFor(() => expect(batchEl.querySelectorAll('pre')).toHaveLength(2));
+    const rejectBtn = batchEl.querySelector<HTMLButtonElement>('[data-reject-selection="2"]');
+    if (!rejectBtn) throw new Error('Missing reject-selection button');
+    await click(rejectBtn);
+    expect(decideExport.mock.calls.map(call => [call[1], call[3]])).toEqual([['delivery:10', false], ['delivery:11', false]]);
+  } finally { await act(async () => batchRoot.unmount()); batchEl.remove(); }
+});
+
+it('GroupExportSettings enables all remaining members sequentially with a single click', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const data = view();
+  let rev = data.group.revision;
+  const setExportApproval = vi.fn<GroupMethods['setExportApproval']>(async (_key, _bot, _enabled, expectedRevision) => {
+    rev = expectedRevision + 1;
+    return { ok: true, value: { ...data.group, revision: rev } };
+  });
+  const getExportApprovalSettings = vi.fn<GroupMethods['getExportApprovalSettings']>(async () => ({
+    ok: true,
+    value: {
+      groupRevision: rev,
+      membershipRevision: 1,
+      readers: data.members.map(m => ({ bot: m.bot, name: m.bot.botId })),
+      eligibleBots: data.members.map(m => m.bot),
+      enabledBots: [],
+      canEnable: true,
+    },
+  }));
+  const actions = {
+    remote: () => ({ getExportApprovalSettings, setExportApproval }),
+    catalog: { refresh: vi.fn(async () => {}) },
+    messageView: () => ({ refresh: vi.fn(async () => {}) }),
+  } as unknown as GroupActions;
+  const t = ((keyName: keyof typeof en.ui, params?: Record<string, unknown>) =>
+    en.ui[keyName].replace(/\{(\w+)\}/g, (_match, name) => String(params?.[name] ?? `{${name}}`))) as PropsLocale<'dsh-bot'>['t'];
+  const el = document.createElement('div'), root = createRoot(el);
+  document.body.append(el);
+  try {
+    await act(async () => root.render(<GroupExportSettings group={data.group} actions={actions} bots={bots} onSaved={async () => {}} t={t} />));
+    const enableAllBtn = el.querySelector<HTMLButtonElement>('[data-export-policy-enable-all]');
+    if (!enableAllBtn) throw new Error('Missing enable-all button');
+    await click(enableAllBtn);
+    expect(setExportApproval.mock.calls.map(c => [c[1].botId, c[2], c[3], c[4]])).toEqual([
+      ['alpha', true, 1, 1],
+      ['beta', true, 2, 1],
+    ]);
+  } finally { await act(async () => root.unmount()); el.remove(); }
 });

@@ -462,14 +462,14 @@ if (process.argv.includes('--help')) {
       navigationChecks.push({ language, theme, viewport, ...evidence });
       save('navigation-checks.json', navigationChecks);
       const expectedParts = BOT_BRAND_PARTS.map(({ id, outline, negative, details }) => ({
-        id, d: [outline, negative, details].join(' '),
+        id, bodyD: [outline, negative].filter(Boolean).join(' '), detailsD: details,
       }));
       verifyNavigationBrand(evidence, theme, BOT_BRAND_VIEW_BOX, expectedParts);
       step = `v016-${theme}-capture`;
       const file = `v016-${theme}.png`;
       await page.screenshot({ path: resolve(output, file), fullPage: true, animations: 'disabled' });
       shots.push({ file, language, theme, viewport, width, height, surface: 'navigation', bodyTheme: evidence.bodyTheme, evidence });
-      console.log(`PASS: zh/${theme} adjacent native navigation rows with centered currentColor three-whale mark`);
+      console.log(`PASS: zh/${theme} adjacent native navigation rows with centered colorful three-whale mark`);
     }
     for (const { language, theme, viewport, width, height } of avatarOnly || seedOnly || manualBrowser || navOnly || routinesOnly || routinesHostOnly || routinesSeedOnly || workspaceOnly || rightTabOnly ? [] : screenshotCases(extrasOnly || homeOnly)) {
       const copy = language === 'zh' ? zh.ui : en.ui;

@@ -23,9 +23,21 @@ import { isGroupDelegation, matchAddressedBot, matchGroupAddress, relayNeedsTopi
 import { resolveGroupMentions } from '../group-mentions.js';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { GROUP_ATTACHMENT_LIMIT, GROUP_TEXT_MAX_BYTES, groupKey, groupViewSchema, type GroupSummary, type GroupView, type GroupSend, type GroupRecord } from '../../shared/groups.js';
+import {
+  GROUP_ATTACHMENT_LIMIT,
+  GROUP_PLAYBOOK_MAX_BYTES,
+  GROUP_ROLE_MAX_CHARS,
+  GROUP_STARTER_MAX_CHARS,
+  GROUP_TEXT_MAX_BYTES,
+  groupKey,
+  groupViewSchema,
+  type GroupSummary,
+  type GroupView,
+  type GroupSend,
+  type GroupRecord,
+} from '../../shared/groups.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
-import type { BotRecord } from '../../shared/schema.js';
+import { utf8Bytes, type BotRecord } from '../../shared/schema.js';
 import { GroupRouteUnavailable, type GroupActions, type GroupDraft, unwrapGroup } from '../groups-state.js';
 import { formatBytes } from '../format-bytes.js';
 import { formatList } from '../format.js';
@@ -99,7 +111,7 @@ export function GroupsPanel({
   onOpenSession,
   initialCreate = false,
   visible = true,
-  selectedGroup, onSelectGroup, onOpenBot, onCreateFinished,
+  selectedGroup, onSelectGroup, onOpenBot, onCreateFinished, onNotice,
   workspaces, onPickDirectory,
   t,
 }: {
@@ -113,6 +125,7 @@ export function GroupsPanel({
   onSelectGroup?(value: PageIdentity | undefined): void;
   onOpenBot?(bot: BotRecord): void;
   onCreateFinished?(): void;
+  onNotice?(text: string, error?: boolean): void;
   actions: GroupActions;
   bots: BotRecord[];
   onOpenSession(id: string): Promise<void>;
@@ -126,6 +139,7 @@ export function GroupsPanel({
   const [selected, setSelected] = useState<PageIdentity>();
   const [deleting, setDeleting] = useState<GroupRecord>();
   const [deletedName, setDeletedName] = useState<string>();
+  const [townNotice, setTownNotice] = useState<{ text: string; error: boolean }>();
   const listRef = useRef<HTMLElement>(null), origin = useRef<HTMLElement | null>(null), scroll = useRef(0);
   const back = () => {
     setSelected(undefined); onSelectGroup?.(undefined);
@@ -158,12 +172,27 @@ export function GroupsPanel({
       {!initialCreate && <h2>{t('groups.title')}</h2>}
       {list.error && <p role="alert">{t('groups.disconnected')}</p>}
       {deletedName && <p role="status">{t('groups.deleted', { name: deletedName })}</p>}
+      {townNotice && <p role={townNotice.error ? 'alert' : 'status'}>{townNotice.text}</p>}
       {list.loading && !list.loaded && <p role="status">{t('groups.loading')}</p>}
       <div className={initialCreate ? styles.content : styles.layout} data-group-selected={!!active || creating}>
         {!initialCreate && <nav ref={listRef} aria-label={t('groups.list')} className={styles.list}>
           <GroupDirectory rows={list.groups} bots={bots} selectedId={!creating ? active?.group.id : undefined}
             onSelect={group => { navigation.leave(() => select(group)); }}
             onDelete={group => { setDeletedName(undefined); setDeleting(group); }}
+            onSaveToTown={actions.saveToTown ? (group) => {
+              setDeletedName(undefined);
+              setTownNotice(undefined);
+              return actions.saveToTown?.(groupKey(group)).then(
+                () => {
+                  if (onNotice) onNotice(t('town.savedNotice'), false);
+                  else setTownNotice({ text: t('town.savedNotice'), error: false });
+                },
+                () => {
+                  if (onNotice) onNotice(t('town.errorGeneric'), true);
+                  else setTownNotice({ text: t('town.errorGeneric'), error: true });
+                },
+              );
+            } : undefined}
             onOpen={(group, signal) => actions.open(groupKey(group), signal)}
             onCreate={() => navigation.leave(() => { createdRef.current = undefined; setCreated(undefined); setCreating(true); })}
             onRefresh={() => { void actions.catalog.refresh(); }} t={t} />
@@ -285,11 +314,16 @@ export function GroupEditor({
     mode: GroupView['group']['mode'];
     onDemand?: boolean;
     members: ReturnType<typeof keyOf>[];
+    memberRoles?: Array<{ bot: ReturnType<typeof keyOf>; role: string }>;
+    playbook?: string;
+    starterPrompt?: string;
     cwd?: string;
+    autoAllowExport?: boolean;
     historyConfirmed: true;
   }): Promise<void>;
   onCancel(): void;
 } & Localized) {
+  const memberKeyString = (k: ReturnType<typeof keyOf>) => `${k.botId}:${k.botCreatedAt}`;
   const [name, setName] = useState(initial?.group.name ?? '');
   const editorForm = useRef<HTMLFormElement>(null);
   const editIdentity = initial ? JSON.stringify([initial.group.id, initial.group.createdAt]) : undefined;
@@ -300,9 +334,15 @@ export function GroupEditor({
   }, [editIdentity]);
   const [mode, setMode] = useState(initial?.group.mode ?? 'natural');
   const [onDemand, setOnDemand] = useState(initial ? initial.group.onDemand ?? false : true);
+  const [autoAllowExport, setAutoAllowExport] = useState(true);
   const [members, setMembers] = useState(
     () => initial?.members.filter((m) => m.removedAt === undefined).map((m) => m.bot) ?? [],
   );
+  const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>(() =>
+    Object.fromEntries((initial?.group.memberRoles ?? []).map((row) => [memberKeyString(row.bot), row.role])),
+  );
+  const [playbook, setPlaybook] = useState(initial?.group.playbook ?? '');
+  const [starterPrompt, setStarterPrompt] = useState(initial?.group.starterPrompt ?? '');
   const originalMembers = useRef(members);
   const limit = initial?.memberLimit ?? GROUP_MEMBER_LIMIT;
   const legacyOverLimit = originalMembers.current.length > limit;
@@ -310,8 +350,8 @@ export function GroupEditor({
     ? members.length < originalMembers.current.length && members.every(member => originalMembers.current.some(original => original.botId === member.botId && original.botCreatedAt === member.botCreatedAt))
     : members.length <= limit);
   const [cwd, setCwd] = useState('');
-  const initialDraft = useRef(JSON.stringify([name, mode, members, cwd, onDemand]));
-  useSettingsDraft(!creationSaved && JSON.stringify([name, mode, members, cwd, onDemand]) !== initialDraft.current);
+  const initialDraft = useRef(JSON.stringify([name, mode, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]));
+  useSettingsDraft(!creationSaved && JSON.stringify([name, mode, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]) !== initialDraft.current);
   const leave = useSettingsLeave();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -343,12 +383,20 @@ export function GroupEditor({
     if (!matched) return `${t('groups.unavailable')} · ${k.botId}`;
     return botDisplayName(matched);
   };
-  const saveDisabled = busy || !confirmed || (!creationSaved && !canSaveMembers);
+  const trimmedPlaybook = playbook.trim();
+  const playbookBytes = utf8Bytes(trimmedPlaybook);
+  const playbookOverLimit = playbookBytes > GROUP_PLAYBOOK_MAX_BYTES;
+  const trimmedStarter = starterPrompt.trim();
+  const starterOverLimit = trimmedStarter.length > GROUP_STARTER_MAX_CHARS;
+  const saveDisabled = busy || !confirmed || (!creationSaved && !canSaveMembers) || playbookOverLimit || starterOverLimit;
   const saveRequirements: string[] = [];
   if (!busy && !creationSaved && !canSaveMembers) {
     if (legacyOverLimit) saveRequirements.push(t('groups.saveRequirement.reduceLegacy', { limit }));
     else if (members.length < 2) saveRequirements.push(t('groups.saveRequirement.minMembers'));
     else saveRequirements.push(t('groups.saveRequirement.maxMembers', { limit }));
+  }
+  if (!busy && playbookOverLimit) {
+    saveRequirements.push(t('groups.saveRequirement.playbookMax', { max: GROUP_PLAYBOOK_MAX_BYTES }));
   }
   if (!busy && !confirmed) {
     saveRequirements.push(t('groups.saveRequirement.historyConsent'));
@@ -364,12 +412,20 @@ export function GroupEditor({
         if (saveDisabled) return;
         setBusy(true);
         setError(undefined);
+        const memberRoles = members.flatMap((bot) => {
+          const role = roleDrafts[memberKeyString(bot)]?.trim();
+          return role ? [{ bot, role: role.slice(0, GROUP_ROLE_MAX_CHARS) }] : [];
+        });
         const input = {
           name: name.trim() || formatList(members.map(key => bots.find(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt)?.name ?? key.botId), t('activity.locale')).slice(0, 120),
           mode,
           ...(mode === 'natural' ? { onDemand } : {}),
           members,
+          ...(memberRoles.length ? { memberRoles } : {}),
+          ...(trimmedPlaybook ? { playbook: trimmedPlaybook } : {}),
+          ...(trimmedStarter ? { starterPrompt: trimmedStarter } : {}),
           ...(cwd ? { cwd } : {}),
+          ...(!initial && autoAllowExport ? { autoAllowExport: true } : {}),
           historyConfirmed: true as const,
         };
         const signature = JSON.stringify(input);
@@ -416,7 +472,7 @@ export function GroupEditor({
       {!initial && <p>{t('simple.newGroupDefaults')}</p>}
       {!initial && <GroupWorkspaceField cwd={cwd} onChange={setCwd} workspaces={workspaces} onPickDirectory={onPickDirectory}
         disabled={busy || Boolean(creationSaved)} t={t} />}
-      <details className={styles.advanced}><summary>{t('groups.advanced')}</summary>
+      <div className={styles.routingSection} data-group-routing-section="">
         <label>
           {t('groups.mode')}
           <select aria-describedby={modeHintId} disabled={busy || creationSaved} value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
@@ -435,50 +491,114 @@ export function GroupEditor({
             <p className={styles.modeHint}>{t('teams.onDemandHint')}</p>
           </div>
         )}
-      <ol>
-        {members.map((k, i) => {
-          const label = memberDisplayName(k);
-          return (
-          <li key={`${k.botId}:${k.botCreatedAt}`}>
-            {label}
-            <button
-              type="button"
-              disabled={busy || creationSaved || i === 0}
-              aria-label={`${t('groups.moveUp')} ${label}`}
-              onClick={() => {
-                const next = [...members];
-                [next[i - 1], next[i]] = [next[i] as typeof k, next[i - 1] as typeof k];
-                change(next);
-              }}
-            >
-              {t('groups.moveUp')}
-            </button>
-            <button
-              type="button"
-              disabled={busy || creationSaved || i === members.length - 1}
-              aria-label={`${t('groups.moveDown')} ${label}`}
-              onClick={() => {
-                const next = [...members];
-                [next[i], next[i + 1]] = [next[i + 1] as typeof k, next[i] as typeof k];
-                change(next);
-              }}
-            >
-              {t('groups.moveDown')}
-            </button>
-            <button
-              type="button"
-              disabled={busy || creationSaved}
-              aria-label={`${t('groups.removeMember')} ${label}`}
-              onClick={() => change(members.filter((m) => m !== k))}
-            >
-              {t('groups.removeMember')}
-            </button>
-          </li>
-          );
-        })}
-      </ol>
+        {members.length > 0 && <p className={styles.modeHint}>{t('groups.collaboration.memberRolesHint')}</p>}
+        <ol>
+          {members.map((k, i) => {
+            const label = memberDisplayName(k);
+            const memberKeyStr = memberKeyString(k);
+            return (
+              <li key={memberKeyStr} className={styles.editorMemberRow} data-editor-member={k.botId}>
+                <div className={styles.editorMemberMain}>
+                  <span className={styles.editorMemberLabel}>{label}</span>
+                  <input
+                    type="text"
+                    className={styles.memberRoleInput}
+                    data-editor-member-role={k.botId}
+                    maxLength={GROUP_ROLE_MAX_CHARS}
+                    disabled={busy || creationSaved}
+                    aria-label={`${t('groups.collaboration.memberRole')} ${label}`}
+                    placeholder={t('groups.collaboration.memberRolePlaceholder')}
+                    value={roleDrafts[memberKeyStr] ?? ''}
+                    onChange={(event) => {
+                      const nextRole = event.currentTarget.value;
+                      setRoleDrafts((current) => ({ ...current, [memberKeyStr]: nextRole }));
+                    }}
+                  />
+                </div>
+                <div className={styles.editorMemberActions}>
+                  <button
+                    type="button"
+                    disabled={busy || creationSaved || i === 0}
+                    aria-label={`${t('groups.moveUp')} ${label}`}
+                    onClick={() => {
+                      const next = [...members];
+                      [next[i - 1], next[i]] = [next[i] as typeof k, next[i - 1] as typeof k];
+                      change(next);
+                    }}
+                  >
+                    {t('groups.moveUp')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || creationSaved || i === members.length - 1}
+                    aria-label={`${t('groups.moveDown')} ${label}`}
+                    onClick={() => {
+                      const next = [...members];
+                      [next[i], next[i + 1]] = [next[i + 1] as typeof k, next[i] as typeof k];
+                      change(next);
+                    }}
+                  >
+                    {t('groups.moveDown')}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy || creationSaved}
+                    aria-label={`${t('groups.removeMember')} ${label}`}
+                    onClick={() => change(members.filter((m) => m !== k))}
+                  >
+                    {t('groups.removeMember')}
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+      </div>
+      <details className={styles.advanced} data-group-collaboration-details="" open={Boolean(initial?.group.playbook || initial?.group.starterPrompt)}>
+        <summary>{t('groups.collaboration.advancedTitle')}</summary>
+        <label>
+          {t('groups.collaboration.playbook')}
+          <textarea
+            data-group-editor-playbook=""
+            rows={4}
+            disabled={busy || creationSaved}
+            placeholder={t('groups.collaboration.playbookPlaceholder')}
+            value={playbook}
+            onChange={(event) => setPlaybook(event.currentTarget.value)}
+          />
+        </label>
+        <p className={playbookOverLimit ? styles.collaborationCounterError : styles.modeHint} role={playbookOverLimit ? 'alert' : undefined}>
+          {t('groups.collaboration.playbookBytes', { current: playbookBytes, max: GROUP_PLAYBOOK_MAX_BYTES })}
+        </p>
+        <label>
+          {t('groups.collaboration.starterPrompt')}
+          <input
+            type="text"
+            data-group-editor-starter=""
+            maxLength={GROUP_STARTER_MAX_CHARS}
+            disabled={busy || creationSaved}
+            placeholder={t('groups.collaboration.starterPlaceholder')}
+            value={starterPrompt}
+            onChange={(event) => setStarterPrompt(event.currentTarget.value)}
+          />
+        </label>
+        <p className={styles.modeHint}>{t('groups.collaboration.starterHint')}</p>
       </details>
       <p>{t('groups.capabilities')}</p>
+      {!initial && (
+        <>
+          <label data-group-auto-allow-export="">
+            <input
+              type="checkbox"
+              checked={autoAllowExport}
+              disabled={busy || creationSaved}
+              onChange={(e) => setAutoAllowExport(e.target.checked)}
+            />
+            {t('groups.autoAllowExport')}
+          </label>
+          <p className={styles.modeHint}>{t('groups.autoAllowExportHint')}</p>
+        </>
+      )}
       <label>
         <input
           type="checkbox"
@@ -974,7 +1094,49 @@ export function GroupConversation({
   );
   return (
     <article className={`${styles.conversation} ${workspace ? `${styles.panel} ${styles.workspace}` : ''}`} aria-label={view.group.name} data-workspace-group-composer={workspace ? view.group.rootSessionId : undefined}>
-      {view.group.state === 'ready' && !view.group.archived && !view.hasEarlier && !view.messages.length && !view.turns.length && <p role="status" data-group-empty-conversation="">{t('groups.emptyConversation')}</p>}
+      {view.group.state === 'ready' && !view.group.archived && !view.hasEarlier && !view.messages.length && !view.turns.length && (
+        <>
+          <p role="status" data-group-empty-conversation="">{t('groups.emptyConversation')}</p>
+          {(view.group.playbook || view.group.starterPrompt) && (
+            <div
+              data-group-starter-hint=""
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '8px',
+                padding: '8px 12px',
+                marginBottom: '8px',
+                borderRadius: '8px',
+                border: '1px solid var(--dsw-alias-border-l2)',
+                background: 'var(--dsw-alias-bg-layer-1)',
+                color: 'var(--dsw-alias-label-secondary)',
+                fontSize: '0.875rem',
+              }}
+            >
+              <span>{view.group.starterPrompt ?? t('town.groupReadyHint')}</span>
+              {view.group.starterPrompt && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  type="button"
+                  data-group-fill-starter=""
+                  disabled={busy}
+                  onClick={() => {
+                    const starter = view.group.starterPrompt ?? '';
+                    setDraft(starter);
+                    actions.patchDraft(rootId, value => clearDefinitiveError({ ...value, text: starter, mentionBindings: [], mentions: [] }));
+                    composer.current?.focus({ preventScroll: true });
+                  }}
+                >
+                  {t('town.fillStarter')}
+                </Button>
+              )}
+            </div>
+          )}
+        </>
+      )}
       {overMemberLimit && <p role="status">{t('groups.memberLimitBlocked', { limit })}</p>}
       {(error || snapshot.error) && <p role="alert">{t(error ? draftErrorText[sharedDraft.errorCode ?? 'conflict'] : 'groups.disconnected', {
         limit, members: members.map(m => lookup(m.id)?.name ?? m.bot.botId).join(', '),
@@ -1073,7 +1235,7 @@ export function GroupConversation({
           submit(false);
         }}
       >
-        <GroupExportQueue key={JSON.stringify(groupKey(view.group))} view={view} bots={bots} actions={actions} t={t} />
+        <GroupExportQueue key={JSON.stringify(groupKey(view.group))} view={view} bots={bots} actions={actions} autoPreviewLatest t={t} />
         {!automaticGroup && sharedDraft.memoryStatusOnly && <div className={styles.memoryStatusTag} data-group-memory-status="" role="status" title={t('groups.memoryStatus.hint')}>
           <IconDatabaseOutlineRegular size={16} /><span>{t('groups.memoryStatus.toggle')}</span>
           <Button variant="ghost" size="sm" type="button" data-group-memory-cancel="" aria-label={t('groups.memoryStatus.cancel')} title={t('groups.memoryStatus.cancel')}
@@ -1171,9 +1333,6 @@ export function GroupConversation({
 function GroupManager({ summary, actions, bots, t, onOpenBot, visible, onDelete }: Parameters<typeof GroupConversation>[0] & {
   onOpenBot?(bot: BotRecord): void; visible?: boolean; onDelete(group: GroupRecord): void;
 }) {
-  const [editing, setEditing] = useState<GroupView>();
-  useEffect(() => { if (!visible) setEditing(undefined); }, [visible]);
-  return <><GroupOverview summary={summary} actions={actions} bots={bots} onOpenBot={onOpenBot}
-    onEdit={setEditing} onDelete={onDelete} visible={visible} t={t} />
-    {editing && <GroupRosterEditor bots={bots} actions={actions} initial={editing} t={t} onClose={() => setEditing(undefined)} />}</>;
+  return <GroupOverview summary={summary} actions={actions} bots={bots} onOpenBot={onOpenBot}
+    onDelete={onDelete} visible={visible} t={t} />;
 }

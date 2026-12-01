@@ -299,6 +299,7 @@ export class GroupTurns {
             viaRole,
             false,
             { from: guest.name, reply: 'x' },
+            g.playbook,
           );
         }
       } else {
@@ -317,6 +318,8 @@ export class GroupTurns {
             this.state.registry.config.groupContextMaxBytes,
             targetRole,
             Boolean(turn.memoryStatusOnly),
+            undefined,
+            g.playbook,
           );
         }
       }
