@@ -44,6 +44,7 @@ export interface MemberEditPending {
   phase: 'pending' | 'saved';
   view: GroupView;
   target: import('../shared/identity.js').BotKey[];
+  memberRoles?: Array<{ bot: import('../shared/identity.js').BotKey; role: string }>;
 }
 export interface GroupActions {
   /** Outstanding member writes survive modal navigation; released with the plugin session. */
@@ -81,6 +82,7 @@ export interface GroupActions {
   replyFolds: GroupReplyFolds;
   /** Native display metadata cached only after a user opens the model menu. */
   modelMetadata?: Map<string, Awaited<ReturnType<ModelActions['modelInfo']>>>;
+  saveToTown?(group: GroupKey): Promise<void>;
 }
 export function createGroupActions(ctx: Context, options: BotCatalogOptions): GroupActions {
   const remote = (): GroupMethods => {

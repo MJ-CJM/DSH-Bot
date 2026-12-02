@@ -96,18 +96,20 @@ it('confirms closing an edited group form in the conversation view', async () =>
     });
     try {
       const { container } = workspace;
-      await click(button(container, en.ui['groups.view.settings']));
-      await click(button(container, en.ui['groups.roster.manage']));
-      const editor = container.querySelector('dialog');
-      if (!editor) throw new Error('Member modal is missing');
+      await click(button(container, en.ui['groups.roster.editInline']));
+      expect(container.querySelector('dialog')).toBeNull();
+      const editor = container.querySelector('[data-roster-inline]');
+      if (!editor) throw new Error('Inline member editor is missing');
       await click(editor.querySelector('[data-roster-member="beta"] button') as HTMLButtonElement);
       await click(button(editor, en.ui['actions.cancel']));
-      expect(container.querySelectorAll('dialog')).toHaveLength(2);
-      await click(button(container, en.ui['navigation.keepEditing']));
       expect(container.querySelectorAll('dialog')).toHaveLength(1);
+      await click(button(container, en.ui['navigation.keepEditing']));
+      expect(container.querySelector('dialog')).toBeNull();
+      expect(container.querySelector('[data-roster-inline]')).toBeTruthy();
       await click(button(editor, en.ui['actions.cancel']));
       await click(button(container, en.ui['navigation.discardLeave']));
       expect(container.querySelector('dialog')).toBeNull();
+      expect(container.querySelector('[data-roster-inline]')).toBeNull();
       expect(app.remote.groups.editMembers).not.toHaveBeenCalled();
     } finally { await workspace.unmount(); }
   } finally { await app.dispose(); }
@@ -138,34 +140,31 @@ it.each(['management', 'sidebar'] as const)('adds a member from the %s roster, r
       sessionId: rootA, useTabInfo: () => ({ tab: { visible: true, navigation: { revision: 1, params: { id: key.groupId, createdAt: key.groupCreatedAt } } } }),
     });
     try {
-      await click(button(sidebar.container, en.ui['groups.members']));
       const surface = source === 'management' ? management.container : sidebar.container;
-      const trigger = button(surface, en.ui['groups.roster.manage']);
-      const priorRow = surface.querySelector('[data-group-member]');
-      trigger.focus();
+      await vi.waitFor(() => expect(surface.querySelector('[data-group-edit-members]')).toBeTruthy());
+      const trigger = button(surface, en.ui['groups.roster.editInline']);
       await click(trigger);
-      expect(surface.querySelector('[data-group-member]')).toBe(priorRow);
-      const modal = surface.querySelector('dialog');
-      if (!modal) throw new Error('Member modal is missing from the selected roster');
-      const option = [...modal.querySelectorAll('li')].find(row => row.textContent?.includes(newcomer.name))?.querySelector('button');
+      expect(surface.querySelector('dialog')).toBeNull();
+      const editor = surface.querySelector('[data-roster-inline]');
+      if (!editor) throw new Error('Inline roster editor is missing from the selected roster');
+      const option = [...editor.querySelectorAll('li')].find(row => row.textContent?.includes(newcomer.name))?.querySelector('button');
       if (!option) throw new Error('Eligible Bot is missing from the roster editor');
       await click(option);
-      expect(modal.querySelector('input[type="checkbox"]')).toBeNull();
-      await click(button(modal, en.ui['groups.roster.confirmAddSave']));
+      expect(editor.querySelector('input[type="checkbox"]')).toBeNull();
+      await click(button(editor, en.ui['groups.roster.confirmAddSave']));
       expect(app.remote.groups.editMembers).toHaveBeenCalledExactlyOnceWith(key, expect.objectContaining({
         expectedRevision: original.group.revision, expectedMembershipRevision: original.group.membershipRevision, historyConfirmed: true,
         members: [...original.members.map(member => member.bot), { botId: newcomer.id, botCreatedAt: newcomer.createdAt }],
       }));
       await vi.waitFor(() => {
-        expect(surface.querySelector('dialog')).toBeNull();
+        expect(surface.querySelector('[data-roster-inline]')).toBeNull();
         for (const panel of [management, sidebar]) {
           expect(panel.container.querySelector('[data-group-member="new-member"]')?.textContent).toContain(newcomer.name);
-          expect(panel.container.querySelector('[data-group-edit-members]')?.textContent).toBe(en.ui['groups.roster.manage']);
+          expect(panel.container.querySelector('[data-group-edit-members]')?.textContent).toBe(en.ui['groups.roster.editInline']);
         }
       });
-      expect(document.activeElement).toBe(trigger);
-      await click(button(surface, en.ui['groups.roster.manage']));
-      const fullEditor = surface.querySelector('dialog');
+      await click(button(surface, en.ui['groups.roster.editInline']));
+      const fullEditor = surface.querySelector('[data-roster-inline]');
       if (!fullEditor) throw new Error('Full groups must still support editing the roster');
       expect(fullEditor.textContent).toContain(en.ui['groups.memberCapacity'].replace('{count}', '3').replace('{limit}', '3'));
       const fourthOption = [...fullEditor.querySelectorAll('li')].find(row => row.textContent?.includes(reserve.name))?.querySelector('button');
@@ -212,16 +211,16 @@ it('registers group views only for the active group root and focuses runs throug
     await runs.rerender({ ...owner, viewRequest: { view: GROUP_MANAGEMENT_VIEW, focus: 'turn:one' } });
     expect(scroll).toHaveBeenCalledTimes(1);
     expect(completeViewRequest).toHaveBeenCalledTimes(2);
-    await click(button(runs.container, en.ui['groups.view.settings']));
-    const edit = button(runs.container, en.ui['groups.roster.manage']);
+    await click(button(runs.container, en.ui['groups.view.membersRoles']));
+    const edit = button(runs.container, en.ui['groups.roster.editInline']);
     expect(edit.getAttribute('data-platform-variant')).toBe('outline');
     await click(edit);
-    const editor = panel?.querySelector('dialog');
-    if (!editor) throw new Error('Member modal is missing');
-    expect(editor.querySelector('[data-roster-management]')).toBeTruthy();
-    expect(editor.textContent).toContain(view().group.name);
-    await click(button(editor, en.ui['actions.cancel']));
     expect(panel?.querySelector('dialog')).toBeNull();
+    const editor = panel?.querySelector('[data-roster-inline]');
+    if (!editor) throw new Error('Inline member editor is missing');
+    expect(editor.hasAttribute('data-roster-management')).toBe(true);
+    await click(button(editor, en.ui['actions.cancel']));
+    expect(panel?.querySelector('[data-roster-inline]')).toBeNull();
     expect(app.remote.groups.editMembers).not.toHaveBeenCalled();
     await runs.unmount();
     await app.setSessions({ byId: { normal: { id: 'normal', retainedBy: { mainView: 1 } } } } as unknown as SessionListState);

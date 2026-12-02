@@ -100,7 +100,7 @@ describe('built bundle contract', () => {
       }, { timeout: 3000 });
       expect(await ctx.dshBotProactive.status()).toMatchObject({ state: 'disabled' });
       expect(registrations).toEqual(['dsh-bot/automation', 'dsh-bot', 'dsh-bot/proactive', 'dsh-bot/integrations', 'dsh-bot/messaging', 'dsh-bot/workspace',
-        'dsh-bot/collaboration', 'dsh-bot/supergroup', 'dsh-bot/groups', 'dsh-bot/capabilities']);
+        'dsh-bot/collaboration', 'dsh-bot/supergroup', 'dsh-bot/groups', 'dsh-bot/town', 'dsh-bot/capabilities']);
       if (nativeEnabled === 'corrupt-memory') expect(ctx.get('dshBotReferenceMemory')).toBeUndefined();
       if (nativeEnabled === 'corrupt-transfer') expect(ctx.get('dshBotWorkspace')).toBeUndefined();
       await fork.dispose();
@@ -186,7 +186,7 @@ describe('built bundle contract', () => {
     for (const match of source.matchAll(/#[\da-f]{6}\b/gi)) {
       const prefix = source.slice(0, match.index), lines = prefix.split('\n');
       const entry = map.findEntry(lines.length - 1, lines.at(-1)!.length);
-      expect('originalSource' in entry && entry.originalSource).toMatch(/src\/client\/bot-mode\/BrandMark\.tsx$/);
+      expect('originalSource' in entry && entry.originalSource).toMatch(/src\/client\/components\/BrandMark\.tsx$/);
       expect(palette.has(match[0].toLowerCase())).toBe(true);
     }
     expect(payload.sources.some((path: string) => /node_modules\/(@deepseek-ai\/cordis|react(?:-dom)?|zod)\//.test(path))).toBe(false);
@@ -231,7 +231,10 @@ describe('built bundle contract', () => {
     expect(require.resolve('dsh-botgroup/locale/zh.json')).toMatch(/locale\/zh\.json$/);
     const icon = require.resolve('dsh-botgroup/icon');
     expect(statSync(icon).size).toBeLessThanOrEqual(256 * 1024);
-    expect(readFileSync(icon, 'utf8')).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+    const iconSvg = readFileSync(icon, 'utf8');
+    expect(iconSvg).toContain('<svg xmlns="http://www.w3.org/2000/svg"');
+    expect(iconSvg).not.toContain('<rect');
+    for (const fill of ['#53D4AF', '#777AF5', '#3167FA']) expect(iconSvg).toContain(fill);
   });
 
   it('keeps bot_manage opt-in for standard sessions in the public Host Config', () => {
@@ -273,7 +276,7 @@ describe('built bundle contract', () => {
       $on: (event: string) => register(event === 'commands/change' ? 'commands.change' : 'schedule.changed'),
       async $mount(contribution: { package: string; descriptors: { namespace: string; method: string }[] }) {
         expect(['dsh-bot', 'dsh-bot/automation', 'dsh-bot/proactive', '@deepseek-ai/dsh-schedule', 'dsh-bot/integrations', 'dsh-bot/messaging', 'dsh-bot/workspace',
-          'dsh-bot/collaboration', 'dsh-bot/groups', 'dsh-bot/supergroup', 'dsh-bot/capabilities', '@deepseek-ai/dsh-subagent', '@deepseek-ai/dsh-permission-presets']).toContain(contribution.package);
+          'dsh-bot/collaboration', 'dsh-bot/groups', 'dsh-bot/town', 'dsh-bot/supergroup', 'dsh-bot/capabilities', '@deepseek-ai/dsh-subagent', '@deepseek-ai/dsh-permission-presets']).toContain(contribution.package);
         await Promise.resolve();
         const endpoints = contribution.descriptors.map((entry) => `${entry.namespace}/${entry.method}`);
         for (const endpoint of endpoints) { expect(activeEndpoints.has(endpoint)).toBe(false); activeEndpoints.add(endpoint); }
@@ -287,7 +290,7 @@ describe('built bundle contract', () => {
           'remote.p34' : contribution.package === '@deepseek-ai/dsh-permission-presets' ? 'remote.permission' :
           contribution.package === 'dsh-bot/capabilities' ? 'remote.capabilities' : contribution.package === '@deepseek-ai/dsh-subagent' ? 'remote.subagents' :
           contribution.package === 'dsh-bot/collaboration' ? 'remote.collaboration' : contribution.package === 'dsh-bot/groups' ?
-          'remote.groups' : contribution.package === 'dsh-bot/supergroup' ? 'remote.supergroup' :
+          'remote.groups' : contribution.package === 'dsh-bot/town' ? 'remote.town' : contribution.package === 'dsh-bot/supergroup' ? 'remote.supergroup' :
           contribution.package === 'dsh-bot/messaging' ? 'remote.messaging' : contribution.package === 'dsh-bot/workspace' ?
           'remote.workspace' :
           'remote.schedule');
@@ -333,7 +336,7 @@ describe('built bundle contract', () => {
         []), 'commands.change', 'conversation.composer', 'conversation.input.dock', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
         'plugins.bundle.config:dsh-botgroup',
         'remote.automation', 'remote.capabilities', 'remote.collaboration', 'remote.dshBot', 'remote.groups', 'remote.messaging', 'remote.p34', 'remote.permission', 'remote.proactive', 'remote.schedule', 'remote.subagents', 'remote.supergroup',
-        'remote.workspace', 'schedule.changed', 'shell.overlay',
+        'remote.town', 'remote.workspace', 'schedule.changed', 'shell.overlay',
         'sidebar.footer.action', 'sidebar.panellist', 'sidebar.session.row.hover', 'sidebar.session.row.leading'].sort();
       // No mode takes ownership of native navigation during initial loading.
       await vi.waitFor(() => expect([...active].sort()).toEqual(resources));
@@ -370,6 +373,9 @@ describe('built bundle contract', () => {
         'dshBot.memory/autoShareStatus', 'dshBot.memory/setAutoShare',
         'dshBot.memory/query', 'dshBot.memory/changes', 'dshBot.memory/restore', 'dshBot.memory/createManaged', 'dshBot.memory/revise', 'dshBot.memory/confirm',
         'dshBot.memory/resolve', 'dshBot.memory/previewContribution', 'dshBot.memory/previewShared',
+        'dshBot.town/assembleGroup', 'dshBot.town/captureBot', 'dshBot.town/captureGroup', 'dshBot.town/customCatalog',
+          'dshBot.town/exportBundle', 'dshBot.town/importBundle', 'dshBot.town/installBot', 'dshBot.town/previewGroup',
+          'dshBot.town/removeCustom', 'dshBot.town/saveCustomBot', 'dshBot.town/saveCustomGroup',
       ].sort());
       expect([...activeEndpoints].sort()).toEqual(mountedEndpoints);
       await fork.dispose();

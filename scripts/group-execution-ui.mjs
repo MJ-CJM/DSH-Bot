@@ -241,7 +241,7 @@ try {
       await checkUniqueConversationTabs('cold directory run', t);
       await page.screenshot({ path: resolve(dir, 'group-directory-run.png'), fullPage: true });
       await page.getByRole('tab', { name: t['groups.manage'], exact: true }).click();
-      await page.getByRole('tab', { name: t['groups.view.members'], exact: true }).click();
+      await page.getByRole('tab', { name: t['groups.view.membersRoles'], exact: true }).click();
       const followupMember = page.locator('[data-group-member]').filter({ hasText: 'api-alpha' });
       phase = `${id}:ask-draft`;
       await followupMember.getByRole('button', { name: t['execution.memberActions'].replace('{name}', 'api-alpha'), exact: true }).click();

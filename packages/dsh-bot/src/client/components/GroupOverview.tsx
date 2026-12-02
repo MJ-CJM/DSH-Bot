@@ -1,15 +1,16 @@
 import { TeamRecipes } from './TeamRecipes.js';
 import { MemberRemovalDialog } from './MemberRemovalDialog.js';
-import { memberEditingReason, rosterMemberName } from './RosterManagement.js';
+import { InlineRosterManagement, memberEditingReason, rosterMemberName } from './RosterManagement.js';
 import { GroupExportSettings } from './GroupExportSettings.js';
 import { GroupDeleteDialog } from './GroupDeleteDialog.js';
 import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, PathLabel, SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupMember, GroupRecord, GroupSummary, GroupView } from '../../shared/groups.js';
-import { groupKey } from '../../shared/groups.js';
+import { GROUP_PLAYBOOK_MAX_BYTES, GROUP_STARTER_MAX_CHARS, groupKey } from '../../shared/groups.js';
+import { sameBot } from '../../shared/identity.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
-import type { BotRecord } from '../../shared/schema.js';
+import { utf8Bytes, type BotRecord } from '../../shared/schema.js';
 import type { GroupActions } from '../groups-state.js';
 import { unwrapGroup } from '../groups-state.js';
 import type { ExecutionBridge } from '../group-execution.js';
@@ -22,6 +23,7 @@ import { GroupAvatar } from './GroupAvatar.js';
 import { GroupStatisticsBar } from './GroupStatistics.js';
 import { Modal } from './Modal.js';
 import { RetainedPanel } from './RetainedPanel.js';
+import { useSettingsDraft, useSettingsLeave } from './SettingsNavigation.js';
 import { FollowUpPanel, type FollowUpNavigation } from '../proactive/FollowUpPanel.js';
 import { followUpSessionTarget } from '../proactive/follow-up-state.js';
 import dialogStyles from '../styles/bots.module.css';
@@ -29,7 +31,7 @@ import { useStyleSheet } from '../use-style-sheet.js';
 import css from '../styles/groups.module.css?inline';
 import styles from '../styles/groups.module.css';
 
-export type GroupOverviewSection = 'members' | 'activity' | 'settings';
+export type GroupOverviewSection = 'members' | 'rules' | 'activity' | 'settings';
 const noMembersView = () => undefined;
 const subscribeNoMembersView = () => () => {};
 
@@ -40,7 +42,7 @@ function canEditMembers(view: GroupView) {
 function MemberEditAction({ view, onEdit, disabled, t }: { view: GroupView; onEdit(view: GroupView): void; disabled?: boolean } & PropsLocale<'dsh-bot'>) {
   const count = view.members.filter(member => member.removedAt === undefined).length;
   const limit = view.memberLimit ?? GROUP_MEMBER_LIMIT;
-  const label = t('groups.roster.manage');
+  const label = t('groups.roster.editInline');
   return <div className={styles.rosterHeading}>
     <strong>{t('groups.memberCapacity', { count, limit })}</strong>
     <Button variant="outline" size="sm" disabled={disabled} data-group-edit-members="" onClick={() => onEdit(view)}>{label}</Button>
@@ -92,6 +94,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
       const delivery = latestMemberDelivery(view, member.id, row => row.bot.botId === member.bot.botId && row.bot.botCreatedAt === member.bot.botCreatedAt);
       const model = groupMemberModel(view.group, member, bot);
       const modelText = model.selection ? `${model.selection.provider} / ${model.selection.model}` : bot ? t(model.source) : t('groups.unavailable');
+      const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
       const state = unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : delivery ? t(`groups.${delivery.state}`) : t('groups.ready');
       const navigationLabel = `${name} · ${openBotLabel ?? t('chat.profile')}`;
@@ -102,6 +105,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
             {bot && onOpenBot ? <button type="button" className={styles.compactMemberLink} title={navigationLabel} aria-label={navigationLabel} onClick={() => onOpenBot(bot)}><strong className={styles.compactMemberLinkLabel}>{name}</strong><span className={styles.compactMemberArrow} aria-hidden="true">↗</span></button> : <strong className={styles.compactMemberName} title={name}>{name}</strong>}
             <span className={styles.compactMemberState} title={state}>{state}</span>
           </div>
+          {assignedRole && <p className={styles.compactMemberAssignedRole} data-group-member-role={member.id} title={`${t('groups.collaboration.memberRoleBadge')}: ${assignedRole}`}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description) && <p className={styles.compactMemberRole} title={description}>{description}</p>}
           <p className={styles.compactMemberModel} title={`${t('groups.model')}: ${modelText}${model.selection ? ` · ${t(model.source)}` : ''}`} data-group-member-model-source={model.selection || bot ? model.source : undefined}>
             <span className={styles.compactMemberModelValue}>{t('groups.model')}: {modelText}</span>{model.selection && <span className={styles.compactMemberModelSource}>{t(model.source)}</span>}
@@ -150,20 +154,68 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const catalog = owned?.id === groupId && owned.createdAt === groupCreatedAt ? owned.source : undefined;
   const snapshot = useSyncExternalStore(catalog?.subscribe ?? subscribeNoMembersView, catalog?.getSnapshot ?? noMembersView, catalog?.getSnapshot ?? noMembersView);
   const view = snapshot?.view;
+  const leaveSettings = useSettingsLeave();
   const [section, setSection] = useState<GroupOverviewSection>(requestedSection ?? 'members');
   const currentSection = requestedSection ?? section;
+  const [editingRoster, setEditingRoster] = useState(false);
   const selectSection = (next: GroupOverviewSection) => {
-    if (onSectionChange) onSectionChange(next);
-    else setSection(next);
+    if (next === currentSection) return;
+    leaveSettings(() => {
+      setEditingRoster(false);
+      if (onSectionChange) onSectionChange(next);
+      else setSection(next);
+    });
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
-  const [menu, setMenu] = useState(false);
-  const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const [deleting, setDeleting] = useState<GroupRecord>();
   const [archiving, setArchiving] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
-  useEffect(() => { if (!visible) setTeamsOpen(false); }, [visible]);
+  const [townSavedKey, setTownSavedKey] = useState<string>();
+  const currentGroupKey = `${groupId}:${groupCreatedAt}`;
+  const townSaved = townSavedKey === currentGroupKey;
+  const committedMode = view?.group.mode ?? 'natural';
+  const committedOnDemand = view?.group.onDemand ?? false;
+  const committedPlaybook = view?.group.playbook ?? '';
+  const committedStarter = view?.group.starterPrompt ?? '';
+  const collabBaselineKey = `${currentGroupKey}:${committedMode}:${committedOnDemand}:${committedPlaybook}\u0000${committedStarter}`;
+  const [collabDraft, setCollabDraft] = useState<{
+    base: string;
+    mode: GroupRecord['mode'];
+    onDemand: boolean;
+    playbook: string;
+    starterPrompt: string;
+  }>();
+  const [collabSavedKey, setCollabSavedKey] = useState<string>();
+  const activeMode = collabDraft?.base === collabBaselineKey ? collabDraft.mode : committedMode;
+  const activeOnDemand = collabDraft?.base === collabBaselineKey ? collabDraft.onDemand : committedOnDemand;
+  const activePlaybook = collabDraft?.base === collabBaselineKey ? collabDraft.playbook : committedPlaybook;
+  const activeStarter = collabDraft?.base === collabBaselineKey ? collabDraft.starterPrompt : committedStarter;
+  const trimmedPlaybook = activePlaybook.trim();
+  const trimmedStarter = activeStarter.trim();
+  const playbookBytes = utf8Bytes(trimmedPlaybook);
+  const playbookOverLimit = playbookBytes > GROUP_PLAYBOOK_MAX_BYTES;
+  const starterOverLimit = trimmedStarter.length > GROUP_STARTER_MAX_CHARS;
+  const collabDirty = Boolean(
+    view &&
+      !view.group.archived &&
+      !view.group.supergroup &&
+      (activeMode !== committedMode ||
+        (activeMode === 'natural' && activeOnDemand !== committedOnDemand) ||
+        trimmedPlaybook !== committedPlaybook ||
+        trimmedStarter !== committedStarter),
+  );
+  useSettingsDraft(collabDirty);
+  const collabSaved = !collabDirty && collabSavedKey === collabBaselineKey;
+  useEffect(() => {
+    if (!visible) {
+      setTeamsOpen(false);
+      setEditingRoster(false);
+    }
+  }, [visible]);
+  useEffect(() => {
+    if (currentSection !== 'members') setEditingRoster(false);
+  }, [currentSection]);
   const navigation = useRef(new AbortController());
   useEffect(() => {
     if (navigation.current.signal.aborted) navigation.current = new AbortController();
@@ -183,7 +235,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     finally { setBusy(false); }
   };
   const archive = async () => {
-    setMenu(false); setBusy(true); setError(false);
+    setBusy(true); setError(false);
     try {
       unwrapGroup(await actions.remote().archive(groupKey(view.group), view.group.revision));
       setArchiving(false);
@@ -194,6 +246,15 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const editingReason = memberEditingReason(view);
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   const active = members.filter(member => member.enabled);
+  const canSaveGroupToTown = Boolean(actions.saveToTown && !view.group.supergroup && !view.group.archived && active.length >= 2);
+  const saveGroupToTown = () => {
+    if (!actions.saveToTown) return;
+    setBusy(true); setError(false); setTownSavedKey(undefined);
+    void actions.saveToTown(groupKey(view.group))
+      .then(() => setTownSavedKey(currentGroupKey))
+      .catch(() => setError(true))
+      .finally(() => setBusy(false));
+  };
   const subject = { kind: 'group' as const, group: groupKey(view.group) };
   const followUp = actions.followUp;
   const continuationMembers = active.filter(member => !view.unavailableMemberIds.includes(member.id)).map(member => {
@@ -218,8 +279,17 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       return actions.openRun(subject.group, origin.turnId, signal);
     },
   };
-  const tabs = (['members', 'activity', 'settings'] as const).map(value => ({ value,
-    label: t(`groups.view.${value}`), id: `${uid}-${value}`, panelId: `${uid}-${value}-panel`,
+  const tabLabels: Record<GroupOverviewSection, Parameters<typeof t>[0]> = {
+    members: 'groups.view.membersRoles',
+    rules: 'groups.view.rules',
+    activity: 'groups.view.activity',
+    settings: 'groups.view.settings',
+  };
+  const tabs = (['members', 'rules', 'activity', 'settings'] as const).map(value => ({
+    value,
+    label: t(tabLabels[value]),
+    id: `${uid}-${value}`,
+    panelId: `${uid}-${value}-panel`,
   })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<GroupOverviewSection>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<GroupOverviewSection>[]];
   return <article className={styles.overview} aria-label={view.group.name} data-group-overview={view.group.id}>
     {showHeader && <header className={styles.overviewHeader}>
@@ -231,38 +301,209 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       </div>
       <div className={styles.overviewActions}>
         <Button variant="primary" disabled={busy} onClick={() => { void open(); }}>{t('groups.open')}</Button>
-        {onEdit && <Button variant="outline" disabled={busy || !!snapshot.error || !canEditMembers(view)} onClick={() => onEdit(view)}>{t('groups.roster.manage')}</Button>}
-        <Menu open={menu} onClose={() => setMenu(false)} align="end" portal autoFocus
-          anchor={<Button variant="ghost" aria-label={t('card.more')} aria-haspopup="menu" aria-expanded={menu} onClick={event => { menuTrigger.current = event.currentTarget; setMenu(!menu); }}>···</Button>}
-          items={[{ id: 'teams', label: t('teams.title') }, { id: 'archive', label: t('groups.archive'), disabled: busy || view.group.archived, danger: true },
-            { id: 'delete', label: t('groups.delete'), disabled: busy, danger: true }]}
-          onSelect={id => {
-            setMenu(false);
-            menuTrigger.current?.focus({ preventScroll: true });
-            if (id === 'teams') setTeamsOpen(true);
-            else if (id === 'delete') (onDelete ?? setDeleting)(view.group);
-            else if (id === 'archive') setArchiving(true);
-          }} />
       </div>
     </header>}
     {teamsOpen && <TeamRecipes view={view} bots={bots} actions={actions} onClose={() => setTeamsOpen(false)} onSaved={() => Promise.all([catalog.refresh(), actions.catalog.refresh()])} t={t} />}
     {(error || snapshot.error) && <p role="alert">{t(error ? 'groups.conflict' : 'groups.disconnected')}</p>}
     {overMemberLimit && <p role="status">{t('groups.memberLimitBlocked', { limit })}</p>}
-    <div className={styles.overviewFacts}>
-      <span><StateDot state={view.running ? 'ongoing' : view.group.archived ? 'idle' : 'done'} />{t(view.running ? 'groups.running' : view.group.archived ? 'groups.archived' : 'groups.ready')}</span>
-      {view.group.modelSelection && <span>{t('groups.modelSourceGroup')}: {view.group.modelSelection.provider} / {view.group.modelSelection.model}</span>}
-      {permissionState && <GroupPermissionLabel state={permissionState} t={t} />}
-    </div>
+    {(showHeader || showTabs || view.group.modelSelection || permissionState) && (
+      <div className={styles.overviewFacts}>
+        {(showHeader || showTabs) && <span><StateDot state={view.running ? 'ongoing' : view.group.archived ? 'idle' : 'done'} />{t(view.running ? 'groups.running' : view.group.archived ? 'groups.archived' : 'groups.ready')}</span>}
+        {view.group.modelSelection && <span>{t('groups.modelSourceGroup')}: {view.group.modelSelection.provider} / {view.group.modelSelection.model}</span>}
+        {permissionState && <GroupPermissionLabel state={permissionState} t={t} />}
+      </div>
+    )}
     {showTabs && <div className={styles.overviewTabs}><SegmentedTabs label={t('groups.manage')} value={currentSection}
       onChange={selectSection} items={tabs} /></div>}
     <RetainedPanel active={currentSection === 'members'} id={`${uid}-members-panel`} labelledBy={`${uid}-members`}>
-      {!showHeader && onEdit && canEditMembers(view) && <MemberEditAction view={view} onEdit={onEdit} disabled={busy || !!snapshot.error} t={t} />}
-      <GroupMembersView key={JSON.stringify(groupKey(view.group))} view={view} bots={bots} actions={actions} active={visible && currentSection === 'members'} onOpenBot={onOpenBot} onAskBot={onAskBot} executionBridge={executionBridge} t={t} />
-      {followUp && <FollowUpPanel source={followUp} subject={subject} mode="summary" editable={!view.group.archived}
+      {visible && currentSection === 'members' && <GroupExportSettings group={view.group} actions={actions} bots={bots} onSaved={catalog.refresh} t={t} />}
+      {!editingRoster && <MemberEditAction view={view} onEdit={next => { if (onEdit) onEdit(next); else setEditingRoster(true); }} disabled={busy || !!snapshot.error || !canEditMembers(view)} t={t} />}
+      {editingReason && <p role="status">{t(editingReason)}</p>}
+      {editingRoster ? (
+        <InlineRosterManagement
+          key={`${currentGroupKey}:${view.group.membershipRevision}`}
+          initial={view}
+          actions={actions}
+          bots={bots}
+          afterRefresh={() => catalog.refresh()}
+          onClose={() => setEditingRoster(false)}
+          t={t}
+        />
+      ) : compactSettings ? (
+        <GroupMembersList summary={summary} actions={actions} bots={bots} onOpenBot={onOpenBot} openBotLabel={t('chat.openChat')} t={t} />
+      ) : (
+        <GroupMembersView key={JSON.stringify(groupKey(view.group))} view={view} bots={bots} actions={actions} active={visible && currentSection === 'members'} onOpenBot={onOpenBot} onAskBot={onAskBot} executionBridge={executionBridge} t={t} />
+      )}
+      {!editingRoster && followUp && <FollowUpPanel source={followUp} subject={subject} mode="summary" editable={!view.group.archived}
         active={visible && currentSection === 'members'} onShowAll={() => {
           selectSection('activity');
           document.getElementById(`${uid}-activity`)?.focus();
         }} t={t} />}
+    </RetainedPanel>
+    <RetainedPanel active={currentSection === 'rules'} id={`${uid}-rules-panel`} labelledBy={`${uid}-rules`}>
+      {view.group.supergroup ? (
+        <p>{t('simple.automaticTeam')}</p>
+      ) : (
+        <section className={styles.collaborationSettings} data-group-collaboration-settings="" aria-label={t('groups.view.rules')}>
+          <h4 className={styles.collaborationHeader}>{t('groups.view.rules')}</h4>
+          <p className={styles.modeHint} data-group-routing-hint="">{t('groups.rules.routingHint')}</p>
+          <label className={styles.collaborationField}>
+            <span>{t('groups.mode')}</span>
+            <select
+              className={`${styles.collaborationControl} ${styles.collaborationSelect}`}
+              data-group-settings-mode=""
+              value={activeMode}
+              disabled={busy || view.group.archived || view.group.state !== 'ready'}
+              onChange={(event) => {
+                const nextMode = event.currentTarget.value as GroupRecord['mode'];
+                setCollabSavedKey(undefined);
+                setCollabDraft({
+                  base: collabBaselineKey,
+                  mode: nextMode,
+                  onDemand: nextMode === 'natural'
+                    ? (activeMode === 'natural' ? activeOnDemand : (view.group.onDemand ?? true))
+                    : activeOnDemand,
+                  playbook: activePlaybook,
+                  starterPrompt: activeStarter,
+                });
+              }}
+            >
+              <option value="natural">{t('groups.natural')}</option>
+              <option value="mention">{t('groups.mention')}</option>
+              <option value="round-robin">{t('groups.round-robin')}</option>
+            </select>
+          </label>
+          <p className={styles.modeHint} data-group-mode-hint="">{t(`groups.modeHint.${activeMode}`)}</p>
+          {activeMode === 'natural' ? (
+            <>
+              <label className={styles.onDemandToggle}>
+                <input
+                  type="checkbox"
+                  data-group-settings-ondemand=""
+                  checked={activeOnDemand}
+                  disabled={busy || view.group.archived || view.group.state !== 'ready'}
+                  onChange={(event) => {
+                    const nextOnDemand = event.currentTarget.checked;
+                    setCollabSavedKey(undefined);
+                    setCollabDraft({
+                      base: collabBaselineKey,
+                      mode: activeMode,
+                      onDemand: nextOnDemand,
+                      playbook: activePlaybook,
+                      starterPrompt: activeStarter,
+                    });
+                  }}
+                />
+                {t('teams.onDemand')}
+              </label>
+              <p className={styles.modeHint}>{t('teams.onDemandHint')}</p>
+            </>
+          ) : (
+            <p className={styles.modeHint} data-group-ondemand-note="">{t('teams.onDemandNaturalOnly')}</p>
+          )}
+          <label className={styles.collaborationField}>
+            <span>{t('groups.collaboration.playbook')}</span>
+            <textarea
+              className={`${styles.collaborationControl} ${styles.collaborationTextarea}`}
+              data-group-settings-playbook=""
+              rows={compactSettings ? 3 : 4}
+              disabled={busy || view.group.archived || view.group.state !== 'ready'}
+              placeholder={t('groups.collaboration.playbookPlaceholder')}
+              value={activePlaybook}
+              onChange={(event) => {
+                setCollabSavedKey(undefined);
+                const nextValue = event.currentTarget.value;
+                setCollabDraft({
+                  base: collabBaselineKey,
+                  mode: activeMode,
+                  onDemand: activeOnDemand,
+                  playbook: nextValue,
+                  starterPrompt: activeStarter,
+                });
+              }}
+            />
+          </label>
+          <p className={playbookOverLimit ? styles.collaborationCounterError : styles.collaborationCounter} role={playbookOverLimit ? 'alert' : undefined}>
+            {t('groups.collaboration.playbookBytes', { current: playbookBytes, max: GROUP_PLAYBOOK_MAX_BYTES })}
+          </p>
+          <label className={styles.collaborationField}>
+            <span>{t('groups.collaboration.starterPrompt')}</span>
+            <input
+              type="text"
+              className={styles.collaborationControl}
+              data-group-settings-starter=""
+              maxLength={GROUP_STARTER_MAX_CHARS}
+              disabled={busy || view.group.archived || view.group.state !== 'ready'}
+              placeholder={t('groups.collaboration.starterPlaceholder')}
+              value={activeStarter}
+              onChange={(event) => {
+                setCollabSavedKey(undefined);
+                const nextValue = event.currentTarget.value;
+                setCollabDraft({
+                  base: collabBaselineKey,
+                  mode: activeMode,
+                  onDemand: activeOnDemand,
+                  playbook: activePlaybook,
+                  starterPrompt: nextValue,
+                });
+              }}
+            />
+          </label>
+          <p className={styles.modeHint}>{t('groups.collaboration.starterHint')}</p>
+          <div className={styles.collaborationActions}>
+            <Button
+              variant="primary"
+              size="sm"
+              data-group-collaboration-save=""
+              disabled={busy || view.group.archived || view.group.state !== 'ready' || !collabDirty || playbookOverLimit || starterOverLimit}
+              onClick={() => {
+                const savedOnDemand = activeMode === 'natural' ? activeOnDemand : committedOnDemand;
+                const nextBaselineKey = `${currentGroupKey}:${activeMode}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
+                setBusy(true);
+                setError(false);
+                setCollabSavedKey(undefined);
+                void actions
+                  .remote()
+                  .edit(groupKey(view.group), {
+                    expectedRevision: view.group.revision,
+                    expectedMembershipRevision: view.group.membershipRevision,
+                    name: view.group.name,
+                    mode: activeMode,
+                    ...(activeMode === 'natural' ? { onDemand: activeOnDemand } : {}),
+                    members: members.map(member => member.bot),
+                    playbook: trimmedPlaybook ? trimmedPlaybook : null,
+                    starterPrompt: trimmedStarter ? trimmedStarter : null,
+                  })
+                  .then((result) => {
+                    unwrapGroup(result);
+                    setCollabDraft(undefined);
+                    setCollabSavedKey(nextBaselineKey);
+                    return Promise.all([catalog.refresh(), actions.catalog.refresh()]);
+                  })
+                  .catch(() => setError(true))
+                  .finally(() => setBusy(false));
+              }}
+            >
+              {t('groups.collaboration.save')}
+            </Button>
+            {collabDirty && (
+              <Button
+                variant="outline"
+                size="sm"
+                data-group-collaboration-reset=""
+                disabled={busy}
+                onClick={() => {
+                  setCollabDraft(undefined);
+                  setCollabSavedKey(undefined);
+                }}
+              >
+                {t('groups.collaboration.reset')}
+              </Button>
+            )}
+          </div>
+          {collabSaved && <p role="status" className={styles.modeHint} data-group-collaboration-saved="">{t('groups.collaboration.saved')}</p>}
+        </section>
+      )}
     </RetainedPanel>
     <RetainedPanel active={currentSection === 'activity'} id={`${uid}-activity-panel`} labelledBy={`${uid}-activity`}>
       {followUp && <FollowUpPanel source={followUp} subject={subject} mode="detail" editable={!view.group.archived}
@@ -275,28 +516,39 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
         })} />
     </RetainedPanel>
     <RetainedPanel active={currentSection === 'settings'} id={`${uid}-settings-panel`} labelledBy={`${uid}-settings`}>
-      {visible && currentSection === 'settings' && <GroupExportSettings group={view.group} actions={actions} bots={bots} onSaved={catalog.refresh} t={t} />}
-      {onEdit && <MemberEditAction view={view} onEdit={onEdit} disabled={busy || !!snapshot.error || !canEditMembers(view)} t={t} />}
-      {editingReason && <p role="status">{t(editingReason)}</p>}
-      {compactSettings ? <details><summary>{t('botMode.advanced')}</summary><GroupSettingsView view={view} bots={bots} t={t} /></details> : <GroupSettingsView view={view} bots={bots} t={t} />}
-      {view.group.supergroup ? (
-        <p>{t('simple.automaticTeam')}</p>
-      ) : view.group.mode === 'natural' ? (
-        <>
-          <label className={styles.onDemandToggle}>
-            <input type="checkbox" checked={view.group.onDemand ?? false} disabled={busy || view.group.archived} onChange={event => {
-              const onDemand = event.currentTarget.checked; setBusy(true); setError(false);
-              void actions.remote().edit(groupKey(view.group), { expectedRevision: view.group.revision, expectedMembershipRevision: view.group.membershipRevision,
-                name: view.group.name, mode: view.group.mode, members: members.map(member => member.bot), onDemand,
-              }).then(result => { unwrapGroup(result); return Promise.all([catalog.refresh(), actions.catalog.refresh()]); }).catch(() => setError(true)).finally(() => setBusy(false));
-            }} />{t('teams.onDemand')}</label>
-          <p>{t('teams.onDemandHint')}</p>
-        </>
-      ) : (
-        <p className={styles.modeHint} data-group-ondemand-note="">{t('teams.onDemandNaturalOnly')}</p>
+      <section className={styles.settingsBlock} data-group-settings-info="" aria-label={t('groups.settings.info')}>
+        <h4 className={styles.settingsBlockHeading}>{t('groups.settings.info')}</h4>
+        <GroupSettingsView view={view} bots={bots} t={t} />
+      </section>
+      {!view.group.supergroup && (
+        <section className={styles.settingsBlock} data-group-settings-team="" aria-label={t('groups.settings.teamAndTown')}>
+          <h4 className={styles.settingsBlockHeading}>{t('groups.settings.teamAndTown')}</h4>
+          <div className={styles.settingsBlockActions}>
+            <Button variant="outline" size="sm" data-group-teams="" disabled={busy || view.group.archived} onClick={() => setTeamsOpen(true)}>
+              {t('teams.title')}
+            </Button>
+            {canSaveGroupToTown && (
+              <Button variant="outline" size="sm" data-group-save-town="" disabled={busy} onClick={saveGroupToTown}>
+                {t('town.saveGroupToTown')}
+              </Button>
+            )}
+          </div>
+          {townSaved && <p role="status" className={styles.modeHint}>{t('town.savedNotice')}</p>}
+        </section>
       )}
-      {!showHeader && <Button variant="outline" onClick={() => setTeamsOpen(true)}>{t('teams.title')}</Button>}
-      {!showHeader && <Button variant="outline" disabled={busy} onClick={() => (onDelete ?? setDeleting)(view.group)}>{t('groups.delete')}</Button>}
+      <section className={styles.settingsDangerBlock} data-group-settings-danger="" aria-label={t('groups.settings.dangerZone')}>
+        <h4 className={styles.settingsBlockHeading}>{t('groups.settings.dangerZone')}</h4>
+        <div className={styles.settingsBlockActions}>
+          {!view.group.supergroup && (
+            <Button variant="outline" size="sm" data-group-archive="" disabled={busy || view.group.archived} onClick={() => setArchiving(true)}>
+              {t('groups.archive')}
+            </Button>
+          )}
+          <Button variant="outline" size="sm" data-group-delete="" disabled={busy} onClick={() => (onDelete ?? setDeleting)(view.group)}>
+            {t('groups.delete')}
+          </Button>
+        </div>
+      </section>
     </RetainedPanel>
     {deleting && <GroupDeleteDialog group={deleting} actions={actions} onClose={() => setDeleting(undefined)} onDeleted={onDeleted} t={t} />}
     {archiving && <Modal title={t('groups.archiveConfirmTitle')} busy={busy} onClose={() => setArchiving(false)} t={t}>
@@ -382,6 +634,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
       const unavailable = !bot || view.unavailableMemberIds.includes(member.id);
       const delivery = latestMemberDelivery(view, member.id);
       const model = groupMemberModel(view.group, member, bot);
+      const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
       const hasDescription = description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description);
       const state = unavailable ? 'warning' : !member.enabled ? 'idle' : delivery?.state === 'failed' ? 'error'
@@ -399,6 +652,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
             <strong className={styles.memberOverviewName}>{name}</strong>
             <span className={styles.memberOverviewState}><StateDot state={state} />{unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : delivery ? t(`groups.${delivery.state}`) : t('groups.idle')}</span>
           </div>
+          {assignedRole && <p className={styles.memberAssignedRole} data-group-member-role={member.id}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {hasDescription && <p className={styles.memberOverviewDescription}>{description}</p>}
           <p className={styles.memberOverviewMeta}>
             {model.selection ? `${model.selection.provider} / ${model.selection.model} · ${t(model.source)}` : t(model.source)}
@@ -481,7 +735,6 @@ export function GroupSettingsView({ view, bots, t }: { view: GroupView; bots: re
   }).length;
   return <section className={styles.settingsOverview} aria-label={t('groups.view.settings')}>
     <dl>
-      <dt>{t('groups.mode')}</dt><dd>{t(`groups.${view.group.mode}`)}</dd>
       <dt>{t('groups.cwd')}</dt><dd><PathLabel path={view.group.cwd} /></dd>
       <dt>{t('groups.modelGroupDefault')}</dt><dd>{view.group.modelSelection ? `${view.group.modelSelection.provider} / ${view.group.modelSelection.model}` : t('groups.modelSourceDsh')}</dd>
       <dt>{t('groups.modelOverrides')}</dt><dd>{t('groups.modelOverrideCount', { count: overrides })}</dd>

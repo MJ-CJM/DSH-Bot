@@ -31,9 +31,11 @@ export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
   const { id, createdAt, revision, membershipRevision } = group;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Revisions and manual refresh invalidate the remote reader snapshot.
   useEffect(() => {
+    const remote = actions.remote();
+    if (!remote.getExportApprovalSettings) return;
     let current = true;
     setSettings(undefined);
-    void actions.remote().getExportApprovalSettings({ groupId: id, groupCreatedAt: createdAt }).then(unwrapGroup).then(value => {
+    void remote.getExportApprovalSettings({ groupId: id, groupCreatedAt: createdAt }).then(unwrapGroup).then(value => {
       if (current) {
         setSettings(value);
         setProblem(previous => previous === 'load' ? undefined : previous);
@@ -63,13 +65,46 @@ export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
       if (mounted.current) setBusy(false);
     }
   };
+  const saveAll = async (snapshot: ExportSettings) => {
+    const targets = snapshot.eligibleBots.filter(bot => !snapshot.enabledBots.some(row => sameBot(row, bot)));
+    if (lock.current || !snapshot.canEnable || !targets.length) return;
+    lock.current = true;
+    setBusy(true);
+    setProblem(undefined);
+    setSelected(undefined);
+    try {
+      let revision = snapshot.groupRevision;
+      const membershipRevision = snapshot.membershipRevision;
+      for (const bot of targets) {
+        const updated = unwrapGroup(
+          await actions.remote().setExportApproval(groupKey(group), bot, true, revision, membershipRevision),
+        );
+        revision = typeof updated?.revision === 'number' ? updated.revision : revision + 1;
+      }
+    } catch (error) {
+      if (mounted.current) setProblem(hasOperationCode(error, 'conflict') ? 'changed' : 'save');
+    } finally {
+      if (mounted.current) setAttempt(value => value + 1);
+      await Promise.allSettled([onSaved(), actions.catalog.refresh(), actions.messageView(groupKey(group)).refresh()]);
+      lock.current = false;
+      if (mounted.current) setBusy(false);
+    }
+  };
   const confirm = selected && settings && selected.settings.groupRevision === settings.groupRevision &&
     selected.settings.membershipRevision === settings.membershipRevision && settings.canEnable ? selected : undefined;
   useEffect(() => { if (confirm) confirmation.current?.focus(); }, [confirm]);
   const members = settings ? [...settings.eligibleBots, ...settings.enabledBots.filter(bot =>
     !settings.eligibleBots.some(member => sameBot(bot, member)))] : [];
+  const unenabledBots = settings ? settings.eligibleBots.filter(bot =>
+    !settings.enabledBots.some(row => sameBot(row, bot))) : [];
   return <section className={styles.exportPolicySettings} aria-label={t('groups.export.policies')} data-group-export-settings={id}>
-    <h4>{t('groups.export.policies')}</h4>
+    <div className={styles.exportPolicyHeader}>
+      <h4>{t('groups.export.policies')}</h4>
+      {settings?.canEnable && unenabledBots.length > 0 && (
+        <Button type="button" variant="outline" size="sm" data-export-policy-enable-all="" disabled={busy}
+          onClick={() => { void saveAll(settings); }}>{t('groups.export.policyEnableAll')}</Button>
+      )}
+    </div>
     <p>{t('groups.export.policyFutureOnly')}</p>
     {problem && <p role="alert">{t(problem === 'changed' ? 'groups.export.policyChanged' : problem === 'save' ? 'groups.export.policySaveFailed' : 'groups.export.policyLoadFailed')} <Button variant="ghost" size="sm" type="button" disabled={busy} onClick={refresh}>{t('bots.refresh')}</Button></p>}
     {!settings && !problem && <p role="status">{t('groups.loading')}</p>}

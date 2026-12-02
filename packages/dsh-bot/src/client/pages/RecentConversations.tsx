@@ -3,7 +3,7 @@ import { previewText, relativeTime } from '../activity-view.js';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import { GroupAvatar } from '../components/GroupAvatar.js';
 import { GroupDeleteDialog } from '../components/GroupDeleteDialog.js';
-import type { GroupRecord } from '../../shared/groups.js';
+import { groupKey, type GroupRecord } from '../../shared/groups.js';
 import { BotIdentity } from '../components/BotIdentity.js';
 import { SearchField } from '../components/SearchField.js';
 import { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -100,12 +100,27 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
     </div>}
     <ul className={styles.recentList}>
       {rows.map(row => <li key={row.key} className={styles.recentRow} data-directory-kind={row.kind} data-directory-id={row.id} data-directory-created-at={row.createdAt} data-directory-selected={selection === row.key ? '' : undefined}>
-        <button type="button" data-directory-open="" data-bot-id={row.entry?.bot.id} aria-label={row.name} className={styles.recentOpen} disabled={model.busy || model.navigating} onClick={() => { void open(row); }}>
+        <button type="button" {...(mode === 'bots' ? { 'data-directory-detail': '' } : { 'data-directory-open': '' })} data-bot-id={row.entry?.bot.id} aria-label={row.name} className={styles.recentOpen} disabled={mode === 'bots' ? model.busy : (model.busy || model.navigating)} onClick={() => { if (mode === 'bots') profile(row); else void open(row); }}>
           {row.entry ? <BotIdentity bot={{ ...row.entry.bot, name: row.name }} size={36} preview={unavailable.has(row.id) || row.entry.status?.mainSessionState === 'unavailable' ? t('activity.mainUnavailable') : previewText(row.preview, t) || (row.entry.bot.description === row.name || /^bot-[a-z0-9-]+$/i.test(row.entry.bot.description) ? '' : builtinDescription(row.entry.bot, t('activity.locale'))) || t('bots.noSessions')} disambiguate={allRows.filter(candidate => candidate.name === row.name).length > 1} /> : <><GroupAvatar size={36} members={row.group?.members} bots={model.entries.map(entry => entry.bot)} label={row.name} /><span className={styles.recentBody}>{row.name}<span className={styles.activityPreview}>{allRows.filter(candidate => candidate.name === row.name).length > 1 ? row.id : row.group?.running ? t('groups.running') : t('groups.title')}</span></span></>}
           {mode === 'bots' && row.entry?.status?.preset.state !== 'ok' && <span className={styles.hint}>{text(row.entry?.status?.preset.state === 'broken' ? 'card.statusBroken' : row.entry?.status?.preset.state === 'missing' ? 'card.statusMissing' : 'card.statusUnknown')}</span>}
           {!!row.unread && <span data-unread="" role="img" aria-label={t('activity.unreadCount', { count: row.unread })}>●</span>}
           {!!row.at && <time className={styles.relativeTime} dateTime={new Date(row.at).toISOString()}>{relativeTime(row.at, t('activity.locale'))}</time>}
         </button>
+        {mode === 'bots' && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className={styles.directoryChat}
+            data-directory-open=""
+            data-directory-chat=""
+            aria-label={`${t('chat.openChat')} · ${row.name}`}
+            title={t('chat.openChat')}
+            disabled={model.busy || model.navigating}
+            onClick={() => { void open(row); }}
+          >
+            {t('rightTab.openChat')}
+          </Button>
+        )}
         {recentPreferences.get(row.key)?.pinned && <span className={styles.directoryPinned} data-directory-pinned="">{t('chat.pinned')}</span>}
         <Menu open={menu === row.key} onClose={() => setMenu(undefined)} align="end" portal autoFocus
           anchor={<Button variant="ghost" className={styles.quietAction} aria-label={`${t('card.more')} ${row.name}`} aria-haspopup="menu" aria-expanded={menu === row.key} onClick={event => {
@@ -115,11 +130,26 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
           items={[
             { id: 'pinned', label: text(recentPreferences.get(row.key)?.pinned ? 'chat.unpin' : 'chat.pin') },
             ...(mode === 'recent' ? [{ id: 'hidden', label: text(hidden ? 'chat.restore' : 'chat.hide') }] : []),
-            { id: 'profile', label: text('chat.profile') },
+            ...(mode === 'recent' ? [{ id: 'profile', label: text('chat.profile') }] : []),
+            ...(row.entry && page.town ? [{ id: 'save-town', label: t('town.saveBotToTown') }] : []),
+            ...(row.group && !row.group.group.supergroup && !row.group.group.archived && groups?.saveToTown
+              ? [{ id: 'save-town', label: t('town.saveGroupToTown') }]
+              : []),
             { id: 'delete', label: t(row.entry ? 'actions.delete' : 'groups.delete'), danger: true },
           ]}
           onSelect={id => { setMenu(undefined); menuTrigger.current?.focus({ preventScroll: true });
             if (id === 'pinned' || id === 'hidden') update(row.key, id);
+            else if (id === 'save-town' && row.entry && page.town) {
+              void page.town.captureBot({ bot: { botId: row.entry.bot.id, botCreatedAt: row.entry.bot.createdAt } }).then(
+                () => model.setToast?.({ text: t('town.savedNotice'), error: false }),
+                () => model.setToast?.({ text: t('town.errorGeneric'), error: true }),
+              );
+            } else if (id === 'save-town' && row.group && groups?.saveToTown) {
+              void groups.saveToTown(groupKey(row.group.group)).then(
+                () => model.setToast?.({ text: t('town.savedNotice'), error: false }),
+                () => model.setToast?.({ text: t('town.errorGeneric'), error: true }),
+              );
+            }
             else if (id === 'delete' && row.entry) model.open({ kind: 'delete', bot: row.entry.bot });
             else if (id === 'delete' && row.group) { setDeletedName(undefined); setDeleting(row.group.group); }
             else profile(row);

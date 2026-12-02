@@ -3,15 +3,14 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client';
-import { Button, SegmentedTabs, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives';
-import { groupKey, type GroupSummary, type GroupView } from '../shared/groups.js';
+import { Button, SegmentedTabs, StateDot, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives';
+import { groupKey, type GroupSummary } from '../shared/groups.js';
 import type { BotRecord } from '../shared/schema.js';
 import type { ExecutionBridge } from './group-execution.js';
 import { unwrapGroup, type GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import { GroupAvatar } from './components/GroupAvatar.js';
-import { GroupMembersList, GroupOverview } from './components/GroupOverview.js';
-import { GroupRosterEditor } from './components/GroupsPanel.js';
+import { GroupOverview } from './components/GroupOverview.js';
 import { SettingsDrafts, useSettingsNavigation } from './components/SettingsNavigation.js';
 import { WorkMaterials, type WorkMaterialsActions } from './work-materials.js';
 import { useStyleSheet } from './use-style-sheet.js';
@@ -23,7 +22,7 @@ const tabKind = 'dsh-bot-group-details';
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap { 'dsh-bot-group-details': { id: string; createdAt: number } }
 }
-const sections = ['details', 'activity', 'materials', 'members', 'settings'] as const;
+const sections = ['members', 'rules', 'activity', 'materials', 'settings'] as const;
 type Section = typeof sections[number];
 type Dependencies = {
   actions: GroupActions;
@@ -84,7 +83,6 @@ function GroupMaterials({ summary, actions, t }: { summary: GroupSummary; action
   });
   const inputs = view.messages.filter(message => message.authorKind === 'user' || message.attachments?.length);
   return <section aria-busy={busy} data-group-materials="">
-    <p>{t('botMode.materialScope')}</p>
     {failed && <p role="alert">{t('activity.openError')}</p>}
     {results.length > 0 && <section><h4>{t('botMode.results')}</h4>{results.map(({ delivery, message }) =>
       <Button key={delivery.id} disabled={busy} variant="ghost" onClick={() => open(signal => actions.openRun(key, delivery.turnId, signal, { messageId: message.id, seq: message.seq }))}>
@@ -104,8 +102,7 @@ function GroupDetails({ summary, actions, bots, work, executionBridge, openOrigi
   { summary: GroupSummary; close(): void } & PropsLocale<'dsh-bot'>) {
   useStyleSheet('groups', css);
   const botState = useSyncExternalStore(bots.subscribe, bots.getSnapshot);
-  const [section, setSection] = useState<Section>('details');
-  const [editing, setEditing] = useState<GroupView>();
+  const [section, setSection] = useState<Section>('members');
   const navigation = useSettingsNavigation(t);
   const [stopping, setStopping] = useState(false);
   const stopLock = useRef(false);
@@ -113,15 +110,26 @@ function GroupDetails({ summary, actions, bots, work, executionBridge, openOrigi
   const uid = useId();
   const records = botState.entries.map(row => row.bot);
   const { group, members } = summary;
-  const labels = { details: 'botMode.details', activity: 'botPanel.tasks', materials: 'botMode.materials', members: 'groups.members', settings: 'simple.groupSettings' } as const;
+  const labels = {
+    members: 'groups.view.membersRoles',
+    rules: 'groups.view.rules',
+    activity: 'groups.view.activity',
+    materials: 'botMode.materials',
+    settings: 'groups.view.settings',
+  } as const;
   const tabs = sections.map(value => ({ value, label: t(labels[value]), id: `${uid}-${value}`, panelId: `${uid}-panel` })) as [SegmentedTab<Section>, ...SegmentedTab<Section>[]];
   return <SettingsDrafts.Provider value={navigation.registry}><section className={`${styles.panel} ${styles.overview} ${styles.groupDetails}`} data-group-details={group.id} aria-label={t('botMode.detailsAndMaterials')}>
     <header className={styles.overviewHeader}><GroupAvatar size={40} members={members.filter(member => member.removedAt === undefined)} bots={records} />
       <div className={styles.overviewIdentity}><h3>{group.name}</h3><p>{t('navigation.memberCount', { count: members.filter(member => member.removedAt === undefined).length })}</p></div>
       <Button variant="ghost" size="sm" onClick={() => navigation.leave(close)}>{t('actions.close')}</Button>
     </header>
+    <p className={styles.groupDetailsStatus} data-group-details-status=""><StateDot state={summary.running ? 'ongoing' : group.archived ? 'idle' : 'done'} />{t(group.archived ? 'groups.archived' : summary.running ? 'groups.running' : 'groups.ready')}</p>
+    {group.supergroup && <>
+      <p className={styles.modeHint}>{t('botMode.groupScope')}</p>
+      <Button variant="ghost" onClick={() => { setFailed(false); void openOrigin(summary).catch(() => setFailed(true)); }}>{t('taskSupport.openOrigin')}</Button>
+    </>}
     <div className={styles.groupDetailsTabs}><SegmentedTabs label={t('botMode.detailsAndMaterials')} value={section} onChange={next => {
-      if (next !== section) navigation.leave(() => { setEditing(undefined); setSection(next); });
+      if (next !== section) navigation.leave(() => { setSection(next); });
     }} items={tabs} /></div>
     {failed && <p role="alert">{t('activity.openError')}</p>}
     {group.supergroup && summary.running && <Button variant="ghost" disabled={stopping} onClick={() => {
@@ -132,21 +140,14 @@ function GroupDetails({ summary, actions, bots, work, executionBridge, openOrigi
       void stopWork(summary).catch(() => setFailed(true)).finally(() => { stopLock.current = false; setStopping(false); });
     }}>{t('supergroup.stop')}</Button>}
     <div id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-${section}`}>
-      {section === 'details' && <>
-        <p>{t(group.archived ? 'groups.archived' : summary.running ? 'groups.running' : 'groups.ready')}</p>
-        <p>{t(group.supergroup ? 'botMode.groupScope' : 'botMode.materialScope')}</p>
-        {group.supergroup && <Button variant="ghost" onClick={() => { setFailed(false); void openOrigin(summary).catch(() => setFailed(true)); }}>{t('taskSupport.openOrigin')}</Button>}
-      </>}
-      {section === 'materials' && <>
+      {section === 'materials' ? <>
+        <p className={styles.modeHint}>{t('botMode.materialScope')}</p>
         {group.supergroup && <WorkMaterials scope={{ group: groupKey(group) }} sessionId={group.rootSessionId} actions={work} bots={records} t={t} />}
         <GroupMaterials summary={summary} actions={actions} t={t} />
-      </>}
-      {section === 'members' && <GroupMembersList summary={summary} actions={actions} bots={records} onEdit={setEditing} openBotLabel={t('chat.openChat')}
-        onOpenBot={bot => { setFailed(false); void openBot(bot).catch(() => setFailed(true)); }} t={t} />}
-      {(section === 'activity' || section === 'settings') && <GroupOverview summary={summary} actions={actions} bots={records}
-        section={section} showHeader={false} showTabs={false} compactSettings executionBridge={executionBridge} onEdit={setEditing} onDeleted={close} t={t} />}
+      </> : <GroupOverview summary={summary} actions={actions} bots={records}
+        section={section} showHeader={false} showTabs={false} compactSettings executionBridge={executionBridge}
+        onOpenBot={bot => { setFailed(false); void openBot(bot).catch(() => setFailed(true)); }} onDeleted={close} t={t} />}
     </div>
-    {editing && <GroupRosterEditor bots={records} initial={editing} actions={actions} onClose={() => setEditing(undefined)} t={t} />}
     {navigation.confirmation}
   </section></SettingsDrafts.Provider>;
 }

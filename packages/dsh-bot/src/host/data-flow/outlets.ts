@@ -43,11 +43,15 @@ export class ManagedOutlets {
       this.kernel.assertReadable(); this.kernel.assertOwnership();
       const old = this.kernel.domain.table('flow_sessions').get(sessionId)?.label;
       const next = old ? mergeLabels(old, label) : label;
-      if (old && isDeepStrictEqual(old, next) && next.sourceVersions.every(id =>
-        new MemoryLineage(this.kernel).seen(sessionId).includes(id))) return;
+      const committed = next.readers === 'shared' ? new MemoryLineage(this.kernel).versions(next.sourceVersions) : undefined;
+      const receiptVersions = committed
+        ? next.sourceVersions.filter(versionId => committed.get(versionId)?.scope !== 'private')
+        : next.sourceVersions;
+      if (old && isDeepStrictEqual(old, next) && receiptVersions.every(versionId =>
+        new MemoryLineage(this.kernel).seen(sessionId).includes(versionId))) return;
       await this.kernel.domain.table('flow_sessions').put(sessionId, { sessionId, label: next });
       const id = randomUUID();
-      await this.kernel.domain.table('receipts').put(id, { id, sessionId, versionIds: next.sourceVersions,
+      await this.kernel.domain.table('receipts').put(id, { id, sessionId, versionIds: receiptVersions,
         epoch: this.kernel.epoch, state: 'read' });
     });
   }
@@ -60,10 +64,11 @@ export class ManagedOutlets {
   }
   draft(outlet: Outlet, bot: BotKey, sessionId: string, call: string, target: EgressTarget, content: string): FlowEnvelope {
     const label = this.label(sessionId), ids = [...new Set(label.sourceVersions)];
-    const live = [...this.kernel.snapshot.versions.values()];
+    const committed = new MemoryLineage(this.kernel).versions(ids);
+    const sourceRefs = ids.flatMap(id => committed.get(id)?.sourceRefs ?? []);
     return flowEnvelopeSchema.parse({ outlet, content, label, binding: {
       userScope: this.kernel.scope.scope.id, bot, invocation: `${sessionId}/${call}`, payloadVersion: randomUUID(),
-      sourceVersions: ids, sourceRefs: live.filter(v => ids.includes(v.versionId)).flatMap(v => v.sourceRefs), target,
+      sourceVersions: ids, sourceRefs, target,
       epoch: this.kernel.epoch, policyRevision: this.kernel.policyRevision,
     } });
   }

@@ -23,7 +23,8 @@ describe('single main conversation launch', () => {
       if (surface !== 'page') { await app.unmountPage(); container = surface === 'footer' ? await app.mountSidebar() : await app.mountRightTab(); }
       if (surface === 'footer') await openBotChats(container, language);
       const start = surface === 'right' ? required(container.querySelector<HTMLElement>('[role="option"]'))
-        : button(container, surface === 'page' ? 'Alpha Bot' : t['sidebar.newSession'].replace('{name}', 'Alpha Bot'));
+        : surface === 'page' ? required(container.querySelector<HTMLButtonElement>('[data-directory-chat]'))
+        : button(container, t['sidebar.newSession'].replace('{name}', 'Alpha Bot'));
       if (surface === 'right') await doubleClick(start);
       else await click(start);
       if (surface === 'page') {
@@ -41,9 +42,9 @@ describe('single main conversation launch', () => {
   it('reports Host refusal and retries the same main endpoint', async () => {
     const app = await mount('en');
     app.remote.methods.openConversationExact.mockResolvedValueOnce({ ok: false, error: new RemoteError('bot/unavailable', 'Main unavailable', {}) });
-    await click(button(app.container, 'Alpha Bot'));
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
     expect(app.openSession).not.toHaveBeenCalled(); expect(app.container.querySelector('[role="alert"]')).not.toBeNull();
-    await click(button(app.container, 'Alpha Bot'));
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
     expect(app.openSession).toHaveBeenCalledExactlyOnceWith('test-created-session');
   });
   it('ignores late open completion after the page unmounts', async () => {
@@ -51,7 +52,7 @@ describe('single main conversation launch', () => {
     app.remote.methods.openConversationExact.mockImplementationOnce(() => new Promise(resolve => {
       finish = () => resolve({ ok: true, value: { sessionId: 'late' } });
     }));
-    await click(button(app.container, 'Alpha Bot'));
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
     await app.unmountPage(); await act(async () => finish());
     expect(app.openSession).not.toHaveBeenCalled();
   });
@@ -60,7 +61,7 @@ describe('single main conversation launch', () => {
     app.remote.methods.openConversationExact.mockImplementationOnce(() => new Promise(resolve => {
       finish = () => resolve({ ok: true, value: { sessionId: 'late-main' } });
     }));
-    await click(button(app.container, 'Alpha Bot'));
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
     await openProfile(app);
     await act(async () => finish());
     expect(app.openSession).not.toHaveBeenCalled();
@@ -74,8 +75,8 @@ describe('single main conversation launch', () => {
         ? resolve({ ok: true, value: { sessionId: 'late-main' } })
         : reject(new Error('Late migration failure'));
     }));
-    await click(button(app.container, 'Alpha Bot'));
-    expect(button(app.container, 'Alpha Bot').disabled).toBe(true);
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
+    expect(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')).disabled).toBe(true);
     await openProfile(app);
     const edit = button(app.container, en.ui['card.edit']);
     expect(edit.disabled).toBe(false);
@@ -100,7 +101,7 @@ describe('single main conversation launch', () => {
     app.remote.methods.openConversationExact.mockImplementationOnce(() => new Promise(resolve => {
       finishOpen = () => resolve({ ok: true, value: { sessionId: 'late-main' } });
     }));
-    await click(button(app.container, 'Alpha Bot'));
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
     await openEditor(app);
     const update = app.remote.methods.update.getMockImplementation();
     let finishSave!: () => void;
@@ -153,8 +154,13 @@ describe('single main conversation launch', () => {
     expect(app.container.querySelector('[data-bot-detail] form')).not.toBeNull();
     expect(app.openSession).not.toHaveBeenCalled();
   });
-  it('clicking a Bot row opens its existing main conversation directly', async () => {
-    const app = await mount('en'); await click(button(app.container, 'Alpha Bot'));
+  it('clicking a Bot row opens detail while the per-row Chat button opens main conversation', async () => {
+    const app = await mount('en');
+    await click(button(app.container, 'Alpha Bot'));
+    expect(app.remote.methods.openConversationExact).not.toHaveBeenCalled();
+    expect(app.container.querySelector('[data-bot-detail="alpha-bot"]')).not.toBeNull();
+    await click(button(app.container, 'Back to My Bots'));
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-directory-chat]')));
     expect(app.remote.methods.openConversationExact).toHaveBeenCalledExactlyOnceWith({ botId: 'alpha-bot', botCreatedAt: 1 });
     expect(app.container.querySelector('[data-bot-detail="alpha-bot"]')).toBeNull();
   });

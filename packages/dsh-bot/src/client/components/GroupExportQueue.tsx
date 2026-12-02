@@ -33,7 +33,7 @@ export function GroupExportQueueLink({ view, actions, stale, t }: { view: GroupV
   const focus = () => {
     const target = [...document.querySelectorAll<HTMLElement>('[data-group-export-queue]')].find(node => node.dataset.groupExportQueue === view.group.id);
     if (!target) return false;
-    if (!stale) target.querySelector<HTMLButtonElement>('button[aria-expanded="false"],button[data-other-replies]')?.click();
+    if (!stale) (target.querySelector<HTMLButtonElement>('button[data-review-round]') ?? target.querySelector<HTMLButtonElement>('button[aria-expanded="false"],button[data-other-replies]'))?.click();
     target.scrollIntoView?.({ block: 'nearest' }); target.focus({ preventScroll: true });
     return true;
   };
@@ -46,15 +46,15 @@ export function GroupExportQueueLink({ view, actions, stale, t }: { view: GroupV
 
 /** One owner-only queue in the composer seat. Selection never grants authority;
  * every dispatch still carries its own exact Host-issued preview token. */
-export function GroupExportQueue({ view, bots, actions, t }: {
-  view: GroupView; bots: readonly BotRecord[]; actions: GroupActions;
+export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = false, t }: {
+  view: GroupView; bots: readonly BotRecord[]; actions: GroupActions; autoPreviewLatest?: boolean;
 } & PropsLocale<'dsh-bot'>) {
   const [items, setItems] = useState<Record<string, Item>>({});
   const [list, setList] = useState<ReviewList>(), [showLater, setShowLater] = useState(false), [busy, setBusy] = useState(false);
   const [batchSending, setBatchSending] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [staleResult, setStaleResult] = useState<StaleResult>();
-  const lock = useRef(false), alive = useRef(true), region = useRef<HTMLElement>(null), listId = useId();
+  const lock = useRef(false), alive = useRef(true), region = useRef<HTMLElement>(null), autoOpenedTurn = useRef<string>(), listId = useId();
   const currentView = useRef(view); currentView.current = view;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -159,17 +159,18 @@ export function GroupExportQueue({ view, bots, actions, t }: {
       });
     } finally { lock.current = false; if (alive.current) setBusy(false); }
   };
-  const reviewRound = async (candidates: GroupDelivery[]) => {
-    if (lock.current || view.group.archived || candidates.length < 2) return;
+  const reviewRound = async (candidates: GroupDelivery[], minCount = 2) => {
+    if (lock.current || view.group.archived || candidates.length < minCount) return;
+    const batch = candidates.length > 1;
     lock.current = true; setBusy(true); setAnnouncement('');
-    setList({ ids: candidates.map(row => row.id), batch: true });
+    setList({ ids: candidates.map(row => row.id), batch });
     setItems(previous => Object.fromEntries(Object.entries(previous).map(([id, item]) => [id, { ...item, selected: false }])));
     try {
-      await Promise.all(candidates.map(row => loadPreview(row, true)));
+      await Promise.all(candidates.map(row => loadPreview(row, batch)));
       await refresh();
     } finally { lock.current = false; if (alive.current) setBusy(false); }
   };
-  const decide = async (deliveries: GroupDelivery[], allow: boolean) => {
+  const decide = async (deliveries: GroupDelivery[], allow: boolean | 'always') => {
     if (lock.current || view.group.archived) return;
     const decisions = deliveries.flatMap(delivery => {
       const item = current(delivery);
@@ -234,7 +235,6 @@ export function GroupExportQueue({ view, bots, actions, t }: {
       }
     });
   };
-  if (!rows.length && !staleCount && !staleResult) return null;
   const orderedRows = [...rows].sort((a, b) => (turnsById.get(b.turnId)?.createdAt ?? 0) - (turnsById.get(a.turnId)?.createdAt ?? 0) || a.ordinal - b.ordinal);
   const openAll = () => setList({ ids: orderedRows.map(row => row.id), batch: false });
   const candidatesFor = (turnId: string) => pendingRows.filter(row => row.turnId === turnId && !handoff(row) &&
@@ -243,87 +243,145 @@ export function GroupExportQueue({ view, bots, actions, t }: {
   // Preserve row order and scroll position while new replies arrive. Only an explicit review opens them.
   const byId = new Map(rows.map(row => [row.id, row]));
   const listed = list?.ids.flatMap(id => byId.get(id) ?? []) ?? [];
+  const latestTurnId = orderedRows[0]?.turnId;
+  const latestCandidateKey = latestBatch.map(row => `${row.id}:${row.revision ?? ''}`).join(',');
+  const hasOpenPending = Boolean(list?.ids.some((id) => {
+    const row = byId.get(id);
+    return Boolean(row && statuses.get(id) === 'pending' && !finished(current(row).receipt));
+  }));
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only turn/candidate identity gates auto-open so unrelated parent re-renders never cancel the timer.
+  useEffect(() => {
+    if (!autoPreviewLatest || view.group.archived || hasOpenPending || !latestTurnId) return;
+    if (autoOpenedTurn.current === latestTurnId) return;
+    const candidates = candidatesFor(latestTurnId);
+    if (!candidates.length || lock.current) return;
+    const timer = setTimeout(() => {
+      if (!alive.current || lock.current) return;
+      autoOpenedTurn.current = latestTurnId;
+      void reviewRound(candidates, 1);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [autoPreviewLatest, view.group.archived, hasOpenPending, latestTurnId, latestCandidateKey]);
+  if (!rows.length && !staleCount && !staleResult) return null;
   const turns = [...new Set(listed.map(row => row.turnId))];
   const outsideCount = list ? pendingRows.filter(row => !list.ids.includes(row.id) && !finished(current(row).receipt)).length : 0;
   const batchButton = (candidates: GroupDelivery[]) => candidates.length > 1 &&
-    <button type="button" data-review-round={candidates[0]?.turnId} disabled={busy || view.group.archived}
+    <button type="button" className={styles.exportQueuePill} data-review-round={candidates[0]?.turnId} disabled={busy || view.group.archived}
       onClick={() => { void reviewRound(candidates); }}>{t('groups.export.reviewRound', { count: candidates.length })}</button>;
   const batchPreview = selected[0] && current(selected[0]).preview;
+  const batchHasGuest = selected.some(row => Boolean(turnsById.get(row.turnId)?.guestQuestion));
+  const noticeKey = (preview?: Preview) => preview?.sourceKind === 'private-memory'
+    ? 'groups.export.noticeMemory'
+    : preview?.sourceKind === 'local-tool'
+      ? 'groups.export.noticeLocalTool'
+      : 'groups.export.notice';
   return <section ref={region} tabIndex={-1} className={styles.exportQueue} aria-label={t('groups.export.queue')} data-group-export-queue={view.group.id}>
-    {rows.length > 0 && <div className={styles.exportQueueHeader}>
-      <button type="button" aria-expanded={Boolean(list)} aria-controls={listId} disabled={busy}
-        onClick={() => list ? setList(undefined) : openAll()}>{t('groups.export.queueCount', { count: pendingCount })}</button>
-      {!list && batchButton(latestBatch)}
-      {list && outsideCount > 0 && <button type="button" data-other-replies="" disabled={busy} onClick={openAll}>{t('groups.export.showOtherPending', { count: outsideCount })}</button>}
-      <span tabIndex={-1} role="status" aria-live="polite" data-export-batch-summary="">{announcement}</span>
-    </div>}
+    {rows.length > 0 && <>
+      <div className={styles.exportQueueHeader} data-export-queue-header="">
+        <button type="button" className={styles.exportQueueToggle} data-export-queue-toggle="" aria-expanded={Boolean(list)} aria-controls={listId} disabled={busy}
+          onClick={() => {
+            if (list) setList(undefined);
+            else if (autoPreviewLatest && latestBatch.length > 0 && latestBatch.length === pendingCount) void reviewRound(latestBatch, 1);
+            else openAll();
+          }}>{t('groups.export.queueCount', { count: pendingCount })}</button>
+        {!list && batchButton(latestBatch)}
+        {list && outsideCount > 0 && <button type="button" className={styles.exportQueuePill} data-other-replies="" disabled={busy} onClick={openAll}>{t('groups.export.showOtherPending', { count: outsideCount })}</button>}
+      </div>
+      <span tabIndex={-1} role="status" aria-live="polite" data-export-batch-summary="" className={announcement ? styles.exportQueueSummary : styles.srOnly}>{announcement}</span>
+    </>}
     {staleCount > 0 && <div className={styles.exportQueueExpired} data-group-expired-exports="" data-expired-count={staleCount}>
       <div className={styles.exportQueueExpiredCopy}><strong>{t('groups.export.expiredCount', { count: staleCount })}</strong><p>{t('groups.export.expiredReason')}</p></div>
-      <button type="button" data-close-stale-exports="" disabled={busy || view.group.archived} onClick={() => { void closeStale(); }}>{t('groups.export.closeExpired')}</button>
+      <button type="button" className={styles.exportSecondaryBtn} data-close-stale-exports="" disabled={busy || view.group.archived} onClick={() => { void closeStale(); }}>{t('groups.export.closeExpired')}</button>
     </div>}
     {staleResult && <p tabIndex={-1} role={typeof staleResult === 'string' ? 'alert' : 'status'} data-stale-exports-result=""
       data-closed-count={typeof staleResult === 'string' ? undefined : staleResult.closed}>
       {typeof staleResult === 'string' ? t(`groups.export.closeExpiredResult.${staleResult}`) : t('groups.export.closeExpiredResult.closed', { count: staleResult.closed })}
     </p>}
     {list && listed.length > 0 && <div id={listId} className={styles.exportQueueList}>
-      {!list.batch && <p>{t('groups.export.batchHint')}</p>}
+      {!list.batch && <p className={styles.exportQueueMeta}>{t('groups.export.batchHint')}</p>}
       {turns.map(turnId => {
         const turn = turnsById.get(turnId);
         const question = view.messages.find(message => message.id === turn?.inputMessageId)?.text;
         const turnRows = listed.filter(row => row.turnId === turnId);
-        const common = list.batch && turnRows.map(row => current(row).preview).find(preview => preview !== undefined);
+        const commonPreviews = list.batch ? turnRows.flatMap(row => {
+          const itemPreview = current(row).preview;
+          return itemPreview ? [itemPreview] : [];
+        }) : [];
+        const common = commonPreviews[0];
+        const commonNoticeKey = commonPreviews.some(itemPreview => itemPreview.sourceKind === 'private-memory')
+          ? 'groups.export.noticeMemory'
+          : commonPreviews.some(itemPreview => itemPreview.sourceKind === 'local-tool')
+            ? 'groups.export.noticeLocalTool'
+            : 'groups.export.notice';
         return <section key={turnId} className={styles.exportQueueTurn} aria-label={t('groups.export.round', { round: view.turns.findIndex(row => row.id === turnId) + 1 })}>
           <div className={styles.exportQueueHeader}><h4>{t('groups.export.round', { round: view.turns.findIndex(row => row.id === turnId) + 1 })}</h4>
             {!list.batch && batchButton(candidatesFor(turnId).filter(row => list.ids.includes(row.id)))}</div>
           {question && <p className={styles.exportQueueQuestion}>{question}</p>}
-          {common && <><p>{t('groups.export.scope', { group: common.groupName, members: formatList(common.recipients.map(reader => reader.name), t('activity.locale')) })}</p>
-            <p>{t('groups.export.notice')}</p></>}
+          {common && <><p className={styles.exportQueueMeta}>{t('groups.export.scope', { group: common.groupName, members: formatList(common.recipients.map(reader => reader.name), t('activity.locale')) })}</p>
+            <p className={styles.exportQueueMeta}>{t(commonNoticeKey)}</p></>}
           {turnRows.map(delivery => {
             const item = current(delivery), preview = item.preview, receipt = item.receipt;
             const recipient = handoff(delivery);
             const reviewLabel = recipient ? t('groups.relay.reviewHandoff', { sender: recipient.name }) : t('groups.export.review');
+            const showUnpreviewedReview = !receipt && !preview && !item.processing;
+            const canActPending = !item.processing && statuses.get(delivery.id) === 'pending' && (!list.batch || !preview) &&
+              (!receipt || receipt === 'changed' || receipt === 'unavailable' || receipt === 'previewFailed');
             if (item.later && !showLater && !receipt) return null;
             return <section key={delivery.id} className={styles.exportQueueItem} data-group-export-review={delivery.id}>
               <div className={styles.exportQueueHeader}>
                 <strong>{nameOf(delivery)}</strong>
-                {!receipt && !recipient && <label><input type="checkbox" checked={Boolean(preview && item.selected)} disabled={busy || view.group.archived || !preview}
+                {!receipt && !recipient && Boolean(preview) && <label><input type="checkbox" checked={Boolean(item.selected)} disabled={busy || view.group.archived}
                   onChange={event => select(delivery, event.currentTarget.checked)} />{t('groups.export.select')}</label>}
               </div>
               {receipt && <p tabIndex={-1} role="status" data-export-receipt={delivery.id}>{recipient && receipt === 'sent' ? t('groups.relay.handoffApproved', { sender: recipient.name }) : t(`groups.export.receipt.${receipt}`)}</p>}
-              {receipt === 'uncertain' && <button type="button" disabled={busy} onClick={() => {
+              {receipt === 'uncertain' && <div className={styles.exportQueueActions}><button type="button" className={styles.exportSecondaryBtn} disabled={busy} onClick={() => {
                 // A read-only fresh preview may restore the controls for a still-held reply.
                 // Lost or already-dispatched operations never retry their old decision.
                 if (statuses.get(delivery.id) === 'pending' && delivery.exportFlowId &&
                     item.identity === identity(delivery, view.group.membershipRevision)) void review(delivery, true);
                 else void refresh();
-              }}>{t('groups.export.checkReceipt')}</button>}
+              }}>{t('groups.export.checkReceipt')}</button></div>}
               {!receipt && item.processing && <p role="status">{t(item.processing === 'preview' ? 'groups.export.itemPreviewing' : 'groups.export.itemProcessing')}</p>}
-              {!receipt && !preview && !item.processing && <button type="button" disabled={busy || view.group.archived} onClick={() => { void review(delivery); }}>{reviewLabel}</button>}
               {!receipt && preview && <>
-                {!list.batch && <><p>{recipient ? t('groups.relay.handoffScope', { sender: preview.recipients[0]?.name }) :
+                {!list.batch && <><p className={styles.exportQueueMeta}>{recipient ? t('groups.relay.handoffScope', { sender: preview.recipients[0]?.name }) :
                   t('groups.export.scope', { group: preview.groupName, members: formatList(preview.recipients.map(row => row.name), t('activity.locale')) })}</p>
-                <p>{recipient ? t('groups.relay.handoffNotice', { sender: recipient.name }) : t('groups.export.notice')}</p></>}
+                <p className={styles.exportQueueMeta}>{recipient ? t('groups.relay.handoffNotice', { sender: recipient.name }) : t(noticeKey(preview))}</p></>}
                 {/* biome-ignore lint/a11y/noNoninteractiveTabindex: Complete private reply is keyboard-readable plain text, never Markdown. */}
                 <pre tabIndex={0} className={styles.exportBody}>{preview.content}</pre>
                 {!list.batch && <div className={styles.exportQueueActions}>
-                  <button type="button" data-send-one="" disabled={busy || view.group.archived} onClick={() => { void decide([delivery], true); }}>{recipient ? t('groups.relay.approveHandoff', { sender: recipient.name }) : t('groups.export.sendToGroup', { group: preview.groupName, readers: preview.recipients.length })}</button>
-                </div>}{!list.batch && !turn?.guestQuestion && <p>{t('groups.export.policySettingsHint')}</p>}
+                  <button type="button" className={styles.exportPrimaryBtn} data-send-one="" disabled={busy || view.group.archived} onClick={() => { void decide([delivery], true); }}>{recipient ? t('groups.relay.approveHandoff', { sender: recipient.name }) : t('groups.export.sendToGroup', { group: preview.groupName, readers: preview.recipients.length })}</button>
+                  {!recipient && !turn?.guestQuestion && <button type="button" className={styles.exportAccentBtn} data-send-always="" disabled={busy || view.group.archived} onClick={() => { void decide([delivery], 'always'); }}>{t('groups.export.always')}</button>}
+                  {canActPending && <>
+                    <button type="button" className={styles.exportSecondaryBtn} disabled={busy || view.group.archived} onClick={() => { void decide([delivery], false); }}>{t('groups.export.reject')}</button>
+                    <button type="button" className={styles.exportSecondaryBtn} disabled={busy || view.group.archived} onClick={() => patch(delivery, { preview: undefined, selected: false, later: true, receipt: undefined })}>{t('groups.export.close')}</button>
+                  </>}
+                </div>}
+                {!list.batch && !recipient && !turn?.guestQuestion && <p className={styles.exportQueueHint}>{t('groups.export.policySettingsHint')}</p>}
               </>}
-              {!item.processing && statuses.get(delivery.id) === 'pending' && (!list.batch || !preview) && (!receipt || receipt === 'changed' || receipt === 'unavailable' || receipt === 'previewFailed') && <div className={styles.exportQueueActions}>
-                <button type="button" disabled={busy || view.group.archived || !preview && (!delivery.exportFlowId || delivery.revision === undefined)} onClick={() => { if (preview) void decide([delivery], false); else void discard(delivery); }}>{t('groups.export.reject')}</button>
-                <button type="button" disabled={busy || view.group.archived} onClick={() => patch(delivery, { preview: undefined, selected: false, later: true, receipt: undefined })}>{t('groups.export.close')}</button>
-                {receipt && <button type="button" disabled={busy || view.group.archived} onClick={() => { void review(delivery); }}>{reviewLabel}</button>}
+              {!(!receipt && preview) && (showUnpreviewedReview || canActPending) && <div className={styles.exportQueueActions}>
+                {showUnpreviewedReview && <button type="button" className={styles.exportAccentBtn} data-review-item="" disabled={busy || view.group.archived} onClick={() => { void review(delivery); }}>{reviewLabel}</button>}
+                {canActPending && <>
+                  <button type="button" className={styles.exportSecondaryBtn} disabled={busy || view.group.archived || !preview && (!delivery.exportFlowId || delivery.revision === undefined)} onClick={() => { if (preview) void decide([delivery], false); else void discard(delivery); }}>{t('groups.export.reject')}</button>
+                  <button type="button" className={styles.exportSecondaryBtn} disabled={busy || view.group.archived} onClick={() => patch(delivery, { preview: undefined, selected: false, later: true, receipt: undefined })}>{t('groups.export.close')}</button>
+                  {receipt && <button type="button" className={styles.exportSecondaryBtn} disabled={busy || view.group.archived} onClick={() => { void review(delivery); }}>{reviewLabel}</button>}
+                </>}
               </div>}
             </section>;
           })}
         </section>;
       })}
-      {laterCount > 0 && <button type="button" onClick={() => setShowLater(value => !value)}>{t(showLater ? 'groups.export.hideLater' : 'groups.export.showLater', { count: laterCount })}</button>}
+      {laterCount > 0 && <button type="button" className={`${styles.exportSecondaryBtn} ${styles.exportQueueLaterBtn}`} onClick={() => setShowLater(value => !value)}>{t(showLater ? 'groups.export.hideLater' : 'groups.export.showLater', { count: laterCount })}</button>}
     </div>}
-    {list && rows.length > 0 && <div className={styles.exportQueueActions}>
-      {batchPreview && <button type="button" data-send-selection={selected.length} disabled={busy || view.group.archived} onClick={() => { void decide(selected, true); }}>
-        {t(batchSending ? 'groups.export.batchSending' : 'groups.export.sendSelection', { count: selected.length, group: batchPreview.groupName, readers: batchPreview.recipients.length })}</button>}
-      {clearableReceipts.length > 0 && <button type="button" disabled={busy} onClick={() => {
+    {list && rows.length > 0 && (Boolean(batchPreview) || clearableReceipts.length > 0) && <div className={styles.exportQueueActions}>
+      {batchPreview && <>
+        <button type="button" className={styles.exportPrimaryBtn} data-send-selection={selected.length} disabled={busy || view.group.archived} onClick={() => { void decide(selected, true); }}>
+          {t(batchSending ? 'groups.export.batchSending' : 'groups.export.sendSelection', { count: selected.length, group: batchPreview.groupName, readers: batchPreview.recipients.length })}</button>
+        {!batchHasGuest && <button type="button" className={styles.exportAccentBtn} data-send-selection-always={selected.length} disabled={busy || view.group.archived} onClick={() => { void decide(selected, 'always'); }}>
+          {t('groups.export.sendSelectionAlways', { count: selected.length })}</button>}
+        <button type="button" className={styles.exportSecondaryBtn} data-reject-selection={selected.length} disabled={busy || view.group.archived} onClick={() => { void decide(selected, false); }}>
+          {t('groups.export.rejectSelection', { count: selected.length })}</button>
+      </>}
+      {clearableReceipts.length > 0 && <button type="button" className={styles.exportSecondaryBtn} disabled={busy} onClick={() => {
         const ids = new Set(clearableReceipts.map(item => item.delivery.id));
         setItems(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
         setAnnouncement('');

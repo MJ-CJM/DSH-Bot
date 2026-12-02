@@ -688,26 +688,29 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     const { element, root } = createHostMount();
     mounted.push({ root, element, dispose: () => ctx.fiber.dispose() });
 
-    // GroupOverview archive confirmation + danger menu items
+    // GroupOverview archive confirmation in Settings -> Danger zone
     await act(async () => {
       root.render(<GroupOverview summary={row} actions={actions} bots={bots} t={t} />);
     });
     await vi.waitFor(() => expect(element.querySelector('[data-group-overview]')).not.toBeNull());
-    await click(button(element, en.ui['card.more']));
-    const archiveMenuItem = [...element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent === en.ui['groups.archive']);
-    const deleteMenuItem = [...element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find((el) => el.textContent === en.ui['groups.delete']);
-    expect(archiveMenuItem?.hasAttribute('data-menu-danger')).toBe(true);
-    expect(deleteMenuItem?.hasAttribute('data-menu-danger')).toBe(true);
-    await click(archiveMenuItem!);
+    await click(button(element, en.ui['groups.view.settings']));
+    const archiveBtn = element.querySelector<HTMLButtonElement>('[data-group-archive]');
+    const deleteBtn = element.querySelector<HTMLButtonElement>('[data-group-delete]');
+    expect(archiveBtn).not.toBeNull();
+    expect(deleteBtn).not.toBeNull();
+    if (!archiveBtn) throw new Error('Missing archive button');
+    await click(archiveBtn);
     expect(archive).not.toHaveBeenCalled();
-    const overviewDialog = element.querySelector('dialog')!;
+    const overviewDialog = element.querySelector('dialog');
+    if (!overviewDialog) throw new Error('Missing archive confirm dialog');
     expect(overviewDialog.textContent).toContain(t('groups.archiveConfirm', { name: data.group.name }));
     await click(button(overviewDialog, en.ui['actions.cancel']));
     expect(archive).not.toHaveBeenCalled();
 
-    await click(button(element, en.ui['card.more']));
-    await click(button(element, en.ui['groups.archive']));
-    await click(button(element.querySelector('dialog')!, en.ui['groups.archive']));
+    await click(archiveBtn);
+    const confirmDialog = element.querySelector('dialog');
+    if (!confirmDialog) throw new Error('Missing second archive confirm dialog');
+    await click(button(confirmDialog, en.ui['groups.archive']));
     expect(archive).toHaveBeenCalledOnce();
 
     // Non-workspace GroupConversation archive confirmation

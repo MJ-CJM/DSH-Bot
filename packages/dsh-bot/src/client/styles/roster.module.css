@@ -1,3 +1,6 @@
+.inlinePanel { display: grid; gap: 16px; padding: 14px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.inlineBody { display: grid; gap: 16px; min-width: 0; }
+.inlineFooter { display: grid; gap: 10px; padding-top: 12px; border-top: 1px solid var(--dsw-alias-border-l2); }
 .body { display: grid; gap: 20px; padding: 20px 24px; }
 .heading, .row, .rowActions, .footerActions { display: flex; align-items: center; gap: 10px; }
 .heading { justify-content: space-between; flex-wrap: wrap; }
@@ -7,6 +10,7 @@
 .row { min-height: 62px; padding: 10px 0; border-bottom: 1px solid var(--dsw-alias-border-l3); }
 .identity { display: grid; gap: 3px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .identity strong { font-size: 14px; }
+.roleInput { width: 100%; min-width: 0; margin-top: 4px; padding: 6px 10px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 12px; line-height: 18px; }
 .rowActions { flex-wrap: wrap; justify-content: flex-end; }
 .search { margin-bottom: 10px; }
 .footer { position: sticky; bottom: 0; display: grid; gap: 12px; background: var(--dsw-alias-bg-layer-1); }

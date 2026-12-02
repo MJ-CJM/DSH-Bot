@@ -4,13 +4,16 @@ import { bot, button, click, mountClient } from './helpers.js';
 import { openProfile } from './bot-ui-helpers.js';
 const apps: Awaited<ReturnType<typeof mountClient>>[] = [];
 afterEach(async () => { for (const app of apps.splice(0).reverse()) await app.dispose(); vi.unstubAllGlobals(); });
-describe('recent conversation list and separate profile', () => {
+describe('bots directory detail click and explicit chat launch', () => {
   for (const language of ['en', 'zh'] as const) for (const width of [1360, 390]) {
-    it(`${language}/${width}: single click opens native main; Profile opens management separately`, async () => {
+    it(`${language}/${width}: single click opens Bot detail; explicit Chat button opens native main`, async () => {
       vi.stubGlobal('innerWidth', width);
       const app = await mountClient([bot(), bot({ id: 'beta-bot', name: 'Beta' })], language); apps.push(app);
       const row = button(app.container, 'Beta'); row.focus(); expect(document.activeElement).toBe(row);
-      await click(row);
+      const item = row.closest('li');
+      const chatBtn = item?.querySelector<HTMLButtonElement>('[data-directory-chat]');
+      if (!chatBtn) throw new Error('Missing per-row Chat button');
+      await click(chatBtn);
       expect(app.remote.methods.openConversationExact).toHaveBeenCalledExactlyOnceWith({ botId: 'beta-bot', botCreatedAt: 1 });
       expect(app.remote.methods.openConversation).not.toHaveBeenCalled();
       expect(app.openSession).toHaveBeenCalledOnce();

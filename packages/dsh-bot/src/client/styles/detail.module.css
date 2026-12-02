@@ -20,4 +20,10 @@
 .facts dd { margin: 0; overflow-wrap: anywhere; }
 .settingsNav { margin-block: 12px; }
 .settingsNav [aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); }
+.groupList { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 48rem; }
+.groupItem { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); text-align: start; font: inherit; cursor: pointer; }
+.groupItem:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.groupItem:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
+.groupItemName { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
+.groupItemRole { flex: none; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 12px; }
 @media (max-width: 760px) { .header { flex-wrap: wrap; } .actions { flex-basis: 100%; } .page { gap: 12px; } }

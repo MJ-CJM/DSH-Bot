@@ -1,6 +1,6 @@
 # 社区发布与候选准备
 
-公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。0.7.6 从公开的 0.7.5 原包验证升级。下载和兼容条件见 [0.7.6 发布说明](releases/v0.7.6.md)。
+公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。0.7.7 从公开的 0.7.6 原包验证升级。下载和兼容条件见 [0.7.7 发布说明](releases/v0.7.7.md)。
 
 ## 本地检查与唯一候选
 

@@ -11,13 +11,14 @@ import { directoryWindow, migrateLegacyDirectory, readDirectoryWindow, writeDire
 import { conversationKey, recentPreferences, setRecentPreference, updateRecentPreference } from '../pages/recent-conversations.js';
 import styles from '../styles/groups.module.css';
 
-export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDelete, onCreate, onRefresh, t }: {
+export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDelete, onSaveToTown, onCreate, onRefresh, t }: {
   rows: readonly GroupSummary[];
   bots: readonly BotRecord[];
   selectedId?: string;
   onSelect(group: GroupSummary['group']): void;
   onOpen?(group: GroupSummary['group'], signal?: AbortSignal): Promise<void>;
   onDelete?(group: GroupSummary['group']): void;
+  onSaveToTown?(group: GroupSummary['group']): Promise<void> | void;
   onCreate(): void;
   onRefresh(): void;
 } & PropsLocale<'dsh-bot'>) {
@@ -79,17 +80,18 @@ export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDel
         const latest = row.latest;
         const key = conversationKey('group', row.group.id, row.group.createdAt);
         const pinned = Boolean(recentPreferences.get(key)?.pinned);
+        const canSaveToTown = Boolean(
+          onSaveToTown &&
+            !row.group.supergroup &&
+            !row.group.archived &&
+            active.filter(member => member.enabled).length >= 2,
+        );
         const menuLabel = `${t('card.more')} · ${row.group.name}`;
         return <li key={key} className={styles.directoryEntry} data-directory-kind="group" data-directory-id={row.group.id} data-directory-created-at={row.group.createdAt}>
           <button type="button" className={styles.directoryRow} data-group-directory-row={row.group.id}
-            data-directory-open="" disabled={opening} aria-current={selectedId === row.group.id ? 'page' : undefined} onClick={() => {
-              if (!onOpen) { onSelect(row.group); return; }
-              if (navigation.current) return;
-              const controller = new AbortController(); navigation.current = controller; setOpening(true); setFailed(false);
-              void onOpen(row.group, controller.signal).then(() => { if (!controller.signal.aborted) { updateRecentPreference(key, { openedAt: Date.now() }); setRevision(value => value + 1); } }, () => { if (!controller.signal.aborted) setFailed(true); }).finally(() => {
-                if (navigation.current === controller) navigation.current = undefined;
-                if (!controller.signal.aborted) setOpening(false);
-              });
+            data-directory-detail="" aria-current={selectedId === row.group.id ? 'page' : undefined} onClick={() => {
+              navigation.current?.abort(); navigation.current = undefined; setOpening(false);
+              onSelect(row.group);
             }}>
             <GroupAvatar size={36} members={active} bots={bots} />
             <span className={styles.directoryRowBody}>
@@ -109,6 +111,28 @@ export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDel
               </span>
             </span>
           </button>
+          {onOpen && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className={styles.directoryChat}
+              data-group-directory-chat={row.group.id}
+              data-directory-open=""
+              aria-label={`${t('chat.openChat')} · ${row.group.name}`}
+              title={t('chat.openChat')}
+              disabled={opening}
+              onClick={() => {
+                if (navigation.current) return;
+                const controller = new AbortController(); navigation.current = controller; setOpening(true); setFailed(false);
+                void onOpen(row.group, controller.signal).then(() => { if (!controller.signal.aborted) { updateRecentPreference(key, { openedAt: Date.now() }); setRevision(value => value + 1); } }, () => { if (!controller.signal.aborted) setFailed(true); }).finally(() => {
+                  if (navigation.current === controller) navigation.current = undefined;
+                  if (!controller.signal.aborted) setOpening(false);
+                });
+              }}
+            >
+              {t('rightTab.openChat')}
+            </Button>
+          )}
           <Menu open={menuKey === key} onClose={() => setMenuKey(undefined)} align="end" portal autoFocus
             anchor={<Button variant="ghost" size="sm" className={styles.directoryMore} aria-label={menuLabel} title={menuLabel}
               aria-haspopup="menu" aria-expanded={menuKey === key} onClick={event => {
@@ -117,19 +141,21 @@ export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDel
               <IconEllipsisOutlineRegular size={18} />
             </Button>}
             items={[
-              ...(onOpen ? [{ id: 'profile', label: t('chat.profile') }] : []),
               { id: 'pin', label: t(pinned ? 'chat.unpin' : 'chat.pin') },
+              ...(canSaveToTown ? [{ id: 'save-town', label: t('town.saveGroupToTown') }] : []),
               ...(onDelete ? [{ id: 'delete', label: t('groups.delete'), danger: true }] : []),
             ]}
             onSelect={id => {
               setMenuKey(undefined);
               if (id === 'pin') {
                 setRecentPreference(key, 'pinned'); setRevision(value => value + 1);
+              } else if (id === 'save-town' && onSaveToTown) {
+                menuTrigger.current?.focus({ preventScroll: true });
+                void onSaveToTown(row.group);
               } else {
                 navigation.current?.abort(); navigation.current = undefined; setOpening(false);
                 menuTrigger.current?.focus({ preventScroll: true });
                 if (id === 'delete') onDelete?.(row.group);
-                else if (id === 'profile') onSelect(row.group);
               }
             }} />
         </li>;

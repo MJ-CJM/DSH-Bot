@@ -54,7 +54,7 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
       if (native) {
         await page.locator(`[data-group-details-opener="${fixture.key.groupId}"]:visible`).click();
         await policyPanel.waitFor();
-        await policyPanel.getByRole('tab', { name: t['simple.groupSettings'], exact: true }).click();
+        await policyPanel.getByRole('tab', { name: t['groups.view.membersRoles'], exact: true }).click();
       } else {
         await page.locator('[data-bot-mode-object="group"] [data-bot-mode-details]').click();
         await policyPanel.waitFor();
@@ -194,7 +194,7 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
           if (native) {
             await screen.locator(`[data-group-details-opener="${fixture.key.groupId}"]:visible`).click();
             const details = screen.locator('[data-group-details]:visible');
-            await details.getByRole('tab', { name: labels['simple.groupSettings'], exact: true }).click();
+            await details.getByRole('tab', { name: labels['groups.view.membersRoles'], exact: true }).click();
             await details.locator('[data-group-export-settings]').waitFor();
             await details.getByRole('button', { name: labels['actions.close'], exact: true }).click();
             await details.waitFor({ state: 'hidden' });

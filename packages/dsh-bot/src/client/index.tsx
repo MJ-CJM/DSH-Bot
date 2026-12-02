@@ -20,6 +20,8 @@ import { createWorkspaceActions } from './workspace-state.js';
 import type { GroupKey, GroupSummary } from '../shared/groups.js';
 import { GROUPS_REMOTE } from '../shared/groups-contract.js';
 import { createGroupActions } from './groups-state.js';
+import { TOWN_REMOTE } from '../shared/town-contract.js';
+import { createTownActions } from './town-state.js';
 import { createGroupRecallBinding } from './group-recall.js';
 import { GroupSessionBadge } from './components/GroupSessionBadge.js';
 import { registerWorkspaceGroups } from './workspace-group.js';
@@ -64,7 +66,7 @@ import { registerOnboardingNotice } from './onboarding-notice.js';
 import type { StartOnboardingInput } from '../shared/onboarding.js';
 import { FirstChatHint } from './components/FirstChatHint.js';
 import { SessionBotBadge } from './components/SessionBotBadge.js';
-import { BotBrandGlyph } from './components/BotBrandGlyph.js';
+import { BrandMark } from './components/BrandMark.js';
 import { SessionBotLeading, SessionBotHover, type SessionBotRowInjected } from './components/SessionBotLeading.js';
 import { BotSessionsSidebar, type BotSessionsSidebarInjected } from './components/BotSessionsSidebar.js';
 import type { MemoryCatalog } from './memory-state.js';
@@ -94,7 +96,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 export const inject = ['slots', 'locale', 'remote', 'uiWorkspace', 'workspaces', 'sessions', 'layout'];
 
 function BotsIcon({ size }: PropsRuntime<'sidebar.panellist'>) {
-  return <BotBrandGlyph size={size} />;
+  return <BrandMark size={size} />;
 }
 
 function unwrap<T>(result: RemoteResult<T>): T {
@@ -134,6 +136,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const t = ctx.locale.bind(namespace);
   await ctx.effect(async () => await ctx.remote.$mount(MESSAGING_REMOTE), 'dsh-bot: messaging Remote');
   await ctx.effect(async () => await ctx.remote.$mount(CAPABILITIES_REMOTE), 'dsh-bot: capabilities Remote');
+  await ctx.effect(async () => await ctx.remote.$mount(TOWN_REMOTE), 'dsh-bot: town Remote');
   const models = createModelCatalog(ctx, config);
   const catalog = createBotCatalog(ctx, config);
   const activity = createActivityCatalog(ctx, config);
@@ -142,7 +145,14 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const collaboration = createCollaborationActions(ctx, config);
   const followUp = createFollowUpSource(ctx, config);
   const pageNavigation = createPageNavigation(ctx);
-  const groups = { ...createGroupActions(ctx, config), followUp,
+  const baseGroups = createGroupActions(ctx, config);
+  const town = createTownActions(ctx, config, async () => {
+    await Promise.all([catalog.refresh(), activity.refresh(), baseGroups.catalog.refresh()]);
+  });
+  const groups = { ...baseGroups, followUp,
+    async saveToTown(group: GroupKey) {
+      await town.captureGroup({ group });
+    },
     canAddBot(bot: BotRecord) {
       return catalog.getSnapshot().entries.some(entry => entry.bot.id === bot.id && entry.bot.createdAt === bot.createdAt && entry.status?.preset.state === 'ok');
     },
@@ -198,7 +208,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     await Promise.all([catalog.refresh(), activity.refresh()]);
   };
   const refresh = async () => {
-    await Promise.all([catalog.refresh(), activity.refresh()]);
+    await Promise.all([catalog.refresh(), activity.refresh(), town.catalog.refresh()]);
   };
   const openSession = async (id: string, beforeOpen?: (id: SessionId) => void, signal?: AbortSignal) => {
     if (!active || signal?.aborted) return;
@@ -334,6 +344,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     integrations,
     collaboration,
     groups,
+    town,
     management,
     pageNavigation,
     supergroupSettings,
@@ -361,6 +372,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       integrations.catalog.setPollIntervalMs(interval);
       collaboration.im.setPollIntervalMs(interval);
       groups.catalog.setPollIntervalMs(interval);
+      town.catalog.setPollIntervalMs(interval);
       models.catalog.setPollIntervalMs(interval);
       for (const memory of memories) memory.setPollIntervalMs(interval);
     },

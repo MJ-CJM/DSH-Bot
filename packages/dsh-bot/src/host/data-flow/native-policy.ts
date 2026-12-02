@@ -23,7 +23,7 @@ import { NATIVE_TOOL_NAMES } from './native-tools.js';
  * via tools.get, but no public publisher identity. Pin all visible definitions once after preset
  * initialization (first pre-step, or first direct dispatch); reject subsequent shadow/replacements.
  */
-const privateSourceTools = new Set(['write', 'edit', 'read', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'skill', 'job_output']);
+const privateSourceTools = new Set(['write', 'edit', 'read', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output']);
 
 export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry, flow: ManagedOutlets) {
   let definitions: Map<string, ToolDefinition> | undefined;

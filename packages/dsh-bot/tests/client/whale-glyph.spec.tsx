@@ -8,8 +8,39 @@ import { WHALE_PATH } from '../../src/client/components/WhaleGlyph.js';
 import { BOT_BRAND_PARTS, BOT_BRAND_VIEW_BOX } from '../../src/shared/bot-brand.js';
 import { mountClient } from './helpers.js';
 
+const EXPECTED_FILLS: Record<(typeof BOT_BRAND_PARTS)[number]['id'], [string, string]> = {
+  glasses: ['#53D4AF', '#0B1739'],
+  sleeping: ['#777AF5', '#0B1739'],
+  classic: ['#3167FA', '#0B1739'],
+};
+
+function expectColorfulBrandSvg(svg: Element, size?: number) {
+  if (size !== undefined) {
+    expect(svg.getAttribute('width')).toBe(String(size));
+    expect(svg.getAttribute('height')).toBe(String(size));
+  }
+  expect(svg.getAttribute('viewBox')).toBe(BOT_BRAND_VIEW_BOX);
+  expect(svg.getAttribute('aria-hidden')).toBe('true');
+  expect(svg.getAttribute('data-bot-brand')).toBe('companions');
+  expect(svg.hasAttribute('data-bot-brand-color')).toBe(true);
+  expect(svg.getAttribute('fill-rule')).toBe('evenodd');
+  expect(svg.querySelector(':not(g):not(path)')).toBeNull();
+  const groups = [...svg.querySelectorAll('g[data-bot-brand-part]')];
+  expect(groups.map((group) => group.getAttribute('data-bot-brand-part'))).toEqual(['glasses', 'sleeping', 'classic']);
+  groups.forEach((group, index) => {
+    const part = BOT_BRAND_PARTS[index]!;
+    const paths = [...group.querySelectorAll('path')];
+    expect(paths).toHaveLength(2);
+    expect(paths.map((path) => path.getAttribute('d'))).toEqual([
+      [part.outline, part.negative].filter(Boolean).join(' '),
+      part.details,
+    ]);
+    expect(paths.map((path) => path.getAttribute('fill'))).toEqual(EXPECTED_FILLS[part.id]);
+  });
+}
+
 describe('Bots navigation brand', () => {
-  it('renders the three-whale mark in the registered slot at both host sizes', async () => {
+  it('renders the colorful three-whale mark in the registered slot at both host sizes', async () => {
     const app = await mountClient();
     try {
       const entry = app.core.entries('sidebar.panellist').find(({ options }) => options.id === 'dsh-bot');
@@ -18,25 +49,7 @@ describe('Bots navigation brand', () => {
       for (const size of [16, 18]) {
         const markup = renderToStaticMarkup(<Icon size={size} />);
         const svg = new DOMParser().parseFromString(markup, 'image/svg+xml').documentElement;
-        expect(svg.getAttribute('width')).toBe(String(size));
-        expect(svg.getAttribute('height')).toBe(String(size));
-        expect(svg.getAttribute('viewBox')).toBe(BOT_BRAND_VIEW_BOX);
-        expect(svg.getAttribute('aria-hidden')).toBe('true');
-        expect(svg.getAttribute('data-bot-brand')).toBe('companions');
-        expect(svg.getAttribute('fill')).toBe('currentColor');
-        expect(svg.querySelector(':not(path)')).toBeNull();
-        expect(svg.matches('[color], [stroke], [style]')).toBe(false);
-        expect(svg.querySelector('[color], [stroke], [style]')).toBeNull();
-        expect(markup).not.toMatch(/#[\da-f]{3,8}\b|(?:rgb|hsl)a?\s*\(/i);
-        const paths = [...svg.querySelectorAll('path')];
-        expect(paths.map((path) => path.getAttribute('data-bot-brand-part'))).toEqual(['glasses', 'sleeping', 'classic']);
-        expect(paths.map((path) => path.getAttribute('d'))).toEqual(
-          BOT_BRAND_PARTS.map(({ outline, negative, details }) => [outline, negative, details].join(' ')),
-        );
-        for (const path of paths) {
-          expect(path.getAttribute('fill-rule')).toBe('evenodd');
-          expect(path.hasAttribute('fill')).toBe(false);
-        }
+        expectColorfulBrandSvg(svg, size);
       }
     } finally {
       await app.dispose();
@@ -44,11 +57,14 @@ describe('Bots navigation brand', () => {
   });
 });
 
-it('keeps the classic personal Bot avatar and uses the shared mark for groups without member faces', () => {
+it('keeps the classic personal Bot avatar and uses the colorful shared mark for groups without member faces', () => {
   const parser = new DOMParser();
-  const bot = parser.parseFromString(renderToStaticMarkup(<BotAvatar bot={{ id: 'alpha-bot' }} />), 'text/html');
+  const botMarkup = renderToStaticMarkup(<BotAvatar bot={{ id: 'alpha-bot' }} />);
+  const bot = parser.parseFromString(botMarkup, 'text/html');
   const group = parser.parseFromString(renderToStaticMarkup(<GroupAvatar />), 'text/html');
+  expect(botMarkup).not.toMatch(/#[\da-f]{3,8}\b|(?:rgb|hsl)a?\s*\(/i);
   expect([...bot.querySelectorAll('svg path')].map((path) => path.getAttribute('d'))).toEqual([WHALE_PATH]);
-  expect([...group.querySelectorAll('[data-group-avatar="whales"] path')].map((path) => path.getAttribute('d')))
-    .toEqual(BOT_BRAND_PARTS.map(({ outline, negative, details }) => [outline, negative, details].join(' ')));
+  const groupSvg = group.querySelector('[data-group-avatar="whales"] svg');
+  if (!groupSvg) throw new Error('Missing fallback GroupAvatar svg');
+  expectColorfulBrandSvg(groupSvg);
 });

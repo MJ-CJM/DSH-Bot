@@ -77,22 +77,36 @@ try {
     await sections.getByRole('button', { name: title, exact: true }).click();
     const row = panel.locator(`[data-bots-list="${mode}"] [data-directory-kind="bot"][data-directory-id="${botId}"]`);
     await row.waitFor();
-    check(`${mode}: only the conversation and More buttons are shown`, await row.getByRole('button').count() === 2);
+    const expectedButtons = mode === 'bots' ? 3 : 2;
+    check(`${mode}: expected row buttons are shown`, await row.getByRole('button').count() === expectedButtons);
     const more = botDirectoryMore(panel, botId);
     await more.click();
     const menu = page.getByRole('menu');
     const menuLabels = await menu.getByRole('menuitem').allTextContents();
-    check(`${mode}: each action has exactly one menu entry`, ['chat.pin', 'chat.profile', 'actions.delete', ...(mode === 'recent' ? ['chat.hide'] : [])]
+    const expectedMenuKeys = mode === 'bots' ? ['chat.pin', 'actions.delete'] : ['chat.pin', 'chat.profile', 'actions.delete', 'chat.hide'];
+    check(`${mode}: each action has exactly one menu entry`, expectedMenuKeys
       .every(key => menuLabels.filter(label => label.trim() === t[key]).length === 1));
-    await menu.getByRole('menuitem', { name: t['chat.profile'], exact: true }).click();
-    await panel.locator(`[data-bot-detail="${botId}"]`).waitFor();
-    await panel.getByRole('button', { name: t['navigation.returnTo'].replace('{name}', title), exact: true }).click();
-    await more.waitFor();
-    await page.waitForFunction(trigger => trigger === document.activeElement, await more.elementHandle());
-    check(`${mode}: opening the profile and returning restores focus to More`, true);
+    if (mode === 'bots') {
+      check('bots: More menu omits redundant Profile entry', menuLabels.every(label => label.trim() !== t['chat.profile']));
+      await page.keyboard.press('Escape');
+      const detailTrigger = row.locator('[data-directory-detail]');
+      await detailTrigger.click();
+      await panel.locator(`[data-bot-detail="${botId}"]`).waitFor();
+      await panel.getByRole('button', { name: t['navigation.returnTo'].replace('{name}', title), exact: true }).click();
+      await detailTrigger.waitFor();
+      await page.waitForFunction(trigger => trigger === document.activeElement, await detailTrigger.elementHandle());
+      check(`${mode}: clicking the row opens detail and returning restores focus to the row`, true);
+    } else {
+      await menu.getByRole('menuitem', { name: t['chat.profile'], exact: true }).click();
+      await panel.locator(`[data-bot-detail="${botId}"]`).waitFor();
+      await panel.getByRole('button', { name: t['navigation.returnTo'].replace('{name}', title), exact: true }).click();
+      await more.waitFor();
+      await page.waitForFunction(trigger => trigger === document.activeElement, await more.elementHandle());
+      check(`${mode}: opening the profile and returning restores focus to More`, true);
+    }
     await selectBotDirectoryAction(panel, botId, t['chat.pin']);
     await row.locator('[data-directory-pinned]').waitFor();
-    check(`${mode}: pinned label adds no duplicate button`, await row.getByRole('button').count() === 2);
+    check(`${mode}: pinned label adds no duplicate button`, await row.getByRole('button').count() === expectedButtons);
     await selectBotDirectoryAction(panel, botId, t['chat.unpin']);
     await row.locator('[data-directory-pinned]').waitFor({ state: 'detached' });
     await selectBotDirectoryAction(panel, botId, t['actions.delete']);
@@ -132,7 +146,7 @@ try {
   await card.getByRole('button', { name: t['supergroup.viewDiscussion'], exact: true }).click();
   const group = page.locator(`[data-workspace-group-composer="${view.group.group.rootSessionId}"]`);
   await group.waitFor();
-  await group.getByRole('textbox', { name: t['groups.message'] }).fill('补充一个验收条件，保持当前任务。');
+  await group.locator('textarea').fill('补充一个验收条件，保持当前任务。');
   await group.getByRole('button', { name: t['groups.send'], exact: true }).click();
   const continued = await until('work-state', rows => rows.some(row => row.work.id === view.work.id &&
     row.work.groupInputs.some(input => input.state === 'completed')));
@@ -144,7 +158,6 @@ try {
   const details = page.locator(`[data-group-details="${view.group.group.id}"]:visible`);
   await details.getByRole('tab', { name: t['botMode.materials'] }).click();
   await details.locator('[data-work-materials]').waitFor();
-  await details.getByRole('tab', { name: t['botMode.details'] }).click();
   await details.getByRole('button', { name: t['taskSupport.openOrigin'], exact: true }).click();
   await main.waitFor();
   check('native group details return to the originating conversation', await main.isVisible());
@@ -183,7 +196,7 @@ try {
   assert.match(rootSession ?? '', /^group-root-/);
   // Native rows may prefer a status indicator while work is active. Let the
   // ordinary group acquire a user message and return to its idle row.
-  await ordinaryComposer.getByRole('textbox', { name: t['groups.message'] }).fill('Sidebar avatar visual fixture');
+  await ordinaryComposer.locator('textarea').fill('Sidebar avatar visual fixture');
   await ordinaryComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
   const groupRow = page.locator(`[data-row-key="session:${rootSession}"]`);
   const mark = groupRow.locator('[data-group-session-leading] [data-group-avatar="members"]');
@@ -288,12 +301,13 @@ try {
   await openSection('groups.title');
   const directory = panel.getByRole('region', { name: t['groups.list'], exact: true });
   check('group directory preserves the other group with the same name', await groupRowIn(directory, duplicate).count() === 0 && await groupRowIn(directory, original).isVisible());
-  await chooseRowAction(groupRowIn(directory, original), t['chat.profile']);
+  await groupRowIn(directory, original).locator(`[data-group-directory-row="${original.id}"]`).click();
   const overview = panel.locator(`[data-group-overview="${original.id}"]`);
-  await overview.getByRole('button', { name: t['card.more'], exact: true }).click();
+  await overview.getByRole('tab', { name: t['groups.view.settings'], exact: true }).click();
+  await overview.locator('[data-group-archive]').click();
   const [archiveResult] = await Promise.all([
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/dshBot.groups/archive')),
-    page.getByRole('menu').getByRole('menuitem', { name: t['groups.archive'], exact: true }).click(),
+    dialog.getByRole('button', { name: t['groups.archive'], exact: true }).click(),
   ]);
   const archiveReceipt = (await archiveResult.json()).result;
   assert.ok(archiveReceipt?.ok, JSON.stringify(archiveReceipt));
@@ -316,7 +330,7 @@ try {
     await dialog.getByRole('button', { name: deleteLabel, exact: true }).isDisabled());
   await dialog.getByRole('button', { name: t['actions.cancel'], exact: true }).click();
   await openSection('navigation.myBots');
-  for (const member of members) await panel.locator(`[data-bots-list="bots"] [data-bot-id="${member}"][data-directory-open]`).waitFor();
+  for (const member of members) await panel.locator(`[data-bots-list="bots"] [data-bot-id="${member}"][data-directory-detail]`).waitFor();
   check('all member Bots remain available after group deletion', true);
 
   assert.deepEqual(errors, []);

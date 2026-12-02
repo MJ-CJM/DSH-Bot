@@ -35,7 +35,7 @@ function flowFixture() {
 
 it.each(['member', 'guest', 'supergroup'] as const)('allows audited native tools for live %s, rejects nested, unknown, replacement and lost authority', mode => withIntegrations(async f => {
   const called = vi.fn(async () => 'synthetic result');
-  for (const name of ['web_search', 'read', 'bash', 'unknown_native']) f.ctx.tools.register(tool(name, called));
+  for (const name of ['web_search', 'skill', 'read', 'bash', 'unknown_native']) f.ctx.tools.register(tool(name, called));
   const child = f.createAgent(mode), { agent } = child;
   let current: GroupWorkerMode | undefined = mode;
   const { flow, registry } = flowFixture();
@@ -45,6 +45,8 @@ it.each(['member', 'guest', 'supergroup'] as const)('allows audited native tools
   const prompt = () => f.ctx.systemPrompt.assemble({ scope: agent, agent });
   expect((await prompt()).tools?.map(tool => tool.name)).toContain('web_search');
   expect((await call('web_search')).isError).toBe(false);
+  expect(flow.label().readers).toEqual([alpha, beta]);
+  expect((await call('skill')).isError).toBe(false);
   expect(flow.label().readers).toEqual([alpha, beta]);
   expect((await call('read')).isError).toBe(false);
   expect(flow.label().readers).toEqual([alpha]);

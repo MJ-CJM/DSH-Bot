@@ -16,7 +16,7 @@ const color = BOT_BRAND_PARTS.map(part => [
 ].join('\n')).join('\n');
 const svg = content => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${BOT_BRAND_VIEW_BOX}" fill-rule="evenodd">\n  <title>DSH-Bot</title>\n${content}\n</svg>\n`;
 const assets = [
-  ['icon.svg', svg(`  <rect width="100" height="100" rx="25" fill="${ink}"/>\n  <g fill="#FFFFFF" transform="translate(5 8) scale(.9)">\n${mono}\n  </g>`)],
+  ['icon.svg', svg(`  <g>\n${color}\n  </g>`)],
   ['assets/logo.svg', svg(`  <g>\n${color}\n  </g>`)],
   ['assets/logo-monochrome.svg', svg(`  <g fill="currentColor">\n${mono}\n  </g>`)],
 ];

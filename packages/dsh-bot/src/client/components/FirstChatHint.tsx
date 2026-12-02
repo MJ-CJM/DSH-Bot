@@ -56,7 +56,9 @@ export function FirstChatHint({ sessionId, useCatalog, useActivity, onOnboarding
     status && ['pending', 'dispatching', 'submitted'].includes(status.state) ? 'onboarding.pending' : greeting;
   return <span role="note" data-bot-first-chat={botId} data-onboarding-state={status?.state ?? (unavailable ? 'unavailable' : 'none')}
     style={{ color: 'var(--dsw-alias-label-secondary)', fontSize: '0.875rem', maxWidth: '28rem', overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>
-    {t(key)}
+    {key === 'chat.firstMessage' && entry.bot.starterPrompt
+      ? [entry.bot.description, t('town.tryExample', { prompt: entry.bot.starterPrompt })].filter(Boolean).join('\n')
+      : t(key)}
     {(status?.state === 'failed' || safePending) && status?.retryable && status.operationId && onRetryOnboarding && <button type="button" disabled={retrying}
       style={{ marginInlineStart: '0.5rem', padding: '0.25rem 0.5rem', borderRadius: '0.5rem', font: 'inherit', cursor: 'pointer', color: 'var(--dsw-alias-label-primary)', background: 'var(--dsw-alias-bg-base)', border: '1px solid var(--dsw-alias-border-l3)' }}
       onClick={() => {

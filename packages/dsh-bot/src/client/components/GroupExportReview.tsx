@@ -7,7 +7,15 @@ import { type GroupActions, unwrapGroup } from '../groups-state.js';
 import { formatList } from '../format.js';
 import styles from '../styles/groups.module.css';
 
-type Preview = { token: string; deliveryRevision: number; flowId: string; groupName: string; recipients: { name: string }[]; content: string };
+type Preview = {
+  token: string;
+  deliveryRevision: number;
+  flowId: string;
+  groupName: string;
+  recipients: { name: string }[];
+  content: string;
+  sourceKind?: 'private-memory' | 'local-tool';
+};
 export const exportStatusKey = (group: GroupRecord, turn: GroupTurn, delivery: GroupViewDelivery) => {
   if (delivery.staleExportClosedAt !== undefined) return 'groups.export.expiredClosed' as const;
   const status = groupExportReviewStatus(group, turn, delivery);
@@ -35,8 +43,8 @@ export function GroupTurnAttention({ group, turn, deliveries, t }: {
   return <>{pending > 0 && <> · {t('groups.replies.pendingCount', { count: pending })}</>}
     {failed > 0 && <> · {t('groups.replies.failedCount', { count: failed })}</>}</>;
 }
-export function GroupExportReview({ group, delivery, actions, disabled, t }: {
-  group: GroupKey; delivery: GroupDelivery; actions: GroupActions; disabled?: boolean;
+export function GroupExportReview({ group, delivery, actions, disabled, canAlwaysAllow = true, t }: {
+  group: GroupKey; delivery: GroupDelivery; actions: GroupActions; disabled?: boolean; canAlwaysAllow?: boolean;
 } & PropsLocale<'dsh-bot'>) {
   const [preview, setPreview] = useState<Preview>(), [busy, setBusy] = useState(false), [failed, setFailed] = useState<'changed' | 'unavailable' | 'uncertain' | 'preferenceFailed' | 'sentReceiptFailed'>();
   const lock = useRef(false);
@@ -49,6 +57,12 @@ export function GroupExportReview({ group, delivery, actions, disabled, t }: {
     try { await work(); } catch (error) { setPreview(undefined); setFailed(hasOperationCode(error, 'group-export-preference-failed') ? 'preferenceFailed' : hasOperationCode(error, 'group-export-sent-receipt-failed') ? 'sentReceiptFailed' : hasOperationCode(error, 'conflict') ? 'changed' : hasOperationCode(error, 'group-data-blocked') ? 'unavailable' : 'uncertain'); }
     finally { lock.current = false; setBusy(false); }
   };
+  const noticeKey = current?.sourceKind === 'private-memory'
+    ? 'groups.export.noticeMemory'
+    : current?.sourceKind === 'local-tool'
+      ? 'groups.export.noticeLocalTool'
+      : 'groups.export.notice';
+  const decisions = ([true, ...(canAlwaysAllow ? ['always' as const] : []), false] as const);
   return <section className={styles.exportReview} data-group-export-review={delivery.id}>
     {!current && <button type="button" disabled={disabled || busy} onClick={() => { void perform(async () => {
       const result = unwrapGroup(await actions.remote().reviewExport(group, delivery.id));
@@ -57,17 +71,17 @@ export function GroupExportReview({ group, delivery, actions, disabled, t }: {
     }); }}>{t('groups.export.review')}</button>}
     {current && <>
       <p>{t('groups.export.scope', { group: current.groupName, members: formatList(current.recipients.map(row => row.name), t('activity.locale')) })}</p>
-      <p>{t('groups.export.notice')}</p><p>{t('groups.export.policySettingsHint')}</p>
+      <p>{t(noticeKey)}</p><p>{t('groups.export.policySettingsHint')}</p>
       {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The complete scrollable export must be keyboard-readable before approval. */}
       <pre className={styles.exportBody} tabIndex={0}>{current.content}</pre>
-      {([true, false] as const).map(allow => <button type="button" key={String(allow)} disabled={disabled || busy} onClick={() => {
+      {decisions.map(allow => <button type="button" key={String(allow)} disabled={disabled || busy} onClick={() => {
         void perform(async () => {
           // Clear before dispatch: an uncertain response must be reconciled, never resubmitted.
           setPreview(undefined);
           unwrapGroup(await actions.remote().decideExport(group, delivery.id, current.token, allow));
           await Promise.all([actions.messageView(group).refresh(), actions.catalog.refresh()]);
         });
-      }}>{t(allow ? 'groups.export.allow' : 'groups.export.reject')}</button>)}
+      }}>{t(allow === 'always' ? 'groups.export.always' : allow ? 'groups.export.allow' : 'groups.export.reject')}</button>)}
       <button type="button" disabled={busy} onClick={() => setPreview(undefined)}>{t('groups.export.close')}</button>
     </>}
     {failed && <p role="alert">{t(failed === 'preferenceFailed' || failed === 'sentReceiptFailed' ? `groups.export.receipt.${failed}` : `groups.export.${failed}`)}</p>}

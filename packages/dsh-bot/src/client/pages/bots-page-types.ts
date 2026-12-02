@@ -11,6 +11,7 @@ import type { BackgroundActions } from '../background-work-state.js';
 import type { SupergroupSettingsSource } from '../supergroup-settings.js';
 import type { WorkspaceActions } from '../workspace-state.js';
 import type { GroupActions } from '../groups-state.js';
+import type { TownActions } from '../town-state.js';
 import type { CollaborationActions } from '../collaboration-state.js';
 import type { IntegrationActions } from '../integrations-state.js';
 import type { RoutineActions } from '../automation-state.js';
@@ -49,6 +50,7 @@ export interface BotsPageInjected extends ChatLauncherActions {
   messages?: MessageActions;
   management?: WorkspaceActions;
   groups?: GroupActions;
+  town?: TownActions;
   routines?: RoutineActions;
   integrations?: IntegrationActions;
   collaboration?: CollaborationActions;

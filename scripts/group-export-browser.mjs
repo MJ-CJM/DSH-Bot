@@ -30,7 +30,7 @@ export async function verifyGroupExportBrowser(host, dir, report, { botMode = fa
       const overview = panel.locator(`[data-group-overview="${report.ui.key.groupId}"]`);
       if (index === 0) {
         await writeFile(resolve(dir, 'export-settings-before.txt'), await page.locator('body').ariaSnapshot());
-        await overview.getByRole('tab', { name: t['groups.view.settings'], exact: true }).click();
+        await overview.getByRole('tab', { name: t['groups.view.membersRoles'], exact: true }).click();
         const settings = overview.locator('[data-group-export-settings]');
         await settings.locator('[data-export-policy-bot="export-alpha"] [data-export-policy-action]').click();
         await settings.locator('[data-export-policy-confirm]').waitFor();

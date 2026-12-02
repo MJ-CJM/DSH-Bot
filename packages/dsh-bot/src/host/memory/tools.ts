@@ -39,7 +39,7 @@ const listOutput = {
 
 /** Definitions bind both the trusted Bot service and the owning Agent, never model arguments. */
 export function createMemoryTools(memory: BotMemoryService, owner: Agent, observed: (rows: MemoryRecord[]) => Promise<void> = async () => {},
-  sharedFirst = false) {
+  sharedFirst = false, onSaved?: (result: { id: string; deduplicated: boolean }) => Promise<void>) {
   const sourceChoice: Record<string, { type: 'boolean'; description: string }> = sharedFirst ? { includePrivate: { type: 'boolean',
     description: "Only set true when the answer needs this Bot's own saved knowledge or experience. Private sources may require approval before sharing." } } : {};
   const authorize = (exec: ToolRunContext) => {
@@ -75,7 +75,9 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
       async execute(args, exec) {
         authorize(exec);
         try {
-          return await memory.save(args, { sessionId: owner.session.id, at: Date.now(), by: 'model' }, exec.signal);
+          const result = await memory.save(args, { sessionId: owner.session.id, at: Date.now(), by: 'model' }, exec.signal);
+          if (result.deduplicated) await onSaved?.(result);
+          return result;
         } catch (error) {
           // rc.2 ToolRuntime preserves structured codes only from HarnessError.
           if (error instanceof DshBotError && error.code === 'memory/rejected') {

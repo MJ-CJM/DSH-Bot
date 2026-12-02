@@ -22,7 +22,17 @@ export class TeamRecipes {
       return { id: `role-${index}`, role: group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role ?? bot.name,
         preferredBotId: bot.id, template: bot.template };
     }));
-    return parse(teamRecipeSchema, { format: 'dsh-bot-team', version: 1, name, mode: group.mode, onDemand: group.onDemand ?? false, roles });
+    return parse(teamRecipeSchema, {
+      format: 'dsh-bot-team',
+      version: 1,
+      name,
+      mode: group.mode,
+      onDemand: group.onDemand ?? false,
+      roles,
+      ...(group.townCardId ? { townCardId: group.townCardId } : {}),
+      ...(group.playbook ? { playbook: group.playbook } : {}),
+      ...(group.starterPrompt ? { starterPrompt: group.starterPrompt } : {}),
+    });
   }); }
   async save(value: unknown) {
     const recipe = parse(teamRecipeSchema, value);
@@ -87,6 +97,9 @@ export class TeamRecipes {
     if (group.supergroup) throw new OperationError('approval-denied');
     return { expectedRevision, expectedMembershipRevision, name: group.name,
       mode: recipe.mode, onDemand: recipe.onDemand, ...(historyConfirmed !== undefined ? { historyConfirmed } : {}),
+      ...(recipe.townCardId !== undefined ? { townCardId: recipe.townCardId } : {}),
+      ...(recipe.playbook !== undefined ? { playbook: recipe.playbook } : {}),
+      ...(recipe.starterPrompt !== undefined ? { starterPrompt: recipe.starterPrompt } : {}),
       members: roles.map(row => row.bot), memberRoles: roles };
   }
 }

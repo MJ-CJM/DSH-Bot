@@ -17,6 +17,10 @@ import type { BotStatus, DshBotRemoteMethods } from "../../src/shared/remote-con
 import { type ActivitySession, isActivityUnread } from "../../src/shared/activity.js";
 import { vi } from "vitest";
 import type { CleanupStatus } from '../../src/shared/memory-forget.js';
+import type { TownRemoteMethods } from '../../src/shared/town-contract.js';
+import type { TownBotCard, TownGroupCard } from '../../src/shared/town.js';
+import { townBotCardSchema, townBundleSchema, townGroupCardSchema } from '../../src/shared/town.js';
+import { findBuiltInTownBot, findBuiltInTownGroup } from '../../src/shared/town-catalog.js';
 import { type BotCreateInput, type BotRecord, type MemoryRecord, botCreateSchema, botSchema, normalizeBotPatch } from "../../src/shared/schema.js";
 
 export function bot(input: BotCreateInput = { id: "alpha-bot", name: "Alpha Bot" }): BotRecord {
@@ -41,6 +45,7 @@ export function remoteDouble(initial: BotRecord[] = []) {
 		statuses: undefined as BotStatus[] | undefined,
     cleanups: [] as CleanupStatus[],
     onboarding: new Map<string, import('../../src/shared/onboarding.js').OnboardingStatus>(),
+    townCustom: { bots: [] as TownBotCard[], groups: [] as TownGroupCard[] },
 	};
   let forgetTarget = '';
 	const activity = {
@@ -338,5 +343,170 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			value: { status: { bot: input.bot, state: "internal", toolCount: 0, writer: false, copies: [] } },
 		})),
 	};
-	return { methods, data, routine, schedule, run, automation, connectors, notifications, collaboration, im, groups, workspaceManagement, referenceMemory };
+	const town: TownRemoteMethods = {
+		customCatalog: vi.fn<TownRemoteMethods["customCatalog"]>(async () => ({ ok: true, value: data.townCustom })),
+		installBot: vi.fn<TownRemoteMethods["installBot"]>(async (input) => {
+			const card = data.townCustom.bots.find((b) => b.id === input.cardId) ?? findBuiltInTownBot(input.cardId);
+			const created = bot({
+				id: input.botId,
+				name: input.name ?? card?.name[input.language] ?? input.botId,
+				description: card?.oneLiner[input.language] ?? "",
+				template: card?.template ?? "standard",
+				avatarColor: card?.avatarColor ?? "indigo",
+				avatarVariant: card?.avatarVariant ?? "classic",
+				persona: { prefix: input.personaOverride ?? card?.persona.zh ?? "" },
+				townCardId: input.cardId,
+				starterPrompt: card?.verify.zh ?? "",
+			});
+			data.records.push(created);
+			return { ok: true, value: created };
+		}),
+		previewGroup: vi.fn<TownRemoteMethods["previewGroup"]>(async (input) => {
+			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? findBuiltInTownGroup(input.cardId)!;
+			return {
+				ok: true,
+				value: {
+					cardId: card.id,
+					name: card.name[input.language],
+					mode: card.mode,
+					onDemand: card.onDemand,
+					slots: card.roles.map((role) => {
+						const existing = data.records.find((r) => r.townCardId === role.botCardId || r.id === role.preferredBotId);
+						if (existing) {
+							return {
+								roleId: role.id,
+								role: role.role[input.language],
+								botCardId: role.botCardId,
+								template: role.template,
+								avatarColor: role.avatarColor,
+								avatarVariant: role.avatarVariant,
+								mode: "reuse" as const,
+								match: "town-card" as const,
+								bot: { botId: existing.id, botCreatedAt: existing.createdAt },
+								newBotName: role.role[input.language],
+								candidates: data.records.map((r) => ({
+									bot: { botId: r.id, botCreatedAt: r.createdAt },
+									name: r.name,
+									template: r.template,
+									avatarColor: r.avatarColor,
+									avatarVariant: r.avatarVariant,
+								})),
+							};
+						}
+						return {
+							roleId: role.id,
+							role: role.role[input.language],
+							botCardId: role.botCardId,
+							template: role.template,
+							avatarColor: role.avatarColor,
+							avatarVariant: role.avatarVariant,
+							mode: "create" as const,
+							match: "create" as const,
+							newBotId: role.preferredBotId,
+							newBotName: role.role[input.language],
+							candidates: [],
+						};
+					}),
+				},
+			};
+		}),
+		assembleGroup: vi.fn<TownRemoteMethods["assembleGroup"]>(async (input) => {
+			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? findBuiltInTownGroup(input.cardId)!;
+			const createdAt = Date.now();
+			const group = {
+				id: `group-${input.cardId.toLowerCase()}`,
+				operationId: input.operationId,
+				createDigest: "digest",
+				createdAt,
+				updatedAt: createdAt,
+				schemaVersion: 1 as const,
+				name: input.groupName ?? card.name[input.language],
+				rootSessionId: `group-root-${input.cardId.toLowerCase()}`,
+				rootPresetId: "dsh-bot-group-root" as const,
+				cwd: input.cwd ?? "/workspace",
+				mode: card.mode,
+				onDemand: card.onDemand,
+				townCardId: card.id,
+				playbook: input.playbookOverride ?? card.playbook[input.language],
+				starterPrompt: card.starterPrompt[input.language],
+				membershipRevision: 1,
+				revision: 1,
+				archived: false,
+				state: "ready" as const,
+			};
+			const assembledView: GroupView = {
+				group,
+				unread: false,
+				readRevision: 0,
+				memberLimit: 6,
+				members: [],
+				unavailableMemberIds: [],
+				running: false,
+				turns: [],
+				deliveries: [],
+				messages: [],
+				hasEarlier: false,
+			};
+			data.groupView = assembledView;
+			data.groups = [assembledView, ...data.groups];
+			return { ok: true, value: { group, createdBots: [] } };
+		}),
+		captureBot: vi.fn<TownRemoteMethods["captureBot"]>(async (input) => {
+			const record = data.records.find((row) => row.id === input.bot.botId) ?? bot({ id: input.bot.botId, name: input.bot.botId });
+			const card = townBotCardSchema.parse({
+				id: `custom-bot-${record.id}`,
+				district: input.district ?? "office",
+				readiness: "ready",
+				name: { zh: record.name, en: record.name },
+				oneLiner: { zh: input.oneLiner ?? (record.description || record.name), en: input.oneLiner ?? (record.description || record.name) },
+				avatarColor: "indigo",
+				avatarVariant: "classic",
+				suggestedBotId: record.id,
+				template: record.template,
+				persona: { zh: record.persona.prefix || record.name, en: record.persona.prefix || record.name },
+				promptLanguage: "bilingual",
+				verify: { zh: input.starterPrompt ?? "Hi", en: input.starterPrompt ?? "Hi" },
+				params: [],
+				related: [],
+				source: { origin: "custom" },
+			});
+			data.townCustom = { ...data.townCustom, bots: [...data.townCustom.bots.filter((b) => b.id !== card.id), card] };
+			return { ok: true, value: card };
+		}),
+		captureGroup: vi.fn<TownRemoteMethods["captureGroup"]>(async (input) => {
+			const card = townGroupCardSchema.parse({
+				id: `custom-group-${input.group.groupId}`,
+				district: "team",
+				readiness: "ready",
+				name: { zh: input.group.groupId, en: input.group.groupId },
+				oneLiner: { zh: input.oneLiner ?? "Custom team", en: input.oneLiner ?? "Custom team" },
+				mode: "natural",
+				onDemand: true,
+				roles: [
+					{ id: "role-1", role: { zh: "Lead", en: "Lead" }, preferredBotId: "assistant", template: "standard", avatarColor: "indigo", avatarVariant: "classic" },
+					{ id: "role-2", role: { zh: "Helper", en: "Helper" }, preferredBotId: "sidekick", template: "standard", avatarColor: "teal", avatarVariant: "baby" },
+				],
+				playbook: { zh: "Coordinate clearly.", en: "Coordinate clearly." },
+				starterPrompt: { zh: input.starterPrompt ?? "Start task.", en: input.starterPrompt ?? "Start task." },
+				params: [],
+				related: [],
+				source: { origin: "custom" },
+			});
+			data.townCustom = { ...data.townCustom, groups: [...data.townCustom.groups.filter((g) => g.id !== card.id), card] };
+			return { ok: true, value: card };
+		}),
+		saveCustomBot: vi.fn<TownRemoteMethods["saveCustomBot"]>(),
+		saveCustomGroup: vi.fn<TownRemoteMethods["saveCustomGroup"]>(),
+		removeCustom: vi.fn<TownRemoteMethods["removeCustom"]>(async () => ({ ok: true, value: true })),
+		importBundle: vi.fn<TownRemoteMethods["importBundle"]>(async (bundle) => {
+			const parsed = townBundleSchema.parse(bundle);
+			data.townCustom = { bots: [...parsed.bots], groups: [...parsed.groups] };
+			return { ok: true, value: data.townCustom };
+		}),
+		exportBundle: vi.fn<TownRemoteMethods["exportBundle"]>(async () => ({
+			ok: true,
+			value: { format: "dsh-bot-town" as const, version: 1 as const, bots: data.townCustom.bots, groups: data.townCustom.groups },
+		})),
+	};
+	return { methods, data, routine, schedule, run, automation, connectors, notifications, collaboration, im, groups, workspaceManagement, referenceMemory, town };
 }

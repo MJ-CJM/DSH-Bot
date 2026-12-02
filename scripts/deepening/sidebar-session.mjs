@@ -4,6 +4,13 @@ export function botDirectoryMore(panel, botId) {
 }
 
 export async function selectBotDirectoryAction(panel, botId, label) {
+  const row = panel.locator(`[data-bots-list]:visible [data-directory-kind="bot"][data-directory-id="${botId}"]`);
+  await row.waitFor();
+  const detail = row.locator('[data-directory-detail]');
+  if ((label === 'Profile' || label === '详情') && await detail.count()) {
+    await detail.click();
+    return;
+  }
   await botDirectoryMore(panel, botId).click();
   await panel.page().getByRole('menu').getByRole('menuitem', { name: label, exact: true }).click();
 }

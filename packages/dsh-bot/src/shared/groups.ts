@@ -1,11 +1,17 @@
 import { z } from 'zod';
 import { botKeySchema, resourceId } from './integrations.js';
-import { botRecordFields } from './schema.js';
+import { botRecordFields, utf8Bytes } from './schema.js';
 import { GROUP_MEMBER_LIMIT } from './group-limits.js';
 export const GROUP_ROOT_PRESET = 'dsh-bot-group-root';
 export const GROUP_ATTACHMENT_LIMIT = 16;
 export const GROUP_TEXT_MAX_BYTES = 65536;
+export const GROUP_PLAYBOOK_MAX_BYTES = 4096;
+export const GROUP_STARTER_MAX_CHARS = 512;
+export const GROUP_ROLE_MAX_CHARS = 64;
 export const GROUP_TIMELINE_LIMIT = 200;
+const groupPlaybookField = z.string().trim().min(1).refine(v => utf8Bytes(v) <= GROUP_PLAYBOOK_MAX_BYTES, 'Playbook exceeds 4 KiB');
+const groupStarterField = z.string().trim().min(1).max(GROUP_STARTER_MAX_CHARS);
+const groupTownCardField = z.string().trim().min(1).max(64);
 const rev = z.number().int().positive();
 export const groupKeySchema = z.strictObject({ groupId: resourceId, groupCreatedAt: z.number().nonnegative() });
 export const groupModeSchema = z.enum(['natural', 'mention', 'round-robin']);
@@ -39,7 +45,7 @@ export const groupExportApprovalSettingsSchema = z.strictObject({
   canEnable: z.boolean(),
 });
 const name = botRecordFields.shape.name;
-export const groupRoleSchema = z.array(z.strictObject({ bot: botKeySchema, role: z.string().trim().min(1).max(64) })).max(16);
+export const groupRoleSchema = z.array(z.strictObject({ bot: botKeySchema, role: z.string().trim().min(1).max(GROUP_ROLE_MAX_CHARS) })).max(16);
 export const groupRoutingSchema = z.strictObject({
   strategy: z.enum(['explicit', 'legacy', 'local-role', 'fallback']), version: z.literal(1),
   candidateMemberIds: z.array(resourceId), selectedMemberIds: z.array(resourceId),
@@ -61,6 +67,9 @@ export const groupRecordSchema = z.strictObject({
   mode: groupModeSchema,
   onDemand: z.boolean().optional(),
   memberRoles: groupRoleSchema.optional(),
+  townCardId: groupTownCardField.optional(),
+  playbook: groupPlaybookField.optional(),
+  starterPrompt: groupStarterField.optional(),
   modelSelection: groupModelSelectionSchema.optional(),
   memberModelSelections: groupMemberModelSelectionsSchema.optional(),
   modelRevision: z.number().int().nonnegative().optional(),
@@ -197,8 +206,12 @@ export const groupCreateSchema = z.strictObject({
   mode: groupModeSchema,
   cwd: z.string().min(1).optional(),
   historyConfirmed: z.literal(true),
+  autoAllowExport: z.boolean().optional(),
   onDemand: z.boolean().optional(),
   memberRoles: groupRoleSchema.optional(),
+  townCardId: groupTownCardField.optional(),
+  playbook: groupPlaybookField.optional(),
+  starterPrompt: groupStarterField.optional(),
 });
 export const groupEditSchema = z.strictObject({
   expectedRevision: rev,
@@ -209,6 +222,9 @@ export const groupEditSchema = z.strictObject({
   historyConfirmed: z.boolean().optional(),
   onDemand: z.boolean().optional(),
   memberRoles: groupRoleSchema.optional(),
+  townCardId: groupTownCardField.optional(),
+  playbook: groupPlaybookField.nullable().optional(),
+  starterPrompt: groupStarterField.nullable().optional(),
 });
 export const groupMemberEditSchema = z.strictObject({
   operationId: resourceId,
@@ -216,6 +232,7 @@ export const groupMemberEditSchema = z.strictObject({
   expectedMembershipRevision: rev,
   members: z.array(botKeySchema).min(2).max(16),
   historyConfirmed: z.boolean().optional(),
+  memberRoles: groupRoleSchema.optional(),
 });
 export const groupMemberEditOptionsSchema = z.strictObject({ operationId: resourceId, historyConfirmed: z.boolean().optional() });
 export const groupMemberEditResultSchema = z.strictObject({

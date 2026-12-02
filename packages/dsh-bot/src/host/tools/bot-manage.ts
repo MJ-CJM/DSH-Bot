@@ -41,7 +41,7 @@ function translate(
 // Model projection only: never return large inline avatar payloads. Prefix and
 // suffix share one preview budget, measured in Unicode code points.
 function modelView(bot: BotRecord, previewChars?: number) {
-  const { builtinRole: _builtinRole, onboarding: _onboarding, ...fields } = bot;
+  const { builtinRole: _builtinRole, onboarding: _onboarding, townCardId: _townCardId, starterPrompt: _starterPrompt, ...fields } = bot;
   const persona: BotRecord['persona'] & { truncated?: boolean } = { ...bot.persona };
   if (previewChars !== undefined) {
     let remaining = previewChars;

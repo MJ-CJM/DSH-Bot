@@ -132,7 +132,7 @@ it('uses the three-whale group mark at the native 16px size with an accessible n
   expect(avatar?.getAttribute('aria-label')).toBe('Group chat');
   expect(avatar?.querySelector('svg')?.getAttribute('width')).toBe('16');
   expect(avatar?.querySelector('svg')?.getAttribute('aria-hidden')).toBe('true');
-  expect([...container.querySelectorAll('svg path')].map(path => path.getAttribute('data-bot-brand-part')))
+  expect([...container.querySelectorAll('[data-bot-brand-part]')].map(node => node.getAttribute('data-bot-brand-part')))
     .toEqual(['glasses', 'sleeping', 'classic']);
 });
 it('claims only the strict onboarding source with its exact input id, never human or other plugin messages', () => {

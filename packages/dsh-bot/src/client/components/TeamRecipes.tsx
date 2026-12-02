@@ -137,6 +137,19 @@ export function TeamRecipes({ view, actions, bots = [], onClose, onSaved, t }: {
         setSaved(current => [result, ...current.filter(row => row.id !== result.id)]);
       })}>{t('teams.save')}</Button>
       <Button disabled={busy || applying} onClick={exportRecipe}>{t('teams.export')}</Button>
+      {actions.saveToTown && (
+        <Button
+          disabled={busy || applying}
+          data-team-save-town=""
+          onClick={() =>
+            void run(async () => {
+              await actions.saveToTown?.(groupKey(baseline.group));
+            })
+          }
+        >
+          {t('town.saveGroupToTown')}
+        </Button>
+      )}
       <MemberChangeReview view={baseline} target={reviewTarget} bots={bots} t={t} />
       <Button disabled={busy || applying || invalidLegacyEdit || preview.recipe.roles.length > limit || baseline.group.archived || !!baseline.group.supergroup || baseline.group.state !== 'ready' || selected.length !== preview.roles.length || new Set(selected.map(row => JSON.stringify(row.bot))).size !== selected.length} onClick={() => void mutation.save()}>{t(added.length ? 'groups.roster.confirmAddSave' : 'teams.apply')}</Button>
     </div>}

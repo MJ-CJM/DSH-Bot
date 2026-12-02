@@ -100,27 +100,33 @@ async function directory(language: 'en' | 'zh' = 'en', mode: 'bots' | 'recent' =
 }
 
 describe.each(['bots', 'recent'] as const)('%s directory actions', mode => {
-  it.each(['en', 'zh'] as const)('uses one menu for pin, unpin and profile without opening the session (%s)', async language => {
+  it.each(['en', 'zh'] as const)('uses row click and explicit actions per directory mode (%s)', async language => {
     const f = await directory(language, mode);
     await fill(field(f.element, f.translate(mode === 'bots' ? 'navigation.searchBots' : 'chat.search')), 'planner-alpha release');
     const row = requireValue(f.element.querySelector('[data-directory-id="planner-alpha"]'));
     expect(row.getAttribute('data-directory-created-at')).toBe(String(f.record.createdAt));
-    const open = button(row, 'Planner'), more = button(row, `${f.translate('card.more')} Planner`);
-    expect([...row.querySelectorAll('button')]).toEqual([open, more]);
+    const primary = button(row, 'Planner'), more = button(row, `${f.translate('card.more')} Planner`);
+    const chat = mode === 'bots' ? requireValue(row.querySelector<HTMLButtonElement>('[data-directory-chat]')) : primary;
+    expect([...row.querySelectorAll('button')]).toEqual(mode === 'bots' ? [primary, chat, more] : [primary, more]);
     await click(more);
-    expect([...row.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual([
-      f.translate('chat.pin'), ...(mode === 'recent' ? [f.translate('chat.hide')] : []),
-      f.translate('chat.profile'), f.translate('actions.delete'),
-    ]);
+    expect([...row.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(
+      mode === 'bots'
+        ? [f.translate('chat.pin'), f.translate('actions.delete')]
+        : [f.translate('chat.pin'), f.translate('chat.hide'), f.translate('chat.profile'), f.translate('actions.delete')],
+    );
     await click(button(row, f.translate('chat.pin')));
     expect(row.querySelector('[data-directory-pinned]')?.textContent).toBe(f.translate('chat.pinned'));
-    expect([...row.querySelectorAll('button')]).toEqual([open, more]);
+    expect([...row.querySelectorAll('button')]).toEqual(mode === 'bots' ? [primary, chat, more] : [primary, more]);
     await click(more); await click(button(row, f.translate('chat.unpin')));
     expect(row.querySelector('[data-directory-pinned]')).toBeNull();
-    await click(more); await click(button(row, f.translate('chat.profile')));
+    if (mode === 'bots') {
+      await click(primary);
+    } else {
+      await click(more); await click(button(row, f.translate('chat.profile')));
+    }
     expect(f.showBot).toHaveBeenCalledExactlyOnceWith(f.record);
     expect(f.exact).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled();
-    await click(open);
+    await click(chat);
     expect(f.exact).toHaveBeenCalledExactlyOnceWith({ id: f.record.id, createdAt: f.record.createdAt }, expect.any(AbortSignal));
     expect(f.start).not.toHaveBeenCalled();
     expect(recentPreferences.get(conversationKey('bot', f.record.id, f.record.createdAt))?.openedAt).toBeGreaterThan(0);
@@ -183,8 +189,8 @@ it('searches group ID and member names, retains filters on remount, and separate
   await render('two'); expect(field(element, en.ui['groups.search']).value).toBe('group:one researcher');
   await click(element.querySelector('[data-directory-open]') as HTMLElement);
   expect(open).toHaveBeenCalledExactlyOnceWith(group.group, expect.any(AbortSignal)); expect(select).not.toHaveBeenCalled();
-  await click(button(element, `${en.ui['card.more']} · ${group.group.name}`));
-  await click(button(element, en.ui['chat.profile'])); expect(select).toHaveBeenCalledExactlyOnceWith(group.group);
+  await click(element.querySelector('[data-group-directory-row]') as HTMLElement);
+  expect(select).toHaveBeenCalledExactlyOnceWith(group.group);
 });
 
 it('pins and unpins the chosen group from its labelled menu without navigating', async () => {
@@ -213,8 +219,8 @@ it('deduplicates group opening and cancels pending navigation when management ta
   const target = element.querySelector('[data-directory-open]') as HTMLButtonElement;
   await act(async () => { target.click(); target.click(); });
   expect(open).toHaveBeenCalledOnce();
-  await click(button(element, `${en.ui['card.more']} · ${group.group.name}`));
-  await click(button(element, en.ui['chat.profile']));
+  await click(element.querySelector('[data-group-directory-row]') as HTMLElement);
+  expect(select).toHaveBeenCalledExactlyOnceWith(group.group);
   expect(open.mock.calls[0]?.[1]?.aborted).toBe(true);
   await act(async () => finish());
   expect(recentPreferences.get(conversationKey('group', group.group.id, group.group.createdAt))?.openedAt).toBeUndefined();
