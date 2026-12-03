@@ -22,6 +22,37 @@ const receiptSchema = onboardingStatusSchema.omit({ retryable: true }).extend({
   controls: z.strictObject({ priorMaxTokens: z.number().optional(), cap: z.number(), provider: z.string().optional(), model: z.string().optional(), restored: z.boolean().optional() }).optional(),
 });
 type Receipt = z.output<typeof receiptSchema>;
+function inheritsWelcomeCap(events: readonly SessionEvent[], input: UserMessage, controls: NonNullable<Receipt['controls']>): boolean {
+  const start = events.findIndex(event => event.type === 'user/message' && event.data.id === input.id && isDeepStrictEqual(event.data, input));
+  if (start < 0) return false;
+
+  let welcome = true;
+  let welcomeHeader = false;
+  let selectedSinceHeader = false;
+  let legacyCarryover = false;
+  for (let i = start + 1; i < events.length; i++) {
+    const event = events[i];
+    if (event?.type === 'turn/end' || event?.type === 'turn/start' || (event?.type === 'user/message' && human(event.data))) welcome = false;
+    if (event?.type === 'model/selection') selectedSinceHeader = true;
+    if (event?.type !== 'request/header') continue;
+
+    const { header, reason } = event.data;
+    if (header.config.maxTokens !== controls.cap || header.adapterDefaults?.maxTokens) return false;
+    const sameRoute = header.config.provider === controls.provider && header.config.model === controls.model;
+    if (welcome) {
+      if (!welcomeHeader && !sameRoute) return false;
+      welcomeHeader = true;
+    } else {
+      if (!welcomeHeader || reason === 'resume') return false;
+      // Older releases skipped restoration on model selection or a route change.
+      // A later matching number alone cannot establish that onboarding owned it.
+      if (!legacyCarryover && !selectedSinceHeader && sameRoute) return false;
+      legacyCarryover = true;
+    }
+    selectedSinceHeader = false;
+  }
+  return welcomeHeader;
+}
 export const onboardingDomain = defineDomain({ name: 'dsh_bot_onboarding', version: 1,
   tables: { receipts: domainTable(receiptSchema) } });
 const key = (bot: { id: string; createdAt: number }) => JSON.stringify([bot.id, bot.createdAt]);
@@ -122,30 +153,13 @@ export class Onboarding {
       if (!row.controls) await this.domain.table('receipts').update(id, current => ({ ...current, controls }));
       return { ...resolved, maxTokens: controls.cap };
     }
-    if (row.controls) {
-      const controls = row.controls;
-      const events = agent.session.snapshotEvents();
-      let currentTurn: number | undefined, welcomeTurn: number | undefined, headerTurn: number | undefined;
-      const header = events.findLast(event => event.type === 'request/header');
-      for (const event of events) {
-        if (event.type === 'turn/start') currentTurn = event.data.turn;
-        if (event.type === 'user/message' && event.data.id === row.input?.id) welcomeTurn = currentTurn;
-        if (event === header) headerTurn = currentTurn;
-      }
-      const explicitlySelected = !!header && events.some(event => event.type === 'model/selection' && event.seq > header.seq);
-      if (!header || welcomeTurn === undefined || headerTurn !== welcomeTurn) {
-        // Consume only after a later admitted header is observable. Aborting a
-        // user request before header admission must leave restoration pending.
-        // The native header is authoritative if a crash persisted this marker
-        // before persisting that later header in the separate Session store.
-        if (header && headerTurn !== welcomeTurn && !controls.restored) await this.domain.table('receipts').update(id, current => ({ ...current, controls: { ...controls, restored: true } }));
-        return resolved;
-      }
-      if (explicitlySelected || resolved.maxTokens !== row.controls.cap || resolved.provider !== row.controls.provider || resolved.model !== row.controls.model) return resolved;
-      const { maxTokens: _cap, ...rest } = resolved;
-      return { ...rest, ...(row.controls.priorMaxTokens === undefined ? {} : { maxTokens: row.controls.priorMaxTokens }) };
-    }
-    return resolved;
+    const controls = row.controls;
+    if (!controls || !row.input || resolved.maxTokens !== controls.cap || controls.priorMaxTokens === controls.cap ||
+      agent.options?.maxTokens === controls.cap || !inheritsWelcomeCap(agent.session.snapshotEvents(), row.input, controls)) return resolved;
+    // Header admission happens later. Re-evaluate the durable history if this
+    // request is cancelled or a legacy receipt already says "restored".
+    const { maxTokens: _cap, ...rest } = resolved;
+    return controls.priorMaxTokens === undefined ? rest : { ...rest, maxTokens: controls.priorMaxTokens };
   }
   userWon(agent: Agent, bot: BotKey) {
     const id = JSON.stringify([bot.botId, bot.botCreatedAt]), op = this.running.get(id);
