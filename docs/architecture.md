@@ -176,6 +176,7 @@ wire 使用 `delete` 避开 Client namespace 的保留方法名 `remove`；Host 
 - `dshBot/watch` 通过公开 Remote stream 发送进程内 revision 失效通知；首次开流立即通知以消除订阅读取空窗。通知不携带内容，Client 总是重新读取权威 catalog。
 - Bot CRUD、活动完成/markRead 会使 stream 失效。记忆写入当前不单独发 watch 通知：本 Client 成功写后立即读回，其他 Client 或模型工具的修改由记忆 catalog 轮询取得。
 - focus/visibility 恢复和连接 reset 立即读取；用户 pointer/keyboard 交互重置基础间隔。流失败保留已有数据，轮询继续且在轮询边界尝试重开。
+- 读取进行中时，到期轮询不打断它；宿主推送也不取消它，只记一笔，等它完成后再补读一次。群成员运行时推送比一次读取还快，逐条取消会让读取永远完不成（#79）。focus/visibility、连接 reset 和显式修改后的读回仍替换进行中的读取。直接订阅推送的「待你处理的任务连接」同样同时只发一个请求。
 - 相同结构复用快照引用，不重复发布；后台刷新不重置 loading；epoch 拒绝迟到响应覆盖新结果。显式修改后的读回可在失焦后完成。
 
 Host 内部 `dsh-bot/changed` 不假定能通过宿主事件白名单转发；跨 Client 更新依赖上述 stream。revision 不持久化，不是事件回放日志。

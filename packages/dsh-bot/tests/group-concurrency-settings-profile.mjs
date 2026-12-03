@@ -1,8 +1,10 @@
 // Isolated web Host fixture: a synthetic in-process model whose streams stay open until released.
 // No credentials, no network model calls. Two six-member groups: one gets its own limit from the UI, one keeps the default.
+// Once the browser asks, the Host sends a change push every 2 ms until the end, faster than one groups.view round trip,
+// as running members do on the desktop (#79): every UI check after that must still show current values.
 import '../../../scripts/deepening/network-guard.mjs';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LlmAdapter } from '@deepseek-ai/dsh-llm';
@@ -46,6 +48,13 @@ export function apply(ctx, config) {
     };
     const ok = (label, value) => { assert.ok(value, label); checks.push(label); };
     const releaseAll = () => { for (const call of adapter.active) call.release?.(); };
+    let burst, pushes = 0;
+    const stopBurst = () => { clearInterval(burst); burst = undefined; };
+    const burstWhenAsked = () => wait(async () => (await readFile(join(config.outputDir, 'push-burst.json'), 'utf8').catch(() => '')) !== '',
+      'browser asks for a push burst', 240000).then(async () => {
+      burst = setInterval(() => { pushes++; ctx.dshBots.invalidate(); }, 2);
+      await save('push-burst-on', { intervalMs: 2, at: Date.now() });
+    }).catch(() => {});
     let phase = 'startup';
     const run = (async () => {
       await ctx.loader.await(); await ctx.dshBots.waitUntilReady();
@@ -84,6 +93,7 @@ export function apply(ctx, config) {
       const before = await states(own, first.id);
       ok('before the change: four members run, five and six are pending', adapter.active.size === 4 && count(before, 'running') === 4 && count(before, 'pending') === 2);
       await save('wave-default', { active: adapter.active.size, deliveryStates: before });
+      void burstWhenAsked();
 
       phase = 'await-ui-change';
       const changedAt = await wait(async () => await ownValue() === 6 && Date.now(), 'UI saves 6 for the first group', 240000);
@@ -113,12 +123,15 @@ export function apply(ctx, config) {
       await wait(async () => await ownValue() === undefined, 'UI clears the value back to the default', 120000);
       ok('the cleared group record has no value of its own', !Object.hasOwn((await groups.view(own.key)).group, 'concurrentMembers'));
       ok('group roots never call the model', adapter.calls.every(call => call.sessionId !== own.group.rootSessionId && call.sessionId !== plain.group.rootSessionId));
-      await save('result', { status: 'PASS', checks, modelRequests: adapter.calls.length, maxActive: adapter.maxActive, realModelRequests: 0 });
+      ok('the Host kept pushing changes through the UI checks', burst !== undefined && pushes > 1000);
+      stopBurst();
+      await save('result', { status: 'PASS', checks, modelRequests: adapter.calls.length, maxActive: adapter.maxActive, realModelRequests: 0, pushes });
       console.log('GROUP_CONCURRENCY_SETTINGS_DONE');
     })().catch(async error => {
-      await save('result', { status: 'FAIL', phase, error: String(error), stack: error?.stack, checks, calls: adapter.calls.length });
+      stopBurst();
+      await save('result', { status: 'FAIL', phase, error: String(error), stack: error?.stack, checks, calls: adapter.calls.length, pushes });
       console.log(phase === 'startup' ? 'B4_WEB_FAILED' : 'GROUP_CONCURRENCY_SETTINGS_FAILED');
     });
-    return async () => { lifetime.abort(); releaseAll(); await run; off(); };
+    return async () => { lifetime.abort(); stopBurst(); releaseAll(); await run; off(); };
   }, 'dsh-bot: group concurrency settings fixture');
 }

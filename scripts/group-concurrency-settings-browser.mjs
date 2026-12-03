@@ -1,5 +1,7 @@
 // Isolated real Host + shipped Client: set one group's simultaneous-member limit to 6 in its Settings tab and
 // check it runs six members together while another group keeps the default 4. Synthetic model only.
+// From the save on, the Host pushes a change every 2 ms (#79): saving, "Use default" and switching groups must show the
+// current value on the same page within SOON_MS, not only after a reload.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -31,6 +33,7 @@ const read = async (name, ms = 60000) => {
   }
 };
 const checks = [], errors = [], screenshots = [], appearance = [];
+const SOON_MS = 3000;
 const check = (name, value) => { assert.ok(value, name); checks.push(name); };
 let host, browser, page, phase = 'host';
 try {
@@ -68,6 +71,13 @@ try {
     if (width !== 1280) { await page.setViewportSize({ width, height: 900 }); await section.scrollIntoViewIfNeeded(); }
     return { t, context, panel, section, input: section.locator('input'), current: section.locator('[data-group-concurrency-current]') };
   }
+  /** Same page: back to the group list, open another group's Settings tab. */
+  async function switchGroup(view, target) {
+    await view.panel.getByRole('navigation', { name: view.t['navigation.sections'], exact: true }).getByRole('button', { name: view.t['groups.title'], exact: true }).click();
+    await view.panel.locator(`button[data-group-directory-row="${target.groupId}"]`).click();
+    await view.panel.getByRole('tab', { name: view.t['groups.view.settings'], exact: true }).click();
+    await view.panel.locator(`[data-group-overview="${target.groupId}"] [data-group-settings-concurrency]`).waitFor({ timeout: SOON_MS });
+  }
   async function inspect(name, theme, section) {
     const style = await section.evaluate(el => {
       const box = el.getBoundingClientRect(), probe = document.createElement('div');
@@ -97,11 +107,20 @@ try {
   await zh.input.fill('17');
   check('out-of-range input is flagged and cannot be saved', await zh.section.getByRole('alert').innerText() === fill(zh.t['groupConcurrency.invalid'], { min: 1, max: 16 })
     && await zh.section.getByRole('button', { name: zh.t['groupConcurrency.save'], exact: true }).isDisabled());
+  phase = 'push-burst';
+  await writeFile(resolve(dir, 'push-burst.json'), JSON.stringify({ at: Date.now() }));
+  await read('push-burst-on', 30000);
   await zh.input.fill('6');
   await zh.section.getByRole('button', { name: zh.t['groupConcurrency.save'], exact: true }).click();
   await zh.section.getByRole('status').filter({ hasText: zh.t['groupConcurrency.saved'] }).waitFor();
-  await zh.current.filter({ hasText: fill(zh.t['groupConcurrency.currentOwn'], { value: 6 }) }).waitFor();
+  await zh.current.filter({ hasText: fill(zh.t['groupConcurrency.currentOwn'], { value: 6 }) }).waitFor({ timeout: SOON_MS });
+  check('during the push burst: the same page shows the saved 6 right away', await zh.input.inputValue() === '6');
   await inspect('zh-light-saved', 'light', zh.section);
+  await switchGroup(zh, groups.plain);
+  await zh.current.filter({ hasText: fill(zh.t['groupConcurrency.currentDefault'], { value: 4 }) }).waitFor({ timeout: SOON_MS });
+  await switchGroup(zh, groups.own);
+  await zh.current.filter({ hasText: fill(zh.t['groupConcurrency.currentOwn'], { value: 6 }) }).waitFor({ timeout: SOON_MS });
+  check('during the push burst: switching to another group and back loads each group\'s value', await zh.input.inputValue() === '6');
 
   phase = 'hot-admit';
   const hot = await read('hot-admit', 30000);
@@ -132,15 +151,15 @@ try {
 
   phase = 'clear';
   await side.getByRole('button', { name: panelView.t['groupConcurrency.useDefault'], exact: true }).click();
-  await side.locator('[data-group-concurrency-current]').filter({ hasText: fill(panelView.t['groupConcurrency.currentDefault'], { value: 4 }) }).waitFor();
-  check('Use default clears the group value', await side.locator('input').inputValue() === '');
+  await side.locator('[data-group-concurrency-current]').filter({ hasText: fill(panelView.t['groupConcurrency.currentDefault'], { value: 4 }) }).waitFor({ timeout: SOON_MS });
+  check('during the push burst: Use default shows the default on the same page right away', await side.locator('input').inputValue() === '');
   await panelView.context.close();
 
   const result = await read('result', 60000);
   check('Host fixture checks pass', result.status === 'PASS');
   assert.deepEqual(errors, []);
   await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'PASS', checks, screenshots, appearance,
-    fixture: { waveDefault, hot, two, result }, modelRequests: result.modelRequests, realModelRequests: 0 }, null, 2));
+    fixture: { waveDefault, hot, two, result }, modelRequests: result.modelRequests, pushes: result.pushes, realModelRequests: 0 }, null, 2));
   console.log(JSON.stringify({ status: 'PASS', dir }));
 } catch (error) {
   await page?.screenshot({ path: resolve(dir, 'failure.png') }).catch(() => {});

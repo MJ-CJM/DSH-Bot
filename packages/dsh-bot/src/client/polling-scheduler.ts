@@ -16,8 +16,14 @@ export function validatePollInterval(value: number): void {
   }
 }
 
+/** Why a source is asked to refetch:
+ * - `poll`: a timer boundary; only polling sources, and a slow read is left to finish.
+ * - `push`: a Host change notification; every source, coalesced behind a read in flight.
+ * - `supersede`: focus, visibility or reconnect; every source, replacing a read in flight.
+ */
+export type RefreshReason = 'poll' | 'push' | 'supersede';
 interface Source {
-  refresh(supersede: boolean): Promise<boolean | undefined>;
+  refresh(reason: RefreshReason): Promise<boolean | undefined>;
   polling: boolean;
 }
 interface Scheduler {
@@ -60,7 +66,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
   const sharedStream = sharedChangeStream(ctx);
   const stream = sharedStream.lease(() => {
     interact();
-    void refresh(true);
+    void refresh('push');
   });
   const clear = () => {
     if (timer !== undefined) clearTimeout(timer);
@@ -86,25 +92,25 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
       timer = undefined;
       nextFireAt = undefined;
       stream.start();
-      void refresh(false);
+      void refresh('poll');
     }, clamped);
   };
   const schedule = () => {
     arm(delay);
   };
-  const refresh = async (supersede: boolean) => {
+  const refresh = async (reason: RefreshReason) => {
     clear();
     const current = ++revision;
     refreshing = true;
     interactedDuringRefresh = false;
-    const selected = [...sources].filter((source) => supersede || source.polling);
+    const selected = [...sources].filter((source) => reason !== 'poll' || source.polling);
     const settled = await Promise.allSettled(
-      selected.map((source) => Promise.resolve().then(() => source.refresh(supersede))),
+      selected.map((source) => Promise.resolve().then(() => source.refresh(reason))),
     );
     if (current !== revision) return;
     refreshing = false;
     const results = settled.map((entry) => (entry.status === 'fulfilled' ? entry.value : undefined));
-    if (supersede || interactedDuringRefresh || results.some((changed) => changed === true)) delay = base;
+    if (reason !== 'poll' || interactedDuringRefresh || results.some((changed) => changed === true)) delay = base;
     else if (results.some((changed) => changed === false)) delay = Math.min(Math.max(base, maximum), delay + base);
     interactedDuringRefresh = false;
     schedule();
@@ -138,7 +144,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
   const wake = () => {
     if (foreground()) {
       interact();
-      void refresh(true);
+      void refresh('supersede');
     } else if (visible()) {
       revision++;
       refreshing = false;
@@ -176,7 +182,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     unsubscribeReset = ctx.on('connection/reset', () => {
       void sharedStream.restart();
       interact();
-      void refresh(true);
+      void refresh('supersede');
     });
   };
   const stop = () => {
