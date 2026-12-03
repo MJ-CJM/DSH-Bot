@@ -534,7 +534,7 @@ describe('Area 3: All 7 SettingsNavigation draft guards', () => {
     for (const box of form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) {
       if (!box.checked) await click(box);
     }
-    await click(button(form, en.ui['integrations.save']));
+    await click(button(form, en.ui['groups.createSubmit']));
     await vi.waitFor(() => expect(element.textContent).toContain(en.ui['groups.createdOpenFailed']));
     await click(button(form, en.ui['groups.close']));
     expect(element.querySelector('dialog')).toBeNull();

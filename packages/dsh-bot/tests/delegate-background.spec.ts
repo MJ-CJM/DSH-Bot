@@ -41,13 +41,15 @@ describe('managed background result lifecycle (public seam double)', () => {
     f.parent.abort(); await a.dispose();
     await expect(a.result).rejects.toThrow('Delegate cancelled');
     expect(f.children[1]?.dispose).not.toHaveBeenCalled();
-    f.children[1]?.result.resolve({ output: [{ type: 'text', text: 'B complete' }], stopReason: 'completed' });
+    f.children[1]?.result.resolve({ output: [{ type: 'reasoning', text: 'PRIVATE_CHILD_REASONING' }, { type: 'text', text: 'B complete' }], stopReason: 'completed' });
     await b.result; await b.result;
     expect(f.owner.followup).toHaveBeenCalledOnce();
     expect(f.owner.followup).toHaveBeenCalledWith(expect.objectContaining({
       source: expect.objectContaining({ kind: 'dsh-bot-delegate', sourceSessionId: b.childId }),
       content: expect.arrayContaining([{ type: 'text', text: 'B complete' }]),
     }));
+    // The child's reasoning stays in the child session (live run 2026-12-02).
+    expect(JSON.stringify(vi.mocked(f.owner.followup).mock.calls)).not.toContain('PRIVATE_CHILD_REASONING');
   });
   it('native child interrupt cannot revive its parent with partial output', async () => {
     const f = fixture(); const child = await f.start('A');

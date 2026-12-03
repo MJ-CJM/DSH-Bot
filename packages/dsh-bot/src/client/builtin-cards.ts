@@ -15,3 +15,12 @@ export function builtinDescription(bot: BotRecord, locale: string) {
   }
   return bot.description;
 }
+
+/** Unmodified built-in responsibilities follow the UI language; edited text is shown as written. */
+export function builtinPersona(bot: Pick<BotRecord, 'builtinRole' | 'persona'>, locale: string) {
+  const role = bot.builtinRole;
+  if (role && [en.ui, zh.ui].some(ui => ui[`builtin.${role}.persona`] === bot.persona.prefix)) {
+    return builtinCard(role, locale).persona;
+  }
+  return bot.persona.prefix;
+}

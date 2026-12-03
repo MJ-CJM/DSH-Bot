@@ -21,7 +21,7 @@ import { RosterManagement } from './RosterManagement.js';
 import { memoryOnlyIntent, singleMemoryReference } from '../../shared/group-memory-intent.js';
 import { isGroupDelegation, matchAddressedBot, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
 import { resolveGroupMentions } from '../group-mentions.js';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import {
   GROUP_ATTACHMENT_LIMIT,
@@ -148,6 +148,7 @@ export function GroupsPanel({
   const [creating, setCreating] = useState(initialCreate);
   const [created, setCreated] = useState<GroupRecord>();
   const createdRef = useRef<GroupRecord>();
+  const startCreate = () => navigation.leave(() => { createdRef.current = undefined; setCreated(undefined); setCreating(true); });
   useEffect(() => {
     if (!visible && !initialCreate) {
       setCreating(false);
@@ -194,7 +195,7 @@ export function GroupsPanel({
               );
             } : undefined}
             onOpen={(group, signal) => actions.open(groupKey(group), signal)}
-            onCreate={() => navigation.leave(() => { createdRef.current = undefined; setCreated(undefined); setCreating(true); })}
+            onCreate={startCreate}
             onRefresh={() => { void actions.catalog.refresh(); }} t={t} />
         </nav>}
         <div className={styles.content}>
@@ -239,7 +240,12 @@ export function GroupsPanel({
               onOpenSession={onOpenSession}
             />
           ) : (
-            <p>{t(list.groups.length ? 'navigation.selectGroup' : 'groups.empty')}</p>
+            list.groups.length ? <p>{t('navigation.selectGroup')}</p> : (
+              <div className={styles.emptyState} data-group-empty-state="">
+                <p>{t('groups.empty')}</p>
+                <Button variant="primary" onClick={startCreate}><IconPlusOutlineRegular size={14} />{t('groups.create')}</Button>
+              </div>
+            )
           )}
         </div>
       </div>
@@ -388,7 +394,10 @@ export function GroupEditor({
   const playbookOverLimit = playbookBytes > GROUP_PLAYBOOK_MAX_BYTES;
   const trimmedStarter = starterPrompt.trim();
   const starterOverLimit = trimmedStarter.length > GROUP_STARTER_MAX_CHARS;
-  const saveDisabled = busy || !confirmed || (!creationSaved && !canSaveMembers) || playbookOverLimit || starterOverLimit;
+  // A brand-new group has no history to reveal; consent only matters when an edit adds members.
+  const addsMembers = Boolean(initial) && members.some(member => !originalMembers.current.some(original => original.botId === member.botId && original.botCreatedAt === member.botCreatedAt));
+  const needsConsent = addsMembers && !confirmed;
+  const saveDisabled = busy || needsConsent || (!creationSaved && !canSaveMembers) || playbookOverLimit || starterOverLimit;
   const saveRequirements: string[] = [];
   if (!busy && !creationSaved && !canSaveMembers) {
     if (legacyOverLimit) saveRequirements.push(t('groups.saveRequirement.reduceLegacy', { limit }));
@@ -398,7 +407,7 @@ export function GroupEditor({
   if (!busy && playbookOverLimit) {
     saveRequirements.push(t('groups.saveRequirement.playbookMax', { max: GROUP_PLAYBOOK_MAX_BYTES }));
   }
-  if (!busy && !confirmed) {
+  if (!busy && needsConsent) {
     saveRequirements.push(t('groups.saveRequirement.historyConsent'));
   }
   const requirementSeparator = t('activity.locale').startsWith('zh') ? '；' : '; ';
@@ -469,7 +478,8 @@ export function GroupEditor({
           );
         })}
       </fieldset>
-      {!initial && <p>{t('simple.newGroupDefaults')}</p>}
+      {!initial && <p className={styles.modeHint} data-group-create-defaults="">{t('simple.newGroupDefaults')}</p>}
+      <GroupEditorMore create={!initial} label={t('groups.createMore')}>
       {!initial && <GroupWorkspaceField cwd={cwd} onChange={setCwd} workspaces={workspaces} onPickDirectory={onPickDirectory}
         disabled={busy || Boolean(creationSaved)} t={t} />}
       <div className={styles.routingSection} data-group-routing-section="">
@@ -599,16 +609,19 @@ export function GroupEditor({
           <p className={styles.modeHint}>{t('groups.autoAllowExportHint')}</p>
         </>
       )}
-      <label>
-        <input
-          type="checkbox"
-          required
-          checked={confirmed}
-          disabled={busy || creationSaved}
-          onChange={(e) => setConfirmed(e.target.checked)}
-        />
-        {t('groups.historyConsent')}
-      </label>
+      </GroupEditorMore>
+      {addsMembers && (
+        <label data-group-history-consent="">
+          <input
+            type="checkbox"
+            required
+            checked={confirmed}
+            disabled={busy || creationSaved}
+            onChange={(e) => setConfirmed(e.target.checked)}
+          />
+          {t('groups.historyConsent')}
+        </label>
+      )}
       {saveRequirements.length > 0 && (
         <p id={saveHintId} role="status" className={styles.saveHint} data-group-save-hint="">
           {t('groups.saveRequirements', { reasons: saveRequirements.join(requirementSeparator) })}
@@ -616,13 +629,23 @@ export function GroupEditor({
       )}
       <div className={styles.bar}>
         <button type="submit" disabled={saveDisabled} aria-describedby={saveRequirements.length > 0 ? saveHintId : undefined}>
-          {t(creationSaved ? 'groups.open' : 'integrations.save')}
+          {t(creationSaved ? 'groups.open' : initial ? 'integrations.save' : 'groups.createSubmit')}
         </button>
         <button type="button" disabled={busy} onClick={() => leave(onCancel)}>
           {t('groups.close')}
         </button>
       </div>
     </form>
+  );
+}
+/** New groups keep advanced choices one click away; editing shows them inline. */
+function GroupEditorMore({ create, label, children }: { create: boolean; label: string; children: ReactNode }) {
+  if (!create) return <>{children}</>;
+  return (
+    <details className={styles.createMore} data-group-create-more="">
+      <summary>{label}</summary>
+      {children}
+    </details>
   );
 }
 /** Compatibility export: all existing routes open the same native modal. */

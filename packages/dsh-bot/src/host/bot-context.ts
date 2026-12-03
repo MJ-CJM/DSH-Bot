@@ -18,13 +18,16 @@ import { dirname } from 'node:path';
 import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent';
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
-import { ReasoningEffortId } from '@deepseek-ai/dsh-llm';
+import { HarnessError, ReasoningEffortId } from '@deepseek-ai/dsh-llm';
 import type {} from '@deepseek-ai/dsh-session-projection';
 import type {} from '@deepseek-ai/dsh-system-prompt';
 import type {} from '@deepseek-ai/dsh-tools';
 import Schema from '@deepseek-ai/schemastery';
 import en from '../../locale/en.json' with { type: 'json' };
+import zh from '../../locale/zh.json' with { type: 'json' };
 import { BOT_ID_PATTERN } from '../shared/ids.js';
+import { SIDEKICK_MODEL_CODE } from './messaging/peer-failure.js';
+import { assertBotRoute } from './common/model-routes.js';
 import type {} from './registry.js';
 import { DshBotError } from './errors.js';
 import { registerMemoryContext } from './memory/context.js';
@@ -112,21 +115,7 @@ export function apply(ctx: Context, config: Config): void {
     return agent.session.requestHeader() === undefined && pending == null;
   };
   const validateModel = async () => {
-    if (!model) return;
-    try {
-      if (!ctx.llm.listProviders().some((provider) => provider.id === model.provider)) {
-        throw new Error(`Provider '${model.provider}' is unavailable`);
-      }
-      if (!(await ctx.llm.listModels(model.provider)).some((entry) => entry.id === model.model)) {
-        throw new Error(`Model '${model.model}' is not advertised by provider '${model.provider}'`);
-      }
-    } catch (cause) {
-      throw new DshBotError(
-        'bot/preset-failed',
-        `Bot '${botId}' model '${model.provider}/${model.model}' is unavailable: ${cause instanceof Error ? cause.message : String(cause)}`,
-        { cause },
-      );
-    }
+    if (model) await assertBotRoute(ctx.llm, botId, model);
   };
 
   // A retained preset generation owns this map. Retiring a generation does not
@@ -161,10 +150,16 @@ export function apply(ctx: Context, config: Config): void {
       const cleanTask = Boolean(scoped || standaloneDelegate || isSupergroupWorker(agent) || (groupChild && !groupBinding));
       const collaborationTools = scoped?.phase !== 'draft';
       // Newer Hosts freeze the route before agent/request. rc.2 uses the assembly hooks below.
-      const selection = (agent as Agent & { model?: { select(value: NonNullable<typeof model>): void } }).model;
+      const selection = (agent as Agent & { model?: { select(value: NonNullable<typeof model>): void;
+        current?(): { provider: string; model: string } | undefined } }).model;
       if (model && (shouldUseBotModel(agent) || scoped && bot.builtinRole === 'sidekick')) {
         await validateModel();
         selection?.select(model);
+      } else if (model && selection && bot.builtinRole === 'sidekick' && !getGroupWorkerBinding(agent)?.modelSelection) {
+        // A Sidekick runs only on its own chosen model, so that model also applies to a chat that
+        // already has history (desktop 2026-12-03). An unavailable model must not stop the chat from
+        // opening; the route check then explains it when a run starts.
+        try { await validateModel(); selection.select(model); } catch { /* reported by the route check */ }
       }
       if (stopped) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unloading`);
       const admission = ctx.dshBots.memoryAdmission;
@@ -352,10 +347,31 @@ export function apply(ctx: Context, config: Config): void {
               if ((bot.builtinRole === 'sidekick' || wholeTask) && freeRouteRequired(task)) throw new Error(en.ui['teamUsage.free']);
               if (bot.builtinRole !== 'sidekick') { yield* next(); return; }
               const current = ctx.dshBots.botSnapshot(botId, binding.botCreatedAt)?.model;
-              if (!current || options.provider !== current.provider || options.model !== current.model)
-                throw new Error(en.ui['teamUsage.chooseModel']);
+              if (!current || options.provider !== current.provider || options.model !== current.model) {
+                const strings = /\p{Script=Han}/u.test(task) ? zh.ui : en.ui;
+                throw new HarnessError(current ? strings['teamUsage.modelMismatch']
+                  .replace('{route}', () => `${options.provider}/${options.model}`).replace('{model}', () => `${current.provider}/${current.model}`)
+                  : strings['teamUsage.chooseModel'], SIDEKICK_MODEL_CODE);
+              }
               yield* next();
             }, { prepend: true }));
+          }
+          if (bot.builtinRole === 'sidekick' && selection?.current) {
+            // Desktop 2026-12-03: a Sidekick chat opened before its model was chosen kept the Host default
+            // route, and every later task in that chat failed the route check. Before each run, move the
+            // chat to the model chosen now (the public Model API applies it to the next unprepared step).
+            releases.push(agent.ctx.on('agent/status', (payload) => {
+              if (payload.agent !== agent || payload.status !== 'running') return;
+              const chosen = ctx.dshBots.botSnapshot(botId, binding.botCreatedAt)?.model;
+              const route = selection.current?.();
+              if (!chosen || (route?.provider === chosen.provider && route.model === chosen.model)) return;
+              try {
+                selection.select({ provider: chosen.provider, model: chosen.model,
+                  ...(chosen.reasoningEffort === undefined ? {} : { reasoningEffort: ReasoningEffortId(chosen.reasoningEffort) }) });
+              } catch {
+                // The route check above then reports the mismatch in plain words.
+              }
+            }));
           }
           if (model && !selection) {
             // Only alter route variables, never text/tools or other assembly

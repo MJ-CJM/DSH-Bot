@@ -34,8 +34,12 @@ const localizedOptionalSchema = z.strictObject({ zh: safeText(4096).optional(), 
 
 export const townParamSchema = z.strictObject({
   key: z.string().trim().min(1).max(120),
+  /** What the field means (never an example value). */
   label: nonEmptySafe(160),
   labelEn: nonEmptySafe(160).optional(),
+  /** Placeholder hint shown in the empty input; never written into the persona. */
+  example: safeText(512).optional(),
+  /** Operational default that is prefilled and visible (for example a reminder time). */
   defaultValue: safeText(512).optional(),
 });
 export type TownParam = z.output<typeof townParamSchema>;
@@ -218,6 +222,8 @@ export type TownAssembleGroupResult = z.output<typeof townAssembleGroupResultSch
 
 export const townCaptureBotInputSchema = z.strictObject({
   bot: botKeySchema,
+  /** UI language for Host-generated defaults (starter prompt). */
+  language: z.enum(['zh', 'en']).default('zh'),
   district: townDistrictSchema.exclude(['team']).default('office'),
   oneLiner: nonEmptySafe(280).optional(),
   starterPrompt: nonEmptySafe(GROUP_STARTER_MAX_CHARS).optional(),
@@ -227,6 +233,8 @@ export type TownCaptureBotInput = z.input<typeof townCaptureBotInputSchema>;
 
 export const townCaptureGroupInputSchema = z.strictObject({
   group: z.strictObject({ groupId: resourceId, groupCreatedAt: z.number().nonnegative() }),
+  /** UI language for Host-generated defaults (summary, playbook, starter prompt). */
+  language: z.enum(['zh', 'en']).default('zh'),
   oneLiner: nonEmptySafe(280).optional(),
   starterPrompt: nonEmptySafe(GROUP_STARTER_MAX_CHARS).optional(),
   id: townCardIdSchema.optional(),
@@ -269,4 +277,79 @@ export function substituteTownParams(
     const chosen = values[key]?.trim() || defaults[key]?.trim();
     return chosen ? chosen : full;
   });
+}
+
+export const TOWN_MISSING_TEXT = { zh: '（未填写）', en: '(not provided)' } as const;
+
+/** Preview helper: like fillTownTemplate, but shows the raw template while a value looks like a secret. */
+export function previewTownTemplate(
+  text: string,
+  params: ReadonlyArray<{ key: string; defaultValue?: string }>,
+  values: Record<string, string>,
+  language: 'zh' | 'en',
+): string {
+  try {
+    return fillTownTemplate(text, params, values, language);
+  } catch {
+    return text;
+  }
+}
+
+const PLACEHOLDER = /\{\{([^{}\r\n]+)\}\}/gu;
+
+/**
+ * Fill a card template for a real Bot or group. Declared parameters the user left empty are
+ * never left as raw `{{…}}`: a `label: {{x}}` line or segment is dropped, a table row with no
+ * filled cell is dropped, and anything else reads as "not provided". Undeclared placeholders
+ * (runtime templates the Bot fills itself, such as a shell command) stay literal.
+ */
+export function fillTownTemplate(
+  text: string,
+  params: ReadonlyArray<{ key: string; defaultValue?: string }>,
+  values: Record<string, string>,
+  language: 'zh' | 'en',
+): string {
+  for (const value of Object.values(values)) {
+    if (hasCredential(value)) throw new Error('Credential-like parameter value is not permitted');
+  }
+  const declared = new Set(params.map((param) => param.key));
+  const defaults = Object.fromEntries(params.flatMap((param) => (param.defaultValue ? [[param.key, param.defaultValue]] : [])));
+  const resolved = (key: string) => values[key]?.trim() || defaults[key]?.trim() || '';
+  const missing = (key: string) => declared.has(key) && !resolved(key);
+  const fill = (segment: string) =>
+    segment.replace(PLACEHOLDER, (full, rawKey: string) => {
+      const key = rawKey.trim();
+      if (!declared.has(key)) return full;
+      return resolved(key) || TOWN_MISSING_TEXT[language];
+    });
+  const missingOnly = (segment: string) => {
+    const keys = [...segment.matchAll(PLACEHOLDER)].map((match) => match[1]?.trim() ?? '');
+    return keys.length > 0 && keys.every(missing);
+  };
+  const out: string[] = [];
+  for (const line of text.split('\n')) {
+    const keys = [...line.matchAll(PLACEHOLDER)].map((match) => match[1]?.trim() ?? '');
+    if (!keys.some(missing)) {
+      out.push(fill(line));
+      continue;
+    }
+    // Markdown table row: drop it when no declared cell was filled.
+    if (/^\s*\|.*\|\s*$/u.test(line)) {
+      if (keys.filter((key) => declared.has(key)).every(missing)) continue;
+      out.push(fill(line));
+      continue;
+    }
+    // `label：{{x}}` segments separated by ｜ (or the whole line) are dropped when x is missing.
+    const segments = line.split('｜').filter((segment) => !(missingOnly(segment) && /[：:]\s*\{\{[^{}]+\}\}\s*$/u.test(segment)));
+    const kept = segments.join('｜');
+    const residual = kept
+      .replace(PLACEHOLDER, '')
+      .replace(/【[^】]*】/gu, '')
+      .replace(/^\s*(?:[-*•]|\d+[.、)])\s*/u, '')
+      .replace(/[^｜|：:\n]*[：:]/gu, '')
+      .replace(/[\s|｜，,。.;；、()（）]/gu, '');
+    if (!residual && keys.every((key) => !declared.has(key) || missing(key))) continue;
+    out.push(fill(kept));
+  }
+  return out.join('\n');
 }

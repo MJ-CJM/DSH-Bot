@@ -23,8 +23,8 @@ const event = (seq: number, kind: string, id = kind) => ({ type: 'user/message',
 const agentFor = (events: unknown[], header = {}) => ({ session: { id: 'main', header, snapshotEvents: () => events } }) as unknown as Agent;
 
 describe('exact native metadata classification and current-turn origin', () => {
-  it('recognizes only the six verified native sources, not a generic source prefix or context form', () => {
-    expect(NATIVE_AMBIENT_SOURCE_KINDS).toEqual(['agent-instructions', 'runtime-context', 'time-context', 'tmux-context', 'skill-catalog', 'user-approval', 'model-selection']);
+  it('recognizes only the verified native sources, not a generic source prefix or context form', () => {
+    expect(NATIVE_AMBIENT_SOURCE_KINDS).toEqual(['agent-instructions', 'runtime-context', 'time-context', 'tmux-context', 'skill-catalog', 'user-approval', 'model-selection', 'repeat-tool-reminder']);
     for (const kind of NATIVE_AMBIENT_SOURCE_KINDS) expect(isNativeAmbientSource(kind)).toBe(true);
     for (const kind of ['user', 'skill-invocation', 'skill-catalog-forged', 'unknown-context', 'dsh-bot-message', 'dsh-bot-delegate', 'schedule', 'agent-message'])
       expect(isNativeAmbientSource(kind)).toBe(false);
@@ -39,6 +39,11 @@ describe('exact native metadata classification and current-turn origin', () => {
     ] },
     { name: 'human followed by both native metadata sources', inputId: 'human', events: [
       { type: 'turn/start', seq: 1 }, event(2, 'user', 'human'), event(3, 'skill-catalog'), event(4, 'user-approval'),
+    ] },
+    // Desktop 2026-12-02: three refused bot_message retries made the loop add its repeat notice;
+    // the next bot_delegate in the same human turn was then mistaken for a background report.
+    { name: 'native repeat-tool notice inside the same human turn', inputId: 'human-10', events: [
+      { type: 'turn/start', seq: 6 }, event(10, 'user', 'human-10'), event(103, 'user-approval'), event(112, 'repeat-tool-reminder'),
     ] },
   ])('accepts genuine user provenance for $name without deciding native approval', ({ inputId, events }) => {
     const agent = agentFor(events);
@@ -72,7 +77,7 @@ describe('exact native metadata classification and current-turn origin', () => {
     const human = sourceMessage('user');
     expect(withoutWakeControls([wake, human], { kind: 'enter', messages: [wake, ...metadata, human] })).toEqual({ kind: 'enter', messages: [...metadata, human] });
   });
-  it.each(['skill-catalog', 'user-approval', 'unknown-context'])('does not taint genuine user input with %s metadata, but keeps unknown input restricted', async kind => {
+  it.each(['skill-catalog', 'user-approval', 'repeat-tool-reminder', 'unknown-context'])('does not taint genuine user input with %s metadata, but keeps unknown input restricted', async kind => {
     let preStep: ((payload: { messages: UserMessage[] }, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
     const inherit = vi.fn(async (_sessionId: string, _label: unknown) => {});
     const flow = { inherit, kernel: { domain: { table: () => ({ get: () => ({ label: {} }) }) } } };

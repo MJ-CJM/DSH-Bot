@@ -19,6 +19,21 @@ export interface ProactiveGroupCopyRef {
 }
 
 /** Durable outlet state in the existing memory domain. No replay of uncertain native side effects. */
+/** Text-only content blocks read as plain text in approval prompts; anything else stays the exact payload. */
+export function readableExport(content: string): string {
+  let parsed: unknown;
+  try { parsed = JSON.parse(content); } catch { return content; }
+  if (!Array.isArray(parsed) || !parsed.length) return content;
+  const texts: string[] = [];
+  for (const part of parsed) {
+    if (typeof part !== 'object' || part === null || (part as { type?: unknown }).type !== 'text') return content;
+    const text = (part as { text?: unknown }).text;
+    if (typeof text !== 'string') return content;
+    texts.push(text);
+  }
+  return texts.join('\n\n');
+}
+
 export class ManagedOutlets {
   private stopped = false;
   private readonly lifetime = new AbortController();
@@ -95,6 +110,11 @@ export class ManagedOutlets {
           to: display(packet.toDisplay.name, packet.to.botId), content: packet.content };
         return dictionary.tools['dataFlow.message.approval'].replace(/\{(from|to|content)\}/g,
           (_, key: keyof typeof values) => values[key]);
+      }
+      if (target.kind === 'bot') {
+        // Show a Bot target and plain text blocks readably; the grant still binds the exact serialized payload.
+        return dictionary.tools['dataFlow.export.approval']
+          .replace('{target}', () => target.bot.botId).replace('{content}', () => readableExport(envelope.content));
       }
       return dictionary.tools['dataFlow.export.approval']
         .replace('{target}', () => JSON.stringify(target)).replace('{content}', () => envelope.content);

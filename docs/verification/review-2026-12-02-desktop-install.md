@@ -1,0 +1,125 @@
+# 复查改进：本地桌面安装（2026-12-02）
+
+按用户要求，把[复查改进验收](../acceptance/review-2026-12-02.md)里验证过的包安装到本机 DSH 桌面版的 `desktop` profile。没有升级宿主，没有发布新版本，也没有提交或推送。
+
+## 安装结果
+
+- **宿主**：DeepSeek Harness 0.2.2-rc.5（未改动）。
+- **插件**：`dsh-botgroup@0.7.7`，即分支 `docs/project-review-2026-12-02` 未提交改动的本地构建。
+- **安装包**（首次部署）：`.dsh-dev/review/dsh-botgroup-0.7.7-review.tgz`，SHA-256 `c02eb8399b8d9f631a4aacabdb659cd876bfb516d7e4a1f048396d54f6594be2`。之后已重新部署为 `review11.tgz`，见下文；profile 以 `file:` 形式引用当前包，这个文件不能删除或覆盖。
+- **安装前状态**：profile 里没有 `dsh-botgroup` 依赖，即此前装过但已移除。`~/.dsh` 保留着 11 月 26 日的旧数据：2 个早期示例 Bot（`assistant`、`researcher`）和 1 条记忆。新插件沿用这些数据，不会再自动种默认三人组；重新部署后，可通过「我的 Bots」顶部的默认队友卡片一键补齐。
+
+## 步骤与核对
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出桌面版 | PASS | AppleScript `quit`，40 秒内全部进程退出，未强杀。 |
+| 冷备份 | PASS | 完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（6,206 个条目，权限 0600）；另存 profile 的 `package.json`、`pnpm-lock.yaml`、`cordis.patch.yml`，以及 22 个数据文件的哈希清单。 |
+| 官方安装 | PASS | `DSH_HOME="$HOME/.dsh" scripts/dsh plugin --profile desktop add <安装包>`，退出码 0；129 个依赖解析，0 下载。 |
+| 安装文件核对 | PASS | `scripts/p34-artifact.mjs` 的 `auditInstalled`：987 个文件与安装包逐一一致。 |
+| 原有数据核对 | PASS | 安装前后数据文件哈希一致，只新增一份插件管理器安装日志；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | `open -a "DeepSeek Harness"`。启动后插件的记忆内核写入所有权文件，并刷新 `dsh_bot_memory` 投影，说明 dsh-bot Host 已加载。 |
+| 桌面界面与真实模型 | 未执行 | 留给用户在桌面版里验证；本次没有发送任何模型请求。 |
+
+备份与证据目录：`.dsh-dev/desktop-install-1796175307/`（已被 git 忽略，含本地配置和历史，不作为公开附件）。
+
+## 重新部署：默认队友卡片（2026-12-02）
+
+用户复验后选择"一键补齐"默认队友，详见[验收第 4 节](../acceptance/review-2026-12-02.md#4-用户复验反馈默认队友2026-12-02)。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出与冷备份 | PASS | 完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,104 个条目），另存 profile 文件与 26 个数据文件的哈希清单，目录 `.dsh-dev/desktop-install-1796176716/`。 |
+| 移除旧包、安装新包 | PASS | `plugin --profile desktop remove dsh-botgroup` 后 `add .dsh-dev/review/dsh-botgroup-0.7.7-review3.tgz`（SHA-256 `6ff5beb3…e742`），都退出 0。profile 依赖现在指向 `review3.tgz`，此前的 `review.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 987 个文件与新包逐一一致；数据文件不变，只新增两份安装日志；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | 插件再次写入记忆所有权文件并刷新记忆投影，说明新包已加载。 |
+
+打开「我的 Bots」后，顶部会出现"新版默认队友"卡片，点「添加缺少的队友（3 位）」即可补齐。原有的通用助手和研究员保留不变；由于 `assistant` 已被通用助手占用，总管的 ID 会是 `chief`。
+
+## 重新部署：主动跟进说明（2026-12-02）
+
+用户看不懂「主动跟进」卡片，改为白话说明后再次部署，详见[验收第 5 节](../acceptance/review-2026-12-02.md#5-用户复验反馈主动跟进说明2026-12-02)。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出与冷备份 | PASS | 完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,122 个条目），另存 profile 文件与数据哈希清单，目录 `.dsh-dev/desktop-install-1796177890/`。 |
+| 移除旧包、安装新包 | PASS | `add .dsh-dev/review/dsh-botgroup-0.7.7-review4.tgz`（SHA-256 `990f12f3…6d05`），都退出 0。profile 依赖现在指向 `review4.tgz`，此前的 `review.tgz`、`review3.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 987 个文件与新包逐一一致；除安装日志外数据文件不变；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | 插件再次写入记忆所有权文件，新包已加载。 |
+
+## 重新部署：真实模型实测修复（2026-12-02）
+
+[真实模型全量实测](../acceptance/live-test-2026-12-02.md)里发现的 15 个问题修复并复测后再次部署。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出与冷备份 | PASS | AppleScript `quit` 后 2 秒内全部退出；完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,128 个条目），另存 profile 文件与 23 个数据文件的哈希清单，目录 `.dsh-dev/desktop-install-1796196718/`。 |
+| 移除旧包、安装新包 | PASS | `add .dsh-dev/review/dsh-botgroup-0.7.7-review7.tgz`（SHA-256 `4cd9ccd6…a7a5`），都退出 0。profile 依赖现在指向 `review7.tgz`，此前的 `review4.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 990 个文件与新包逐一一致；23 个数据文件哈希不变；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | 插件写入记忆所有权文件并刷新记忆投影，新包已加载。 |
+| 界面内：对总管说「请交给杂活哥：把“明天见”翻成英文」 | PASS（第三次） | 前两次没成功。新装后杂活哥没有执行模型，总管先弹出模型问答，推荐的 `deepseek/deepseek-chat` 本机没有，改填 `glm-myself / glm-5.3-flash` 并批准只改模型的卡片；接着那一轮 bot_message 三次 `approval-denied`，手动停止。之后发现总管会话的权限被切成「完全权限」（不是本次操作），bot_delegate 被自动拒绝，改回「工作区内修改」。第三次发同一句话：主聊显示「已发消息给 杂活哥 · 提问」「回复来自 杂活哥」，英文结果 “See you tomorrow.” 回到总管主聊，没有推理和工具调用块；「查看本次用量」合计 59,704 tokens。 |
+| 界面内：问额度管家「刚才那单用了多少 token？」 | PASS | 用时 1 秒，没有「还没有执行记录」；数字与上一行一致（总管分析与汇总 54,302、派工起草 2,663、杂活哥执行 2,739，已取数 4/4，费用未报告），任务 ID 相同。 |
+| 界面内：群里问「“谢谢大家”英文怎么说？」 | PASS | 本机原来没有群，新建测试群「桌面验证群」（通用助手、杂活哥）。通用助手回复干净；再问「“辛苦了”英文怎么说？」也一样。两次都没有进入「待确认群回复」。 |
+| 界面内：群「材料」页 | PASS | 右侧「材料与详情」→「材料」：「共享输入」标题下两条输入各是一张卡片，「公开成果」有两条。新消息后要切换页签才刷新。 |
+| 界面内：浅色 / 深色主题 | PASS | 设置 → 通用设置 → 外观。两种主题下群聊、材料页和总管主聊的文字、卡片边框都清晰；结束后改回原来的「跟随系统」。 |
+
+窗口内操作由 Claude 的电脑操作完成，截图在 `.dsh-dev/desktop-ui-check-2026-12-02/`（不进 git）。操作留下的变化：杂活哥的执行模型设为 `glm-myself / glm-5.3-flash`；多了测试群「桌面验证群」；总管会话权限是「工作区内修改」；外观是「跟随系统」。发现的问题见[实测记录的桌面版一节](../acceptance/live-test-2026-12-02.md#桌面版)；它们已在 `review8.tgz` 修复并在隔离宿主上复测，部署见下一节。
+
+## 重新部署：桌面版问题修复（2026-12-03）
+
+按用户要求，把修复 D1–D6 的 `review8.tgz` 部署到桌面版，修复与复测见[实测记录](../acceptance/live-test-2026-12-02.md#桌面版问题修复与复测review8)。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出与冷备份 | PASS | AppleScript `quit` 后 2 秒内全部退出；完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,254 个条目，权限 0600），另存 profile 文件与 94 个数据文件的清单，目录 `.dsh-dev/desktop-install-1796227348/`。清单里 `.credentials.yaml` 只记大小和修改时间，不读内容。 |
+| 移除旧包、安装新包 | PASS | `remove dsh-botgroup` 退出 0。第一次 `add` 用了相对路径，pnpm 在 profile 目录下找不到文件，退出 254，没有装上任何东西；改用绝对路径 `add <仓库>/.dsh-dev/review/dsh-botgroup-0.7.7-review8.tgz`（SHA-256 `8e916e37…88fc7`）后退出 0。profile 依赖现在指向 `review8.tgz`，`review7.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 993 个文件与新包逐一一致；94 个数据文件不变；profile 的 `package.json` 只有安装包路径变了；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | 启动后 3 秒内插件写入记忆所有权文件并刷新记忆投影，新包已加载。 |
+| 桌面界面与真实模型 | 用户复验 | 用户复验时发现 E1–E4，见[实测记录](../acceptance/live-test-2026-12-02.md#桌面版复验发现的问题2026-12-03review9)，修复后按下一节重新部署。 |
+
+## 重新部署：桌面版复验修复（2026-12-03）
+
+按用户要求，把修复 E1–E4 的 `review9.tgz` 部署到桌面版。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出与冷备份 | PASS | AppleScript `quit` 后 2 秒内全部退出；完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,275 个条目，权限 0600），另存 profile 文件与 106 个数据文件的清单，目录 `.dsh-dev/desktop-install-1796230758/`。 |
+| 移除旧包、安装新包 | PASS | `remove dsh-botgroup` 后 `add <仓库>/.dsh-dev/review/dsh-botgroup-0.7.7-review9.tgz`（绝对路径，SHA-256 `7962cce8…8227`），都退出 0。profile 依赖现在指向 `review9.tgz`，`review8.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 996 个文件与新包逐一一致；106 个数据文件不变；profile 的 `package.json` 只有安装包路径变了；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | 启动后 3 秒内插件写入记忆所有权文件并刷新记忆投影，新包已加载。杂活哥的聊天在加载时记下 `model/selection glm-myself / glm-5.3-flash`，即换成了为它选择的模型（E1 的修复）。 |
+| 桌面界面与真实模型 | 用户复验 | 用户发现杂活哥在侧栏「未分组」里（E5），见[实测记录](../acceptance/live-test-2026-12-02.md#杂活哥显示在未分组2026-12-03review10)，修复后按下一节重新部署。 |
+
+## 重新部署：杂活哥归入「Bots」（2026-12-03）
+
+按用户要求，把修复 E5 的 `review10.tgz` 部署到桌面版。部署前确认四个 Bot 会话的最后一轮都已结束。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出与冷备份 | PASS | AppleScript `quit` 后应用和桌面宿主都已退出；完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,295 个条目，权限 0600），另存 profile 文件与 119 个数据文件的清单，目录 `.dsh-dev/desktop-install-1796232168/`。 |
+| 移除旧包、安装新包 | PASS | `remove dsh-botgroup` 后 `add <仓库>/.dsh-dev/review/dsh-botgroup-0.7.7-review10.tgz`（绝对路径，SHA-256 `011f3cf2…a1e2`），都退出 0。profile 依赖现在指向 `review10.tgz`，`review9.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 996 个文件与新包逐一一致；119 个数据文件不变；profile 的 `package.json` 只有安装包路径变了；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | 启动后 3 秒内插件写入记忆所有权文件，新包已加载。此时「Bots」名单仍是三个会话，杂活哥仍在「未分组」：修复在通过插件打开主聊天时生效。 |
+| 杂活哥归入「Bots」 | PASS | 在 Bots 页点杂活哥的「对话」后，`workspace.json` 的「Bots」名单首位变为 `session-a142f4b9…`，侧栏显示「Bots」下的杂活哥、总管 Bot、桌面验证群、额度管家，「未分组」消失。截图 `.dsh-dev/desktop-ui-check-2026-12-02/e5-sidekick-in-bots.jpg`。聊天记录不变，没有新建会话。 |
+| 真实模型 | 未执行 | 这次只验证归类；派活仍需用户在窗口里试。总管的聊天当前是「完全权限」，派活会被自动拒绝，需先切回「工作区内修改」。 |
+
+## 重新部署：群设置「同时执行的成员数」（2026-12-03）
+
+按用户要求，复核并验证通过后，把加入这项能力优化的 `review11.tgz` 部署到桌面版，见[实测记录](../acceptance/live-test-2026-12-02.md#能力优化每个群单独设置同时执行的成员数2026-12-03review11)。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 确认没有运行中的对话 | PASS | 近 6 小时内动过的 17 个会话，最后一轮都已结束。 |
+| 正常退出与冷备份 | PASS | AppleScript `quit` 后 2 秒内应用和桌面宿主都退出；完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,486 个条目，权限 0600），另存 profile 文件与 250 个数据文件的清单，目录 `.dsh-dev/desktop-install-1796235144/`。 |
+| 移除旧包、安装新包 | PASS | `remove dsh-botgroup` 后 `add <仓库>/.dsh-dev/review/dsh-botgroup-0.7.7-review11.tgz`（绝对路径，SHA-256 `770926af…95e0`），都退出 0。profile 依赖现在指向 `review11.tgz`。 |
+| 安装文件与数据核对 | PASS | 999 个文件与新包逐一一致；250 个数据文件不变；profile 的 `package.json` 只有安装包路径变了；`cordis.patch.yml` 未改动（其中没有 `groupConcurrentMembers`，全局默认仍为 4）。 |
+| 正常重新打开 | PASS | 启动后 3 秒内插件写入记忆所有权文件，新包已加载。群聊输入框上方短暂出现「暂时无法确认群的发送方式」，插件加载完成后自行消失。 |
+| 群设置里的新选项 | PASS | 「深度调研与交叉核验组」→「材料与详情 → 设置」里出现「同时执行」一节：「同时执行的成员数（默认 4）」、输入框、「保存」、「当前：使用默认（4）」和调高代价的说明。截图 `.dsh-dev/desktop-ui-check-2026-12-02/f1-group-settings-tab.jpg`、`f1-group-concurrency-setting.jpg`。只查看，没有修改值。 |
+| 真实模型下的并行效果 | 未执行 | 留给用户：在群设置里改值后，在该群里发起任务查看。 |
+
+## 回退
+
+先正常退出桌面版，再任选一种方式回退：
+
+- **移除插件**：`DSH_HOME="$HOME/.dsh" scripts/dsh plugin --profile desktop remove dsh-botgroup`，回到安装前"未安装插件"的状态。
+- **退回 review11 之前的包**：先在设置过「同时执行的成员数」的群里点「恢复默认」。群记录按严格结构校验，旧包可能读不出带这个字段的群。
+- **整份恢复**：用相应备份目录里的 `dsh-before.tar.gz` 恢复整个 `~/.dsh`。这会丢弃安装后产生的全部数据，只在确实需要回到安装前快照时使用。

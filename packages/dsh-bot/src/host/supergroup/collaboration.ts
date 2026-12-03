@@ -12,7 +12,7 @@ import { getBotBinding } from '../data-flow/agent-binding.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { reserveDelegate } from '../delegate/continuation.js';
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
-import { digest, OperationError } from '../common/operations.js';
+import { digest, OperationError, redactedErrorMetadata } from '../common/operations.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
 import en from '../../../locale/en.json' with { type: 'json' };
@@ -90,6 +90,8 @@ export interface CollaborationPrepared {
   mode: 'ask' | 'notify';
   childId?: string;
   requestMessageId?: string;
+  /** Set once the recipient's native execution was accepted. Before that, nothing ran for the recipient. */
+  recipientStarted?: boolean;
 }
 const reservations = new Map<string, ScopedCollaborationBinding>();
 const same = (a: BotKey, b: BotKey) => a.botId === b.botId && a.botCreatedAt === b.botCreatedAt;
@@ -245,9 +247,13 @@ export class ScopedCollaboration {
     } catch (error) {
       // An admission revoked between the work receipt and final preflight must not remain forever prepared.
       await this.hooks.finish(scope, { workId: scope.workId, operationId: scope.operationId,
-        childId: '', status: 'blocked', result: '' }).catch(() => {});
+        childId: '', status: 'blocked', result: '' }).catch(error => this.recordFailure('collaboration-finish-blocked', error));
       throw error;
     }
+  }
+  /** A status write-back that fails must still leave a (redacted) trace for recovery and support. */
+  private recordFailure(phase: string, error: unknown): void {
+    this.ctx.logger.warn('[dsh-bot] collaboration status write-back failed', { phase, ...redactedErrorMetadata(error) });
   }
   async execute(prepared: CollaborationPrepared, args: unknown, signal: AbortSignal): Promise<CollaborationResult> {
     if (prepared.argumentDigest !== digest(args)) throw new OperationError('conflict');
@@ -258,12 +264,18 @@ export class ScopedCollaboration {
       return prior.promise;
     }
     const task = this.run(prepared, signal).catch(async error => {
+      const aborted = signal.aborted || prepared.scope.signal.aborted || this.lifetime.signal.aborted;
+      // A failure before the recipient's execution was accepted (for example an unavailable
+      // model route) is known not to have run there. Record it as failed so the same human
+      // request can be retried; anything later stays unknown because it may have run.
+      const notStarted = !aborted && !prepared.recipientStarted;
       if (prepared.requestMessageId) await this.ctx.get('dshBotMessaging')?.finishScoped(prepared.requestMessageId, {
         workId: prepared.scope.workId, operationId: prepared.scope.operationId, errorCode: safeErrorCode(error),
-        status: signal.aborted || prepared.scope.signal.aborted || this.lifetime.signal.aborted ? 'cancelled' : 'unknown',
-      }).catch(() => {});
+        status: aborted ? 'cancelled' : notStarted ? 'failed' : 'unknown',
+      }).catch(failure => this.recordFailure('collaboration-finish-message', failure));
       await this.hooks.finish(prepared.scope, { workId: prepared.scope.workId, operationId: prepared.scope.operationId,
-        childId: prepared.childId ?? '', status: signal.aborted || prepared.scope.signal.aborted || this.lifetime.signal.aborted ? 'aborted' : 'unknown', result: '' }).catch(() => {});
+        childId: prepared.childId ?? '', status: aborted ? 'aborted' : notStarted ? 'blocked' : 'unknown', result: '',
+        ...(notStarted ? { errorCode: safeErrorCode(error) } : {}) }).catch(failure => this.recordFailure('collaboration-finish-work', failure));
       throw error;
     });
     this.operations.set(key, { digest: prepared.argumentDigest, promise: task });
@@ -380,6 +392,7 @@ export class ScopedCollaboration {
         return inputId && flow ? flow.dispatch(inputId, (_input, dispatchSignal) => start(dispatchSignal), signal, check) : start(signal);
       };
       activation = await this.messaging().exclusiveTarget(bot, accept);
+      if (phase === 'reply') prepared.recipientStarted = true;
       this.activations.add(activation); signal.throwIfAborted();
       const value: SubagentResult = await activation.result;
       await check();

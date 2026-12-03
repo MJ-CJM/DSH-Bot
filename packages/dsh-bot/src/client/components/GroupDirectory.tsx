@@ -161,11 +161,11 @@ export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDel
         </li>;
       })}
     </ul> : <div className={styles.directoryEmpty}>
-      <p>{t(rows.length ? 'groups.noMatches' : 'groups.empty')}</p>
+      <p>{t(rows.length ? 'groups.noMatches' : 'groups.emptyShort')}</p>
       {rows.length > 0 && <Button variant="ghost" onClick={() => { updateQuery(''); updateFilter('all'); writeDirectoryWindow(windowState.storage, windowState.path, 'groups', {}); }}>{t('groups.clearFilters')}</Button>}
     </div>}
     <div className={styles.directoryFooter}>
-      <Button variant={rows.length ? 'ghost' : 'primary'} className={styles.directoryCreate} onClick={onCreate}>
+      <Button variant="ghost" className={styles.directoryCreate} onClick={onCreate}>
         <IconPlusOutlineRegular size={14} />{t('groups.create')}
       </Button>
     </div>

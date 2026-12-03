@@ -49,8 +49,10 @@ export function GroupMemberJoins({ view, message, bots, position, t }: {
     </div>;
   })}</>;
 }
-export function GroupMessageCard({ message: m, quoted, quotedLoading = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
+export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hideQuote = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
   message: Message; quoted?: Message; quotedLoading?: boolean; onJump?(id: string): void; labels: MarkdownLabels; onReply(message: Message): void;
+  /** The reply answers this round's own question, which is already shown right above it. */
+  hideQuote?: boolean;
   sourceLabel?: string; allowExecutionSource?: boolean;
   fold?: { expanded: boolean; toggle(): void };
   onOpenSession(id: string): Promise<void>;
@@ -101,10 +103,10 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, so
       </div>
       <div className={styles.messageContent} id={bodyId} hidden={collapsed}>
       {!collapsed && <>
-      {quoted && <blockquote className={styles.quote}><button type="button" onClick={() => onJump?.(quoted.id)}>
+      {quoted && !hideQuote && <blockquote className={styles.quote}><button type="button" onClick={() => onJump?.(quoted.id)}>
         <strong>{authorOf(quoted)}</strong> {groupMessagePreview(quoted.text)}</button>
       </blockquote>}
-      {m.replyTo && !quoted && <p className={styles.quote}>{t(quotedLoading ? 'groups.quoteLoading' : 'groups.quoteUnavailable')}</p>}
+      {m.replyTo && !quoted && !hideQuote && <p className={styles.quote}>{t(quotedLoading ? 'groups.quoteLoading' : 'groups.quoteUnavailable')}</p>}
       {expertRequest ? <details className={styles.executionMeta} data-group-expert-request={m.id}>
         <summary>{t('groups.expertRequest')}</summary><pre><code>{m.text}</code></pre>
       </details> : <MarkdownText text={m.text} labels={labels} />}
@@ -140,6 +142,11 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, so
     </div>
   );
 }
+/** Bot replies quote the round question by design; that question already sits right above the round. */
+export function answersOwnQuestion(message: Message, turn: Turn | undefined): boolean {
+  return message.authorKind === 'bot' && Boolean(turn && message.replyTo && message.replyTo === turn.inputMessageId);
+}
+
 export function PublishedGroupMessage({ round, autoFold, ...props }: ComponentProps<typeof GroupMessageCard> & { round?: RoundReplyFolds; autoFold: boolean }) {
   const fold = useGroupReplyFold(round, props.message, autoFold);
   return <GroupMessageCard {...props} fold={fold} />;
@@ -176,7 +183,7 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
         return <div key={message.id}>
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="before" t={t} />
           <PublishedGroupMessage round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
-            quoted={message.replyTo ? byId.get(message.replyTo) : undefined} labels={labels} onReply={onReply}
+            quoted={message.replyTo ? byId.get(message.replyTo) : undefined} hideQuote={answersOwnQuestion(message, turn)} labels={labels} onReply={onReply}
             onOpenSession={onOpenSession} onOpenAttachment={onOpenAttachment} onPreviewAttachment={onPreviewAttachment} t={t} />
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="after" t={t} />
           {turn?.guestQuestion && turn.inputMessageId === message.id && <p role="status">{guestQuestionStatus(view, turn, t)}</p>}

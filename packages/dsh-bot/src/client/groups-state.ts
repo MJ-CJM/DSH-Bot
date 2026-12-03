@@ -42,6 +42,8 @@ export interface GroupRunRequest { sessionId: string; turnId: string; requestId:
 export interface MemberEditPending {
   operationId: string;
   phase: 'pending' | 'saved';
+  /** Set only when the post-save refresh actually failed; a remounted editor otherwise finishes the refresh. */
+  refreshFailed?: boolean;
   view: GroupView;
   target: import('../shared/identity.js').BotKey[];
   memberRoles?: Array<{ bot: import('../shared/identity.js').BotKey; role: string }>;

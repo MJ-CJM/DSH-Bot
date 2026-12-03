@@ -88,6 +88,8 @@ describe('native bot delegation wrapper (native service double, real ToolRuntime
     const callId = randomUUID(); const first = await f.execute(origin.agent, args, callId);
     const second = await f.execute(origin.agent, args, callId);
     expect(first).toMatchObject({ isError: false, value: { childId: 'native-child', status: 'accepted' } });
+    // The receipt tells the model the result arrives by itself, so it ends the turn instead of polling.
+    expect((first as unknown as { value: { next: string } }).value.next).toMatch(/Do not wait, sleep or poll/);
     expect(second).toMatchObject({ value: first.isError ? undefined : first.value });
     expect(f.startActivation).toHaveBeenCalledOnce(); expect(f.stores.runs.list()).toEqual([]);
     expect(f.startActivation.mock.calls[0]?.[0]).toMatchObject({ provider: 'spawn', delivery: 'parent', label: 'Research',

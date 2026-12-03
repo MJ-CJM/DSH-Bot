@@ -56,8 +56,9 @@ DSH_HOME="$PWD/.dsh-dev" node scripts/bot-town-host.mjs \
 执行命令：
 
 ```bash
+# 第一个参数：已发布的 0.7.4 安装包（从 GitHub Release v0.7.4 下载并核对校验和后放到本地）
 DSH_HOME="$PWD/.dsh-dev" node scripts/bot-town-upgrade.mjs \
-  /Users/chenjiamin/ai-workspace/DSH-Bot/.dsh-dev/main-release/dsh-botgroup-0.7.4.tgz \
+  <path-to>/dsh-botgroup-0.7.4.tgz \
   dist/dsh-botgroup-0.7.7.tgz
 ```
 
@@ -95,3 +96,14 @@ DSH_HOME="$PWD/.dsh-dev" node scripts/bot-town-browser.mjs dist/dsh-botgroup-0.7
 | 全量 `check` / `check:format` / `check:docs` / `lint` | `PASS` | 仓内门禁脚本 |
 | 隔离真实 DSH Host 冷重启与 `0.7.4 -> 0.7.7` 升级回归 | `PASS` | `bot-town-host.mjs`、`bot-town-upgrade.mjs` |
 | Playwright Chromium `zh-CN` 亮色与 `en-US` 暗色视觉验收 | `PASS` | `bot-town-browser.mjs` 截图目视核验 |
+
+## 6. 复验：用 0.7.7 最终源码重新打包（2026-12-02）
+
+第 2、4 节的 Host 与浏览器验收使用的是 r12 候选包（文件名仍为 `dsh-botgroup-0.7.6.tgz`）。为补齐最终源码的同包证据，在 `de87200`（`codex/release-0.7.7`）未改动时执行 `scripts/pnpm pack:plugin`，得到 `dsh-botgroup-0.7.7.tgz`（SHA-256 `36992f666e20ff55de279dea2ccda3c3125c12ca4db21e1bcc24a6f8a2ca9ea4`；tar 打包不逐字节可复现，因此与上文 `399b06…` 不同，内容来自同一提交），`node scripts/verify-package.mjs` 通过。
+
+| 验收项 | 状态 | 证据目录 |
+| --- | --- | --- |
+| `bot-town-host.mjs`：入驻、组队、playbook 注入、私密记忆隔离、存入我的小镇、冷重启 | `PASS` | `.dsh-dev/proactive-bot/bot-town-host-nUQRCU` |
+| `bot-town-browser.mjs`：`zh-CN` 亮色与 `en-US` 暗色全流程（本机 Google Chrome 无头模式，`CHROMIUM_EXECUTABLE_PATH` 指定） | `PASS` | `.dsh-dev/proactive-bot/bot-town-browser-2PLix9` |
+
+两次运行都离线完成，`host.requests()=0`。升级回归（第 3 节）需要已发布的 0.7.4 包，本次未复跑。

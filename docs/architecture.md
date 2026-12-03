@@ -1,6 +1,64 @@
-# DSH-Bot 架构（0.3.0）
+# DSH-Bot 架构（当前 0.7.x，含演进记录）
 
-本页描述当前正式包的实现。DSH 参考源码锁定 `dsh-v0.2.1-rc.2`（`687f282e8625c6b8d11ff58211a90524be2e4317`），只使用已发布包的公开入口、service、Remote 和 slot。具体 API 出处见 [DSH API 核实记录](dsh-api-notes.md)，P1 操作清单见 [P1 验收清单](acceptance/P1.md)，P2 运行证据与验收边界见 [P2 报告](acceptance/P2.md)；架构说明本身不代表运行验收通过。
+本页开头是当前版本（0.7.7）的总览，后面按阶段保留 0.3.0 起的设计与决策记录。各期细节以链接的设计文档和验收记录为准；总览本身不代表运行验收通过。
+
+## 当前版本总览（0.7.7）
+
+DSH-Bot 是一个 DeepSeek Harness 插件包（npm 名 `dsh-botgroup`，插件 ID 与数据目录仍为 `dsh-bot`）。Host 运行在 DSH 进程内，Client 是加载进 DSH Web 的浏览器模块，两者只通过带类型的 DSH Remote（Typert）通信。原则是复用 DSH 原生能力（会话、子代理、审批、沙箱、定时、存储），插件只补原生没有的 Bot 身份、群路由和数据流授权。
+
+```mermaid
+flowchart LR
+  subgraph Client[Client：Bots 页面与公开 slot]
+    Pages[我的 Bots / 群聊 / 小镇 / 最近对话 / 高级设置]
+    WS[工作区群会话渲染与输入]
+  end
+  subgraph Host[Host：dsh-bot 插件]
+    Registry[DshBotRegistry 与 preset 代际]
+    Memory[记忆内核与数据流审查]
+    Groups[群聊：路由、轮次、回传审查]
+    Super[Supergroup 自动协作]
+    Proactive[主动跟进与任务支持]
+    Town[小镇目录与组队]
+    Integr[连接器 / 通知 / 消息 / IM 状态]
+  end
+  Native[DSH 原生：agentPresets、sessions、subagents、approval、schedule、storageDomain]
+  Pages -- Typert Remote --> Registry & Groups & Town & Super & Proactive & Integr
+  WS -- Typert Remote --> Groups
+  Registry & Memory & Groups & Super & Proactive & Town --> Native
+```
+
+| 子系统 | 入口 | 职责 | 存储领域 |
+| --- | --- | --- | --- |
+| Bot 注册表 | [`registry.ts`](../packages/dsh-bot/src/host/registry.ts)、[`registry/`](../packages/dsh-bot/src/host/registry/lifecycle.ts) | Bot CRUD、动态 `bot-<id>` preset、内置三人组种子、按 `botCreatedAt` 区分同 ID 重建 | `dsh_bot` |
+| 主会话 | [`main-session.ts`](../packages/dsh-bot/src/host/main-session.ts) | 一个 Bot 一个原生主会话，标题固定与恢复 | `dsh_bot_main_session` |
+| Agent 绑定 | [`bot-context.ts`](../packages/dsh-bot/src/host/bot-context.ts) | 每个 Agent 的身份、工具限制、记忆提示、模型路由、群 worker 能力 | — |
+| 记忆与数据流 | [`memory/`](../packages/dsh-bot/src/host/memory/service.ts)、[`data-flow/`](../packages/dsh-bot/src/host/data-flow/egress.ts) | 私有/共享记忆、修订谱系、遗忘与恢复；读过私有来源的输出在外发前按受众审查 | `dsh_bot_memory` |
+| 群聊 | [`groups/`](../packages/dsh-bot/src/host/groups/service.ts) | 群根会话、成员 worker、路由（@、回复、轮流、本地按需选人）、回传审查与直发授权 | `dsh_bot_groups`、`dsh_bot_group_export_reviews` |
+| Bot 互发消息 | [`messaging/`](../packages/dsh-bot/src/host/messaging/service.ts) | Bot 间问答与回执，私有内容分享前确认 | `dsh_bot_messaging` |
+| Supergroup | [`supergroup/`](../packages/dsh-bot/src/host/supergroup/service.ts) | 按任务自动组队、途中请专家、原对话交付 | `dsh_bot_supergroup` |
+| 主动跟进 | [`proactive/`](../packages/dsh-bot/src/host/proactive/service.ts) | 非定时的条件跟进、待处理事项、任务资料与续办 | `dsh_bot_proactive` |
+| 小镇 | [`town/`](../packages/dsh-bot/src/host/town/service.ts)、[`town-catalog.ts`](../packages/dsh-bot/src/shared/town-catalog.ts) | 126 张离线模板、填表入驻、缺谁补谁组队、我的小镇导入导出 | `dsh_bot_town` |
+| 连接器 / 通知 / IM | [`connectors/`](../packages/dsh-bot/src/host/connectors/service.ts)、[`notifications/`](../packages/dsh-bot/src/host/notifications/service.ts)、[`collaboration/`](../packages/dsh-bot/src/host/collaboration/service.ts) | 每 Bot MCP 绑定、应用内通知、IM 能力状态（当前宿主不收发） | `dsh_bot_connectors`、`dsh_bot_notifications`、`dsh_bot_collaboration` |
+
+### 关键约束
+
+- **身份**：所有跨存储引用都用 `{botId, botCreatedAt}`，删除后同 ID 重建不会继承旧会话、授权或记忆。
+- **生命周期**：注册、订阅、定时器都纳入 `ctx.effect`；卸载时先拒绝新操作、排空串行队列，再关闭存储。
+- **数据流**：群回复、Bot 互问和委派如果读过私有记忆或本地工具结果，外发前要么有该成员的直发授权，要么进入回传审查；新建普通群默认给全员直发授权，增减成员后自动重置。
+- **群路由**：明确 `@`、回复和轮流优先；普通自然群开启按需选人时，按本群岗位、名称、简介（内置角色另带关键词）在本地选一位，都不匹配时由第一位成员先答，不额外调用模型。
+- **语言**：Client 文案全部走 locale（中英键集一致）；Host 生成、面向用户的默认文案由调用方传入界面语言。群根 preset 名仍按 Host 系统语言选择：#60 已决定不用「中文 / 英文」双语名，Host 也拿不到界面语言（见[全量检查报告](reports/project-review-2026-12-02.md) B5）。
+
+### 设计文档索引
+
+[Supergroup](design/supergroup/README.md) · [主动跟进](design/proactive-bot/README.md) · [默认三人组](design/default-bot-team.md) · [小镇](design/bot-town.md) · [手动建群与协作设置](design/manual-group-collaboration-ui.md) · [Bot 与群详情信息架构](design/bot-group-detail-ia.md) · [共享记忆](shared-memory-design.md) · [Bot 互发消息](bot-to-bot.md) · [2026-12-02 全量检查](reports/project-review-2026-12-02.md)
+
+## 演进记录（0.3.0 起）
+
+以下各节是各阶段的实现与决策记录，部分描述已被后续版本替代，以对应验收文档为准。
+
+### 0.3.0 基线说明
+
+本页最初描述 0.3.0 正式包的实现。DSH 参考源码锁定 `dsh-v0.2.1-rc.2`（`687f282e8625c6b8d11ff58211a90524be2e4317`），只使用已发布包的公开入口、service、Remote 和 slot。具体 API 出处见 [DSH API 核实记录](dsh-api-notes.md)，P1 操作清单见 [P1 验收清单](acceptance/P1.md)，P2 运行证据与验收边界见 [P2 报告](acceptance/P2.md)；架构说明本身不代表运行验收通过。
 
 ## Host、Client 与共享契约
 

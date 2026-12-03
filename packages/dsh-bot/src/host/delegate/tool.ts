@@ -69,6 +69,14 @@ export function registerDelegateTool(owner: Agent): () => void {
           automatic.set(exec, await collaboration.prepare(owner, args.targetBotId, callId, args, exec.signal));
           return decision;
         }
+        // Under a native never policy (desktop "Full access") DSH rejects this approval before
+        // dispatch and words it as a user rejection. Say why instead, and point to the
+        // explicit peer route that needs no confirmation. Nothing is approved here.
+        if (ctx.get('approval')?.overrideOf(owner.session) === 'never') {
+          const human = owner.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
+          const said = human?.type === 'user/message' ? human.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
+          throw new HarnessError((/\p{Script=Han}/u.test(said) ? zh : en).tools['bot_delegate.fullAccess'], 'automation/approval-off');
+        }
         const registry = ctx.get('dshBots');
         if (!registry) throw new HarnessError('Bot registry is unavailable', 'automation/unavailable');
         const target = await registry.get(args.targetBotId);
@@ -110,6 +118,7 @@ export function registerDelegateTool(owner: Agent): () => void {
                 from: { type: 'object', additionalProperties: true }, to: { type: 'object', additionalProperties: true },
                 requestMessageId: { type: 'string' }, replyMessageId: { type: 'string' },
                 deliveryMode: { type: 'string', enum: ['ask', 'notify'] },
+                next: { type: 'string' },
               },
             },
             render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
@@ -181,7 +190,8 @@ export function registerDelegateTool(owner: Agent): () => void {
                     await activation.dispose();
                     lifetime.signal.throwIfAborted();
                   }
-                  return { childId: activation.childId, status: 'accepted' };
+                  // Live run 2026-12-02: without this, models polled with sleeps and blocked wait tools.
+                  return { childId: activation.childId, status: 'accepted', next: en.tools['bot_delegate.accepted'] };
                 })
                 .finally(() => starts.delete(pending));
               receipts.set(key, { args: serialized, receipt });

@@ -118,6 +118,7 @@ export class Groups {
   setModel(...args: Parameters<GroupMembers['setModel']>) {
     return this.membership.setModel(...args);
   }
+  setConcurrency(...args: Parameters<GroupMembers['setConcurrency']>) { return this.membership.setConcurrency(...args); }
   openAttachment(...args: Parameters<GroupMessages['openAttachment']>) {
     return this.messages.openAttachment(...args);
   }

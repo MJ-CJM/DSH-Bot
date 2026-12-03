@@ -3,9 +3,9 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { ChatGroupTree, ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
-import { IconChevronDownOutlineRegular, IconRightUpOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives';
+import { IconChevronDownOutlineRegular, IconRightUpOutlineRegular, MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives';
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
-import { useId, useState } from 'react';
+import { useId, useMemo, useState } from 'react';
 import { RelayDetails } from './components/RelayDetails.js';
 import type { GroupActions } from './groups-state.js';
 import { messageSourceSchema, type MessageSource } from '../shared/messaging.js';
@@ -70,6 +70,9 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
   const bodyId = useId();
   const { source: s, text, time } = node.data;
   const content = messageText(text, s);
+  const internalThread = s.threadId.startsWith('scoped:') || Boolean(s.replyTo?.startsWith('scoped:'));
+  const labels = useMemo<MarkdownLabels>(() => ({ code: { copyLabel: t('groups.markdownCopy'), copiedLabel: t('groups.markdownCopied') },
+    footnotes: t('groups.markdownFootnotes') }), [t]);
   const sent = s.kind === 'dsh-bot-message-sent', peer = sent ? s.to : s.from;
   const receipt = s.groupRelayReceipt && groups && sessionId === (sent ? s.fromSessionId : s.toSessionId) ?
     { kind: 'receipt' as const, messageId: s.messageId, nativeId: node.id, sessionId } : undefined;
@@ -103,11 +106,12 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
     {report && report.id === s.messageId && <pre aria-live="polite">{report.text}</pre>}
     {open && receipt && groups && <div id={bodyId} className={styles.body}><RelayDetails actions={groups} request={receipt} t={t} /></div>}
     {open && !s.groupRelayReceipt && <div id={bodyId} className={styles.body}>
-      <p className={styles.content}>{content}</p>
+      <div className={styles.content}><MarkdownText text={content} labels={labels} /></div>
       <p className={styles.caption}>{t('messages.data')}</p>
-      <p className={styles.caption} title={`${s.threadId}${s.replyTo ? ` · ${t('messages.replyTo')}: ${s.replyTo}` : ''}`} data-message-thread={s.threadId}>
+      {/* A task-scoped exchange has no conversation thread a person could use; its ids are internal. */}
+      {!internalThread && <p className={styles.caption} title={`${s.threadId}${s.replyTo ? ` · ${t('messages.replyTo')}: ${s.replyTo}` : ''}`} data-message-thread={s.threadId}>
         {t('messages.thread')}: {s.threadId.slice(0, 8)}{s.replyTo ? ` · ${t('messages.replyTo')}: ${s.replyTo.slice(0, 8)}` : ''}
-      </p>
+      </p>}
       {onShowStatus && <button type="button" className={styles.link} onClick={() => onShowStatus(sent ? s.from.botId : s.to.botId)}>{t('messages.status')}</button>}
     </div>}
   </article>;

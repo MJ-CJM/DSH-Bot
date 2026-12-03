@@ -13,6 +13,8 @@ import { createGroupActions } from '../../src/client/groups-state.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import { bots as fixtureBots, summary, view } from './group-fixture.js';
 import { bot, button, click, fill, mountClient } from './helpers.js';
+import { findBuiltInTownBot } from '../../src/shared/town-catalog.js';
+import { townBotCardSchema } from '../../src/shared/town.js';
 
 const mounted: Awaited<ReturnType<typeof mountClient>>[] = [];
 async function mount(...args: Parameters<typeof mountClient>) {
@@ -217,6 +219,7 @@ describe('Bot & Group Town Client UI', () => {
     await vi.waitFor(() => {
       expect(app.remote.town.captureBot).toHaveBeenCalledWith({
         bot: { botId: 'custom-helper', botCreatedAt: customHelper.createdAt },
+        language: 'en',
       });
     });
 
@@ -314,6 +317,7 @@ describe('Bot & Group Town Client UI', () => {
     await vi.waitFor(() => {
       expect(app.remote.town.captureGroup).toHaveBeenCalledWith({
         group: { groupId: activeGroup.group.id, groupCreatedAt: activeGroup.group.createdAt },
+        language: 'en',
       });
     });
     await vi.waitFor(() => {
@@ -329,5 +333,49 @@ describe('Bot & Group Town Client UI', () => {
     expect(
       [...document.querySelectorAll('[role="menuitem"]')].some((el) => el.textContent?.trim() === en.ui['town.saveGroupToTown']),
     ).toBe(false);
+  });
+
+  it('previews imports (new, overwrite, built-in skipped) and confirms before deleting a custom card', async () => {
+    const custom = (id: string, name: string) => townBotCardSchema.parse({
+      id, district: 'office', readiness: 'ready', name: { zh: name, en: name }, oneLiner: { zh: name, en: name },
+      avatarColor: 'indigo', avatarVariant: 'classic', suggestedBotId: 'helper', template: 'standard',
+      persona: { zh: 'Help.', en: 'Help.' }, promptLanguage: 'bilingual', verify: { zh: 'Hi', en: 'Hi' },
+      params: [], related: [], source: { origin: 'custom' },
+    });
+    const existing = custom('custom-bot-helper', 'Helper');
+    const app = await mount([bot({ id: 'assistant', name: 'Chief' })], 'en', (remote) => {
+      remote.data.townCustom = { bots: [existing], groups: [] };
+    });
+    await click(button(app.container, en.ui['navigation.town']));
+    await vi.waitFor(() => expect(app.container.querySelector('[data-town-card="custom-bot-helper"]')).not.toBeNull());
+
+    const bundle = { format: 'dsh-bot-town', version: 1, bots: [findBuiltInTownBot('M01'), custom('custom-bot-helper', 'Helper v2'), custom('custom-bot-new', 'Newcomer')] };
+    const input = app.container.querySelector('[data-town-import-input]') as HTMLInputElement;
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File([JSON.stringify(bundle)], 'town.json', { type: 'application/json' })] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    const preview = await vi.waitFor(() => {
+      const node = document.querySelector('[data-town-import-preview]');
+      expect(node).not.toBeNull();
+      return node as HTMLElement;
+    });
+    expect(preview.textContent).toContain('Newcomer');
+    expect(preview.querySelector('[data-town-import-overwrite]')?.textContent).toContain('Helper v2');
+    expect(preview.textContent).toContain(en.ui['town.importPreviewSkipped'].replace('{count}', '1'));
+    expect(app.remote.town.importBundle).not.toHaveBeenCalled();
+    await click(document.querySelector('[data-town-import-new-only]') as HTMLElement);
+    await vi.waitFor(() => expect(app.remote.town.importBundle).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(app.remote.town.importBundle).mock.calls[0]?.[0].bots?.map((card) => card.id)).toEqual(['custom-bot-new']);
+
+    // Invalid JSON is reported as such, not as a generic failure.
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['{not json'], 'bad.json')] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    await vi.waitFor(() => expect(document.body.textContent).toContain(en.ui['town.importInvalidFile']));
+
+    // Delete asks first; cancelling keeps the card.
+    await click(app.container.querySelector('[data-town-remove="custom-bot-new"]') as HTMLElement);
+    expect(document.querySelector('[data-town-remove-confirm="custom-bot-new"]')).not.toBeNull();
+    expect(app.remote.town.removeCustom).not.toHaveBeenCalled();
+    await click(document.querySelector('[data-town-remove-submit]') as HTMLElement);
+    await vi.waitFor(() => expect(app.remote.town.removeCustom).toHaveBeenCalledWith('custom-bot-new'));
   });
 });

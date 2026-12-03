@@ -88,15 +88,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "Bot 名列表，或者\"问总管 Bot 要最新名单\"",
-        label: "Bot 名列表，或者\"问总管 Bot 要最新名单\"",
+        label: "团队名单",
+        labelEn: "Team roster",
+        example: "总管、杂活哥、额度管家（或写「问总管 Bot 要最新名单」）",
       },
       {
         key: "仓库地址",
-        label: "仓库地址",
+        label: "备份仓库地址",
+        labelEn: "Backup repository URL",
+        example: "github.com/你的账号/bots-backup",
       },
       {
         key: "记忆备份仓库",
         label: "记忆备份仓库",
+        labelEn: "Memory backup repository",
+        example: "github.com/your-name/bot-memory",
       },
     ],
     related: [],
@@ -143,7 +149,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "花名册文件或 M04 花名册 Bot",
-        label: "花名册文件或 M04 花名册 Bot",
+        label: "花名册位置",
+        labelEn: "Roster location",
+        example: "roster.md 或 M04 花名册 Bot",
       },
     ],
     related: ["M01", "M04", "M05", "M07"],
@@ -422,20 +430,29 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "DeepSeek Harness 或你选用的命令行工具",
-        label: "DeepSeek Harness 或你选用的命令行工具",
+        label: "使用的命令行工具",
+        labelEn: "CLI tool",
+        example: "DeepSeek Harness",
+        defaultValue: "DeepSeek Harness",
       },
       {
         key: "Kin 原帖链接",
-        label: "Kin 原帖链接",
+        label: "安装教程链接",
+        labelEn: "Setup guide link",
+        example: "https://…",
       },
       {
         key: "比如 deepseek-v4.1-flash",
-        label: "比如 deepseek-v4.1-flash",
+        label: "测试用模型",
+        labelEn: "Model for the test run",
+        example: "deepseek-v4.1-flash",
         defaultValue: "deepseek-v4.1-flash",
       },
       {
         key: "默认模型",
         label: "默认模型",
+        labelEn: "Default model",
+        example: "deepseek-v4.1-flash",
       },
     ],
     related: [],
@@ -482,6 +499,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "工作目录",
         label: "工作目录",
+        labelEn: "Working directory",
+        example: "/workspace/projects",
       },
     ],
     related: [],
@@ -568,7 +587,10 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "Pi Agent 或其他支持 Gemini API 的工具",
-        label: "Pi Agent 或其他支持 Gemini API 的工具",
+        label: "调用 Gemini 的工具",
+        labelEn: "Tool that calls the Gemini API",
+        example: "Pi Agent",
+        defaultValue: "Pi Agent",
       },
     ],
     related: [],
@@ -694,11 +716,15 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "Kin 原帖或铁柱的 Muse 管家模板",
-        label: "Kin 原帖或铁柱的 Muse 管家模板",
+        label: "配置教程",
+        labelEn: "Setup guide",
+        example: "Kin 原帖链接或 Muse 管家模板",
       },
       {
         key: "品牌风格",
         label: "品牌风格",
+        labelEn: "Brand style",
+        example: "clean, techy, blue and white",
       },
     ],
     related: [],
@@ -744,7 +770,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "当前的 Nano Banana 模型名",
-        label: "当前的 Nano Banana 模型名",
+        label: "生图模型名",
+        labelEn: "Image model name",
+        example: "gemini-2.5-flash-image",
       },
     ],
     related: ["K05"],
@@ -790,7 +818,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "姓名 / 昵称",
-        label: "姓名 / 昵称",
+        label: "你的称呼",
+        labelEn: "What to call you",
+        example: "Alex",
       },
     ],
     related: ["G05"],
@@ -1026,6 +1056,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "关注领域",
         label: "关注领域",
+        labelEn: "Focus area",
+        example: "AI security, desktop agents",
       },
     ],
     related: [],
@@ -1072,6 +1104,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "目标岗位",
         label: "目标岗位",
+        labelEn: "Target role",
+        example: "AI product manager",
       },
     ],
     related: [],
@@ -1113,31 +1147,40 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 AI 产品经理、运营",
-        label: "比如 AI 产品经理、运营",
-        defaultValue: "AI 产品经理、运营",
+        label: "岗位关键词",
+        labelEn: "Job keywords",
+        example: "AI 产品经理、运营",
       },
       {
         key: "比如 上海 / 远程",
-        label: "比如 上海 / 远程",
-        defaultValue: "上海 / 远程",
+        label: "城市",
+        labelEn: "City",
+        example: "上海 / 远程",
       },
       {
         key: "公司名",
-        label: "公司名",
+        label: "目标公司（可选）",
+        labelEn: "Target companies (optional)",
+        example: "某某科技",
       },
       {
         key: "比如 20k",
-        label: "比如 20k",
-        defaultValue: "20k",
+        label: "薪资下限",
+        labelEn: "Minimum salary",
+        example: "20k",
       },
       {
         key: "比如 外包、销售",
-        label: "比如 外包、销售",
-        defaultValue: "外包、销售",
+        label: "排除的岗位类型",
+        labelEn: "Roles to exclude",
+        example: "外包、销售",
       },
       {
         key: "招聘网站，比如 公司官网招聘页、BOSS 直聘、LinkedIn",
-        label: "招聘网站，比如 公司官网招聘页、BOSS 直聘、LinkedIn",
+        label: "招聘网站",
+        labelEn: "Job sites",
+        example: "公司官网招聘页、BOSS 直聘、LinkedIn",
+        defaultValue: "公司官网招聘页、BOSS 直聘、LinkedIn",
       },
     ],
     related: [],
@@ -1219,16 +1262,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 护照",
-        label: "比如 护照",
-        defaultValue: "护照",
+        label: "第一项（证件或事项）",
+        labelEn: "First item",
+        example: "护照",
       },
       {
         key: "2027-05-01",
-        label: "2027-05-01",
+        label: "到期日",
+        labelEn: "Expiry date",
+        example: "2027-05-01",
       },
       {
         key: "出入境办",
-        label: "出入境办",
+        label: "怎么续",
+        labelEn: "How to renew",
+        example: "出入境办",
       },
     ],
     related: [],
@@ -1271,19 +1319,27 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "姓名",
-        label: "姓名",
+        label: "你的姓名",
+        labelEn: "Your name",
+        example: "林小雨",
       },
       {
         key: "公司",
         label: "公司",
+        labelEn: "Company",
+        example: "某某科技",
       },
       {
         key: "职位",
         label: "职位",
+        labelEn: "Title",
+        example: "产品经理",
       },
       {
         key: "邮箱",
         label: "邮箱",
+        labelEn: "Email",
+        example: "name@example.com",
       },
     ],
     related: [],
@@ -1523,24 +1579,33 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "公司全称",
-        label: "公司全称",
+        label: "发票抬头（公司全称）",
+        labelEn: "Invoice title (company legal name)",
+        example: "某某科技有限公司",
       },
       {
         key: "税号",
         label: "税号",
+        labelEn: "Tax ID",
+        example: "18 位统一社会信用代码",
       },
       {
         key: "你的专属邮箱，或我指定的邮箱",
-        label: "你的专属邮箱，或我指定的邮箱",
+        label: "收票邮箱",
+        labelEn: "Invoice email",
+        example: "name@example.com",
       },
       {
         key: "比如 驻场地址里的「XX 园区」",
-        label: "比如 驻场地址里的「XX 园区」",
-        defaultValue: "驻场地址里的「XX 园区」",
+        label: "报销地址关键词",
+        labelEn: "Reimbursement address keyword",
+        example: "驻场地址里的「XX 园区」",
       },
       {
         key: "公司抬头",
         label: "公司抬头",
+        labelEn: "Company title",
+        example: "Example Tech Co., Ltd.",
       },
     ],
     related: [],
@@ -1695,7 +1760,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 1000",
-        label: "比如 1000",
+        label: "异常提醒金额（元）",
+        labelEn: "Alert threshold (CNY)",
+        example: "1000",
         defaultValue: "1000",
       },
     ],
@@ -1739,7 +1806,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "平台 + 店铺名，比如 抖店 XX 旗舰店",
-        label: "平台 + 店铺名，比如 抖店 XX 旗舰店",
+        label: "平台与店铺名",
+        labelEn: "Platform and shop name",
+        example: "抖店 XX 旗舰店",
       },
     ],
     related: [],
@@ -1782,15 +1851,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "竞品 A",
-        label: "竞品 A",
+        label: "第一个竞品",
+        labelEn: "First competitor",
+        example: "竞品 A",
       },
       {
         key: "链接",
-        label: "链接",
+        label: "竞品链接",
+        labelEn: "Competitor link",
+        example: "https://…",
       },
       {
         key: "价格 / 上新 / 活动",
-        label: "价格 / 上新 / 活动",
+        label: "重点关注",
+        labelEn: "Watch for",
+        example: "价格 / 上新 / 活动",
       },
     ],
     related: [],
@@ -1835,16 +1910,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "平台 + 店铺名",
-        label: "平台 + 店铺名",
+        label: "平台与店铺名",
+        labelEn: "Platform and shop name",
+        example: "淘宝 XX 旗舰店",
       },
       {
         key: "比如 真诚、不推卸、给解决方案",
-        label: "比如 真诚、不推卸、给解决方案",
-        defaultValue: "真诚、不推卸、给解决方案",
+        label: "回复风格",
+        labelEn: "Reply style",
+        example: "真诚、不推卸、给解决方案",
       },
       {
         key: "店铺名",
         label: "店铺名",
+        labelEn: "Shop name",
+        example: "Example Store",
       },
     ],
     related: [],
@@ -1925,7 +2005,10 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "平台",
-        label: "平台",
+        label: "电商平台",
+        labelEn: "Marketplace",
+        example: "淘宝",
+        defaultValue: "所在平台",
       },
     ],
     related: [],
@@ -1967,7 +2050,10 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "平台，比如 Amazon / 淘宝 / 拼多多 / 1688",
-        label: "平台，比如 Amazon / 淘宝 / 拼多多 / 1688",
+        label: "比价平台",
+        labelEn: "Marketplaces to compare",
+        example: "Amazon / 淘宝 / 拼多多 / 1688",
+        defaultValue: "Amazon / 淘宝 / 拼多多 / 1688",
       },
     ],
     related: [],
@@ -2048,21 +2134,27 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 AI Agent、Grok、Claude、开源模型",
-        label: "比如 AI Agent、Grok、Claude、开源模型",
-        defaultValue: "AI Agent、Grok、Claude、开源模型",
+        label: "关键词",
+        labelEn: "Keywords",
+        example: "AI Agent、Grok、Claude、开源模型",
       },
       {
         key: "@账号1 @账号2",
-        label: "@账号1 @账号2",
+        label: "重点账号",
+        labelEn: "Key accounts",
+        example: "@账号1 @账号2",
       },
       {
         key: "比如 加密货币、政治",
-        label: "比如 加密货币、政治",
-        defaultValue: "加密货币、政治",
+        label: "排除话题",
+        labelEn: "Topics to exclude",
+        example: "加密货币、政治",
       },
       {
         key: "关注领域",
         label: "关注领域",
+        labelEn: "Focus area",
+        example: "AI tools",
       },
     ],
     related: [],
@@ -2107,15 +2199,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "待填项",
-        label: "待填项",
+        label: "第一位博主",
+        labelEn: "First creator",
+        example: "博主名",
       },
       {
         key: "X / B 站 / 小红书 / 公众号",
-        label: "X / B 站 / 小红书 / 公众号",
+        label: "所在平台",
+        labelEn: "Platform",
+        example: "X / B 站 / 小红书 / 公众号",
       },
       {
         key: "待填项2",
-        label: "待填项2",
+        label: "主页链接",
+        labelEn: "Profile link",
+        example: "https://…",
       },
     ],
     related: [],
@@ -2158,8 +2256,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 B 站、抖音、小红书、视频号、X",
-        label: "比如 B 站、抖音、小红书、视频号、X",
-        defaultValue: "B 站、抖音、小红书、视频号、X",
+        label: "发布平台",
+        labelEn: "Platforms",
+        example: "B 站、抖音、小红书、视频号、X",
       },
     ],
     related: ["C11"],
@@ -2280,12 +2379,16 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "位置，比如 飞书多维表链接 / content.md",
-        label: "位置，比如 飞书多维表链接 / content.md",
+        label: "进度表位置",
+        labelEn: "Tracker location",
+        example: "飞书多维表链接 / content.md",
+        defaultValue: "content.md",
       },
       {
         key: "比如 B 站周二、周五 19:00；小红书每天 12:00；X 每天",
-        label: "比如 B 站周二、周五 19:00；小红书每天 12:00；X 每天",
-        defaultValue: "B 站周二、周五 19:00；小红书每天 12:00；X 每天",
+        label: "发布习惯",
+        labelEn: "Posting schedule",
+        example: "B 站周二、周五 19:00；小红书每天 12:00；X 每天",
       },
     ],
     related: [],
@@ -2479,11 +2582,15 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "定位",
-        label: "定位",
+        label: "账号定位",
+        labelEn: "Positioning",
+        example: "AI tool reviews",
       },
       {
         key: "目标受众",
         label: "目标受众",
+        labelEn: "Target audience",
+        example: "office workers using AI",
       },
     ],
     related: ["C12", "C16", "T01"],
@@ -2527,12 +2634,15 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 口语化、\"兄弟们\"感、不端着；结尾语「我是麦当，带你有 AI 玩点实际的」",
-        label: "比如 口语化、\"兄弟们\"感、不端着；结尾语「我是麦当，带你有 AI 玩点实际的」",
-        defaultValue: "口语化、\"兄弟们\"感、不端着；结尾语「我是麦当，带你有 AI 玩点实际的」",
+        label: "我的风格",
+        labelEn: "My style",
+        example: "口语化、不端着；固定结尾语",
       },
       {
         key: "风格特征",
         label: "风格特征",
+        labelEn: "Style traits",
+        example: "casual, humorous",
       },
     ],
     related: ["C11", "C13"],
@@ -2578,6 +2688,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "语言习惯",
         label: "语言习惯",
+        labelEn: "Language habits",
+        example: "short sentences, vivid metaphors",
       },
     ],
     related: [],
@@ -2701,6 +2813,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "发布场景",
         label: "发布场景",
+        labelEn: "Publishing scenario",
+        example: "Xiaohongshu image posts",
       },
     ],
     related: [],
@@ -2748,6 +2862,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "写作风格",
         label: "写作风格",
+        labelEn: "Writing style",
+        example: "calm and precise",
       },
     ],
     related: [],
@@ -2973,17 +3089,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 AI 工具、效率软件",
-        label: "比如 AI 工具、效率软件",
-        defaultValue: "AI 工具、效率软件",
+        label: "接的领域",
+        labelEn: "Accepted categories",
+        example: "AI 工具、效率软件",
       },
       {
         key: "比如 金融理财、医疗、加密货币",
-        label: "比如 金融理财、医疗、加密货币",
-        defaultValue: "金融理财、医疗、加密货币",
+        label: "不接的领域",
+        labelEn: "Declined categories",
+        example: "金融理财、医疗、加密货币",
       },
       {
         key: "可以不填，不填就不对外报价",
-        label: "可以不填，不填就不对外报价",
+        label: "报价参考（可不填）",
+        labelEn: "Rate reference (optional)",
+        example: "图文 2000 元起",
       },
     ],
     related: ["G05"],
@@ -3027,6 +3147,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "你的名字",
         label: "你的名字",
+        labelEn: "Your name",
+        example: "麦当",
+        defaultValue: "我",
       },
     ],
     related: ["C05"],
@@ -3071,6 +3194,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "视觉风格",
         label: "视觉风格",
+        labelEn: "Visual style",
+        example: "minimal, airy, warm tones",
       },
     ],
     related: ["S03"],
@@ -3377,30 +3502,39 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "2 人",
-        label: "2 人",
+        label: "几个人吃",
+        labelEn: "Servings",
+        example: "2 人",
       },
       {
         key: "比如 偏辣、少油",
-        label: "比如 偏辣、少油",
-        defaultValue: "偏辣、少油",
+        label: "口味偏好",
+        labelEn: "Taste",
+        example: "偏辣、少油",
       },
       {
         key: "比如 不吃香菜、海鲜过敏",
-        label: "比如 不吃香菜、海鲜过敏",
-        defaultValue: "不吃香菜、海鲜过敏",
+        label: "忌口 / 过敏",
+        labelEn: "Dislikes / allergies",
+        example: "不吃香菜、海鲜过敏",
       },
       {
         key: "比如 有空气炸锅、没有烤箱",
-        label: "比如 有空气炸锅、没有烤箱",
-        defaultValue: "有空气炸锅、没有烤箱",
+        label: "厨具",
+        labelEn: "Kitchen tools",
+        example: "有空气炸锅、没有烤箱",
       },
       {
         key: "饮食忌口",
-        label: "饮食忌口",
+        label: "忌口 / 过敏",
+        labelEn: "Dislikes / allergies",
+        example: "no cilantro, shellfish allergy",
       },
       {
         key: "厨具",
         label: "厨具",
+        labelEn: "Kitchen tools",
+        example: "air fryer, no oven",
       },
     ],
     related: [],
@@ -3482,20 +3616,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 上海浦东",
-        label: "比如 上海浦东",
-        defaultValue: "上海浦东",
+        label: "城市",
+        labelEn: "City",
+        example: "上海浦东",
       },
       {
         key: "地铁 + 步行 15 分钟",
-        label: "地铁 + 步行 15 分钟",
+        label: "通勤方式",
+        labelEn: "Commute",
+        example: "地铁 + 步行 15 分钟",
       },
       {
         key: "怕冷还是怕热",
         label: "怕冷还是怕热",
-      },
-      {
-        key: "有雨 / 晴",
-        label: "有雨 / 晴",
+        labelEn: "Cold- or heat-sensitive",
+        example: "怕冷",
       },
     ],
     related: ["L27"],
@@ -3611,15 +3746,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "待填项",
-        label: "待填项",
+        label: "第一个商品",
+        labelEn: "First item",
+        example: "某款耳机",
       },
       {
         key: "待填项2",
-        label: "待填项2",
+        label: "商品链接",
+        labelEn: "Link",
+        example: "https://…",
       },
       {
         key: "待填项3",
-        label: "待填项3",
+        label: "心理价",
+        labelEn: "Target price",
+        example: "599 元",
       },
     ],
     related: [],
@@ -3700,32 +3841,40 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 2 号线张江站 1 公里内",
-        label: "比如 2 号线张江站 1 公里内",
-        defaultValue: "2 号线张江站 1 公里内",
+        label: "区域 / 地铁站",
+        labelEn: "Area / station",
+        example: "2 号线张江站 1 公里内",
       },
       {
         key: "比如 4000～5500",
-        label: "比如 4000～5500",
-        defaultValue: "4000～5500",
+        label: "预算",
+        labelEn: "Budget",
+        example: "4000～5500",
       },
       {
         key: "比如 一室户或者一室一厅，整租",
-        label: "比如 一室户或者一室一厅，整租",
-        defaultValue: "一室户或者一室一厅，整租",
+        label: "户型",
+        labelEn: "Layout",
+        example: "一室户或者一室一厅，整租",
       },
       {
         key: "比如 电梯、独立卫浴",
-        label: "比如 电梯、独立卫浴",
-        defaultValue: "电梯、独立卫浴",
+        label: "必须有",
+        labelEn: "Must have",
+        example: "电梯、独立卫浴",
       },
       {
         key: "比如 一楼、隔断间",
-        label: "比如 一楼、隔断间",
-        defaultValue: "一楼、隔断间",
+        label: "不要",
+        labelEn: "Avoid",
+        example: "一楼、隔断间",
       },
       {
         key: "平台，比如 链家、贝壳、豆瓣租房小组",
-        label: "平台，比如 链家、贝壳、豆瓣租房小组",
+        label: "找房平台",
+        labelEn: "Listing sites",
+        example: "链家、贝壳、豆瓣租房小组",
+        defaultValue: "链家、贝壳、豆瓣租房小组",
       },
     ],
     related: ["G10"],
@@ -3768,17 +3917,22 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 某歌手、某音乐剧、某博物馆",
-        label: "比如 某歌手、某音乐剧、某博物馆",
-        defaultValue: "某歌手、某音乐剧、某博物馆",
+        label: "关注清单",
+        labelEn: "Watch list",
+        example: "某歌手、某音乐剧、某博物馆",
       },
       {
         key: "比如 上海、杭州",
-        label: "比如 上海、杭州",
-        defaultValue: "上海、杭州",
+        label: "城市",
+        labelEn: "Cities",
+        example: "上海、杭州",
       },
       {
         key: "大麦、猫眼、秀动、官方账号",
-        label: "大麦、猫眼、秀动、官方账号",
+        label: "售票平台",
+        labelEn: "Ticketing sites",
+        example: "大麦、猫眼、秀动、官方账号",
+        defaultValue: "大麦、猫眼、秀动、官方账号",
       },
     ],
     related: [],
@@ -3821,23 +3975,33 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "妈妈生日",
-        label: "妈妈生日",
+        label: "第一个纪念日",
+        labelEn: "First occasion",
+        example: "妈妈生日",
       },
       {
         key: "待填项",
-        label: "待填项",
+        label: "日期",
+        labelEn: "Date",
+        example: "5 月 20 日",
       },
       {
         key: "待填项2",
-        label: "待填项2",
+        label: "农历还是公历",
+        labelEn: "Lunar or solar calendar",
+        example: "公历",
       },
       {
         key: "喜欢养花",
-        label: "喜欢养花",
+        label: "喜好（送礼参考）",
+        labelEn: "Likes (gift ideas)",
+        example: "喜欢养花",
       },
       {
         key: "待填项3",
-        label: "待填项3",
+        label: "预算",
+        labelEn: "Budget",
+        example: "300 元",
       },
     ],
     related: [],
@@ -3949,8 +4113,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 能看懂，说不出口；目标是工作会议能用",
-        label: "比如 能看懂，说不出口；目标是工作会议能用",
-        defaultValue: "能看懂，说不出口；目标是工作会议能用",
+        label: "我的水平",
+        labelEn: "My level",
+        example: "能看懂，说不出口；目标是工作会议能用",
       },
     ],
     related: [],
@@ -4025,29 +4190,40 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "减脂 / 增肌 / 体能",
-        label: "减脂 / 增肌 / 体能",
+        label: "训练目标",
+        labelEn: "Goal",
+        example: "减脂",
       },
       {
         key: "3 天，周一、三、五",
-        label: "3 天，周一、三、五",
+        label: "每周练几天",
+        labelEn: "Days per week",
+        example: "3 天，周一、三、五",
       },
       {
         key: "45 分钟",
-        label: "45 分钟",
+        label: "每次时长",
+        labelEn: "Session length",
+        example: "45 分钟",
       },
       {
         key: "比如 家里只有哑铃和瑜伽垫 / 健身房",
-        label: "比如 家里只有哑铃和瑜伽垫 / 健身房",
-        defaultValue: "家里只有哑铃和瑜伽垫 / 健身房",
+        label: "器械",
+        labelEn: "Equipment",
+        example: "家里只有哑铃和瑜伽垫 / 健身房",
       },
       {
         key: "比如 膝盖不太好",
-        label: "比如 膝盖不太好",
-        defaultValue: "膝盖不太好",
+        label: "身体情况",
+        labelEn: "Health notes",
+        example: "膝盖不太好",
       },
       {
         key: "18:30",
-        label: "18:30",
+        label: "提醒时间",
+        labelEn: "Reminder time",
+        example: "18:30",
+        defaultValue: "18:30",
       },
     ],
     related: [],
@@ -4090,17 +4266,21 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 小学四年级",
-        label: "比如 小学四年级",
-        defaultValue: "小学四年级",
+        label: "年级",
+        labelEn: "Grade",
+        example: "小学四年级",
       },
       {
         key: "比如 人教版",
-        label: "比如 人教版",
-        defaultValue: "人教版",
+        label: "教材版本",
+        labelEn: "Textbook edition",
+        example: "人教版",
       },
       {
         key: "薄弱科目",
         label: "薄弱科目",
+        labelEn: "Weak subjects",
+        example: "数学",
       },
     ],
     related: [],
@@ -4142,7 +4322,10 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "20:00",
-        label: "20:00",
+        label: "复习推送时间",
+        labelEn: "Review time",
+        example: "20:00",
+        defaultValue: "20:00",
       },
     ],
     related: [],
@@ -4293,7 +4476,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "比如 200",
-        label: "比如 200",
+        label: "验证预算上限（元）",
+        labelEn: "Budget cap (CNY)",
+        example: "200",
         defaultValue: "200",
       },
     ],
@@ -4480,15 +4665,20 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "身高体型",
         label: "身高体型",
+        labelEn: "Height and build",
+        example: "165cm，偏瘦",
       },
       {
         key: "比如 简约、通勤",
-        label: "比如 简约、通勤",
-        defaultValue: "简约、通勤",
+        label: "风格偏好",
+        labelEn: "Style",
+        example: "简约、通勤",
       },
       {
         key: "预算",
         label: "预算",
+        labelEn: "Budget",
+        example: "每件 300 元以内",
       },
     ],
     related: ["L04"],
@@ -4530,34 +4720,48 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "你的 X 账号，比如 @xxx",
-        label: "你的 X 账号，比如 @xxx",
+        label: "你的 X 账号",
+        labelEn: "Your X handle",
+        example: "@xxx",
       },
       {
         key: "比如 AI 工具保姆级教程",
-        label: "比如 AI 工具保姆级教程",
-        defaultValue: "AI 工具保姆级教程",
+        label: "我做什么内容",
+        labelEn: "Content focus",
+        example: "AI 工具保姆级教程",
       },
       {
         key: "比如 想用 AI 却总卡住的普通人",
-        label: "比如 想用 AI 却总卡住的普通人",
-        defaultValue: "想用 AI 却总卡住的普通人",
+        label: "我的读者",
+        labelEn: "Audience",
+        example: "想用 AI 却总卡住的普通人",
       },
       {
         key: "比如 UTC+8",
-        label: "比如 UTC+8",
+        label: "时区",
+        labelEn: "Time zone",
+        example: "UTC+8",
         defaultValue: "UTC+8",
       },
       {
         key: "9:00",
-        label: "9:00",
+        label: "周报时间",
+        labelEn: "Weekly report time",
+        example: "9:00",
+        defaultValue: "9:00",
       },
       {
         key: "你的对标账号列表",
-        label: "你的对标账号列表",
+        label: "对标账号",
+        labelEn: "Benchmark accounts",
+        example: "@a @b",
       },
       {
         key: "你的文件夹，比如 /workspace/CMO/",
-        label: "你的文件夹，比如 /workspace/CMO/",
+        label: "文件夹",
+        labelEn: "Folder",
+        example: "/workspace/CMO/",
+        defaultValue: "/workspace/CMO/",
       },
     ],
     related: [],
@@ -4600,7 +4804,10 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "保存目录，默认 /workspace/wechat-catcher",
-        label: "保存目录，默认 /workspace/wechat-catcher",
+        label: "保存目录",
+        labelEn: "Save folder",
+        example: "/workspace/wechat-catcher",
+        defaultValue: "/workspace/wechat-catcher",
       },
     ],
     related: [],
@@ -4639,22 +4846,6 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       en: "Explain the Wake on Done setup steps and verify prerequisites cleanly.",
     },
     params: [
-      {
-        key: "你的BotId",
-        label: "你的BotId",
-      },
-      {
-        key: "短名",
-        label: "短名",
-      },
-      {
-        key: "日志路径",
-        label: "日志路径",
-      },
-      {
-        key: "命令",
-        label: "命令",
-      },
     ],
     related: [],
     source: {
@@ -4697,10 +4888,6 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       en: "Recommend a catalog Bot or Group card for writing weekly status reports.",
     },
     params: [
-      {
-        key: "占位说明",
-        label: "占位说明",
-      },
     ],
     related: [],
     source: {
@@ -4744,6 +4931,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "仓库地址",
         label: "仓库地址",
+        labelEn: "Repository URL",
+        example: "github.com/you/project",
       },
     ],
     related: ["D03", "D04"],
@@ -4897,6 +5086,8 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
       {
         key: "目标平台",
         label: "目标平台",
+        labelEn: "Target platform",
+        example: "iOS / Android / Web",
       },
     ],
     related: ["D01", "D02", "D03", "D04"],
@@ -4970,7 +5161,9 @@ export const BUILT_IN_TOWN_BOTS: readonly TownBotCard[] = [
     params: [
       {
         key: "网站",
-        label: "网站",
+        label: "网站地址",
+        labelEn: "Website",
+        example: "https://example.com",
       },
     ],
     related: ["D01", "D02", "D03", "D04"],
@@ -5115,7 +5308,9 @@ export const BUILT_IN_TOWN_GROUPS: readonly TownGroupCard[] = [
     params: [
       {
         key: "你的名字",
-        label: "主编称呼 / Editor Name",
+        label: "你的名字",
+        labelEn: "Your name",
+        example: "麦当",
         defaultValue: "主编",
       },
     ],
@@ -5221,7 +5416,9 @@ export const BUILT_IN_TOWN_GROUPS: readonly TownGroupCard[] = [
     params: [
       {
         key: "你的名字",
-        label: "主编称呼 / Editor Name",
+        label: "你的名字",
+        labelEn: "Your name",
+        example: "麦当",
         defaultValue: "主编",
       },
     ],
@@ -5327,12 +5524,16 @@ export const BUILT_IN_TOWN_GROUPS: readonly TownGroupCard[] = [
     params: [
       {
         key: "你的名字",
-        label: "老板称呼 / Owner Name",
+        label: "你的名字",
+        labelEn: "Your name",
+        example: "麦当",
         defaultValue: "老板",
       },
       {
         key: "比如 20 元",
-        label: "最低利润门槛 / Min Margin",
+        label: "最低利润",
+        labelEn: "Minimum profit",
+        example: "20 元",
         defaultValue: "20 元",
       },
     ],
@@ -5414,7 +5615,9 @@ export const BUILT_IN_TOWN_GROUPS: readonly TownGroupCard[] = [
     params: [
       {
         key: "你的名字",
-        label: "求职者称呼 / Applicant",
+        label: "你的名字",
+        labelEn: "Your name",
+        example: "麦当",
         defaultValue: "求职人",
       },
     ],

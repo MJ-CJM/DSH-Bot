@@ -15,6 +15,7 @@ import {
   type GroupMember,
 } from '../../shared/groups.js';
 import { resourceId } from '../../shared/identity.js';
+import { groupSetConcurrencySchema } from '../../shared/group-concurrency.js';
 import { OperationError, digest, need, parse, redactedErrorMetadata } from '../common/operations.js';
 import { validateDefaultCwd } from '../home.js';
 
@@ -170,6 +171,28 @@ export class GroupMembers {
         ...(memberSelections.length ? { memberModelSelections: memberSelections } : {}),
         revision: g.revision + 1, modelRevision: (g.modelRevision ?? 0) + 1, updatedAt: Date.now() };
       await this.state.putGroup(next);
+      return next;
+    });
+  }
+  /**
+   * This group's own simultaneous-member limit, stored on the group record beside its model overrides;
+   * `null` clears it back to the plugin default. Raising it admits queued members at once; lowering never stops
+   * members already running.
+   */
+  async setConcurrency(key: GroupKey, value: unknown) {
+    const input = parse(groupSetConcurrencySchema, value);
+    return this.state.queue.run(async () => {
+      const g = await this.roots.reconcilePendingRename(this.state.record(key));
+      if (g.supergroup) throw new OperationError('approval-denied');
+      if (g.archived || input.expectedConcurrentMembers !== (g.concurrentMembers ?? null)) throw new OperationError('conflict');
+      if (g.state !== 'ready' || this.state.reasons.has(g.id) || this.state.table('pending_renames').get(g.id)) throw new OperationError('recovery-needed');
+      if (input.concurrentMembers === (g.concurrentMembers ?? null)) return g;
+      this.state.check();
+      const { concurrentMembers: _old, ...record } = g;
+      const next: GroupRecord = { ...record, ...(input.concurrentMembers === null ? {} : { concurrentMembers: input.concurrentMembers }),
+        revision: g.revision + 1, updatedAt: Date.now() };
+      await this.state.putGroup(next);
+      this.state.pumpScheduling(`members:${g.id}`);
       return next;
     });
   }

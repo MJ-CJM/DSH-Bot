@@ -1,0 +1,37 @@
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.form p {
+  margin: 0;
+}
+.label {
+  font-size: 13px;
+  color: var(--dsw-alias-label-primary);
+}
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.input {
+  width: 7rem;
+  max-width: 100%;
+}
+.current,
+.hint {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+}
+.error {
+  font-size: 12px;
+  color: var(--dsw-alias-state-error-primary);
+}
+.saved {
+  font-size: 12px;
+  color: var(--dsw-alias-state-success-primary);
+}

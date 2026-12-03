@@ -175,6 +175,9 @@ export class GroupMessages {
       return {
         ...(await this.summary(g, turns, messages)),
         memberLimit: this.state.memberLimit(Boolean(g.supergroup)),
+        // Optional for older Clients; source-only fixtures may omit Host config.
+        ...(this.state.registry.config?.groupConcurrentMembers === undefined ? {}
+          : { concurrentMembersDefault: this.state.registry.config.groupConcurrentMembers }),
         turns,
         deliveries: turns.flatMap(t => this.state.deliveries(t.id).map(delivery => {
           const staleExportClosedAt = closed.get(delivery.id);

@@ -134,6 +134,13 @@ test("unavailable or revoked Host context keeps management visible and blocks ne
 	expect(container.textContent).toContain("responsibility.contextUnavailable");
 });
 
+test("a ready Host without a configured source says so instead of reporting an unreadable source", async () => {
+	// Live test 2026-12-02: turning on follow-ups showed "source context unavailable" with nothing configured.
+	const { container } = await mount({ ...status, localFeedScope: undefined });
+	expect(container.textContent).toContain("responsibility.noSource");
+	expect(container.textContent).not.toContain("responsibility.contextUnavailable");
+});
+
 test("changing Bot keeps source and creation controls bound to the new owner", async () => {
 	const { container, root, props } = await mount();
 	await act(async () => {

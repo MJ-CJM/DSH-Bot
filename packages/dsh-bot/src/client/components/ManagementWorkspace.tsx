@@ -24,6 +24,7 @@ function NotificationLabel({ actions, t }: { actions: IntegrationActions } & Pro
 }
 
 type Tab = 'records' | 'connectors' | 'notifications' | 'routines' | 'collaboration' | 'im';
+const noSubscribe = () => () => {};
 export function ManagementWorkspace({
   management,
   integrations,
@@ -39,6 +40,11 @@ export function ManagementWorkspace({
   'management' | 'integrations' | 'routines' | 'collaboration' | 'createMemoryPanel' | 'onOpenSession'
 > & { bots: BotRecord[]; initialBot?: BotRecord } & PropsLocale<'dsh-bot'>) {
   const selection = useBotSelection(bots, initialBot);
+  const imInstalled = useSyncExternalStore(
+    collaboration?.im.subscribe ?? noSubscribe,
+    () => Boolean(collaboration?.im.getSnapshot().installed),
+    () => false,
+  );
   const navigation = useSettingsNavigation(t);
   const uid = useId();
   const identity = selection.bot ? `${selection.bot.id}:${selection.bot.createdAt}` : 'none';
@@ -64,7 +70,9 @@ export function ManagementWorkspace({
     ...(management ? (['records'] as const) : []),
     ...(integrations ? (['connectors', 'notifications'] as const) : []),
     ...(routines || management ? (['routines'] as const) : []),
-    ...(collaboration ? (['collaboration', 'im'] as const) : []),
+    ...(collaboration ? (['collaboration'] as const) : []),
+    // IM is only a status page until a compatible dsh-im is installed; hide it otherwise.
+    ...(collaboration && imInstalled ? (['im'] as const) : []),
   ];
   useStyleSheet('settings', css, tabs.length > 0);
   if (!tabs.length) return <p>{t('native.unavailable')}</p>;

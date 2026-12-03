@@ -857,3 +857,47 @@ describe('group diagnostics and older message lookup (#54)', () => {
     } finally { await s.close(); }
   }));
 });
+
+it('a group with its own simultaneous-member limit runs that many, while a group without one keeps the plugin default', () => withIntegrations(async f => {
+  const s = await fixture(f, 30_000);
+  try {
+    const base = need(f.bots.get('alpha'));
+    for (const id of ['gamma', 'delta', 'epsilon', 'zeta', 'eta']) f.bots.set(id, { ...base, id, name: id });
+    const bot = (botId: string) => ({ botId, botCreatedAt: 1 });
+    f.registry.config.groupConcurrentMembers = 2;
+    const ownIds = ['alpha', 'beta', 'gamma', 'delta'], defaultIds = ['epsilon', 'zeta', 'eta'];
+    const own = await s.groups.create({ operationId: 'own-limit', name: 'Own limit', mode: 'mention',
+      members: [alpha, beta, bot('gamma'), bot('delta')], historyConfirmed: true });
+    const fallback = await s.groups.create({ operationId: 'default-limit', name: 'Default limit', mode: 'mention',
+      members: defaultIds.map(bot), historyConfirmed: true });
+    // New and older records carry no value of their own until the owner sets one.
+    expect(own).not.toHaveProperty('concurrentMembers');
+    for (const concurrentMembers of [0, 17, 2.5]) {
+      await expect(s.groups.setConcurrency(groupKey(own), { concurrentMembers, expectedConcurrentMembers: null })).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+    }
+    await expect(s.groups.setConcurrency(groupKey(own), { concurrentMembers: 3, expectedConcurrentMembers: 4 })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    const saved = await s.groups.setConcurrency(groupKey(own), { concurrentMembers: 3, expectedConcurrentMembers: null });
+    expect(saved.concurrentMembers).toBe(3);
+    expect(saved.modelRevision ?? 0).toBe(own.modelRevision ?? 0);
+    await s.reopen();
+    expect((await s.groups.view(groupKey(own))).group.concurrentMembers).toBe(3);
+    expect((await s.groups.view(groupKey(fallback))).concurrentMembersDefault).toBe(2);
+    s.setBehavior('hold');
+    const count = (ids: string[]) => s.calls.filter(call => ids.some(id => call.preset === `bot-${id}`)).length;
+    await s.groups.send(groupKey(own), { operationId: 'own-wave', text: 'All work', round: true, expectedMembershipRevision: 1 });
+    await s.groups.send(groupKey(fallback), { operationId: 'default-wave', text: 'All work', round: true, expectedMembershipRevision: 1 });
+    await vi.waitFor(() => { expect(count(ownIds)).toBe(3); expect(count(defaultIds)).toBe(2); });
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect([count(ownIds), count(defaultIds)]).toEqual([3, 2]);
+    // Raising this group's own value admits its queued member at once; the other group is unaffected.
+    await s.groups.setConcurrency(groupKey(own), { concurrentMembers: 4, expectedConcurrentMembers: 3 });
+    await vi.waitFor(() => expect(count(ownIds)).toBe(4));
+    expect(count(defaultIds)).toBe(2);
+    const cleared = await s.groups.setConcurrency(groupKey(own), { concurrentMembers: null, expectedConcurrentMembers: 4 });
+    expect(cleared).not.toHaveProperty('concurrentMembers');
+    expect((await s.groups.view(groupKey(own))).group).not.toHaveProperty('concurrentMembers');
+    for (const g of [own, fallback]) for (const turn of (await s.groups.view(groupKey(g))).turns) {
+      await s.groups.cancel(groupKey(g), turn.id, turn.revision).catch(() => {});
+    }
+  } finally { await s.close(); }
+}));

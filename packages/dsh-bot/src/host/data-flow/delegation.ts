@@ -8,6 +8,7 @@ import type { BotKey } from '../../shared/identity.js';
 import type { DshBotRegistry } from '../registry.js';
 import { outlets } from './tool-guard.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
+import { visibleOutput } from '../common/visible-output.js';
 
 /** Caller delivery gates content; parent turn cancellation owns startup only. */
 export async function startDelegate(registry: DshBotRegistry, owner: Agent, from: BotKey, to: BotKey,
@@ -40,7 +41,7 @@ export async function startDelegate(registry: DshBotRegistry, owner: Agent, from
     assertActive();
     if (value.stopReason === 'aborted') return value;
     // Status is part of the checked payload: partial output is never reported as successful completion.
-    const content = [{ type: 'text' as const, text: `Delegate ${childId}: ${value.stopReason}` }, ...value.output];
+    const content = [{ type: 'text' as const, text: `Delegate ${childId}: ${value.stopReason}` }, ...visibleOutput(value.output)];
     const reply = flow.draft('delegate-result', to, childId, call, { kind: 'bot', bot: from }, JSON.stringify(content));
     const id = await flow.admit(reply, undefined, resultSignal);
     assertActive();

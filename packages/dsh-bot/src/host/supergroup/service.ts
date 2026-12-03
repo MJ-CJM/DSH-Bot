@@ -23,6 +23,7 @@ import { getBotBinding } from '../data-flow/agent-binding.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { OperationError, Serial, redactedErrorMetadata } from '../common/operations.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { availableRoutes } from '../common/model-routes.js';
 import { Config, type SupergroupConfig } from './config.js';
 import { ScopedCollaboration, getScopedCollaborationBinding, type CollaborationScope, type CollaborationResult, type PeerTask } from './collaboration.js';
 import { addressedPeerTask } from './peer-task.js';
@@ -241,7 +242,12 @@ export class Supergroup {
     if (!bot || bot.id === human.owner.botId) throw new OperationError('invalid');
     if (bot.builtinRole === 'sidekick') {
       const strings = (/\p{Script=Han}/u.test(human.text) ? zh : en).ui;
-      if (!bot.model) throw new Error(strings['teamUsage.chooseModel']);
+      // Give the main Bot the real choices, so it never proposes a route this Host cannot run.
+      if (!bot.model) {
+        const routes = await availableRoutes(this.ctx.get('llm'));
+        throw new Error(strings['teamUsage.chooseModelRoutes'].replace('{routes}', () => routes.length
+          ? routes.join(strings['teamUsage.routeSeparator']) : strings['teamUsage.noRoutes']));
+      }
       if (freeRouteRequired(human.text)) throw new Error(strings['teamUsage.free']);
     }
     const prior = precedingPeerAsk(agent, messaging, human.messageId);

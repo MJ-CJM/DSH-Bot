@@ -8,11 +8,13 @@ import { digest } from '../common/operations.js';
 import type { ManagedOutlets } from '../data-flow/outlets.js';
 import { ExportAuthorizationRequired } from '../data-flow/egress.js';
 import type { Supergroup } from '../supergroup/service.js';
+import { peerFailureReason } from './peer-failure.js';
 
 export type PeerResult =
   | { status: 'missing' }
   | { status: 'ambiguous'; candidates: Array<{ requestId: string; ts: number }> }
   | { status: 'pending' | 'unknown' | 'closed'; requestId: string }
+  | { status: 'failed'; requestId: string; reason: string }
   | { status: 'completed'; requestId: string; question: string; content: string; scoped: boolean };
 
 /** Only the two exact delivered copies are evidence. Never search a peer's private history. */
@@ -48,6 +50,8 @@ export function peerResultFromRows(
   }
   if (!reply) {
     if (ask.processing === 'unknown' || ask.delivery === 'unknown') return { status: 'unknown', requestId: id };
+    if (ask.delivery === 'delivered' && ask.processing === 'interrupted' && ask.lastErrorCode?.startsWith('turn:'))
+      return { status: 'failed', requestId: id, reason: peerFailureReason(ask.lastErrorCode) };
     if (['canceled', 'expired', 'failed'].includes(ask.delivery) || ['timed-out', 'not-required'].includes(ask.response) || ask.processing === 'interrupted')
       return { status: 'closed', requestId: id };
     return { status: ask.response === 'replied' ? 'unknown' : 'pending', requestId: id };

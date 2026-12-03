@@ -118,7 +118,7 @@ Read only the authorized numerical summary. Do not request keys or private conve
 
 ## 4. Tally 怎样查出一笔可复核的用量
 
-**首版范围。** 支持“这一单”、用户选定的一笔历史任务，以及群内选定的本群轮次。在 Chief 结果旁点「查看本次用量」时，Host 绑定任务实例、原消息、读者和观察时点。在 Tally 私聊直接问“刚才那单”时，优先使用用户带来的引用；没有引用且无法在当前对话唯一定位时，让用户从有权查看的任务中选择。不得默认取整个账号最新的一笔。首次安装且确实没有可查询任务时显示「还没有执行记录 / No task runs yet」。有任务但旧版缺少关联证据时显示「这项工作的完整用量不可核实 / Full usage is unavailable for this task」。
+**首版范围。** 支持“这一单”、用户选定的一笔历史任务，以及群内选定的本群轮次。在 Chief 结果旁点「查看本次用量」时，Host 绑定任务实例、原消息、读者和观察时点。在 Tally 私聊直接问“刚才那单”时，优先使用用户带来的引用；没有引用且无法在当前对话唯一定位时，让用户从有权查看的任务中选择。不得默认取整个账号最新的一笔。首次安装且确实没有可查询任务时显示「还没有执行记录 / No task runs yet」，并提示只统计用「让杂活哥…」或「交给杂活哥…」派出的任务。有任务但旧版缺少关联证据时显示「这项工作的完整用量不可核实 / Full usage is unavailable for this task」。
 
 **原生能力与需要补的接口。** 0.7.5 群界面已有原生会话用量投影，主动任务也能按回执计算已知用量与缺测数。插件需要一个 Host 只读汇总入口，让 Tally 与原对话中的「查看本次用量」读取同一份报告。优先直接按现有投递、任务及原生请求/输出回执查询。若普通聊天缺少跨阶段关联，只补记任务与各次原生尝试的引用，复用原生计数，避免另存一份账单或对话正文。旧记录无法准确归因就保留未知。点「查看本次用量」时由 Host 直接生成数字。Chief 聊天中的查账走同一入口并携带已授权的任务引用；当 Tally 受托或受邀时，Host 可将已核验受众的结构化摘要作为此次任务的输入。现有私下互问的起草阶段没有工具，回复阶段只开放通信和委派；普通子会话无需增加全局账务工具。若无法建立上述绑定，给用户原任务报告入口。打开数字报告无需调用模型；用户另请 Tally 解释时，解释本身的调用归到新查询，不滚入原任务。[群统计](https://github.com/MJ-CJM/DSH-Bot/blob/9dbdd73/packages/dsh-bot/src/client/group-statistics.ts#L24-L57) · [现有任务成本](https://github.com/MJ-CJM/DSH-Bot/blob/9dbdd73/packages/dsh-bot/src/host/proactive/task-cost.ts#L7-L49) · [私下互问的工具范围](https://github.com/MJ-CJM/DSH-Bot/blob/9dbdd73/packages/dsh-bot/src/host/supergroup/collaboration.ts#L118-L148)
 

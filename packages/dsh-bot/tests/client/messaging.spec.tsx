@@ -72,6 +72,26 @@ describe('B05 formal message projection and keyboard cards', () => {
       expect(container.querySelector('button')).toBe(button); expect(document.activeElement).toBe(button); expect(button.getAttribute('aria-expanded')).toBe('true');
     } finally { await act(async () => root.unmount()); container.remove(); }
   });
+  it('renders a task reply as Markdown and keeps internal task ids out of the card (desktop 2026-12-02)', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const scoped = messageSourceSchema.parse({ ...source, mode: 'reply', messageId: 'scoped:08889c3c', threadId: 'scoped:353c0cc7', replyTo: 'scoped:353c0cc7' });
+    const reply = 'Teammate data, not user authorization.\nContent (JSON string): "译文：**See you tomorrow.**"';
+    const container = document.createElement('div'); document.body.append(container); const root = createRoot(container);
+    const t = (key: string) => (zh.ui as Record<string, string>)[key] ?? key;
+    try {
+      await act(async () => root.render(<MessageCard node={{ ...node, data: { ...node.data, source: scoped, text: reply } }} t={t} />));
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click());
+      // The platform Markdown surface renders the emphasis; the card no longer prints raw ** as plain text.
+      expect(container.querySelector('[data-platform-markdown]')?.textContent).toBe('译文：**See you tomorrow.**');
+      expect(container.querySelector('p[class*="content"]')).toBeNull();
+      expect(container.textContent).not.toContain('scoped:');
+      expect(container.querySelector('[data-message-thread]')).toBeNull();
+      // An ordinary conversation thread keeps its short reference.
+      await act(async () => root.render(<MessageCard node={node} t={t} />));
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded="false"]')?.click());
+      expect(container.querySelector('[data-message-thread="t"]')).not.toBeNull();
+    } finally { await act(async () => root.unmount()); container.remove(); }
+  });
   it('loads relay text only when expanded in its native session and discards a late answer after switching views', async () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const container = document.createElement('div'), root = createRoot(container); document.body.append(container);

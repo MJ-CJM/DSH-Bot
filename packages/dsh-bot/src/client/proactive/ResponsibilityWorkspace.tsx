@@ -57,7 +57,13 @@ export function ResponsibilityWorkspace({
 			</Button>
 			{loading && <p role="status">{t("responsibility.loading")}</p>}
 			{(failed || (!loading && !ready)) && (
-				<p role="status">{t("responsibility.contextUnavailable")}</p>
+				<p role="status">
+					{t(
+						!failed && status?.state === "ready" && !status.localFeedScope
+							? "responsibility.noSource"
+							: "responsibility.contextUnavailable",
+					)}
+				</p>
 			)}
 			<ResponsibilityPanel
 				key={`${bot.id}:${bot.createdAt}`}

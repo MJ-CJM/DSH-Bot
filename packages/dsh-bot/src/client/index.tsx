@@ -148,7 +148,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const baseGroups = createGroupActions(ctx, config);
   const town = createTownActions(ctx, config, async () => {
     await Promise.all([catalog.refresh(), activity.refresh(), baseGroups.catalog.refresh()]);
-  });
+  }, () => (t('activity.locale').startsWith('zh') ? 'zh' : 'en'));
   const groups = { ...baseGroups, followUp,
     async saveToTown(group: GroupKey) {
       await town.captureGroup({ group });

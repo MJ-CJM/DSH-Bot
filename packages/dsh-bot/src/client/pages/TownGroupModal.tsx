@@ -1,17 +1,24 @@
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { useEffect, useId, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { GroupRecord } from '../../shared/groups.js';
 import { botIdSchema } from '../../shared/ids.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { hasCredential } from '../../shared/secrets.js';
-import { substituteTownParams, type TownGroupCard, type TownGroupPreview } from '../../shared/town.js';
+import { previewTownTemplate, type TownGroupCard, type TownGroupPreview } from '../../shared/town.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { Modal } from '../components/Modal.js';
 import dialogStyles from '../styles/bots.module.css';
 import styles from '../styles/town.module.css';
 import type { TownActions } from '../town-state.js';
+import { townParamLabel, visibleTownParams } from './TownInstallModal.js';
+
+function newOperationId(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `town-group-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+}
 
 type SlotDraft =
   | { mode: 'reuse'; botKey: string }
@@ -86,22 +93,21 @@ export function TownGroupModal({
     };
   }, [town, card.id, language, t]);
 
-  const computedPlaybook = useMemo(() => {
-    try {
-      return substituteTownParams(card.playbook[language], params, defaultParams);
-    } catch {
-      return card.playbook[language];
-    }
-  }, [card.playbook, language, params, defaultParams]);
+  const computedPlaybook = useMemo(
+    () => previewTownTemplate(card.playbook[language], card.params, params, language),
+    [card.playbook, card.params, language, params],
+  );
   const playbookValue = editedPlaybook ?? computedPlaybook;
-
-  const starterPreview = useMemo(() => {
-    try {
-      return substituteTownParams(card.starterPrompt[language], params, defaultParams);
-    } catch {
-      return card.starterPrompt[language];
-    }
-  }, [card.starterPrompt, language, params, defaultParams]);
+  const starterPreview = useMemo(
+    () => previewTownTemplate(card.starterPrompt[language], card.params, params, language),
+    [card.starterPrompt, card.params, language, params],
+  );
+  const shownParams = useMemo(
+    () => visibleTownParams(card.params, card.playbook[language], card.starterPrompt[language]),
+    [card.params, card.playbook, card.starterPrompt, language],
+  );
+  // One operation per reviewed input: a retry after a lost response replays the same group.
+  const intent = useRef<{ signature?: string; operationId: string }>({ operationId: newOperationId() });
 
   const existingIds = useMemo(() => new Set(existingBots.map((b) => b.id)), [existingBots]);
 
@@ -133,7 +139,8 @@ export function TownGroupModal({
     setError(undefined);
     try {
       const slots = preview.slots.map((slot) => {
-        const draft = slotDrafts[slot.roleId]!;
+        const draft = slotDrafts[slot.roleId];
+        if (!draft) throw new Error('Missing slot draft');
         if (draft.mode === 'reuse') {
           const candidate = slot.candidates.find((c) => `${c.bot.botId}:${c.bot.botCreatedAt}` === draft.botKey);
           if (!candidate) throw new Error('Invalid candidate');
@@ -147,13 +154,7 @@ export function TownGroupModal({
         };
       });
 
-      const operationId =
-        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-          ? crypto.randomUUID()
-          : `town-group-${Date.now()}`;
-
-      const result = await town.assembleGroup({
-        operationId,
+      const request = {
         cardId: card.id,
         groupName: groupName.trim() || card.name[language],
         language,
@@ -161,7 +162,13 @@ export function TownGroupModal({
         playbookOverride: playbookValue.trim() || undefined,
         autoAllowExport,
         slots,
-      });
+      };
+      const signature = JSON.stringify(request);
+      if (intent.current.signature !== undefined && intent.current.signature !== signature) {
+        intent.current.operationId = newOperationId();
+      }
+      intent.current.signature = signature;
+      const result = await town.assembleGroup({ operationId: intent.current.operationId, ...request });
       onAssembled(result.group, result.createdBots.length);
     } catch (cause) {
       setError(hasOperationCode(cause, 'conflict') ? t('town.errorConflict') : t('town.errorGeneric'));
@@ -187,15 +194,15 @@ export function TownGroupModal({
           <Input id={`${uid}-group-name`} value={groupName} maxLength={64} onChange={(event) => setGroupName(event.currentTarget.value)} />
         </label>
 
-        {card.params.length > 0 && (
+        {shownParams.length > 0 && (
           <div className={styles.modalGrid}>
-            {card.params.map((item, index) => (
+            {shownParams.map((item, index) => (
               <label key={item.key} htmlFor={`${uid}-gp-${index}`} className={styles.field}>
-                <span>{language === 'en' ? (item.labelEn ?? item.label) : item.label}</span>
+                <span>{townParamLabel(item, language)}</span>
                 <Input
                   id={`${uid}-gp-${index}`}
                   value={params[item.key] ?? ''}
-                  placeholder={item.defaultValue}
+                  placeholder={item.example ? t('town.paramExample', { example: item.example }) : undefined}
                   onChange={(event) => {
                     const val = event.currentTarget.value;
                     setParams((prev) => ({ ...prev, [item.key]: val }));

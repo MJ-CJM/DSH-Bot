@@ -9,12 +9,21 @@ import type { MessagingAuthorization } from './core.js';
 import { isLiveScopedCollaboration } from '../supergroup/collaboration.js';
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
 const reads = new Set(['bot_memory_search', 'bot_memory_list']);
+const teammateKinds = new Set(['dsh-bot-message', 'dsh-bot-message-sent', 'dsh-bot-message-wake']);
 export function teammateTurn(agent: Agent): boolean {
   const events = agent.session.snapshotEvents();
   const start = events.findLast((e) => e.type === 'turn/start')?.seq ?? -1;
-  return events.some((e) => e.seq > start && e.type === 'user/message' &&
-    !agent.ctx?.get?.('dshBotMessaging')?.isDisplayMessage?.(agent, e.data) &&
-    ['dsh-bot-message', 'dsh-bot-message-sent', 'dsh-bot-message-wake'].includes(e.data.source.kind));
+  let human = false;
+  for (const e of events) {
+    if (e.seq <= start || e.type !== 'user/message' || agent.ctx?.get?.('dshBotMessaging')?.isDisplayMessage?.(agent, e.data)) continue;
+    const source = e.data.source;
+    if (source.kind === 'user') { human = true; continue; }
+    // Desktop 2026-12-03: the receipt of a message this chat sent after a person's request in the same
+    // turn is this Bot's own output, not teammate input; it must not take the person's tools away.
+    if (source.kind === 'dsh-bot-message-sent' && human && source.fromSessionId === agent.session.id) continue;
+    if (teammateKinds.has(source.kind)) return true;
+  }
+  return false;
 }
 export function invocation(agent: Agent, exec: ToolExecution): string {
   return JSON.stringify([agent.session.snapshotEvents().findLast((e) => e.type === 'step/start' || e.type === 'turn/start')?.seq,

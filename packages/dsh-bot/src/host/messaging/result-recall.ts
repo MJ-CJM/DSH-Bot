@@ -8,7 +8,7 @@ import type { DshBotRegistry } from '../registry.js';
 import type { Messaging } from './service.js';
 
 import { usageQuestion } from '../../shared/usage-query.js';
-import { teamUsage } from './team-usage.js';
+import { teamUsage, usageMarkdown } from './team-usage.js';
 import { isCommittedLiveMain } from '../registry/snapshot.js';
 import { getBotBinding } from '../bot-context.js';
 import { matchAddressedBot } from '../../shared/addressed-bot.js';
@@ -60,7 +60,7 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
         if ((accountQuery || usageQuestion(question)) && messaging.provenance(agent).userMessageId === last.data.id && await isCommittedLiveMain(registry, binding, agent)) {
           const language = /\p{Script=Han}/u.test(question) ? 'zh' : 'en';
           const id = question.match(/scoped:[a-f0-9]+/iu)?.[0];
-          const text = accountQuery ? (language === 'zh' ? zh : en).ui['teamUsage.account'] : await teamUsage(agent.ctx, registry, language, id, bot.builtinRole === 'chief' ? agent.id : undefined);
+          const text = accountQuery ? (language === 'zh' ? zh : en).ui['teamUsage.account'] : usageMarkdown(await teamUsage(agent.ctx, registry, language, id, bot.builtinRole === 'chief' ? agent.id : undefined));
           if (!registry.botSnapshot(binding.botId, binding.botCreatedAt) || !(await isCommittedLiveMain(registry, binding, agent))) throw Error('Stale task query');
           options.signal?.throwIfAborted();
           yield { type: 'block-start', index: 0, blockType: 'text' };

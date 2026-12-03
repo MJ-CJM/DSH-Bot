@@ -10,6 +10,7 @@ import {
 } from '../src/shared/town-catalog.js';
 import {
   extractTownParams,
+  fillTownTemplate,
   substituteTownParams,
   townBotCardSchema,
   townBundleSchema,
@@ -122,5 +123,55 @@ describe('Bot & Group Town offline catalog', () => {
     expect(() =>
       substituteTownParams('Key={{token}}', { token: 'sk-1234567890abcdefghijklmnop' }),
     ).toThrow(/Credential/u);
+  });
+
+  it('describes every template field by meaning, never pre-fills examples as personal facts, and is bilingual', () => {
+    const cards = [...BUILT_IN_TOWN_BOTS, ...BUILT_IN_TOWN_GROUPS];
+    let total = 0;
+    for (const card of cards) {
+      const texts = [
+        'persona' in card ? card.persona.zh : card.playbook.zh,
+        'persona' in card ? card.persona.en ?? '' : card.playbook.en,
+        'verify' in card ? `${card.verify.zh}\n${card.verify.en ?? ''}` : `${card.starterPrompt.zh}\n${card.starterPrompt.en}`,
+      ].join('\n');
+      const used = new Set(extractTownParams(texts));
+      for (const param of card.params) {
+        total++;
+        expect(used.has(param.key), `${card.id}:${param.key} is referenced`).toBe(true);
+        expect(param.label, `${card.id}:${param.key} label`).not.toMatch(/^(比如|例如)/u);
+        expect(param.labelEn, `${card.id}:${param.key} labelEn`).toBeTruthy();
+        if (param.defaultValue && param.example) {
+          // Operational defaults (times, folders, thresholds) may equal the example; preference examples may not.
+          expect(param.label, `${card.id}:${param.key} default`).not.toMatch(/偏好|忌口|过敏|^预算$|城市|薪资|水平|身体|口味|风格/u);
+        }
+      }
+    }
+    expect(total).toBe(123);
+    // Runtime templates the Bot fills itself stay literal and are not form fields.
+    expect(findBuiltInTownBot('U003')!.params).toEqual([]);
+    expect(findBuiltInTownBot('U003')!.persona.zh).toContain('{{你的BotId}}');
+  });
+
+  it('fills templates without leaking raw placeholders or example facts when fields are left empty', () => {
+    const l02 = findBuiltInTownBot('L02')!;
+    const zh = fillTownTemplate(l02.persona.zh, l02.params, {}, 'zh');
+    expect(zh).not.toMatch(/\{\{|海鲜过敏|偏辣/u);
+    expect(zh).toContain('【我发冰箱照片时】');
+    const filled = fillTownTemplate(l02.persona.zh, l02.params, { '比如 不吃香菜、海鲜过敏': '花生过敏' }, 'zh');
+    expect(filled).toContain('- 忌口 / 过敏：花生过敏');
+    expect(filled).not.toContain('- 口味：');
+
+    // Segment-level omission keeps filled segments on the same line.
+    const params = [{ key: 'a' }, { key: 'b' }];
+    expect(fillTownTemplate('【我】城市：{{a}}｜通勤：{{b}}', params, { a: '上海' }, 'zh')).toBe('【我】城市：上海');
+    // Table rows with no filled cell disappear; partially filled rows mark gaps.
+    expect(fillTownTemplate('| 名称 | 链接 |\n| {{a}} | {{b}} |', params, {}, 'en')).toBe('| 名称 | 链接 |');
+    expect(fillTownTemplate('| {{a}} | {{b}} |', params, { a: 'X' }, 'en')).toBe('| X | (not provided) |');
+    // Sentence placeholders read as "not provided"; undeclared runtime placeholders stay literal.
+    expect(fillTownTemplate('Open {{a}} daily, run {{cmd}}', params, {}, 'en')).toBe('Open (not provided) daily, run {{cmd}}');
+    // Operational defaults still apply.
+    const l16 = findBuiltInTownBot('L16')!;
+    expect(fillTownTemplate(l16.persona.zh, l16.params, {}, 'zh')).toContain('训练日 18:30 提醒');
+    expect(() => fillTownTemplate('{{a}}', params, { a: 'sk-1234567890abcdefghijklmnop' }, 'en')).toThrow(/Credential/u);
   });
 });

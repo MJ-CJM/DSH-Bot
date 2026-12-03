@@ -124,7 +124,11 @@ function ScopedPanel({ source, subject, mode, active = true, editable = true, na
   useStyleSheet('proactive-follow-up', css);
   return <section data-follow-up={mode} aria-labelledby={titleId} className={styles.section}>
     <header className={styles.header}>
-      <div><h3 id={titleId}>{t('followUp.title')}</h3><p role="status">{t(statusText)}</p></div>
+      <div>
+        <h3 id={titleId}>{t('followUp.title')}</h3>
+        <p role="status">{t(statusText)}</p>
+        <p data-follow-up-hint="">{t(subject.kind === 'group' ? 'followUp.hintGroup' : 'followUp.hint')}</p>
+      </div>
       {editable && (status?.state === 'disabled' || ready) && <Button size="sm" variant={enabled ? 'ghost' : 'primary'} disabled={!canChange}
         onClick={() => void run({ kind: 'policy', input: {
           commandId: crypto.randomUUID(), subject, action: enabled ? 'pause' : 'enable-local',
