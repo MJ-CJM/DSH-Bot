@@ -50,6 +50,8 @@ declare module '@deepseek-ai/cordis' {
 }
 /** A Controller-owned root is borrowed as an Agent reference, never fabricated as an AgentHandle. */
 export type GroupRoot = { ownership: 'owned'; agent: Agent; handle: AgentHandle } | { ownership: 'borrowed'; agent: Agent };
+/** One FIFO lane; a function limit is re-read on every admission. */
+type SchedulingLane = { active: number; pending: { limit: number | (() => number); start: () => void }[]; pump: () => void };
 /** Shared per-service state: one queue and one set of ownership/cancellation maps. */
 export class GroupState {
   public queue = new Serial();
@@ -62,7 +64,7 @@ export class GroupState {
   public closing?: Promise<void>;
   public roots = new Map<string, GroupRoot>();
   public reasons = new Map<string, GroupSummary['reason']>();
-  private scheduling = new Map<string, { active: number; pending: { limit: number; start: () => void }[] }>();
+  private scheduling = new Map<string, SchedulingLane>();
   public chains = new Map<string, Promise<void>>();
   public controllers = new Map<string, AbortController>();
   public activations = new Map<string, SubagentActivation>();
@@ -107,25 +109,36 @@ export class GroupState {
     this.deliveryIndex.byOwner.clear();
     this.deliveryIndex.ownerById.clear();
   }
-  /** Bounded FIFO admission: any released slot may start the next independent work. */
-  schedule(groupId: string, limit: number, run: () => Promise<void>): Promise<void> {
-    const lane = this.scheduling.get(groupId) ?? { active: 0, pending: [] };
-    this.scheduling.set(groupId, lane);
-    const pump = () => {
-      while (lane.pending.length && lane.active < need(lane.pending[0]).limit) {
-        const job = need(lane.pending.shift());
-        lane.active++;
-        job.start();
-      }
-      if (!lane.active && !lane.pending.length) this.scheduling.delete(groupId);
-    };
+  /** Bounded FIFO admission: any released slot may start the next independent work.
+   * A function limit is read on every admission, so a live settings change reaches queued work. */
+  schedule(groupId: string, limit: number | (() => number), run: () => Promise<void>): Promise<void> {
+    let lane = this.scheduling.get(groupId);
+    if (!lane) {
+      const created: SchedulingLane = { active: 0, pending: [], pump: () => {
+        while (created.pending.length) {
+          const head = need(created.pending[0]).limit;
+          if (created.active >= (typeof head === 'function' ? head() : head)) break;
+          const job = need(created.pending.shift());
+          created.active++;
+          job.start();
+        }
+        if (!created.active && !created.pending.length && this.scheduling.get(groupId) === created) this.scheduling.delete(groupId);
+      } };
+      this.scheduling.set(groupId, created);
+      lane = created;
+    }
+    const current = lane;
     const completed = new Promise<void>((resolve, reject) => {
-      lane.pending.push({ limit, start: () => {
-        void Promise.resolve().then(run).then(resolve, reject).finally(() => { lane.active--; pump(); });
+      current.pending.push({ limit, start: () => {
+        void Promise.resolve().then(run).then(resolve, reject).finally(() => { current.active--; current.pump(); });
       } });
     });
-    pump();
+    current.pump();
     return completed;
+  }
+  /** Re-evaluate a lane's live limit after a settings change. Raising admits queued work; lowering never interrupts. */
+  pumpScheduling(laneId: string) {
+    this.scheduling.get(laneId)?.pump();
   }
   readonly proactiveChecks = new Map<string, () => Promise<void>>();
   /** Recent in-process cleanup proofs, never reconstructed from delivery status. */

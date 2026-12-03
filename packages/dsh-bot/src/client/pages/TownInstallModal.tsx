@@ -5,7 +5,7 @@ import { botIdSchema } from '../../shared/ids.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { hasCredential } from '../../shared/secrets.js';
-import { substituteTownParams, type TownBotCard } from '../../shared/town.js';
+import { extractTownParams, previewTownTemplate, type TownBotCard, type TownParam } from '../../shared/town.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { Modal } from '../components/Modal.js';
 import dialogStyles from '../styles/bots.module.css';
@@ -20,6 +20,16 @@ function nextFreeBotId(preferred: string, existingIds: Set<string>): string {
     if (!existingIds.has(candidate)) return candidate;
   }
   return `${stem}-copy`;
+}
+
+/** Template fields the selected language actually uses; others would silently do nothing. */
+export function visibleTownParams(params: readonly TownParam[], ...texts: string[]): TownParam[] {
+  const used = new Set(extractTownParams(texts.join('\n')));
+  return params.filter((param) => used.has(param.key));
+}
+
+export function townParamLabel(param: TownParam, language: 'zh' | 'en'): string {
+  return language === 'en' ? (param.labelEn ?? param.label) : param.label;
 }
 
 export function TownInstallModal({
@@ -57,31 +67,29 @@ export function TownInstallModal({
 
   const rawTemplate =
     card.promptLanguage === 'bilingual' && language === 'en' && card.persona.en ? card.persona.en : card.persona.zh;
+  const rawVerify = language === 'en' && card.verify.en ? card.verify.en : card.verify.zh;
+  const shownParams = useMemo(() => visibleTownParams(card.params, rawTemplate, rawVerify), [card.params, rawTemplate, rawVerify]);
 
-  const computedPersona = useMemo(() => {
-    try {
-      return substituteTownParams(rawTemplate, params, defaultParams);
-    } catch {
-      return rawTemplate;
-    }
-  }, [rawTemplate, params, defaultParams]);
+  const computedPersona = useMemo(() => previewTownTemplate(rawTemplate, card.params, params, language), [rawTemplate, card.params, params, language]);
+  const starterPreview = useMemo(() => previewTownTemplate(rawVerify, card.params, params, language), [rawVerify, card.params, params, language]);
 
   const personaValue = editedPersona ?? computedPersona;
-  const rawVerify = language === 'en' && card.verify.en ? card.verify.en : card.verify.zh;
-  const starterPreview = useMemo(() => {
-    try {
-      return substituteTownParams(rawVerify, params, defaultParams);
-    } catch {
-      return rawVerify;
-    }
-  }, [rawVerify, params, defaultParams]);
+  const personaStale = editedPersona !== undefined && editedPersona !== computedPersona;
+  const unfilled = shownParams.filter((param) => !params[param.key]?.trim() && !param.defaultValue);
 
   const idParsed = botIdSchema.safeParse(botId.trim());
   const idTaken = existingIds.has(botId.trim());
   const hasSecret = hasCredential(personaValue) || Object.values(params).some((value) => hasCredential(value));
+  const blockedReason = !idParsed.success
+    ? t('town.errorBotId')
+    : idTaken
+      ? t('town.errorConflict')
+      : hasSecret
+        ? t('town.errorSecret')
+        : undefined;
 
   const submit = async (openChat: boolean) => {
-    if (busy || !idParsed.success || idTaken || hasSecret) return;
+    if (busy || blockedReason || !idParsed.success) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -95,7 +103,13 @@ export function TownInstallModal({
       });
       onInstalled(bot, openChat);
     } catch (cause) {
-      setError(hasOperationCode(cause, 'conflict') ? t('town.errorConflict') : t('town.errorGeneric'));
+      setError(
+        hasOperationCode(cause, 'conflict')
+          ? t('town.errorConflict')
+          : hasOperationCode(cause, 'invalid')
+            ? t('town.errorInvalidInstall')
+            : t('town.errorGeneric'),
+      );
     } finally {
       setBusy(false);
     }
@@ -103,6 +117,8 @@ export function TownInstallModal({
 
   const prep = language === 'en' ? (card.prep?.en ?? card.prep?.zh) : card.prep?.zh;
   const notes = language === 'en' ? (card.notes?.en ?? card.notes?.zh) : card.notes?.zh;
+  const source = card.source.origin === 'grok-bot-town' ? t('town.sourceGrok') : card.source.origin === 'custom' ? t('town.sourceCustom') : t('town.sourceDshBot');
+  const message = error ?? blockedReason;
 
   return (
     <Modal title={`${card.id} · ${card.name[language]}`} busy={busy} onClose={onClose} t={t}>
@@ -127,37 +143,23 @@ export function TownInstallModal({
           </div>
         </div>
 
-        <div className={styles.modalGrid}>
-          <label htmlFor={`${uid}-bot-id`} className={styles.field}>
-            <span className={styles.fieldLabel}>{t('town.botId')}</span>
-            <Input
-              id={`${uid}-bot-id`}
-              value={botId}
-              data-town-install-id=""
-              onChange={(event) => {
-                setBotId(event.currentTarget.value);
-                setError(undefined);
-              }}
-            />
-          </label>
-          <label htmlFor={`${uid}-bot-name`} className={styles.field}>
-            <span className={styles.fieldLabel}>{t('town.botName')}</span>
-            <Input id={`${uid}-bot-name`} value={name} maxLength={64} onChange={(event) => setName(event.currentTarget.value)} />
-          </label>
-        </div>
+        <label htmlFor={`${uid}-bot-name`} className={styles.field}>
+          <span className={styles.fieldLabel}>{t('town.botName')}</span>
+          <Input id={`${uid}-bot-name`} value={name} maxLength={64} onChange={(event) => setName(event.currentTarget.value)} />
+        </label>
 
-        {card.params.length > 0 && (
+        {shownParams.length > 0 && (
           <div className={styles.modalStack}>
             <span className={styles.fieldLabel}>{t('town.paramsTitle')}</span>
             <div className={styles.modalGrid}>
-              {card.params.map((item, index) => (
+              {shownParams.map((item, index) => (
                 <label key={item.key} htmlFor={`${uid}-param-${index}`} className={styles.field}>
-                  <span>{language === 'en' ? (item.labelEn ?? item.label) : item.label}</span>
+                  <span>{townParamLabel(item, language)}</span>
                   <Input
                     id={`${uid}-param-${index}`}
                     data-town-param={item.key}
                     value={params[item.key] ?? ''}
-                    placeholder={item.defaultValue}
+                    placeholder={item.example ? t('town.paramExample', { example: item.example }) : undefined}
                     onChange={(event) => {
                       const val = event.currentTarget.value;
                       setParams((prev) => ({ ...prev, [item.key]: val }));
@@ -166,11 +168,17 @@ export function TownInstallModal({
                 </label>
               ))}
             </div>
+            {unfilled.length > 0 && (
+              <p className={styles.hintText} data-town-unfilled="">
+                {t('town.unfilledHint', { fields: unfilled.map((param) => townParamLabel(param, language)).join(language === 'zh' ? '、' : ', ') })}
+              </p>
+            )}
           </div>
         )}
 
         <label className={styles.field}>
           <span className={styles.fieldLabel}>{t('town.personaPreview')}</span>
+          {language === 'en' && card.promptLanguage === 'zh' && <span className={styles.hintText}>{t('town.zhPersonaHint')}</span>}
           <textarea
             className={styles.textArea}
             data-town-persona-input=""
@@ -178,6 +186,14 @@ export function TownInstallModal({
             onChange={(event) => setEditedPersona(event.currentTarget.value)}
           />
         </label>
+        {personaStale && (
+          <div className={styles.inlineNotice} data-town-persona-stale="">
+            <span>{t('town.personaEdited')}</span>
+            <Button variant="ghost" size="sm" onClick={() => setEditedPersona(undefined)}>
+              {t('town.personaRegenerate')}
+            </Button>
+          </div>
+        )}
 
         <div className={styles.field}>
           <span className={styles.fieldLabel}>{t('town.starterPreview')}</span>
@@ -198,14 +214,35 @@ export function TownInstallModal({
           </div>
         )}
 
+        <details className={styles.advanced} data-town-install-advanced="" open={!idParsed.success || idTaken || undefined}>
+          <summary>{t('town.advanced')}</summary>
+          <label htmlFor={`${uid}-bot-id`} className={styles.field}>
+            <span className={styles.fieldLabel}>{t('town.botId')}</span>
+            <Input
+              id={`${uid}-bot-id`}
+              value={botId}
+              data-town-install-id=""
+              onChange={(event) => {
+                setBotId(event.currentTarget.value);
+                setError(undefined);
+              }}
+            />
+            <span className={styles.hintText}>{t('town.botIdHint')}</span>
+          </label>
+        </details>
+
         <div className={styles.badges}>
-          <span className={styles.badge}>{t('town.sourceCredit', { origin: card.source.origin })}</span>
+          {card.source.origin === 'grok-bot-town' && card.source.url ? (
+            <a className={styles.badge} href={card.source.url} target="_blank" rel="noreferrer">{t('town.sourceCredit', { origin: source })}</a>
+          ) : (
+            <span className={styles.badge}>{t('town.sourceCredit', { origin: source })}</span>
+          )}
           {card.source.author && <span className={styles.badge}>{t('town.authorCredit', { author: card.source.author })}</span>}
         </div>
 
-        {(error || !idParsed.success || idTaken || hasSecret) && (
-          <p role="alert" className={styles.errorText}>
-            {error ?? (idTaken ? t('town.errorConflict') : t('town.errorGeneric'))}
+        {message && (
+          <p role="alert" className={styles.errorText} data-town-install-error="">
+            {message}
           </p>
         )}
       </div>
@@ -214,13 +251,13 @@ export function TownInstallModal({
         <Button variant="ghost" disabled={busy} onClick={onClose}>
           {t('actions.cancel')}
         </Button>
-        <Button variant="ghost" disabled={busy || !idParsed.success || idTaken || hasSecret} onClick={() => void submit(false)}>
+        <Button variant="ghost" disabled={busy || Boolean(blockedReason)} onClick={() => void submit(false)}>
           {t('town.installOnly')}
         </Button>
         <Button
           variant="primary"
           data-town-install-submit=""
-          disabled={busy || !idParsed.success || idTaken || hasSecret}
+          disabled={busy || Boolean(blockedReason)}
           onClick={() => void submit(true)}
         >
           {t('town.installAndChat')}

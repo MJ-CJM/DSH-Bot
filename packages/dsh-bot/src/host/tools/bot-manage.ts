@@ -17,6 +17,7 @@ import {
   botRemoveOptionsSchema,
 } from '../../shared/schema.js';
 import { DshBotError, parseInput } from '../errors.js';
+import { availableRoutes, routeAdvertised } from '../common/model-routes.js';
 import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
 import type { DshBotRegistry } from '../registry.js';
 
@@ -234,6 +235,17 @@ export function registerBotManageTool(
                 };
                 reviewedUpdates.set(exec.token, reviewed);
               }
+              // Refuse an unrunnable route before asking the user to approve it; the Bot preset
+              // would reject it later anyway (same advertised-catalog rule).
+              const route = args.action === 'create' || args.action === 'update' ? args.input.model : undefined;
+              const llm = owner.ctx.get('llm');
+              if (route && llm && !await routeAdvertised(llm, route)) {
+                const routes = await availableRoutes(llm);
+                throw new DshBotError('bot/invalid', en.ui['teamUsage.routeUnavailable']
+                  .replace('{route}', () => `${route.provider}/${route.model}`)
+                  .replace('{routes}', () => routes.length ? routes.join(en.ui['teamUsage.routeSeparator']) : en.ui['teamUsage.noRoutes']));
+              }
+              exec.signal.throwIfAborted();
               const deleteMemories = args.action === 'delete' && (args.input?.deleteMemories ?? true);
               const count = deleteMemories ? await registry.memoryFor(args.id).count(exec.signal) : 0;
               exec.signal.throwIfAborted();

@@ -532,10 +532,15 @@ describe('Area 5: WorkspaceMessage AbortSignal & StrictMode catalog/trigger life
     });
     await vi.waitFor(() => expect(detailsTab).toBeTruthy());
     const DetailsComp = requireValue(detailsTab);
+    data.messages = [...data.messages, { id: 'q:materials', seq: 2, at: 2, text: 'Shared question', turnId: 'turn:old', authorKind: 'user' }];
     const m3 = mountNode();
     await act(async () => m3.root.render(<StrictMode><DetailsComp sessionId={data.group.rootSessionId} useTabInfo={() => ({ tab: { visible: true, navigation: { revision: 1, params: { id: data.group.id, createdAt: data.group.createdAt } } } })} t={t} /></StrictMode>));
     await click(button(m3.element, en.ui['botMode.materials']));
     await vi.waitFor(() => expect(m3.element.querySelector('[data-group-materials]')).toBeTruthy());
+    // Shared inputs sit under their own heading (live run 2026-12-02: they rendered as bare paragraphs).
+    const materials = requireValue(m3.element.querySelector('[data-group-materials]'));
+    expect(materials.textContent).toContain(en.ui['botMode.inputs']);
+    expect(materials.querySelector('section > h4 + article')?.textContent).toBe('Shared question');
 
     // 4. RoutinePanel DeliveryHistory under StrictMode
     const routineRecord = {

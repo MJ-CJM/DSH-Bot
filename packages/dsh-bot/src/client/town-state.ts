@@ -45,6 +45,8 @@ export function createTownActions(
   ctx: Context,
   options: BotCatalogOptions = {},
   onMutate?: () => Promise<void>,
+  /** UI language used for Host-generated defaults when saving templates. */
+  language: () => 'zh' | 'en' = () => 'zh',
 ): TownActions {
   const remote = () => {
     const service = ctx.get('remote.dshBot.town');
@@ -82,12 +84,12 @@ export function createTownActions(
       return result;
     },
     async captureBot(input) {
-      const card = unwrapTown(await remote().captureBot(input));
+      const card = unwrapTown(await remote().captureBot({ language: language(), ...input }));
       await catalog.refresh();
       return card;
     },
     async captureGroup(input) {
-      const card = unwrapTown(await remote().captureGroup(input));
+      const card = unwrapTown(await remote().captureGroup({ language: language(), ...input }));
       await catalog.refresh();
       return card;
     },

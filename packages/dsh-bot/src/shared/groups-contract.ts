@@ -4,6 +4,7 @@ import { teamRecipeSchema, savedTeamRecipeSchema, teamPreviewSchema, teamMapping
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info';
 import { botKeySchema, resourceId } from './identity.js';
 import { groupRecallInputSchema, groupRecallPageSchema } from './group-recall.js';
+import { groupSetConcurrencySchema } from './group-concurrency.js';
 import type { RemoteResult, TypertRemoteSpec } from '@deepseek-ai/dsh-typert-protocol';
 import {
   groupKeySchema,
@@ -102,6 +103,11 @@ export const groupsSpec = {
     'dshBot.groups/setModel': {
       ...base,
       parameters: [param('group', groupKeySchema), param('input', groupSetModelSchema)],
+      result: codec('Group', groupRecordSchema),
+    },
+    'dshBot.groups/setConcurrency': {
+      ...base,
+      parameters: [param('group', groupKeySchema), param('input', groupSetConcurrencySchema)],
       result: codec('Group', groupRecordSchema),
     },
     'dshBot.groups/view': {

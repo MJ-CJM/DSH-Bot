@@ -15,7 +15,7 @@ import { createGroupPermissionState, type GroupPermissionState } from './group-p
 import { GroupConversation } from './components/GroupsPanel.js';
 import { sameBot } from '../shared/identity.js';
 import { guestQuestionStatus } from './group-management.js';
-import { GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
+import { answersOwnQuestion, GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
 import { autoFoldLongReplies } from './group-reply-folds.js';
 import { GroupReplyTools } from './components/GroupReplyFolds.js';
 import { GroupTurnExecution } from './components/GroupTurnExecution.js';
@@ -201,7 +201,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
   if (!visible) return null;
   return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="before" t={t} />}
-    <PublishedGroupMessage round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
+    <PublishedGroupMessage round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} hideQuote={answersOwnQuestion(node.data.message, messageTurn)} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
     onOpenSession={onOpenSession} onReply={message => { const row = actions.catalog.getSnapshot().groups.find(group =>
       group.group.id === node.data.group.groupId && group.group.createdAt === node.data.group.groupCreatedAt);
       if (row) actions.reply(row.group.rootSessionId, message);

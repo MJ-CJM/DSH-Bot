@@ -13,7 +13,9 @@ button.chip:hover { background: var(--dsw-alias-interactive-bg-hover); }
 .chevronOpen { transform: rotate(180deg); }
 .chip:focus-visible, .toggle:focus-visible, .link:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
 .body { max-width: min(36rem, 100%); margin: 6px auto 0; padding: 8px 12px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-secondary); text-align: start; overflow-wrap: anywhere; }
-.content { margin: 0; color: var(--dsw-alias-label-primary); white-space: pre-wrap; }
+.content { margin: 0; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }
+.content > :first-child { margin-top: 0; }
+.content > :last-child { margin-bottom: 0; }
 .caption { margin: 6px 0 0; font-size: 12px; color: var(--dsw-alias-label-tertiary); }
 .link { margin-top: 6px; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-state-business-primary); font: inherit; font-size: 12px; cursor: pointer; }
 /* Message overview (Bot details) */

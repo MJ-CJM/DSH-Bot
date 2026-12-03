@@ -10,6 +10,10 @@ import { MessagingConfig } from '../src/host/messaging/config.js';
 import type { MessageRecord } from '../src/shared/messaging.js';
 import { need } from '../src/host/common/operations.js';
 import { flowFixture } from './deepening/managed-flow-fixture.js';
+import { peerResultFromRows } from '../src/host/messaging/peer-result.js';
+import { isSidekickRefusal, peerFailureReason, SIDEKICK_MODEL_CODE } from '../src/host/messaging/peer-failure.js';
+import en from '../locale/en.json' with { type: 'json' };
+import zh from '../locale/zh.json' with { type: 'json' };
 async function setup(
   f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   capabilities = { coldWake: true, interrupt: true, processing: true },
@@ -359,6 +363,33 @@ describe('B03 Host transport fault boundaries with JSON and native Session logs'
       } finally {
         await s.close();
       }
+    }));
+  it('records why the recipient turn stopped and reports it instead of a bare closed (desktop 2026-12-03)', () =>
+    withIntegrations(async (f) => {
+      const s = await setup(f);
+      try {
+        const receipt = await s.send(); await s.messaging.settled();
+        const row = s.store.get(receipt.messageId); if (!row?.nativeInput) throw Error();
+        s.beta.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] });
+        (s.beta.inbox.nextTurn as unknown[]).splice(0);
+        s.beta.session.append('turn/start', { turn: 1 });
+        s.beta.session.append('user/message', row.nativeInput as unknown as ReturnType<typeof createUserMessage>, { surfaceOp: 'append' });
+        // The shape the 0.2.2-rc.5 Host records for the Sidekick route check: its text, code UNKNOWN.
+        const refusal = zh.ui['teamUsage.modelMismatch'].replace('{route}', 'glm-v2/glm-5.3-flash').replace('{model}', 'glm-myself/glm-5.3-flash');
+        s.beta.session.append('turn/end', { turn: 1, reason: { kind: 'error', error: { message: refusal, code: 'UNKNOWN' } } } as never);
+        await s.reopen();
+        expect(s.store.get(receipt.messageId)).toMatchObject({ processing: 'interrupted', lastErrorCode: `turn:error:${SIDEKICK_MODEL_CODE}` });
+        const result = peerResultFromRows(s.store.rows(), row.envelope.from, row.envelope.to, row.envelope.fromSessionId,
+          row.envelope.toSessionId, [], undefined, receipt.messageId);
+        expect(result).toEqual({ status: 'failed', requestId: receipt.messageId, reason: en.tools['bot_message.failedModel'] });
+        expect(JSON.stringify(result)).not.toContain('glm-');
+        expect(isSidekickRefusal(en.ui['teamUsage.chooseModel'])).toBe(true);
+        expect(isSidekickRefusal(`${en.ui['teamUsage.chooseModel']} extra`)).toBe(false);
+        expect(isSidekickRefusal('private detail')).toBe(false);
+        expect(peerFailureReason('turn:aborted')).toBe(en.tools['bot_message.failedStopped']);
+        expect(peerFailureReason('turn:error:QUOTA')).toContain('(QUOTA)');
+        expect(peerFailureReason('turn:error:QUOTA')).toMatch(/Do not guess other causes/);
+      } finally { await s.close(); }
     }));
   it('marks a committed user input without a completed turn unknown after a cold recovery', () =>
     withIntegrations(async (f) => {

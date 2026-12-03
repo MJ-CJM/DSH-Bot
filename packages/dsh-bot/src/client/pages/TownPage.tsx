@@ -8,7 +8,9 @@ import { townBundleSchema, type TownBotCard, type TownDistrict, type TownGroupCa
 import { avatarColors, BotAvatar } from '../components/BotAvatar.js';
 import { BrandMark } from '../components/BrandMark.js';
 import { GroupAvatar } from '../components/GroupAvatar.js';
+import { Modal } from '../components/Modal.js';
 import { WhaleGlyph } from '../components/WhaleGlyph.js';
+import dialogStyles from '../styles/bots.module.css';
 import styles from '../styles/town.module.css';
 import townCss from '../styles/town.module.css?inline';
 import type { TownActions } from '../town-state.js';
@@ -42,13 +44,22 @@ function customGroupCardId(groupId: string): string {
   return `custom-group-${sanitizeTownSlug(groupId)}`;
 }
 
+/** Lit only by explicit provenance: a town card id, a built-in role, or this Bot's own My Town card.
+ * A user Bot that merely shares the suggested ID is not treated as an installed card. */
 function matchInstalledBot(card: TownBotCard, bots: readonly BotRecord[]): BotRecord | undefined {
   return (
     bots.find((bot) => bot.townCardId === card.id) ??
     (card.builtinRole ? bots.find((bot) => bot.builtinRole === card.builtinRole) : undefined) ??
-    bots.find((bot) => bot.id === card.suggestedBotId) ??
     bots.find((bot) => customBotCardId(bot.id) === card.id)
   );
+}
+
+interface ImportPreview {
+  bots: TownBotCard[];
+  groups: TownGroupCard[];
+  fresh: string[];
+  overwrite: string[];
+  skipped: number;
 }
 
 function matchInstalledGroup(card: TownGroupCard, groups: readonly GroupSummary[]): GroupSummary | undefined {
@@ -123,6 +134,9 @@ export function TownPage({
   const [search, setSearch] = useState('');
   const [installingBot, setInstallingBot] = useState<TownBotCard>();
   const [assemblingGroup, setAssemblingGroup] = useState<TownGroupCard>();
+  const [importPreview, setImportPreview] = useState<ImportPreview>();
+  const [removing, setRemoving] = useState<{ id: string; name: string }>();
+  const [dialogBusy, setDialogBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const allBots = useMemo(() => [...BUILT_IN_TOWN_BOTS, ...customCatalog.bots], [customCatalog.bots]);
@@ -141,7 +155,8 @@ export function TownPage({
     const claimedBots = new Set<string>();
 
     for (const card of allGroups) {
-      const row = map.get('team')!;
+      const row = map.get('team') ?? { total: 0, lit: 0 };
+      map.set('team', row);
       row.total += 1;
       const installed = matchInstalledGroup(card, groups);
       if (installed) {
@@ -153,7 +168,8 @@ export function TownPage({
     }
 
     for (const card of allBots) {
-      const row = map.get(card.district)!;
+      const row = map.get(card.district) ?? { total: 0, lit: 0 };
+      map.set(card.district, row);
       row.total += 1;
       const installed = matchInstalledBot(card, bots);
       if (installed) {
@@ -180,10 +196,6 @@ export function TownPage({
 
   const mineCount =
     mineCatalogGroups.length + unmatchedLocalGroups.length + mineCatalogBots.length + unmatchedLocalBots.length;
-  const mineExportIds = useMemo(
-    () => [...mineCatalogGroups.map((g) => g.id), ...mineCatalogBots.map((b) => b.id)],
-    [mineCatalogGroups, mineCatalogBots],
-  );
 
   const query = search.trim().toLowerCase();
 
@@ -239,12 +251,17 @@ export function TownPage({
     });
   }, [kind, district, readiness, starterOnly, query, unmatchedLocalBots]);
 
+  const customCount = customCatalog.bots.length + customCatalog.groups.length;
+
   const handleExport = async () => {
     if (!town) return;
+    // Built-in cards ship with every install; only My Town custom cards are worth sharing.
+    if (customCount === 0) {
+      onNotice?.(t('town.exportEmpty'));
+      return;
+    }
     try {
-      const bundle = await town.exportBundle(
-        kind === 'mine' ? mineExportIds : [...allGroups.map((g) => g.id), ...allBots.map((b) => b.id)],
-      );
+      const bundle = await town.exportBundle();
       const blob = new Blob([JSON.stringify(bundle, null, 2)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
       const link = document.createElement('a');
@@ -281,14 +298,70 @@ export function TownPage({
     const file = event.currentTarget.files?.[0];
     event.currentTarget.value = '';
     if (!file || !town) return;
+    let raw: unknown;
     try {
-      const parsed = townBundleSchema.parse(JSON.parse(await file.text()));
-      await town.importBundle(parsed);
+      raw = JSON.parse(await file.text());
+    } catch {
+      onNotice?.(t('town.importInvalidFile'), true);
+      return;
+    }
+    const parsed = townBundleSchema.safeParse(raw);
+    if (!parsed.success) {
+      const secret = parsed.error.issues.some((issue) => issue.message.startsWith('Credential-like'));
+      onNotice?.(t(secret ? 'town.importSecret' : 'town.importInvalidFile'), true);
+      return;
+    }
+    const builtIn = (id: string) => BUILT_IN_TOWN_BOTS.some((card) => card.id === id) || BUILT_IN_TOWN_GROUPS.some((card) => card.id === id);
+    const bundleBots = parsed.data.bots.filter((card) => !builtIn(card.id));
+    const bundleGroups = parsed.data.groups.filter((card) => !builtIn(card.id));
+    const skipped = parsed.data.bots.length + parsed.data.groups.length - bundleBots.length - bundleGroups.length;
+    if (!bundleBots.length && !bundleGroups.length) {
+      onNotice?.(t('town.importOnlyBuiltIn', { skipped }));
+      return;
+    }
+    const label = (card: TownBotCard | TownGroupCard) => card.name[language];
+    const fresh: string[] = [];
+    const overwrite: string[] = [];
+    for (const card of bundleBots) (customBotIds.has(card.id) ? overwrite : fresh).push(label(card));
+    for (const card of bundleGroups) (customGroupIds.has(card.id) ? overwrite : fresh).push(label(card));
+    setImportPreview({ bots: bundleBots, groups: bundleGroups, fresh, overwrite, skipped });
+  };
+
+  const confirmImport = async (includeOverwrites: boolean) => {
+    if (!town || !importPreview) return;
+    const keep = <T extends { id: string }>(cards: T[], existing: Set<string>) =>
+      includeOverwrites ? cards : cards.filter((card) => !existing.has(card.id));
+    const bots = keep(importPreview.bots, customBotIds);
+    const groups = keep(importPreview.groups, customGroupIds);
+    if (!bots.length && !groups.length) {
+      setImportPreview(undefined);
+      return;
+    }
+    setDialogBusy(true);
+    try {
+      await town.importBundle({ format: 'dsh-bot-town', version: 1, bots, groups });
+      setImportPreview(undefined);
       setKind('mine');
       setDistrict('all');
-      onNotice?.(t('town.importDone'));
+      onNotice?.(t('town.importDoneCount', { count: bots.length + groups.length, skipped: importPreview.skipped }));
     } catch {
-      onNotice?.(t('town.errorGeneric'), true);
+      onNotice?.(t('town.importFailed'), true);
+    } finally {
+      setDialogBusy(false);
+    }
+  };
+
+  const confirmRemove = async () => {
+    if (!town || !removing) return;
+    setDialogBusy(true);
+    try {
+      await town.removeCustom(removing.id);
+      setRemoving(undefined);
+      onNotice?.(t('town.removeDone'));
+    } catch {
+      onNotice?.(t('town.removeFailed'), true);
+    } finally {
+      setDialogBusy(false);
     }
   };
 
@@ -334,7 +407,8 @@ export function TownPage({
                 variant="ghost"
                 size="sm"
                 data-town-export=""
-                disabled={kind === 'mine' && mineExportIds.length === 0}
+                disabled={customCount === 0}
+                title={customCount === 0 ? t('town.exportEmpty') : undefined}
                 onClick={() => void handleExport()}
               >
                 {t('town.exportJson')}
@@ -536,9 +610,7 @@ export function TownPage({
                         variant="ghost"
                         size="sm"
                         data-town-remove={card.id}
-                        onClick={() => {
-                          void town.removeCustom(card.id).then(() => onNotice?.(t('town.removeDone')));
-                        }}
+                        onClick={() => setRemoving({ id: card.id, name: card.name[language] })}
                       >
                         {t('actions.delete')}
                       </Button>
@@ -667,9 +739,7 @@ export function TownPage({
                         variant="ghost"
                         size="sm"
                         data-town-remove={card.id}
-                        onClick={() => {
-                          void town.removeCustom(card.id).then(() => onNotice?.(t('town.removeDone')));
-                        }}
+                        onClick={() => setRemoving({ id: card.id, name: card.name[language] })}
                       >
                         {t('actions.delete')}
                       </Button>
@@ -741,6 +811,43 @@ export function TownPage({
           }}
           t={t}
         />
+      )}
+
+      {importPreview && (
+        <Modal title={t('town.importPreviewTitle')} busy={dialogBusy} onClose={() => setImportPreview(undefined)} t={t}>
+          <div className={dialogStyles.editorBody} data-town-import-preview="">
+            {importPreview.fresh.length > 0 && <p>{t('town.importPreviewNew', { count: importPreview.fresh.length, names: importPreview.fresh.join('、') })}</p>}
+            {importPreview.overwrite.length > 0 && (
+              <p data-town-import-overwrite="">{t('town.importPreviewOverwrite', { count: importPreview.overwrite.length, names: importPreview.overwrite.join('、') })}</p>
+            )}
+            {importPreview.skipped > 0 && <p>{t('town.importPreviewSkipped', { count: importPreview.skipped })}</p>}
+          </div>
+          <footer className={dialogStyles.dialogFooter}>
+            <Button variant="ghost" disabled={dialogBusy} onClick={() => setImportPreview(undefined)}>{t('actions.cancel')}</Button>
+            {importPreview.overwrite.length > 0 && importPreview.fresh.length > 0 && (
+              <Button variant="ghost" disabled={dialogBusy} data-town-import-new-only="" onClick={() => void confirmImport(false)}>
+                {t('town.importNewOnly')}
+              </Button>
+            )}
+            <Button variant="primary" disabled={dialogBusy} data-town-import-confirm="" onClick={() => void confirmImport(true)}>
+              {t(importPreview.overwrite.length ? 'town.importOverwrite' : 'town.importConfirm')}
+            </Button>
+          </footer>
+        </Modal>
+      )}
+
+      {removing && (
+        <Modal title={t('town.removeTitle')} busy={dialogBusy} onClose={() => setRemoving(undefined)} t={t}>
+          <div className={dialogStyles.editorBody} data-town-remove-confirm={removing.id}>
+            <p>{t('town.removeBody', { name: removing.name })}</p>
+          </div>
+          <footer className={dialogStyles.dialogFooter}>
+            <Button variant="ghost" disabled={dialogBusy} onClick={() => setRemoving(undefined)}>{t('actions.cancel')}</Button>
+            <Button variant="primary" disabled={dialogBusy} data-town-remove-submit="" onClick={() => void confirmRemove()}>
+              {t('actions.delete')}
+            </Button>
+          </footer>
+        </Modal>
       )}
 
       {assemblingGroup && town && (

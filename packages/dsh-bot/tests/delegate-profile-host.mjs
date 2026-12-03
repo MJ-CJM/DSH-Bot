@@ -54,7 +54,9 @@ export function apply(ctx, config) {
       assert.ok(JSON.stringify(report.data).includes('R03_TARGET_COMPLETED'));
       assert.equal(origin.session.snapshotEvents().filter(e => e.type === 'user/message' && e.data.source.kind === 'subagent-settled').length, 1);
       const accepted = origin.session.snapshotEvents().find(e => e.type === 'tool/result' && !e.data.message.isError);
-      assert.ok(accepted); assert.deepEqual(JSON.parse(accepted.data.message.content[0].text), { childId: child.id, status: 'accepted' });
+      assert.ok(accepted); const receipt = JSON.parse(accepted.data.message.content[0].text);
+      assert.deepEqual({ childId: receipt.childId, status: receipt.status }, { childId: child.id, status: 'accepted' });
+      assert.match(receipt.next, /delivered to this conversation automatically/);
       assert.equal(ctx.dshBotAutomationStores.runs.list().length, 0, 'no duplicate local execution or outbox');
       assert.equal(await ctx.sessions.flush(origin.session), true);
       await save('origin.json', await ctx.sessionController.inspect(origin.id));

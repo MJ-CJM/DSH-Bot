@@ -148,6 +148,7 @@ export class MessagingDelivery extends MessagingRecovery {
             ? recovery ? 'unknown' : 'claimed'
             : 'pending',
         ...(evidence.turn !== undefined ? { claimedTurn: evidence.turn } : {}),
+        ...(evidence.ended && evidence.interrupted && !evidence.crashClosed && evidence.failure ? { lastErrorCode: evidence.failure } : {}),
         nativeRef: {
           sessionId: agent.session.id,
           messageId: r.nativeInput?.id ?? r.nativeRef?.messageId ?? '',

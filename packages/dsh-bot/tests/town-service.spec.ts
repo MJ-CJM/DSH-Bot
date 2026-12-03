@@ -73,6 +73,7 @@ async function withTownService(run: (ctx: {
     };
 
     const groupsFacade = {
+      list: async () => [...groups.values()].map((group) => ({ group: structuredClone(group) })),
       create: async (rawInput: unknown) => {
         const parsed = groupCreateSchema.parse(rawInput);
         const now = ++seq;
@@ -344,6 +345,94 @@ describe('TownService & group playbook boundary', () => {
       await expect(
         service.saveCustomBot({ ...capturedBot, id: 'M01' }),
       ).rejects.toSatisfy((err) => hasOperationCode(err, 'conflict'));
+    });
+  });
+
+  it('round-trips My Town bundles: exports custom cards only and skips built-in cards on import', async () => {
+    await withTownService(async ({ service }) => {
+      // Fresh install: nothing custom to export yet.
+      await expect(service.exportBundle({ ids: ['M01', 'K01', 'M05'] })).rejects.toSatisfy((err) =>
+        hasOperationCode(err, 'not-found'),
+      );
+      const bot = await service.installBot({ cardId: 'G07', botId: 'researcher', language: 'en', params: {} });
+      const custom = await service.captureBot({ bot: { botId: bot.id, botCreatedAt: bot.createdAt }, language: 'en' });
+      const exported = await service.exportBundle({ ids: ['M01', custom.id] });
+      expect(exported.bots.map((card) => card.id)).toEqual([custom.id]);
+      // Older exports included built-in cards; they are skipped instead of failing the whole import.
+      const legacy = { ...exported, bots: [findBuiltInTownBot('M01')!, ...exported.bots] };
+      await service.removeCustom(custom.id);
+      const catalog = await service.importBundle(legacy);
+      expect(catalog.bots.map((card) => card.id)).toEqual([custom.id]);
+      const onlyBuiltIn = await service.importBundle({ format: 'dsh-bot-town', version: 1, bots: [findBuiltInTownBot('M01')!] });
+      expect(onlyBuiltIn.bots).toHaveLength(1);
+    });
+  });
+
+  it('localizes Host-generated template defaults to the caller language', async () => {
+    await withTownService(async ({ service }) => {
+      const a = await service.installBot({ cardId: 'G07', botId: 'researcher', language: 'en', params: {}, personaOverride: 'You research.' });
+      const b = await service.installBot({ cardId: 'K01', botId: 'helper', language: 'en', params: {} });
+      const group = await service.assembleGroup({
+        operationId: '44444444-4444-4444-8444-444444444444',
+        cardId: 'T05',
+        language: 'en',
+        params: {},
+        slots: [
+          { roleId: 'role-1', mode: 'reuse', bot: { botId: a.id, botCreatedAt: a.createdAt } },
+          { roleId: 'role-2', mode: 'reuse', bot: { botId: b.id, botCreatedAt: b.createdAt } },
+          { roleId: 'role-3', mode: 'create', newBotId: 'tally' },
+        ],
+      });
+      const en = await service.captureGroup({
+        group: { groupId: group.group.id, groupCreatedAt: group.group.createdAt },
+        language: 'en',
+        id: 'custom-en',
+      });
+      expect(en.oneLiner.en).toMatch(/^3-member collaboration group \(.+\)$/u);
+      expect(`${en.oneLiner.en} ${en.playbook.en} ${en.starterPrompt.en}`).not.toMatch(/[\u4e00-\u9fff]|\(natural\)/u);
+      const zh = await service.captureGroup({
+        group: { groupId: group.group.id, groupCreatedAt: group.group.createdAt },
+        language: 'zh',
+        id: 'custom-zh',
+      });
+      expect(zh.oneLiner.zh).toContain('3 位成员');
+      expect(zh.oneLiner.zh).not.toContain('natural');
+    });
+  });
+
+  it('replays an assembled group for the same operation instead of reporting a conflict', async () => {
+    await withTownService(async ({ service, bots }) => {
+      const input = {
+        operationId: '55555555-5555-4555-8555-555555555555',
+        cardId: 'T05',
+        language: 'zh' as const,
+        params: {},
+        slots: [
+          { roleId: 'role-1', mode: 'create' as const, newBotId: 'assistant' },
+          { roleId: 'role-2', mode: 'create' as const, newBotId: 'sidekick' },
+          { roleId: 'role-3', mode: 'create' as const, newBotId: 'tally' },
+        ],
+      };
+      const first = await service.assembleGroup(input);
+      const again = await service.assembleGroup(input);
+      expect(again.group.id).toBe(first.group.id);
+      expect(again.createdBots).toEqual([]);
+      expect(bots.size).toBe(3);
+    });
+  });
+
+  it('never auto-reuses an unrelated Bot that only shares the suggested ID', async () => {
+    await withTownService(async ({ service, bots }) => {
+      const now = Date.now();
+      bots.set('resume-coach', botSchema.parse({
+        ...botCreateSchema.parse({ id: 'resume-coach', name: 'My unrelated Bot' }),
+        createdAt: now, updatedAt: now, schemaVersion: 1,
+      }));
+      const preview = await service.previewGroup({ cardId: 'T04', language: 'en', slotOverrides: [] });
+      const slot = preview.slots.find((row) => row.newBotId?.startsWith('resume-coach') || row.bot?.botId === 'resume-coach');
+      expect(slot).toMatchObject({ mode: 'create' });
+      expect(slot?.newBotId).not.toBe('resume-coach');
+      expect(slot?.candidates.some((row) => row.bot.botId === 'resume-coach')).toBe(true);
     });
   });
 });

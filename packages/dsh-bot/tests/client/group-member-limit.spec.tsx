@@ -42,18 +42,16 @@ it.each(['en', 'zh'] as const)('%s caps selection at six, permits deselection an
     expect(memberChecks()[6]?.disabled).toBe(false);
     await click(requireValue(memberChecks()[6]));
     await fill(element.querySelector('input') as HTMLInputElement, 'My retained draft');
-    const consent = element.querySelector('input[required]') as HTMLInputElement;
-    await click(consent);
-    expect(button(element, t('integrations.save')).disabled).toBe(false);
-    await click(button(element, t('integrations.save')));
+    // A new group needs no history consent (review 2026-12-02 U1).
+    expect(element.querySelector('input[required]')).toBeNull();
+    expect(button(element, t('groups.createSubmit')).disabled).toBe(false);
+    await click(button(element, t('groups.createSubmit')));
     expect(onSave).toHaveBeenCalledTimes(1);
     expect(element.querySelector('[role="alert"]')?.textContent).toBe(t('groups.memberLimitFailed', { limit: 6 }));
     expect((element.querySelector('input') as HTMLInputElement).value).toBe('My retained draft');
-    expect(consent.checked).toBe(true);
     expect(memberChecks().filter(check => check.checked)).toHaveLength(6);
     await click(requireValue(memberChecks()[1]));
-    await click(consent);
-    await click(button(element, t('integrations.save')));
+    await click(button(element, t('groups.createSubmit')));
     expect(onSave).toHaveBeenCalledTimes(2);
     expect(onSave.mock.calls[1]?.[0]).toMatchObject({ name: 'My retained draft', members: expect.any(Array) });
   } finally { await act(async () => root.unmount()); element.remove(); }
@@ -71,8 +69,8 @@ it('counts disabled members, ignores removed history and only allows reductions 
     expect(checks()[0]?.checked).toBe(true);
     expect(checks()[7]?.checked).toBe(false);
     expect(checks()[7]?.disabled).toBe(true);
-    const consent = element.querySelector('input[required]') as HTMLInputElement;
-    await click(consent);
+    // Pure reductions add no reader, so no history consent is shown (review 2026-12-02 U1).
+    expect(element.querySelector('input[required]')).toBeNull();
     expect(button(element, t('integrations.save')).disabled).toBe(true);
     await click(requireValue(checks()[0]));
     await click(requireValue(checks()[1]));
@@ -80,7 +78,6 @@ it('counts disabled members, ignores removed history and only allows reductions 
     // Unsaved reductions never allow a replacement, even after falling below six.
     expect(checks()[0]?.disabled).toBe(true);
     expect(checks()[8]?.disabled).toBe(true);
-    await click(consent);
     expect(button(element, t('integrations.save')).disabled).toBe(false);
     await click(button(element, t('integrations.save')));
     expect(onSave.mock.calls[0]?.[0].members.map(member => member.botId)).toEqual(bots.slice(2, 7).map(bot => bot.id));

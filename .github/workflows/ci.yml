@@ -36,6 +36,8 @@ jobs:
       # Unit/fixture checks use local doubles; no DSH CLI/profile or model key is required.
       - name: Build, test, typecheck and lint
         run: scripts/pnpm check
+      - name: Keep lint warnings within budget
+        run: scripts/pnpm check:lint-budget
       - name: Pack release artifact
         run: scripts/pnpm -C packages/dsh-bot pack --pack-destination ../../dist
       - name: Verify actual tarball contents

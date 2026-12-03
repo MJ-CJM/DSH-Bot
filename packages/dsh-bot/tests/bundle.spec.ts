@@ -207,14 +207,14 @@ describe('built bundle contract', () => {
     expect(Object.keys(en.tools).sort()).toEqual(Object.keys(zh.tools).sort());
     for (const dictionary of [en.tools, zh.tools]) {
       expect(Object.keys(dictionary).sort()).toEqual([
-        'bot_delegate.approval', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.guidance',
+        'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.fullAccess', 'bot_delegate.guidance',
         'bot_follow_up.approval', 'bot_follow_up.description', 'bot_follow_up.guidance',
         'bot_group_recall.description', 'bot_group_recall.guidance',
         'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.delete',
         'bot_manage.approval.deleteMemories', 'bot_manage.approval.keepMemories', 'bot_manage.approval.personaPreview',
         'bot_manage.approval.selfDelete', 'bot_manage.approval.selfUpdate', 'bot_manage.approval.update',
-        'bot_memory.confirm.approval', 'bot_message.approval', 'bot_message.description', 'bot_message.interruptWarning', 'bot_message.peerGuidance', 'bot_message.queryProgress', 'bot_message.queryResult',
-        'bot_message.recall.ambiguous', 'bot_message.recall.closed', 'bot_message.recall.missing', 'bot_message.recall.pending', 'bot_message.recall.unknown', 'bot_notify.approval', 'bot_notify.description',
+        'bot_memory.confirm.approval', 'bot_message.approval', 'bot_message.description', 'bot_message.failedError', 'bot_message.failedModel', 'bot_message.failedStopped', 'bot_message.interruptWarning', 'bot_message.peerGuidance', 'bot_message.queryProgress', 'bot_message.queryResult',
+        'bot_message.recall.ambiguous', 'bot_message.recall.closed', 'bot_message.recall.failed', 'bot_message.recall.missing', 'bot_message.recall.pending', 'bot_message.recall.unknown', 'bot_notify.approval', 'bot_notify.description',
         'bot_supergroup.collaborationGuidance', 'bot_supergroup.collaborationRevoked', 'bot_supergroup.description', 'bot_supergroup.identity', 'bot_supergroup.instructions',
         'bot_supergroup.messageDraftInstructions', 'bot_supergroup.messageEmptyReply', 'bot_supergroup.messageFailed', 'bot_supergroup.messageNotified', 'bot_supergroup.messageReceiverInstructions',
         'bot_supergroup.scope', 'bot_supergroup.taskQuestion', 'bot_supergroup.textToolBoundary', 'bot_supergroup.unadmittedInput',
@@ -348,6 +348,7 @@ describe('built bundle contract', () => {
         'dshBot.collaboration/board', 'dshBot.collaboration/createTask', 'dshBot.collaboration/ensure', 'dshBot.collaboration/updateTask',
         'dshBot.connectors/applyIdle', 'dshBot.connectors/catalog', 'dshBot.connectors/importLegacy', 'dshBot.connectors/saveAssignment',
           'dshBot.connectors/saveDefinition',
+        'dshBot.groups/setConcurrency',
         'dshBot.groups/getExportApprovalSettings', 'dshBot.groups/setExportApproval',
         'dshBot.groups/getRelayDetails', 'dshBot.groups/reviewExport', 'dshBot.groups/decideExport', 'dshBot.groups/discardExport', 'dshBot.groups/closeStaleExports', 'dshBot.groups/revokeExport', 'dshBot.groups/teamList', 'dshBot.groups/teamCapture', 'dshBot.groups/teamSave', 'dshBot.groups/teamRemove', 'dshBot.groups/teamPreview', 'dshBot.groups/teamApply', 'dshBot.groups/teamApplyMembers', 'dshBot.groups/editMembers', 'dshBot.groups/getMemberEditResult',
         'dshBot.groups/archive', 'dshBot.groups/cancel', 'dshBot.groups/continueTurn', 'dshBot.groups/create', 'dshBot.groups/deleteGroup', 'dshBot.groups/edit', 'dshBot.groups/list', 'dshBot.groups/markRead',

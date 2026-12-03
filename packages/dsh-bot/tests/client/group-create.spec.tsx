@@ -27,10 +27,13 @@ it('saved group survives open failure: retry opens the same identity without cre
     const form = element.querySelector('form'); if (!form) throw new Error('Missing group form');
     const checks = form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]');
     for (const check of checks) if (!check.checked) await click(check);
-    expect(form.querySelector('ol')?.closest('details')).toBeNull();
+    // Review 2026-12-02 U1/U2: a new group needs no history consent, and advanced choices sit under More settings.
+    expect(form.querySelector('[data-group-history-consent]')).toBeNull();
+    expect(form.querySelector('ol')?.closest('[data-group-create-more]')).not.toBeNull();
+    expect(form.querySelector<HTMLDetailsElement>('[data-group-create-more]')?.open).toBe(false);
     expect(form.querySelector<HTMLDetailsElement>('[data-group-collaboration-details]')?.open).toBe(false);
-    expect(button(element, en.ui['integrations.save']).disabled).toBe(false);
-    await click(button(element, en.ui['integrations.save']));
+    expect(button(element, en.ui['groups.createSubmit']).disabled).toBe(false);
+    await click(button(element, en.ui['groups.createSubmit']));
     expect(create).toHaveBeenCalledTimes(1);
     expect(create.mock.calls[0]?.[0].onDemand).toBe(true);
     await vi.waitFor(() => expect(element.querySelector('[role="alert"]')?.textContent).toBe(en.ui['groups.createdOpenFailed']));
@@ -55,7 +58,7 @@ async function mountCreate(props: Partial<Parameters<typeof GroupsPanel>[0]>) {
   const form = element.querySelector('form'); if (!form) throw new Error('Missing group form');
   const save = async () => {
     for (const check of form.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')) if (!check.checked) await click(check);
-    await click(button(element, en.ui['integrations.save']));
+    await click(button(element, en.ui['groups.createSubmit']));
     await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
     return create.mock.calls[0]?.[0];
   };
@@ -66,9 +69,9 @@ it('chooses the group workspace from native Workspaces or the Host picker; the d
   const pick = vi.fn<() => Promise<string | null>>().mockResolvedValueOnce(null).mockResolvedValueOnce('/picked/project');
   const f = await mountCreate({ workspaces: [{ path: '/work/alpha', title: 'alpha' }, { path: '/work/alpha', title: 'duplicate' }, { path: '/work/beta', title: 'beta' }], onPickDirectory: pick });
   try {
-    // The workspace boundary is a top-level field, not hidden in Advanced, and explains its write scope.
+    // The workspace boundary lives under More settings (defaults to the shared Bots workspace) and explains its write scope.
     const group = f.form.querySelector('fieldset[data-group-workspace]') as HTMLElement;
-    expect(group.closest('details')).toBeNull();
+    expect(group.closest('[data-group-create-more]')).not.toBeNull();
     expect(group.textContent).toContain(en.ui['groups.workspaceDefault']);
     expect(group.textContent).toContain(en.ui['groups.workspaceHint']);
     expect(group.querySelector('input')).toBeNull();

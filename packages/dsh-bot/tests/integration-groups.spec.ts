@@ -89,7 +89,7 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
       children.set(childId, { id: childId, session } as unknown as Agent);
       finish({ output: behavior === 'quota' ? [{ type: 'text', text: 'checked 4 files, continuing:' }] : [], stopReason: 'error' });
       return { childId, result, dispose: vi.fn(async () => { sequence.push('child-dispose'); }) };
-    } else if (behavior !== 'hold') finish({ output: [{ type: 'text', text: `reply-${calls.length}` }], stopReason: behavior === 'partial' ? 'max-tokens' : 'completed' });
+    } else if (behavior !== 'hold') finish({ output: [{ type: 'reasoning', text: 'PRIVATE_MEMBER_REASONING' }, { type: 'text', text: `reply-${calls.length}` }], stopReason: behavior === 'partial' ? 'max-tokens' : 'completed' });
     return { childId: `child-${calls.length}`, result, dispose: vi.fn(async () => { sequence.push('child-dispose'); finish({ output: [], stopReason: 'aborted' }); }) };
   });
   f.ctx.provide('subagents', { drainDescendants: async () => {}, getProvider: () => ({ inheritsParentContext: false, capabilities: { agentPreset: true, agentOptions: true, depthLimit: true } }), startActivation: start } as unknown as typeof f.ctx.subagents);
@@ -529,6 +529,8 @@ describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
       expect(v.messages.map(m => m.text)).toEqual(['question','reply-1','reply-2']); expect(v.deliveries.map(d => d.state)).toEqual(['completed','completed']);
       expect(v.deliveries[1]?.contextOutputMessageIds).toEqual([]); expect(s.calls[1]?.prompt).not.toContain('reply-1');
       expect(s.roots.get(g.rootSessionId)?.agent.session.snapshotEvents().filter(e => e.type === 'assistant/message')).toEqual([]);
+      // A member's reasoning stays private; only visible text is posted to the group.
+      expect(JSON.stringify(s.roots.get(g.rootSessionId)?.agent.session.snapshotEvents())).not.toContain('PRIVATE_MEMBER_REASONING');
       await expect(s.groups.send(groupKey(g), { ...input, text: 'changed' })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
       const seq = v.messages.at(-1)?.seq; if (seq === undefined) throw new Error();
       expect(v.unread).toBe(true); await s.groups.markRead(groupKey(g),seq,0);
@@ -723,11 +725,12 @@ describe('OpenMaus reusable team preferences and local routing', () => {
         const members = (await s.groups.view(groupKey(group))).members;
         expect(selectOnDemand(group, members, '检查数据库', [], undefined, false, 16).routing.reason).toBe('role-match');
         const failing = new Map<string, string>(); failing.get = () => { throw new Error('unavailable metadata'); };
-        expect(selectOnDemand(group, members, 'question', [], undefined, false, 16, failing).routing).toMatchObject({ reason: 'failed', plannedCalls: 2, deciderCalls: 0 });
+        expect(selectOnDemand(group, members, 'question', [], undefined, false, 16, failing).routing).toMatchObject({ reason: 'failed', plannedCalls: 1, deciderCalls: 0 });
         expect(selectOnDemand({ ...group, onDemand: false }, members, '数据库', [], undefined, false, 16).selected).toHaveLength(2);
         expect(selectOnDemand(group, members, '数据库', [], members[1]?.id, false, 16).routing.reason).toBe('reply');
         expect(selectOnDemand(group, members, '数据库', [], undefined, true, 16).selected).toHaveLength(2);
-        expect(() => selectOnDemand(group, members, 'unknown', [], undefined, false, 1)).toThrow();
+        // No match: one first responder (group order) instead of fanning out to every member.
+        expect(selectOnDemand(group, members, 'unknown', [], undefined, false, 1).selected.map(row => row.id)).toEqual([members[0]?.id]);
       } finally { await s.close(); }
     });
   });
@@ -749,7 +752,8 @@ describe('OpenMaus reusable team preferences and local routing', () => {
         expect(explicit.routing?.reason).toBe('mention');
         expect(explicit.orderedMemberIds).toEqual([need(members.find(row => row.bot.botId === alpha.botId)).id]);
         const fallback = await send('no-match', 'Unrelated question');
-        expect(fallback.routing).toMatchObject({ strategy: 'fallback', reason: 'no-match', plannedCalls: 2 });
+        expect(fallback.routing).toMatchObject({ strategy: 'fallback', reason: 'no-match', plannedCalls: 1 });
+        expect(fallback.orderedMemberIds).toEqual([need(members.find(row => row.bot.botId === alpha.botId)).id]);
         await s.reopen();
         expect((await s.groups.view(key)).turns.find(row => row.id === selected.id)?.routing).toEqual(selected.routing);
       } finally { await s.close(); }

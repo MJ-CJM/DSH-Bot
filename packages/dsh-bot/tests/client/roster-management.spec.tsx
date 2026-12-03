@@ -32,18 +32,22 @@ async function fixture(language: 'en' | 'zh' = 'en', configure?: (data: GroupVie
   const element = document.createElement('div'); document.body.append(element);
   const root = createRoot(element);
   let reopen: (() => void) | undefined;
+  let remount: (() => void) | undefined;
   function Harness() {
     const [open, setOpen] = useState(true);
+    const [generation, setGeneration] = useState(0);
     reopen = () => setOpen(true);
+    remount = () => setGeneration(value => value + 1);
     const close = () => { onClose(); setOpen(false); };
     return <><button type="button" data-origin="" onClick={() => setOpen(true)}>Manage</button>{open && (removal
       ? <MemberRemovalDialog view={data} member={required(data.members[2])} actions={actions} bots={records} t={t} onClose={close} />
-      : <RosterManagement initial={data} actions={actions} bots={records} t={t} onClose={close} />)}</>;
+      : <RosterManagement key={generation} initial={data} actions={actions} bots={records} t={t} onClose={close} />)}</>;
   }
   await act(async () => root.render(<Harness />));
   return { element, data, records, remote, actions, onClose, t,
     remove: (id = 'gamma') => click(element.querySelector(`[data-roster-member="${id}"] button:last-child`) as HTMLButtonElement),
     reopen: () => act(async () => { reopen?.(); }),
+    remount: () => remount?.(),
     dispose: async () => { await act(async () => root.unmount()); element.remove(); },
   };
 }
@@ -139,6 +143,23 @@ it('saved response plus refresh failure offers only refresh and persists across 
     expect(f.element.textContent).toContain(f.t('groups.roster.savedRefreshFailed'));
     await click(button(f.element, f.t('bots.refresh')));
     expect(f.remote.editMembers).toHaveBeenCalledOnce(); expect(f.actions.refreshRoster).toHaveBeenCalledTimes(2);
+  } finally { await f.dispose(); }
+});
+
+it('a refreshed view that remounts the editor mid-refresh still closes it without a failure notice', async () => {
+  // Live test 2026-12-02: the group editor's key follows membershipRevision, so the refresh itself remounts it.
+  const f = await fixture();
+  try {
+    vi.mocked(f.actions.refreshRoster).mockImplementationOnce(async () => {
+      f.remount();
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    await f.remove(); await click(button(f.element, f.t('integrations.save')));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(f.element.textContent).not.toContain(f.t('groups.roster.savedRefreshFailed'));
+    expect(f.onClose).toHaveBeenCalledOnce();
+    expect(f.actions.memberEdits?.size).toBe(0);
+    expect(f.remote.editMembers).toHaveBeenCalledOnce();
   } finally { await f.dispose(); }
 });
 

@@ -48,6 +48,8 @@ async function verifyObservationUi(){
   await selectBotDirectoryAction(bots, 'fixture-ci', t['chat.profile']);
   const detail=page.locator('[data-bot-detail="fixture-ci"]');
   await detail.getByRole('tab',{name:t['detail.work'],exact:true}).click();
+  // Responsibilities, governance and feedback sit in the folded advanced section.
+  await detail.locator('[data-proactive-advanced]').evaluateAll(nodes=>nodes.forEach(node=>{node.open=true;}));
   await page.setViewportSize({width,height:950});
   return { context,page,t,detail };
  }
@@ -179,7 +181,7 @@ async function verifyResponsibilityUi(){
  await installOverlayHandler(page,()=>{});await page.goto(host.url,{waitUntil:'domcontentloaded'});await dismissFirstRunOverlays(page,()=>{},'responsibility-policy');
  await openBotsPanel(page,translations['bots.title']);const bots=page.locator('[data-bots-page]:visible');
  await selectBotDirectoryAction(bots, 'fixture-ci', translations['chat.profile']);
- const detail=page.locator('[data-bot-detail="fixture-ci"]');await detail.getByRole('tab',{name:translations['detail.work'],exact:true}).click();
+ const detail=page.locator('[data-bot-detail="fixture-ci"]');await detail.getByRole('tab',{name:translations['detail.work'],exact:true}).click();await detail.locator('[data-proactive-advanced]').evaluateAll(nodes=>nodes.forEach(node=>{node.open=true;}));
  const panel=detail.getByRole('region',{name:translations['responsibility.title']});const rule=panel.locator('[data-responsibility-id="host-role"]');await rule.waitFor();
  await panel.getByRole('button',{name:translations['responsibility.create'],exact:true}).and(panel.locator(':enabled')).waitFor();
  const modes=[];

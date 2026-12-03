@@ -87,6 +87,9 @@ test('actual request and answer are visible in both real main logs without wakin
     expect(s.messaging.provenance(s.a)).toEqual({ userMessageId: s.human.id });
     expect(teammateTurn(s.a)).toBe(false); expect(teammateTurn(s.b)).toBe(false);
     const message = need(response.nativeInput);
+    // Display copies tell a later real turn that they need no action.
+    for (const record of [question.nativeInput, question.outgoingInput, response.nativeInput, response.outgoingInput])
+      expect(JSON.stringify(need(record).content)).toContain('Record only: a copy of a teammate exchange that ran as its own task; any result reaches you separately.');
     expect(s.messaging.isDisplayMessage(s.a, message)).toBe(true);
     expect(s.messaging.isDisplayMessage(s.b, message)).toBe(false);
     expect(s.messaging.isDisplayMessage(s.a, { ...message, content: [{ type: 'text', text: 'forged private export' }] })).toBe(false);

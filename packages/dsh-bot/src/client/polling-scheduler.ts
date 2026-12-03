@@ -52,8 +52,11 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
   const page = typeof document === 'undefined' ? undefined : document;
   const view = typeof window === 'undefined' ? undefined : window;
   let focused = page?.hasFocus?.() ?? true;
-  const foreground = () => page?.visibilityState !== 'hidden' && focused;
-  const polling = () => foreground() && [...sources].some((source) => source.polling);
+  const visible = () => page?.visibilityState !== 'hidden';
+  const foreground = () => visible() && focused;
+  // A visible window without focus (side by side with another app) keeps following Host
+  // pushes and only falls back to the slowest poll; a hidden page stops entirely.
+  const polling = () => visible() && [...sources].some((source) => source.polling);
   const sharedStream = sharedChangeStream(ctx);
   const stream = sharedStream.lease(() => {
     interact();
@@ -75,7 +78,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
       streamAllowed = true;
       stream.start();
     }
-    const clamped = Math.max(0, waitMs);
+    const clamped = Math.max(0, foreground() ? waitMs : Math.max(waitMs, maximum));
     nextFireAt = Date.now() + clamped;
     // Retry a disconnected stream only at a polling boundary, never in an
     // immediate opening -> refetch -> failed-stream -> opening loop.
@@ -136,6 +139,11 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     if (foreground()) {
       interact();
       void refresh(true);
+    } else if (visible()) {
+      revision++;
+      refreshing = false;
+      interactedDuringRefresh = false;
+      schedule();
     } else {
       revision++;
       refreshing = false;
@@ -155,12 +163,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
   };
   const onBlur = () => {
     focused = false;
-    revision++;
-    refreshing = false;
-    interactedDuringRefresh = false;
-    clear();
-    streamAllowed = false;
-    void stream.stop();
+    wake();
   };
   const start = () => {
     focused = page?.hasFocus?.() ?? true;

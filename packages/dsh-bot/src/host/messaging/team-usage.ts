@@ -9,8 +9,19 @@ import { sameBot } from '../../shared/identity.js';
 import { peerResultFromRows } from './peer-result.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { groupRelayWork } from './scoped-projection.js';
+import { roleAliases } from '../../shared/builtin-team.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
+
+/** Local wall-clock time for a usage report; the task ID line stays exact for follow-up queries. */
+export function usageTime(at: number, language: 'zh' | 'en') {
+  return new Date(at).toLocaleString(language === 'zh' ? 'zh-CN' : 'en-US', { hour12: false });
+}
+
+export const usageNumber = (value: number) => value.toLocaleString('en-US');
+
+/** Chat replies render Markdown: keep every report line on its own row with hard breaks. */
+export const usageMarkdown = (text: string) => text.split('\n').join('  \n');
 
 function count(events: readonly SessionEvent[]) {
   let tokens = 0, measured = 0, unknown = 0;
@@ -92,7 +103,7 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
   for (const row of candidates) if (await verify(row)) available.push(row);
   if (!available.length) return candidates.length || requestId ? strings['teamUsage.unavailable'] : strings['teamUsage.empty'];
   if (available.length > 1) return [strings['teamUsage.choose'], ...available.map(({ envelope: e }) =>
-    new Date(e.ts).toISOString() + '  ' + e.id)].join('\n');
+    usageTime(e.ts, language) + '  ' + e.id)].join('\n');
   const ask = available[0]!, e = ask.envelope;
   const reply = rows.find(row => row.envelope.replyTo === e.id && row.execution?.phase === 'reply' &&
     row.execution.operationId === ask.execution?.operationId);
@@ -116,10 +127,11 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
   const total = parts.reduce((n, p) => n + (p?.tokens ?? 0), 0);
   const measured = parts.reduce((n, p) => n + (p?.measured ?? 0), 0);
   const unknown = parts.reduce((n, p) => n + (p?.unknown ?? 0), 0);
-  const field = (part: ReturnType<typeof count> | undefined) => part?.measured ? String(part.tokens) : strings['teamUsage.unknown'];
-  return [strings['teamUsage.total'] + ' ' + (measured ? total : strings['teamUsage.unknown']) + ' tokens',
-    'Chief · ' + strings['teamUsage.main'] + ' ' + field(main), 'Chief · ' + strings['teamUsage.draft'] + ' ' + field(draft),
-    'Sidekick · ' + strings['teamUsage.execution'] + ' ' + field(answer), strings['teamUsage.measured'] + ' ' + measured + '/' + (measured + unknown),
+  const field = (part: ReturnType<typeof count> | undefined) => part?.measured ? usageNumber(part.tokens) : strings['teamUsage.unknown'];
+  const name = (role: 'chief' | 'sidekick') => roleAliases(role)[language === 'zh' ? 0 : 1];
+  return [strings['teamUsage.total'] + ' ' + (measured ? usageNumber(total) : strings['teamUsage.unknown']) + ' tokens',
+    `${name('chief')} · ${strings['teamUsage.main']} ${field(main)}`, `${name('chief')} · ${strings['teamUsage.draft']} ${field(draft)}`,
+    `${name('sidekick')} · ${strings['teamUsage.execution']} ${field(answer)}`, strings['teamUsage.measured'] + ' ' + measured + '/' + (measured + unknown),
     ...(!end || parts.some(p => !p || !p.measured && !p.unknown) ? [strings['teamUsage.partial']] : []),
-    strings['teamUsage.fees'], new Date().toISOString(), e.id].join('\n');
+    strings['teamUsage.fees'], `${strings['teamUsage.time']} ${usageTime(Date.now(), language)}`, `${strings['teamUsage.taskId']} ${e.id}`].join('\n');
 }

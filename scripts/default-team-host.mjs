@@ -15,7 +15,8 @@ const dir = await scratch(suite);
 console.log(dir);
 const fixture = join(dir, 'entry.mjs');
 await writeFile(fixture, 'export { apply, inject } from ' + JSON.stringify(resolve('packages/dsh-bot/tests/default-team-profile.mjs')) + ';\n');
-const options = ['- id: dsh-bot', '  config:', '    messagingEnabled: true', '    seedExamples: true'];
+// The scripted run sends more Chief-to-Sidekick asks within one rate window than a person would.
+const options = ['- id: dsh-bot', '  config:', '    messagingEnabled: true', '    seedExamples: true', '    messagePairRequests: 20', '    messagePairTotal: 40'];
 let host;
 try {
   host = await webHost(dir, suite, artifact, fixture, options, { offline: !process.env.DSH_BOT_TEST_FETCH_PACKAGES });

@@ -806,6 +806,9 @@ describe('Issue #60: i18n formatting, enums, and copy parity', () => {
     expect(groupRootPresetName('zh-CN')).toBe(zh.ui['groups.presetName']);
     expect(groupRootPresetName('en-US')).not.toContain('/');
     expect(groupRootPresetName('zh-CN')).not.toContain('/');
+    // Desktop Host processes can report en-US while the built-in team was created in Chinese.
+    expect(groupRootPresetName('en-US', ['总管 Bot', '杂活哥', '额度管家'])).toBe(zh.ui['groups.presetName']);
+    expect(groupRootPresetName('zh-CN', ['Chief', 'Sidekick', 'Tally'])).toBe(en.ui['groups.presetName']);
   });
 
   it('localizes notification channels, connector transports, and replyTo labels while preserving wire values', async () => {

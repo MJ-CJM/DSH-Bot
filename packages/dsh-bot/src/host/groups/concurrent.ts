@@ -17,6 +17,7 @@ import type { GroupMessages } from './messages.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
 import { checkSupergroup, groupReaders } from './supergroup-admission.js';
+import { effectiveConcurrentMembers } from '../../shared/group-concurrency.js';
 
 /** Task-local single ownership; the shared FIFO bounds native work across tasks. */
 export class ConcurrentGroups {
@@ -124,7 +125,9 @@ export class ConcurrentGroups {
           if (d.automatic && available <= 0 && !this.state.cancelledTurns.has(id) && !this.state.stopped) continue;
           if (d.automatic) available--;
           // Mark task/member ownership before shared FIFO admission, including queued jobs.
-          const promise = this.state.schedule(`members:${t.group.groupId}`, this.state.registry.config.groupConcurrentMembers,
+          // Read on every admission: the group's own value, else the plugin default (also for older records).
+          const promise = this.state.schedule(`members:${t.group.groupId}`, () => effectiveConcurrentMembers(
+            this.state.table('groups').get(t.group.groupId) ?? {}, this.state.registry.config.groupConcurrentMembers),
             () => this.deliver(need(this.state.table('turns').get(id)), d)).finally(() => { running.delete(d.memberId); wake(); });
           running.set(d.memberId, promise);
         }

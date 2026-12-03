@@ -1,4 +1,4 @@
-import { builtinDescription } from '../builtin-cards.js';
+import { builtinDescription, builtinPersona } from '../builtin-cards.js';
 import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -183,7 +183,7 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
         </section>
         <details className={styles.role}>
           <summary>{t('botPanel.role')}</summary>
-          <p className={styles.persona}>{[bot.persona.prefix, bot.persona.suffix].filter(Boolean).join('\n\n') || t('persona.empty')}</p>
+          <p className={styles.persona}>{[builtinPersona(bot, t('activity.locale')), bot.persona.suffix].filter(Boolean).join('\n\n') || t('persona.empty')}</p>
         </details>
         {onOpenMemory && <Button variant="ghost" size="sm" onClick={() => onOpenMemory(owner)}>{t('botPanel.personalContext')}</Button>}
         <details className={styles.role}>

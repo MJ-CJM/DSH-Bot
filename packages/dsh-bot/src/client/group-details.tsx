@@ -7,10 +7,11 @@ import { Button, SegmentedTabs, StateDot, type SegmentedTab } from '@deepseek-ai
 import { groupKey, type GroupSummary } from '../shared/groups.js';
 import type { BotRecord } from '../shared/schema.js';
 import type { ExecutionBridge } from './group-execution.js';
-import { unwrapGroup, type GroupActions } from './groups-state.js';
+import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import { GroupAvatar } from './components/GroupAvatar.js';
 import { GroupOverview } from './components/GroupOverview.js';
+import { GroupMaterialsList } from './components/GroupMaterials.js';
 import { SettingsDrafts, useSettingsNavigation } from './components/SettingsNavigation.js';
 import { WorkMaterials, type WorkMaterialsActions } from './work-materials.js';
 import { useStyleSheet } from './use-style-sheet.js';
@@ -52,52 +53,13 @@ function GroupMaterials({ summary, actions, t }: { summary: GroupSummary; action
   }, [actions, groupId, groupCreatedAt]);
   const catalog = owned?.id === groupId && owned.createdAt === groupCreatedAt ? owned.source : undefined;
   const { view, error } = useSyncExternalStore(catalog?.subscribe ?? subscribeNoMaterials, catalog?.getSnapshot ?? getEmptyMaterials, catalog?.getSnapshot ?? getEmptyMaterials);
-  const [failed, setFailed] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
-  const lifecycle = useRef<AbortController | undefined>(undefined);
-  useEffect(() => {
-    const owner = new AbortController();
-    lifecycle.current = owner;
-    return () => owner.abort();
-  }, []);
-  const open = (action: (signal: AbortSignal) => Promise<unknown>) => {
-    const signal = lifecycle.current?.signal;
-    if (lock.current || !signal || signal.aborted) return;
-    lock.current = true;
-    setBusy(true);
-    setFailed(false);
-    void action(signal).catch(() => { if (!signal.aborted) setFailed(true); }).finally(() => {
-      lock.current = false;
-      if (!signal.aborted) setBusy(false);
-    });
-  };
   const key = groupKey(summary.group);
   if (error) return <p role="alert">{t('groups.disconnected')} <button type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></p>;
   if (!view) return <p role="status">{t('groups.loading')}</p>;
   if (view.group.id !== key.groupId || view.group.createdAt !== key.groupCreatedAt || view.group.rootSessionId !== summary.group.rootSessionId)
     return <p role="alert">{t('groups.disconnected')}</p>;
-  const results = view.deliveries.flatMap(delivery => {
-    const message = view.messages.find(row => row.id === delivery.outputMessageId);
-    return delivery.state === 'completed' && message ? [{ delivery, message }] : [];
-  });
-  const inputs = view.messages.filter(message => message.authorKind === 'user' || message.attachments?.length);
-  return <section aria-busy={busy} data-group-materials="">
-    {failed && <p role="alert">{t('activity.openError')}</p>}
-    {results.length > 0 && <section><h4>{t('botMode.results')}</h4>{results.map(({ delivery, message }) =>
-      <Button key={delivery.id} disabled={busy} variant="ghost" onClick={() => open(signal => actions.openRun(key, delivery.turnId, signal, { messageId: message.id, seq: message.seq }))}>
-        {t('botMode.resultBy', { name: message.speaker?.name ?? summary.group.name })}
-      </Button>)}</section>}
-    {inputs.map(message => <article key={message.id}>
-      {message.authorKind === 'user' && <p>{message.text}</p>}
-      {message.attachments?.map(attachment => <Button key={attachment.attachment.attachmentId} variant="ghost" disabled={busy}
-        onClick={() => open(async () => unwrapGroup(await actions.remote().openAttachment(key, message.id, attachment.attachment.attachmentId)))}>
-        {attachment.type === 'file' ? attachment.attachment.name : t('groups.attachments')}
-      </Button>)}
-    </article>)}
-  </section>;
+  return <GroupMaterialsList view={view} actions={actions} t={t} />;
 }
-
 function GroupDetails({ summary, actions, bots, work, executionBridge, openOrigin, stopWork, openBot, close, t }: Dependencies &
   { summary: GroupSummary; close(): void } & PropsLocale<'dsh-bot'>) {
   useStyleSheet('groups', css);

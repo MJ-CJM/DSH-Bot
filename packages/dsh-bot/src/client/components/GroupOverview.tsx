@@ -23,6 +23,8 @@ import { GroupAvatar } from './GroupAvatar.js';
 import { GroupStatisticsBar } from './GroupStatistics.js';
 import { Modal } from './Modal.js';
 import { RetainedPanel } from './RetainedPanel.js';
+import { GroupMaterialsList } from './GroupMaterials.js';
+import { GroupConcurrencyControl } from './GroupConcurrencyControl.js';
 import { useSettingsDraft, useSettingsLeave } from './SettingsNavigation.js';
 import { FollowUpPanel, type FollowUpNavigation } from '../proactive/FollowUpPanel.js';
 import { followUpSessionTarget } from '../proactive/follow-up-state.js';
@@ -31,7 +33,7 @@ import { useStyleSheet } from '../use-style-sheet.js';
 import css from '../styles/groups.module.css?inline';
 import styles from '../styles/groups.module.css';
 
-export type GroupOverviewSection = 'members' | 'rules' | 'activity' | 'settings';
+export type GroupOverviewSection = 'members' | 'rules' | 'activity' | 'materials' | 'settings';
 const noMembersView = () => undefined;
 const subscribeNoMembersView = () => () => {};
 
@@ -283,9 +285,10 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     members: 'groups.view.membersRoles',
     rules: 'groups.view.rules',
     activity: 'groups.view.activity',
+    materials: 'botMode.materials',
     settings: 'groups.view.settings',
   };
-  const tabs = (['members', 'rules', 'activity', 'settings'] as const).map(value => ({
+  const tabs = (['members', 'rules', 'activity', 'materials', 'settings'] as const).map(value => ({
     value,
     label: t(tabLabels[value]),
     id: `${uid}-${value}`,
@@ -297,7 +300,6 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       <div className={styles.overviewIdentity}>
         <h3>{view.group.name}</h3>
         <p>{t('navigation.memberCount', { count: members.length })} · {t(`groups.${view.group.mode}`)}</p>
-        <PathLabel path={view.group.cwd} />
       </div>
       <div className={styles.overviewActions}>
         <Button variant="primary" disabled={busy} onClick={() => { void open(); }}>{t('groups.open')}</Button>
@@ -515,11 +517,25 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
           void actions.openRun(groupKey(target.group), turnId, navigation.current.signal).catch(() => setError(true));
         })} />
     </RetainedPanel>
+    <RetainedPanel active={currentSection === 'materials'} id={`${uid}-materials-panel`} labelledBy={`${uid}-materials`}>
+      {currentSection === 'materials' && <>
+        <p className={styles.modeHint}>{t('botMode.materialScope')}</p>
+        <GroupMaterialsList view={view} actions={actions} t={t} />
+      </>}
+    </RetainedPanel>
     <RetainedPanel active={currentSection === 'settings'} id={`${uid}-settings-panel`} labelledBy={`${uid}-settings`}>
       <section className={styles.settingsBlock} data-group-settings-info="" aria-label={t('groups.settings.info')}>
         <h4 className={styles.settingsBlockHeading}>{t('groups.settings.info')}</h4>
         <GroupSettingsView view={view} bots={bots} t={t} />
       </section>
+      {!view.group.supergroup && (
+        <section className={styles.settingsBlock} data-group-settings-concurrency="" aria-label={t('groupConcurrency.title')}>
+          <h4 className={styles.settingsBlockHeading}>{t('groupConcurrency.title')}</h4>
+          <GroupConcurrencyControl group={view.group} fallback={view.concurrentMembersDefault} actions={actions}
+            disabled={busy || view.group.archived || view.group.state !== 'ready'}
+            onSaved={() => Promise.allSettled([catalog.refresh(), actions.catalog.refresh()])} t={t} />
+        </section>
+      )}
       {!view.group.supergroup && (
         <section className={styles.settingsBlock} data-group-settings-team="" aria-label={t('groups.settings.teamAndTown')}>
           <h4 className={styles.settingsBlockHeading}>{t('groups.settings.teamAndTown')}</h4>

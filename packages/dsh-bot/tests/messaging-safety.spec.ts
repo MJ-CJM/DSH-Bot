@@ -46,6 +46,27 @@ describe('B04 native runtime safety (Agent/log fixtures)', () => {
     expect(teammateTurn(agent)).toBe(false); expect((await execute()).isError).toBe(false);
     off(); scope.dispose();
   }));
+  it('keeps a person\'s turn when this chat\'s own sent receipt arrives (desktop 2026-12-03)', () => withIntegrations(async (f) => {
+    const { agent, scope } = f.createAgent();
+    const sent = (fromSessionId: string) => createUserMessage({ source: messageSourceSchema.parse({ ...source, kind: 'dsh-bot-message-sent', form: 'notice', fromSessionId }),
+      content: [{ type: 'text', text: 'Sent to beta.' }] });
+    agent.session.append('turn/start', { turn: 0 });
+    agent.session.append('user/message', sent(agent.session.id), { surfaceOp: 'append' });
+    expect(teammateTurn(agent)).toBe(true); // a receipt alone never stands in for a person
+    agent.session.append('turn/end', { turn: 0, reason: { kind: 'completed' } });
+    agent.session.append('turn/start', { turn: 1 });
+    agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'ask beta' }] }), { surfaceOp: 'append' });
+    agent.session.append('user/message', sent(agent.session.id), { surfaceOp: 'append' });
+    expect(teammateTurn(agent)).toBe(false);
+    agent.session.append('user/message', sent('s-other'), { surfaceOp: 'append' });
+    expect(teammateTurn(agent)).toBe(true); // another chat's receipt is still teammate data
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
+    agent.session.append('turn/start', { turn: 2 });
+    agent.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'ask beta' }] }), { surfaceOp: 'append' });
+    agent.session.append('user/message', createUserMessage({ source, content: [{ type: 'text', text: 'peer reply' }] }), { surfaceOp: 'append' });
+    expect(teammateTurn(agent)).toBe(true); // teammate input after the person still restricts tools
+    scope.dispose();
+  }));
   it('denies unchecked transports before any nested dispatch', () => withIntegrations(async (f) => {
     const { agent, scope } = f.createAgent(), safety = new MessagingSafety(); safety.protect(agent);
     const inner = vi.fn(async () => ({ ok: true }));

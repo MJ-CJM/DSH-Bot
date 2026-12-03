@@ -11,6 +11,7 @@ import type { BotRecord } from '../shared/schema.js';
 import type { DshBotRegistry } from './registry.js';
 import { DshBotError } from './errors.js';
 import { blankBotPreparation, getBotBinding } from './bot-context.js';
+import { assertBotRoute } from './common/model-routes.js';
 
 const bindingSchema = z.strictObject({ botId: z.string(), botCreatedAt: z.number(), sessionId: z.string() });
 export const mainSessionDomain = defineDomain({
@@ -33,6 +34,7 @@ export class MainSessions {
   private readonly naming = new Set<string>();
   private off?: () => void;
   private readonly repairs = new Set<string>();
+  private readonly joinChecked = new Set<string>();
   private readonly recoveryGuards = new WeakMap<Agent, () => void>();
   /** Host-only immutable IDs, including retired Bot generations. No resolve or title writes during forget CAS. */
   boundSessionIds(): string[] {
@@ -307,6 +309,7 @@ export class MainSessions {
         const presetId = `${this.bots.config.presetIdPrefix}${bot.id}`;
         const preset = (await this.ctx.agentPresets.list()).find((row) => row.id === presetId);
         if (!preset || preset.broken) throw new DshBotError('bot/unavailable', 'Bot preset is unavailable');
+        await this.assertRunnable(bot);
         const workspace = await this.bots.ensureBotsWorkspace();
         const created = await this.ctx.sessionController.create({
           workspaceId: workspace.workspaceId as WorkspaceId,
@@ -330,7 +333,33 @@ export class MainSessions {
       throw new DshBotError('bot/conflict', 'Native main identity changed');
     if ((await this.bots.get(botId)).createdAt !== bot.createdAt)
       throw new DshBotError('bot/conflict', 'Bot identity changed');
+    if (create) await this.joinBotsWorkspace(binding.sessionId);
     return { sessionId: binding.sessionId };
+  }
+  /** Refuse an unrunnable Bot model before native creation. The Bot preset refuses it during Agent
+   * setup, after the native log is written but before workspace attachment (desktop 2026-12-03). */
+  private async assertRunnable(bot: BotRecord) {
+    const llm = this.ctx.get('llm');
+    if (bot.model && llm) await assertBotRoute(llm, bot.id, bot.model);
+  }
+  /** Native creation attaches a new main to the shared Bots workspace. A main adopted after a failed
+   * creation never was, and showed as ungrouped. Attach only a main that no workspace accounts, whose
+   * cwd is the Bots workspace path, and that is not older than that workspace: an older main may have
+   * left with a deleted workspace, and that removal stays. Placement never blocks opening. */
+  private async joinBotsWorkspace(sessionId: string) {
+    const registry = this.ctx.get('workspaceRegistry');
+    if (this.joinChecked.has(sessionId) || typeof registry?.list !== 'function' || typeof registry.get !== 'function') return;
+    const id = SessionId(sessionId);
+    try {
+      if (registry.list().some(workspace => workspace.sessionIds.includes(id))) return;
+      this.joinChecked.add(sessionId);
+      const { workspaceId } = await this.bots.ensureBotsWorkspace();
+      const workspace = registry.get(workspaceId as WorkspaceId), meta = await this.header(sessionId);
+      if (!workspace || !meta || meta.cwd !== workspace.path || meta.createdAt < Date.parse(workspace.createdAt)) return;
+      await workspace.attachSession(id);
+    } catch {
+      this.ctx.logger.warn('[dsh-bot] Bot main could not join the Bots workspace');
+    }
   }
   find(botId: string) {
     return this.serialize(() => this.resolve(botId, false));
@@ -353,6 +382,7 @@ export class MainSessions {
       const presetId = `${this.bots.config.presetIdPrefix}${bot.id}`;
       const preset = (await this.ctx.agentPresets.list()).find(row => row.id === presetId);
       if (!preset || preset.broken) throw new DshBotError('bot/unavailable', 'Bot preset is unavailable');
+      await this.assertRunnable(bot);
       const workspace = await this.bots.ensureBotsWorkspace();
       const newId = SessionId(randomUUID());
       const created = await this.ctx.sessionController.create({ sessionId: newId, workspaceId: workspace.workspaceId as WorkspaceId, agentPreset: presetId });
@@ -386,6 +416,7 @@ export class MainSessions {
       this.pinned.clear();
       this.naming.clear();
       this.repairs.clear();
+      this.joinChecked.clear();
       try {
         await this.domain?.close();
       } catch (error) {

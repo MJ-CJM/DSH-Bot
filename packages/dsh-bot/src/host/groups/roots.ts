@@ -13,13 +13,18 @@ import { OperationError, need, redactedErrorMetadata } from '../common/operation
 import { terminal } from './model.js';
 import type { GroupState, GroupRoot } from './state.js';
 
-export function groupRootPresetName(locale = Intl.DateTimeFormat().resolvedOptions().locale): string {
-  return /^zh\b/i.test(locale) ? zh.ui['groups.presetName'] : en.ui['groups.presetName'];
+/** The native header shows this name verbatim. A desktop Host process may report an English
+ * locale while the person works in Chinese, so the built-in team's own names, when present,
+ * decide the language; the process locale is only the fallback. */
+export function groupRootPresetName(locale = Intl.DateTimeFormat().resolvedOptions().locale, teamNames: readonly string[] = []): string {
+  const chinese = teamNames.length ? teamNames.some(name => /\p{Script=Han}/u.test(name)) : /^zh\b/i.test(locale);
+  return chinese ? zh.ui['groups.presetName'] : en.ui['groups.presetName'];
 }
 
 export class GroupRoots {
   constructor(private state: GroupState) {}
   async start() {
+    const teamNames = (this.state.registry.directorySnapshot?.() ?? []).filter(bot => bot.aliases).map(bot => bot.name);
     const fiber = this.state.ctx.plugin({
       inject: ['agentPresets'],
       async apply(owner: Context) {
@@ -27,7 +32,7 @@ export class GroupRoots {
           () =>
             owner.agentPresets.register({
               id: GROUP_ROOT_PRESET,
-              name: groupRootPresetName(),
+              name: groupRootPresetName(undefined, teamNames),
               plugins: [{ id: 'group-root-guard', name: 'dsh-botgroup/group-root-guard' }],
             }),
           'dsh-bot: group root preset',

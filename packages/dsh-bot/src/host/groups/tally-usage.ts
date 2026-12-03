@@ -10,7 +10,7 @@ import type { GroupState } from './state.js';
 import type { WorkerBinding } from './worker-tool.js';
 import { publishedGroupCopy, assertGroupAudience, groupPublicationIndex } from './context-flow.js';
 import { groupReaders } from './supergroup-admission.js';
-import { childUsage } from '../messaging/team-usage.js';
+import { childUsage, usageMarkdown, usageNumber, usageTime } from '../messaging/team-usage.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 
@@ -45,19 +45,29 @@ export function registerGroupUsage(state: GroupState, agent: Agent, binding: Wor
     const readable = (e: SessionEvent<'user/message'>) => publishedGroupCopy(state.registry, group, e.data, audience, index).id;
     const outputs = rows.map(row => events.find(e => e.data.id === row.outputMessageId && e.seq === row.outputSeq &&
       e.data.source.kind === 'dsh-bot-group' && e.data.source.turnId === targetId && sameBot(e.data.source.speaker.bot, row.bot)));
+    // A member continued after a teammate's reply reuses its child session within this turn: count it once.
+    const sessions = new Map<string, (typeof rows)[number]>();
+    for (const row of rows) {
+      const seen = row.childSessionId ? sessions.get(row.childSessionId) : undefined;
+      if (seen && !sameBot(seen.bot, row.bot)) return ui['teamUsage.unavailable'];
+      if (row.childSessionId && !seen) sessions.set(row.childSessionId, row);
+    }
     if (!readable(input) || !readable(referenced) || !rows.length ||
-      rows.some((row, i) => row.state !== 'completed' || !row.childSessionId || !outputs[i] || !readable(outputs[i]!)) ||
-      new Set(rows.map(row => row.childSessionId)).size !== rows.length) return ui['teamUsage.unavailable'];
-    const parts = await Promise.all(rows.map(row => childUsage(state.ctx, row.childSessionId, group.rootSessionId)));
+      rows.some((row, i) => row.state !== 'completed' || !row.childSessionId || !outputs[i] || !readable(outputs[i]!))) return ui['teamUsage.unavailable'];
+    const unique = [...sessions.values()];
+    const parts = await Promise.all(unique.map(row => childUsage(state.ctx, row.childSessionId, group.rootSessionId)));
     assertGroupAudience(state, group);
     if (!binding.isActive?.() || !readable(input) || !readable(referenced) || outputs.some(e => !e || !readable(e)))
       return ui['teamUsage.unavailable'];
     const measured = parts.reduce((n, p) => n + (p?.measured ?? 0), 0);
     const unknown = parts.reduce((n, p) => n + (p?.unknown ?? 0), 0);
-    return [ui['teamUsage.total'] + ' ' + (measured ? parts.reduce((n, p) => n + (p?.tokens ?? 0), 0) : ui['teamUsage.unknown']) + ' tokens',
-      ...rows.map((row, i) => row.bot.botId + ' · ' + (parts[i]?.measured ? parts[i].tokens : ui['teamUsage.unknown'])),
+    const language = ui === zh.ui ? 'zh' : 'en';
+    const name = (row: (typeof rows)[number]) => state.registry.botSnapshot(row.bot.botId, row.bot.botCreatedAt)?.name ?? row.bot.botId;
+    return usageMarkdown([ui['teamUsage.total'] + ' ' + (measured ? usageNumber(parts.reduce((n, p) => n + (p?.tokens ?? 0), 0)) : ui['teamUsage.unknown']) + ' tokens',
+      ...unique.map((row, i) => name(row) + ' · ' + (parts[i]?.measured ? usageNumber(parts[i].tokens) : ui['teamUsage.unknown'])),
       ui['teamUsage.measured'] + ' ' + measured + '/' + (measured + unknown),
-      ...(parts.some(p => !p || !p.measured && !p.unknown) ? [ui['teamUsage.partial']] : []), ui['teamUsage.fees'], new Date().toISOString(), targetId].join('\n');
+      ...(parts.some(p => !p || !p.measured && !p.unknown) ? [ui['teamUsage.partial']] : []), ui['teamUsage.fees'],
+      `${ui['teamUsage.time']} ${usageTime(Date.now(), language)}`, `${ui['teamUsage.taskId']} ${targetId}`].join('\n'));
   };
   agent.ctx.effect(() => agent.ctx.on('llm/stream', async function* (options, next) {
     if (options.sessionId !== agent.id || options.purpose || !isAgentLoopRequest(options)) { yield* next(); return; }

@@ -1,3 +1,4 @@
+import { roleKeywords } from '../../shared/builtin-team.js';
 import { followupInput, groupInput, checkGroupDispatch } from './data-flow.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { SessionId } from '@deepseek-ai/dsh-session';
@@ -183,7 +184,7 @@ export class GroupTurns {
         // Read only public Bot metadata; a missing Bot falls through to existing admission checks.
         for (const member of memberRows) {
           const bot = await this.state.bot(member.bot).catch(() => undefined);
-          if (bot) descriptions.set(member.id, `${bot.name} ${bot.description}`);
+          if (bot) descriptions.set(member.id, `${bot.name} ${bot.description} ${roleKeywords(bot.builtinRole).join(' ')}`);
         }
       }
       const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false } : g, memberRows, input.text,

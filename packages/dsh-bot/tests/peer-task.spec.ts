@@ -38,4 +38,22 @@ it('retains the exact public text and separates an ambiguous clause from the rev
   }
   expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory)).toBe('翻译成英文');
   expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory, true)).toBe(text);
+  // Handing work over is the same directive as asking (live run 2026-12-02: "请交给杂活哥：…").
+  for (const verb of ['请交给杂活哥：', '交给杂活哥：', '转给杂活哥，', '派给 @杂活哥：', 'Hand this to Sidekick: ', 'please hand off to Sidekick: '])
+    expect(addressedPeerTask(verb + text, 'helper', directory, true)).toBe(text);
+  expect(addressedPeerTask('交给你吧：' + text, 'helper', directory, true)).toBeUndefined();
+});
+
+it('accepts a task verb right after the name (desktop 2026-12-03)', () => {
+  const directory = [{ id: 'helper', name: '杂活哥', builtinRole: 'sidekick' as const }, { id: 'other', name: '杂活' }];
+  const cases: Array<[string, string]> = [
+    ['交给杂活哥翻译 loop transformer', '翻译 loop transformer'],
+    ['交给杂活哥翻译「明天见」', '翻译「明天见」'],
+    ['让杂活哥写一段开场白', '写一段开场白'],
+    ['派给杂活哥整理会议纪要', '整理会议纪要'],
+  ];
+  for (const [input, text] of cases) expect(addressedPeerTask(input, 'helper', directory)).toBe(text);
+  // The longer name still wins, and an ordinary word after a name is not a directive.
+  expect(addressedPeerTask('交给杂活哥翻译 loop transformer', 'other', directory)).toBeUndefined();
+  expect(addressedPeerTask('交给杂活哥们翻译 loop transformer', 'helper', directory)).toBeUndefined();
 });

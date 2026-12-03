@@ -1,5 +1,36 @@
 # DSH API 核实记录
 
+## 2026-12-03 每个群单独设置同时执行的成员数
+
+- **没有新增 DSH API 或依赖**：这是插件自己的数据。群记录 `groupRecordSchema` 新增可选字段 `concurrentMembers`（1–16 的整数），与群默认模型、成员模型覆盖存在同一条群记录里，经原有 `storageDomain` 群表和 `putGroup` 保存，不另建配置存储。旧群记录没有该字段，照常读取，调度时用插件配置 `groupConcurrentMembers`（默认 4）。
+- **插件自身 owner Remote（不是 DSH API）**：`dshBot.groups/setConcurrency(group, { concurrentMembers, expectedConcurrentMembers })`，与 `setModel` 同在 `GroupMembers`、走同一个群队列；`concurrentMembers: null` 清除本群值。期望值与当前不符返回 `dsh-bot/conflict`；归档群同样冲突；自动协作（Supergroup）群拒绝；越界返回 `dsh-bot/invalid`。只改 `revision`，不动 `modelRevision`，不影响按模型版本绑定的待确认跟进。群视图新增可选 `concurrentMembersDefault`，由 Host 填入当前插件默认值，旧 Host 省略时界面按 4 显示。
+- **调度**：成员先进先出队列每次放行时读取「本群值，否则插件默认」。保存后 Host 立即重新放行该群的队列，所以调高后排队成员马上开始；调低不会打断正在执行的成员。
+- **不再从界面写回全局配置**：此前评估过的 ConfigEditor 写回 `groupConcurrentMembers` 的方案已撤下，全局默认仍只在 profile 的 `cordis.patch.yml` 里改。`@deepseek-ai/dsh-settings`（`ctx.settings.update`）同样未采用。
+- **`groupConcurrentTurns`（默认 2）当前没有被调度读取**：源码里只在 Config schema 声明和校验；自 `7df508f`（2026-11-01，原生并发群讨论）起，群轮次一级的队列在 `groups/turns.ts` 的 `schedule()` 里写死：protocol 2 不限、旧协议为 1。改它目前不生效，本次未改动。
+- **群成员上限**：新建群最多 6 位成员（`GROUP_MEMBER_LIMIT`），所以对新群而言 7–16 与 6 效果相同；早期创建的更大群聊才有区别。
+
+## 2026-12-03 Bot 主聊天归入「Bots」工作区
+
+- **工作区归属是一份名单**：侧栏按每个工作区记录里的 `sessionIds` 归类，不按会话目录推断；不在任何名单里的会话显示在「未分组」。按目录补登只在工作区存储第一次初始化时做一次。来源：锁定 rc.2 的 `@deepseek-ai/dsh-workspace` 源码，与桌面版 0.2.2-rc.5 包内同名实现一致。
+- **`sessionController.create({ workspaceId })` 先建会话、后加入工作区**：Agent 准备阶段抛错时，会话日志已写入磁盘，但不会再调用 `attachSession()`。在与桌面版同一运行时的隔离宿主上实测：Bot 模型不可用时打开主聊天被拒，仍留下一个不在任何名单里的会话。插件因此在调用 `create` 前先按同一规则检查 Bot 模型（`assertBotRoute`）。
+- **`Workspace.attachSession(sessionId)`**：公开方法。它会核对会话 header 的 `cwd` 经 realpath 后等于工作区路径，已在名单里时为空操作。插件只在打开主聊天时调用它，并且只对满足以下条件的主聊天调用：不在任何工作区名单里、`cwd` 等于「Bots」工作区路径、创建时间不早于该工作区的 `createdAt`（ISO 字符串）。比工作区更早的主聊天可能是随被删除的工作区离开的，保持原样。读取用 `workspaceRegistry.list()` / `get(id)`，实体的 `sessionIds` 已按 header 索引过滤。桌面版包内没有调用 `detachSession()` 的界面入口。
+- **「完全权限」下的审批**：桌面版选「完全权限」后，会话记录 `approval/policy: never`。需要审批的工具调用随即记为 `approval/decided: rejected`，不是放行；`bot_message` 每次发送都要审批，所以在这个模式下一定被拒。来源：桌面版会话记录（只读）。
+
+## 2026-12-03 桌面版复验问题修复
+
+- **已有会话换模型**：0.2.2-rc.5 的 `agent.model` 是公开 Model API。`current()` 依次返回待生效的选择、最近一次请求的选择、`agent.options`；`select({ provider, model, reasoningEffort? })` 作用于下一个还没开始准备的步骤，相同选择是空操作，调用方负责核实可用性。锁定的 rc.2 没有 `agent.model`，插件按存在与否使用，rc.2 仍走原来的组装钩子。来源：桌面版包内 `dsh-agent` 文档，以及与桌面版同一运行时的隔离宿主实测。
+- **换模型的时机**：同一运行时里，步骤在 `agent/pre-step` 之前就读取 `model.current()`，所以插件在 `agent/status` 变为 `running` 时调用 `select()`，此时这一轮还没开始。`agent/status` 是锁定 rc.2 已有的公开钩子（emit 模式，载荷含 `agent` 和 `status`）。
+- **回合错误码**：在 0.2.2-rc.5 里，从 `llm/stream` 钩子抛出的 `HarnessError(message, code)` 在 `turn/end` 里记为 `code: "UNKNOWN"`，只保留文案。插件因此按自己的拒绝文案识别杂活哥的模型拒绝，记录里只写错误码。
+- **消息限流**：`messagePairRequests`（默认 6）与 `messagePairTotal`（默认 12）在 `messagePairWindowMs` 内限制同一对 Bot 的消息数，超出时 `bot_message` 返回 `DSH-Bot: unavailable`。默认值不变；脚本密集连发的隔离宿主测试在测试配置里调高。
+
+## 2026-12-02 桌面版实测问题修复
+
+- **完全权限下的委派**：公开 `@deepseek-ai/dsh-user-approval` 的 `ApprovalService.overrideOf(session)` 返回会话最后一次记录的审批策略。为 `never`（桌面版「完全权限」）时，`bot_delegate` 在提出审批前直接返回说明，不再让 DSH 以「the user rejected tool」自动拒绝。插件不批准任何请求，也不改策略；`overrideOf` 只能读到会话里的覆盖值，读不到部署默认值。
+- **原生重复调用提醒**：`repeat-tool-reminder` 是 DSH 已发布的原生消息来源（见 `@deepseek-ai/dsh-session-format-v3-to-v4` 的来源列表），由 agent loop 在同一轮里重复调用工具时插入。它不是新的用户输入，也不是后台汇报，现在和其他原生上下文来源一样，不影响派活来源判断和数据流标签。锁定的 rc.2 包里没有生成这条提醒的代码，是在桌面版运行记录里看到的。
+- **可用模型列表**：杂活哥未选模型时的提示、`bot_manage` 保存模型前的检查，都用已记录的 `llm.listProviders()` / `llm.listModels(provider)`，与 Bot preset 采用模型时的规则相同。桌面版的 `list_subagent_models` 不在锁定 rc.2 的原生工具里，没有加入插件的原生工具白名单。
+- **Markdown 显示**：队友消息原文改用公开 `@deepseek-ai/dsh-client-ui-primitives` 的 `MarkdownText`（群时间线已在用），由宿主提供实际渲染。
+- **窗口失焦时的刷新**：客户端轮询原本在窗口失去焦点时完全停止，包括插件自己的 `dshBot/watch` 变更流。现在窗口可见但没有焦点时保持变更流，定时轮询退到最长间隔；只有页面隐藏时才完全停止。
+
 ## 群成员代问群外 Bot
 
 群输入框的 `@` 候选取自当前群的可用成员，另提供 `@everyone`。名单或名称变更时，通过公开的 `InputTriggerController.refreshOpenMenu()` 刷新已打开的候选菜单。普通群仍可用「问 Jarvis」直接提问，或用「让通用助手问 Jarvis」委托成员转问。发送时 Host 根据当前群名单独立核对提及的成员。

@@ -73,6 +73,7 @@ export function TeamRecipes({ view, actions, bots = [], onClose, onSaved, t }: {
       { operationId, ...(added.length ? { historyConfirmed: true as const } : {}) });
   }, onSaved);
   const applying = mutation.phase !== 'idle' && mutation.phase !== 'failed';
+  const conflictLatest = mutation.phase === 'conflict' ? mutation.latest : undefined;
   const originalMembers = rosterMembers(baseline);
   const memberDraft = !!preview && JSON.stringify(originalMembers.map(member => member.bot)) !== JSON.stringify(target) && !['saved', 'unknown'].includes(mutation.phase);
   useLayoutEffect(() => {
@@ -160,11 +161,11 @@ export function TeamRecipes({ view, actions, bots = [], onClose, onSaved, t }: {
     </li>)}</ul>
     </details>}
     <RosterSaveNotice mutation={mutation} t={t} />
-    {mutation.phase === 'conflict' && mutation.latest && <section data-team-roster-conflict="">
+    {conflictLatest && <section data-team-roster-conflict="">
       <h4>{t('groups.roster.currentRoster')}</h4>
-      <p>{formatList(rosterMembers(mutation.latest).map(member => rosterMemberName(mutation.latest!, member.bot, bots)), t('activity.locale'))}</p>
-      <MemberChangeReview view={mutation.latest} target={target} bots={bots} t={t} />
-      <Button onClick={() => { setBaseline(mutation.latest!); mutation.reset(); }}>{t('groups.roster.reviewLatest')}</Button>
+      <p>{formatList(rosterMembers(conflictLatest).map(member => rosterMemberName(conflictLatest, member.bot, bots)), t('activity.locale'))}</p>
+      <MemberChangeReview view={conflictLatest} target={target} bots={bots} t={t} />
+      <Button onClick={() => { setBaseline(conflictLatest); mutation.reset(); }}>{t('groups.roster.reviewLatest')}</Button>
     </section>}
     </section>
     </div>

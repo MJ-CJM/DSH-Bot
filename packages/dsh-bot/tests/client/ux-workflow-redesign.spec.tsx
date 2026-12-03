@@ -395,16 +395,15 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
     expect(app.container.textContent).toContain('Architect');
     expect(app.container.textContent).not.toContain('bot-arch-99');
 
-    // Save disabled hint explains missing members & history consent
+    // Save disabled hint explains missing members; a new group needs no history consent (review 2026-12-02 U1).
     const saveHint = () => app.container.querySelector('[data-group-save-hint]');
     expect(saveHint()?.textContent).toContain(t('groups.saveRequirement.minMembers'));
-    expect(saveHint()?.textContent).toContain(t('groups.saveRequirement.historyConsent'));
+    expect(saveHint()?.textContent).not.toContain(t('groups.saveRequirement.historyConsent'));
 
     // Select 3 members
     const memberChecks = [...app.container.querySelectorAll<HTMLInputElement>('fieldset:first-of-type input[type="checkbox"]')];
     for (const check of memberChecks) await click(check);
-    expect(saveHint()?.textContent).not.toContain(t('groups.saveRequirement.minMembers'));
-    expect(saveHint()?.textContent).toContain(t('groups.saveRequirement.historyConsent'));
+    expect(saveHint()).toBeNull();
 
     // Mode descriptions and onDemand placement beneath mode
     const modeSelect = field(app.container, t('groups.mode')) as HTMLSelectElement;
@@ -427,9 +426,9 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
     expect(moveDownLast.disabled).toBe(true);
     await click(moveDownFirst);
 
-    await click(app.container.querySelector<HTMLInputElement>('input[required]')!);
+    expect(app.container.querySelector('input[required]')).toBeNull();
     expect(saveHint()).toBeNull();
-    await click(button(app.container, t('integrations.save')));
+    await click(button(app.container, t('groups.createSubmit')));
     expect(onSave).toHaveBeenCalledOnce();
     expect(onSave.mock.calls[0]?.[0]?.members.map((m) => m.botId)).toEqual(['bot-ux-88', 'bot-arch-99', 'bot-qa-77']);
     expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('onDemand');

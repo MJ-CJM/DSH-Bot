@@ -48,10 +48,11 @@ describe('Manual group creation & settings collaboration UI', () => {
     const onSave = vi.fn<Parameters<typeof GroupEditor>[0]['onSave']>(async () => {});
     const app = await mountNode(<GroupEditor bots={records} onSave={onSave} onCancel={() => {}} t={t} />);
 
-    // Routing section is visible immediately outside any <details>.
+    // Routing and member roles are one click away under More settings (review 2026-12-02 U2).
     const routing = app.container.querySelector('[data-group-routing-section]');
     expect(routing).not.toBeNull();
-    expect(routing?.closest('details')).toBeNull();
+    expect(routing?.closest('[data-group-create-more]')).not.toBeNull();
+    expect(app.container.querySelector('[data-group-history-consent]')).toBeNull();
 
     const memberChecks = [...app.container.querySelectorAll<HTMLInputElement>('fieldset:first-of-type input[type="checkbox"]')];
     for (const check of memberChecks) await click(check);
@@ -66,21 +67,18 @@ describe('Manual group creation & settings collaboration UI', () => {
     // Open optional collaboration <details> and verify oversized playbook blocks save.
     const playbookArea = app.container.querySelector('[data-group-editor-playbook]') as HTMLTextAreaElement;
     const starterInput = app.container.querySelector('[data-group-editor-starter]') as HTMLInputElement;
-    const consentInput = app.container.querySelector<HTMLInputElement>('input[required]');
-    if (!consentInput) throw new Error('Missing consent checkbox');
-    await click(consentInput);
 
     await fill(playbookArea, 'x'.repeat(GROUP_PLAYBOOK_MAX_BYTES + 1));
-    expect(button(app.container, t('integrations.save')).disabled).toBe(true);
+    expect(button(app.container, t('groups.createSubmit')).disabled).toBe(true);
     expect(app.container.querySelector('[data-group-save-hint]')?.textContent).toContain(
       t('groups.saveRequirement.playbookMax', { max: GROUP_PLAYBOOK_MAX_BYTES }),
     );
 
     await fill(playbookArea, 'Break down first, verify claims second.');
     await fill(starterInput, 'Analyze this proposal carefully.');
-    expect(button(app.container, t('integrations.save')).disabled).toBe(false);
+    expect(button(app.container, t('groups.createSubmit')).disabled).toBe(false);
 
-    await click(button(app.container, t('integrations.save')));
+    await click(button(app.container, t('groups.createSubmit')));
     expect(onSave).toHaveBeenCalledOnce();
     expect(onSave.mock.calls[0]?.[0]).toMatchObject({
       mode: 'natural',
@@ -178,7 +176,7 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(secondCall?.memberRoles).toEqual([]);
   });
 
-  it('GroupOverview exposes 4 unified tabs, saves mode+onDemand+playbook+starter in one edit, supports inline roster roles, and keeps settings clean', async () => {
+  it('GroupOverview exposes 5 unified tabs, saves mode+onDemand+playbook+starter in one edit, supports inline roster roles, and keeps settings clean', async () => {
     const t = makeT('zh');
     let current: GroupView = view();
     current.group = { ...current.group, mode: 'natural', onDemand: true, playbook: 'Old playbook', starterPrompt: 'Old starter' };
@@ -258,12 +256,13 @@ describe('Manual group creation & settings collaboration UI', () => {
     const app = await mountNode(<Harness />);
     await vi.waitFor(() => expect(app.container.querySelector('[data-group-overview]')).not.toBeNull());
 
-    // 4 unified tabs in exact order.
+    // Unified tabs in exact order; materials joined management in the desktop run of 2026-12-02.
     const tabLabels = [...app.container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent?.trim());
     expect(tabLabels).toEqual([
       t('groups.view.membersRoles'),
       t('groups.view.rules'),
       t('groups.view.activity'),
+      t('botMode.materials'),
       t('groups.view.settings'),
     ]);
 

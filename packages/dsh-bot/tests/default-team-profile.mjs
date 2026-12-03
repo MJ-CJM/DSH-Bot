@@ -8,7 +8,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Peer } from '@deepseek-ai/dsh-client-connection';
 import { LlmAdapter, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm';
 
-export const inject = ['loader', 'agents', 'llm', 'dshBots', 'dshBotGroups', 'typertGateway', 'sessionController', 'sessionPersistence', 'sessions'];
+export const inject = ['loader', 'agents', 'llm', 'dshBots', 'dshBotGroups', 'typertGateway', 'sessionController', 'sessionPersistence', 'sessions', 'workspaceRegistry'];
 const text = message => (message?.content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n');
 function *say(value, measured = true) {
   yield { type: 'block-start', index: 0, blockType: 'text' };
@@ -17,14 +17,16 @@ function *say(value, measured = true) {
   if (measured) yield { type: 'usage', usage: { inputTokens: 12, outputTokens: 3 } };
   yield { type: 'finish', reason: { kind: 'stop' } };
 }
-function *tool(args) {
+function *tool(args, name = 'bot_message') {
   const id = ToolCallId(randomUUID()), json = JSON.stringify(args);
   yield { type: 'block-start', index: 0, blockType: 'tool-call' };
-  yield { type: 'tool-call-delta', index: 0, id, name: 'bot_message', argumentsDelta: json };
-  yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'bot_message', arguments: json } };
+  yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: json };
+  yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: json } };
   yield { type: 'usage', usage: { inputTokens: 12, outputTokens: 3 } };
   yield { type: 'finish', reason: { kind: 'tool-calls' } };
 }
+const handoff = { action: 'send', mode: 'ask', to: 'sidekick', priority: 'normal', content: 'draft' };
+const desktopAsk = '请交给杂活哥：把“明天见”翻成英文';
 
 const notice = '周六下午两点，社区图书馆有免费读书会。';
 const body = 'The community library is hosting a free book club at 2 p.m. on Saturday.\n1. Read Together This Saturday\n2. Free Book Club at the Community Library\n3. Join the 2 p.m. Book Club';
@@ -35,7 +37,7 @@ const instructions = [
 
 export function apply(ctx, config) {
   return ctx.effect(() => {
-    let groupRoot, missingUsage = false;
+    let groupRoot, missingUsage = false, scenario;
     const reviews = [];
     const cleanup = [], calls = [], cases = [], agents = {};
     const report = (file, data) => writeFile(join(config.outputDir, file + '.json'), JSON.stringify(data, null, 2));
@@ -61,8 +63,19 @@ export function apply(ctx, config) {
         const stage = packet?.kind ?? (history.some(event => event.seq > input.seq && event.type === 'tool/result') ? 'summary' : 'analysis');
         calls.push({ stage, provider: options.provider, model: options.model });
         if (stage === 'dsh-bot-message-draft') {
-          assert.ok(packet.userTask.includes(notice));
+          if (!scenario) assert.ok(packet.userTask.includes(notice));
           yield* say(packet.userTask); return;
+        }
+        if (scenario?.sidekick && agent === agents.sidekick) {
+          scenario.sidekick.push(options.model); yield* say('循环 Transformer'); return;
+        }
+        if (scenario && stage === 'dsh-bot-message-request') {
+          assert.equal(options.model, 'economy'); scenario.requests++;
+          yield* say('See you tomorrow.'); return;
+        }
+        if (scenario && agent === agents.chief) {
+          const results = history.filter(event => event.seq > input.seq && event.type === 'tool/result').map(event => text(event.data.message));
+          yield* scenario.chief(results); return;
         }
         if (stage === 'dsh-bot-message-request') {
           assert.match(packet.question, /三个英文标题|three English headlines/);
@@ -99,6 +112,21 @@ export function apply(ctx, config) {
         await report('verified-cold', { status: 'PASS', saved, providerCalls: 0 });
         console.log('B4_WEB_READY'); return;
       }
+      // Desktop 2026-12-03: Sidekick's main was created while its model was unavailable and stayed
+      // outside the Bots workspace ("ungrouped"). The provider is not registered yet here.
+      const { workspaceId, path: botsPath } = await ctx.dshBots.ensureBotsWorkspace();
+      const listed = id => ctx.workspaceRegistry.get(workspaceId).sessionIds.includes(id);
+      const sessionIds = async () => new Set([...ctx.sessions.list().map(session => session.id),
+        ...(await ctx.sessionPersistence.list()).map(snapshot => snapshot.header.id)]);
+      const byRole = role => roster.find(bot => bot.builtinRole === role);
+      await ctx.dshBots.update(byRole('sidekick').id, { model: { provider: 'dp-loopback', model: 'economy' } });
+      const beforeRefusal = await sessionIds();
+      const refusal = await ctx.dshBots.openConversation(byRole('sidekick').id).then(() => 'opened', error => error.message);
+      assert.match(refusal, /model 'dp-loopback\/economy' is unavailable/);
+      assert.deepEqual([...await sessionIds()].filter(id => !beforeRefusal.has(id)), []);
+      // A main an older build left unlisted is adopted on the next open and placed in the Bots workspace.
+      const orphan = await ctx.sessionController.create({ cwd: botsPath, agentPreset: `${ctx.dshBots.config.presetIdPrefix}${byRole('tally').id}` });
+      assert.equal(listed(orphan.sessionId), false);
       cleanup.push(ctx.llm.registerAdapter(['dp-loopback'], new Adapter()));
       for (const bot of roster) {
         if (bot.builtinRole !== 'tally') await ctx.dshBots.update(bot.id, {model: {provider: 'dp-loopback', model: bot.builtinRole === 'sidekick' ? 'economy' : 'fixture'}});
@@ -107,6 +135,14 @@ export function apply(ctx, config) {
         if ('error' in resolved) throw resolved.error;
         agents[bot.builtinRole] = resolved.agent;
       }
+      assert.equal(agents.tally.id, orphan.sessionId);
+      // A bound main that is not listed is placed again when it is next opened.
+      await ctx.workspaceRegistry.get(workspaceId).detachSession(agents.chief.id);
+      assert.equal(listed(agents.chief.id), false);
+      assert.equal((await ctx.dshBots.openConversation(byRole('chief').id)).sessionId, agents.chief.id);
+      const placement = { refusal, adopted: orphan.sessionId,
+        listed: Object.fromEntries(Object.entries(agents).map(([role, agent]) => [role, listed(agent.id)])) };
+      assert.deepEqual(placement.listed, { chief: true, sidekick: true, tally: true });
       assert.equal(calls.length, 0);
       if (config.suite === 'default-team-first-chat') {
         await report('browser-input', { instructions, body, chief: agents.chief.id, tally: agents.tally.id });
@@ -181,7 +217,83 @@ export function apply(ctx, config) {
       await ctx.dshBots.update('sidekick', {model:null});
       await prompt(agents.sidekick, 'Summarize the notice.');
       assert.equal(calls.length, lastCount, 'unconfigured Sidekick cannot enter the default provider');
-      await report('verified', { status: 'PASS', generations: roster.map(bot => bot.createdAt), chiefSession: agents.chief.id, mentions, groupAnswer, partial, reviews, cases });
+      // Desktop 2026-12-03: the refusal ends the turn with the route check's exact text (this Host stores
+      // the code as UNKNOWN), which the inbox evidence maps to a "failed: model" result for a sender.
+      const refused = events(agents.sidekick).findLast(event => event.type === 'turn/end');
+      assert.equal(refused?.data.reason.kind, 'error');
+      assert.equal(refused.data.reason.error.message, 'Choose a model for Sidekick before running this task.');
+      // Desktop 2026-12-02 regressions, with the same Chinese handoff sentence.
+      const desktop = { refusal: refused.data.reason.error };
+      // D1: an unset Sidekick model names the routes this Host really has.
+      scenario = { requests: 0, async *chief(results) {
+        if (!results.length) { yield* tool(handoff); return; }
+        desktop.chooseModel = results[0]; yield* say('需要先选模型。');
+      } };
+      await prompt(agents.chief, desktopAsk);
+      assert.match(desktop.chooseModel, /请先为杂活哥选择执行模型/);
+      assert.match(desktop.chooseModel, /dp-loopback\/fixture、dp-loopback\/economy/);
+      assert.equal(scenario.requests, 0);
+      // D1: a route the Host does not advertise is refused before any approval is shown.
+      const asked = events(agents.chief).filter(event => event.type === 'approval/asked').length;
+      const sidekick = await ctx.dshBots.get('sidekick');
+      scenario = { requests: 0, async *chief(results) {
+        if (!results.length) { yield* tool({ action: 'update', id: 'sidekick', input: { model: { provider: 'deepseek', model: 'deepseek-chat' },
+          expectedCreatedAt: sidekick.createdAt, expectedUpdatedAt: sidekick.updatedAt } }, 'bot_manage'); return; }
+        desktop.unknownRoute = results[0]; yield* say('这个模型本机没有。');
+      } };
+      await prompt(agents.chief, '把杂活哥的模型改成 deepseek/deepseek-chat');
+      assert.match(desktop.unknownRoute, /deepseek\/deepseek-chat is not available here/);
+      assert.match(desktop.unknownRoute, /dp-loopback\/economy/);
+      assert.equal(events(agents.chief).filter(event => event.type === 'approval/asked').length, asked);
+      assert.ok(!(await ctx.dshBots.get('sidekick')).model);
+      // D2: a model failure before Sidekick started leaves the same request retryable.
+      await ctx.dshBots.update('sidekick', { model: { provider: 'dp-loopback', model: 'missing' } });
+      scenario = { requests: 0, async *chief(results) {
+        if (!results.length) { yield* tool(handoff); return; }
+        if (results.length === 1) {
+          desktop.unavailable = results[0];
+          await ctx.dshBots.update('sidekick', { model: { provider: 'dp-loopback', model: 'economy' } });
+          yield* tool(handoff); return;
+        }
+        desktop.retried = results[1]; yield* say(results[1]);
+      } };
+      assert.match(await prompt(agents.chief, desktopAsk), /See you tomorrow/);
+      assert.match(desktop.unavailable, /dp-loopback\/missing/);
+      assert.doesNotMatch(desktop.retried, /approval-denied/);
+      assert.equal(scenario.requests, 1);
+      // D3: Full access (never) explains the blocked delegation; the explicit peer handoff still works.
+      const approval = ctx.get('approval');
+      approval.setPolicy(agents.chief, 'never');
+      scenario = { requests: 0, async *chief(results) {
+        if (!results.length) { yield* tool({ targetBotId: 'sidekick', task: '把“明天见”翻成英文' }, 'bot_delegate'); return; }
+        if (results.length === 1) { desktop.fullAccess = results[0]; yield* tool(handoff); return; }
+        yield* say(results[1]);
+      } };
+      assert.match(await prompt(agents.chief, desktopAsk), /See you tomorrow/);
+      assert.match(desktop.fullAccess, /完全权限/);
+      assert.doesNotMatch(desktop.fullAccess, /rejected/);
+      assert.equal(scenario.requests, 1);
+      approval.setPolicy(agents.chief, 'ask');
+      // Desktop 2026-12-03: "交给杂活哥翻译 …" (a task verb right after the name) is a direct handoff:
+      // no approval or dispatch review, one Sidekick run.
+      const shown = events(agents.chief).filter(event => event.type === 'approval/asked').length, reviewed = reviews.length;
+      scenario = { requests: 0, async *chief(results) {
+        if (!results.length) { yield* tool(handoff); return; }
+        desktop.verbHandoff = results[0]; yield* say(results[0]);
+      } };
+      assert.match(await prompt(agents.chief, '交给杂活哥翻译 loop transformer'), /See you tomorrow/);
+      assert.equal(scenario.requests, 1);
+      assert.equal(events(agents.chief).filter(event => event.type === 'approval/asked').length, shown);
+      assert.equal(reviews.length, reviewed);
+      // Desktop 2026-12-03: a Sidekick chat that kept another route (the desktop chat kept the Host
+      // default) still runs on Sidekick's chosen model instead of failing the route check.
+      agents.sidekick.model.select({ provider: 'dp-loopback', model: 'fixture' });
+      scenario = { requests: 0, sidekick: [], async *chief() { yield* say('Chief is not part of this check'); } };
+      desktop.keptRoute = await prompt(agents.sidekick, '把“loop transformer”翻成中文');
+      assert.deepEqual(scenario.sidekick, ['economy']);
+      assert.match(desktop.keptRoute, /循环 Transformer/);
+      scenario = undefined;
+      await report('verified', { status: 'PASS', generations: roster.map(bot => bot.createdAt), chiefSession: agents.chief.id, mentions, groupAnswer, partial, reviews, cases, desktop, placement });
       console.log('B4_WEB_READY');
     })().catch(async error => {
       const traces = Object.fromEntries(Object.entries(agents).map(([id, agent]) => [id, events(agent).filter(e => ['turn/end','tool/result','assistant/message'].includes(e.type)).slice(-10)]));

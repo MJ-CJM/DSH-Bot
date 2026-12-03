@@ -1,4 +1,4 @@
-import { builtinDescription } from '../builtin-cards.js';
+import { builtinDescription, builtinPersona } from '../builtin-cards.js';
 import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
 import {ResponsibilityWorkspace} from "../proactive/ResponsibilityWorkspace.js";
 import {GovernancePanel} from "../proactive/GovernancePanel.js";
@@ -149,7 +149,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
           onShowAll={() => { setPanel('work'); document.getElementById(`${uid}-work`)?.focus(); }} t={t} /></div>}
         <section data-bot-persona={bot.id} className={detailStyles.section}>
           <Button variant="ghost" onClick={() => { setPanel('settings'); setSettingsPanel('profile'); model.cancelNavigation(); }}>{t('card.edit')}</Button>
-          <h2>{t('persona.title')}</h2><p className={detailStyles.persona}>{bot.persona.prefix || t('persona.empty')}</p>
+          <h2>{t('persona.title')}</h2><p className={detailStyles.persona}>{builtinPersona(bot, t('activity.locale')) || t('persona.empty')}</p>
           {page.onEditPersona && <Button variant="ghost" disabled={busy || model.navigating || !model.ready} onClick={() => navigation.leave(() => { void model.navigate(async () => { await page.onEditPersona?.(bot); }, 'errors.start'); })}>{t('persona.edit')}</Button>}
           <dl className={detailStyles.facts}><dt>{t('manage.model')}</dt><dd>{bot.model ? `${bot.model.provider} / ${bot.model.model}` : t('capabilities.modelDefault')}</dd>
             <dt>{t('memory.title')}</dt><dd>{t(bot.memory.enabled ? 'detail.memoryEnabled' : 'memory.disabled')}</dd></dl>
@@ -270,12 +270,14 @@ function BotWorkSection({ page, model, bot, active, onSettings, children }: {
       }} onOpen={page.onOpenSession} t={t} />}
     {children}
     {/* These independent reads can fill their panels after the work link is focused. */}
-    {active && proactive && snapshot.status?.state !== 'disabled' && <div className={`${detailStyles.section} ${workspaceStyles.content}`}>
+    {/* Optional power-user tools stay folded so enabling follow-ups does not flood the everyday task view. */}
+    {active && proactive && snapshot.status?.state !== 'disabled' && <details className={`${detailStyles.section} ${workspaceStyles.content}`} data-proactive-advanced="">
+      <summary>{t('responsibility.advanced')}</summary>
       {proactiveResponsibilities && <ResponsibilityWorkspace bot={bot} actions={proactiveResponsibilities}
         status={snapshot.status} refresh={refresh} loading={snapshot.loading} failed={!!snapshot.error} t={t} />}
       {proactiveGovernance && <GovernancePanel actions={proactiveGovernance} source={snapshot.status?.localFeedScope} refresh={refresh} t={t} />}
       {proactiveFeedback && <FeedbackWorkspace owner={owner} actions={proactiveFeedback} t={t}
         onSettings={setting => onSettings(setting === 'notifications' ? 'notifications' : setting === 'workspace' ? 'profile' : 'capabilities')} />}
-    </div>}
+    </details>}
   </>;
 }

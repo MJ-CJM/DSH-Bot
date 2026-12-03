@@ -666,11 +666,11 @@
   width: 100%;
   min-width: 0;
   min-height: max-content;
-  overflow-x: auto;
   padding: 2px 0;
 }
-.overviewTabs > div { min-width: max-content; }
-.overviewTabs [role="tab"] { padding-inline: 10px; white-space: nowrap; }
+/* Five equal columns always fit; a long label wraps instead of hiding later tabs. */
+.overviewTabs > div { min-width: 0; }
+.overviewTabs [role="tab"] { height: auto; min-height: 34px; min-width: 0; padding: 4px 6px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 .memberOverview,
 .activityOverview {
   display: grid;
@@ -1555,16 +1555,22 @@
 .groupDetailsTabs {
   min-width: 0;
   min-height: max-content;
-  overflow-x: auto;
   padding-block: 2px;
 }
+/* Equal columns always fit the panel: a long label wraps instead of pushing later tabs out of view. */
 .groupDetailsTabs > div {
-  min-width: max-content;
+  min-width: 0;
 }
 .groupDetailsTabs [role="tab"] {
-  padding-inline: 8px;
+  height: auto;
+  min-height: 34px;
+  min-width: 0;
+  padding: 4px;
   font-size: 12px;
-  white-space: nowrap;
+  line-height: 15px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 .groupDetails > [role="tabpanel"] {
   min-width: 0;
@@ -1684,4 +1690,67 @@
   margin: 0;
   font-size: 12px;
   color: var(--dsw-alias-label-secondary);
+}
+.createMore {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+.createMore > summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+.createMore[open] > summary {
+  margin-bottom: 8px;
+}
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+
+/* Shared inputs in the group materials tab: compact cards, same type scale as the panel. */
+.materialInputs,
+.materialResults {
+  display: grid;
+  gap: 8px;
+}
+.materialResults > [data-group-result] {
+  justify-content: flex-start;
+  height: auto;
+  min-height: 36px;
+  padding-block: 6px;
+  text-align: start;
+}
+.materialResultLabel {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.materialResultLabel > small {
+  overflow: hidden;
+  font-size: 12px;
+  color: var(--dsw-alias-label-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.materialInputs > article {
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-primary);
+}
+.materialInputs > article > p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

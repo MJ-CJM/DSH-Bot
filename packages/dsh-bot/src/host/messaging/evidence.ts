@@ -1,6 +1,7 @@
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import type { MessageRecord } from '../../shared/messaging.js';
 import { digest } from '../common/operations.js';
+import { isSidekickRefusal, SIDEKICK_MODEL_CODE } from './peer-failure.js';
 /** Replay the complete durable log, never a compressed context window. */
 export function messageEvidence(record: MessageRecord, events: readonly SessionEvent[]) {
   const queues: { 'next-turn': string[]; 'next-step': string[] } = {
@@ -18,6 +19,7 @@ export function messageEvidence(record: MessageRecord, events: readonly SessionE
     ended = false,
     interrupted = false,
     crashClosed = false,
+    failure: string | undefined,
     assistant = false;
   for (let i = 0; i < events.length; i++) {
     const e = events[i];
@@ -49,6 +51,12 @@ export function messageEvidence(record: MessageRecord, events: readonly SessionE
       ended = true;
       interrupted = e.data.reason.kind !== 'completed';
       crashClosed = e.data.reason.kind === 'interrupted';
+      // Only a machine code leaves the recipient's chat: the kind, plus a short error code.
+      const reason = e.data.reason;
+      const error = reason.kind === 'error' ? (reason as { error?: { code?: unknown; message?: unknown } }).error : undefined;
+      const code = typeof error?.message === 'string' && isSidekickRefusal(error.message) ? SIDEKICK_MODEL_CODE
+        : typeof error?.code === 'string' && /^[A-Za-z0-9_./-]{1,64}$/u.test(error.code) ? error.code : 'unknown';
+      failure = reason.kind === 'completed' ? undefined : reason.kind === 'error' ? `turn:error:${code}` : `turn:${reason.kind}`;
     }
   }
   return {
@@ -61,6 +69,7 @@ export function messageEvidence(record: MessageRecord, events: readonly SessionE
     ended,
     interrupted,
     crashClosed,
+    failure,
     assistant,
   };
 }

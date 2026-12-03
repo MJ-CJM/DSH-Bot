@@ -102,6 +102,14 @@ try {
         await page.locator('[data-town-install-modal="L02"]').waitFor();
         await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
         await page.screenshot({ path: join(dir, `${locale}-install-modal.png`) });
+        // Review 2026-12-02 B2: fields read as meanings, examples are only hints, and empty fields
+        // never leak `{{…}}` or example facts (such as an allergy) into the persona.
+        const persona = page.locator('[data-town-persona-input]');
+        assert.doesNotMatch(await persona.inputValue(), /\{\{|海鲜过敏|偏辣/u);
+        await page.locator('[data-town-unfilled]').waitFor();
+        await page.locator('[data-town-param="2 人"]').fill('3 人');
+        assert.match(await persona.inputValue(), /几个人吃：3 人/u);
+        await page.screenshot({ path: join(dir, `${locale}-install-modal-filled.png`) });
         await page.locator('[data-town-install-submit]').click();
 
         // Landing in Bot chat shows FirstChatHint with starterPrompt.
@@ -133,10 +141,14 @@ try {
         // Open manual GroupEditor and confirm routing mode + member roles + collaboration fields are exposed directly.
         await openBotsPanel(page, 'Bots');
         await page.getByRole('button', { name: ui['groups.title'], exact: true }).click();
-        await page.getByRole('button', { name: ui['groups.create'], exact: true }).click();
-        await page.locator('[data-group-routing-section]').waitFor();
-        assert.equal(await page.locator('[data-group-routing-section]').evaluate((el) => Boolean(el.closest('details'))), false);
+        await page.getByRole('button', { name: ui['groups.create'], exact: true }).first().click();
         const editorForm = page.locator(`form[aria-label="${ui['groups.create']}"]`);
+        // Review 2026-12-02 U1/U2: no history consent for a new group; advanced choices sit under More settings.
+        assert.equal(await editorForm.locator('input[required]').count(), 0);
+        await page.screenshot({ path: join(dir, `${locale}-group-editor-compact.png`) });
+        await editorForm.locator('[data-group-create-more] > summary').click();
+        await page.locator('[data-group-routing-section]').waitFor();
+        assert.equal(await page.locator('[data-group-routing-section]').evaluate((el) => Boolean(el.closest('[data-group-create-more]'))), true);
         await editorForm.locator('input').first().fill('手工分工测试群');
         const memberChecks = editorForm.locator('fieldset').first().locator('input[type="checkbox"]');
         await memberChecks.nth(0).check();
@@ -151,7 +163,7 @@ try {
         await editorForm.locator('[data-group-editor-starter]').fill('请配合完成这份方案核验。');
         await page.screenshot({ path: join(dir, `${locale}-group-editor.png`) });
         assert.equal(await editorForm.locator('[data-group-auto-allow-export] input[type="checkbox"]').isChecked(), true);
-        await editorForm.locator('input[required]').check();
+        assert.equal((await editorForm.locator('button[type="submit"]').innerText()).trim(), ui['groups.createSubmit']);
         await editorForm.locator('button[type="submit"]').click();
         await page.locator('[data-group-fill-starter]').waitFor();
 

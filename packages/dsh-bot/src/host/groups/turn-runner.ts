@@ -1,4 +1,5 @@
 import { releaseRelayAnswer, readRelayAnswer } from './relay-answer.js';
+import { visibleOutput } from '../common/visible-output.js';
 import { guestContext } from './guest-question.js';
 import { groupMemoryWriteStatus } from './memory-status.js';
 import { readableGroupMessages, groupMessageDigests } from './context-flow.js';
@@ -260,7 +261,7 @@ export class GroupTurnRunner {
       }
       if (t.guestQuestion && (d.childSessionId !== childId || !d.childMessageId ||
         (await this.state.bot(d.bot)).updatedAt !== d.botRevision)) throw new OperationError('conflict');
-      const content = t.guestQuestion ? result.output.filter(block => block.type === 'text') : result.output;
+      const content = t.guestQuestion ? result.output.filter(block => block.type === 'text') : visibleOutput(result.output);
       const text = textOf(content);
       const completedGuest = !t.guestQuestion || result.stopReason === 'completed' && d.acceptedAt !== undefined;
       const hasContent = completedGuest && !d.skipped && !signal.aborted &&

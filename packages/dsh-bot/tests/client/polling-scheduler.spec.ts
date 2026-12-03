@@ -50,23 +50,29 @@ describe('one foreground polling scheduler per Client context', () => {
     expect(load).toHaveBeenCalledTimes(calls + 1);
   });
 
-  it('stops on blur/hidden and immediately refreshes both stores on foreground focus/visibility', async () => {
+  it('slows to the longest interval without focus, stops only while hidden, and refreshes on focus/visibility', async () => {
+    // Desktop 2026-12-02: a visible but unfocused window kept a group "running" forever.
     const { page, view, load, otherLoad } = setup(false); await settle();
-    expect(vi.getTimerCount()).toBe(0);
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(load).toHaveBeenCalledTimes(1);
-    page.focused = true; view.dispatchEvent(new Event('focus')); await settle();
-    expect(load).toHaveBeenCalledTimes(2); expect(otherLoad).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(1);
-    page.focused = false; view.dispatchEvent(new Event('blur'));
-    expect(vi.getTimerCount()).toBe(0);
-    page.visibilityState = 'hidden'; page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(29_999); expect(load).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1); expect(load).toHaveBeenCalledTimes(2);
     page.focused = true; view.dispatchEvent(new Event('focus')); await settle();
-    expect(load).toHaveBeenCalledTimes(2);
-    page.visibilityState = 'visible'; page.dispatchEvent(new Event('visibilitychange')); await settle();
     expect(load).toHaveBeenCalledTimes(3); expect(otherLoad).toHaveBeenCalledTimes(3);
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(5_000); expect(load).toHaveBeenCalledTimes(4);
+    page.focused = false; view.dispatchEvent(new Event('blur')); await settle();
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(29_999); expect(load).toHaveBeenCalledTimes(4);
+    await vi.advanceTimersByTimeAsync(1); expect(load).toHaveBeenCalledTimes(5);
+    page.visibilityState = 'hidden'; page.dispatchEvent(new Event('visibilitychange')); await settle();
+    expect(vi.getTimerCount()).toBe(0);
+    page.focused = true; view.dispatchEvent(new Event('focus')); await settle();
+    expect(load).toHaveBeenCalledTimes(5);
+    await vi.advanceTimersByTimeAsync(60_000); expect(load).toHaveBeenCalledTimes(5);
+    page.visibilityState = 'visible'; page.dispatchEvent(new Event('visibilitychange')); await settle();
+    expect(load).toHaveBeenCalledTimes(6); expect(otherLoad).toHaveBeenCalledTimes(6);
     await vi.advanceTimersByTimeAsync(5_000);
-    expect(load).toHaveBeenCalledTimes(4);
+    expect(load).toHaveBeenCalledTimes(7);
   });
 
   it('returns to 5 seconds on user interaction and refreshes explicit mutations immediately even in the background', async () => {
@@ -80,10 +86,11 @@ describe('one foreground polling scheduler per Client context', () => {
     await vi.advanceTimersByTimeAsync(5_000); expect(load).toHaveBeenCalledTimes(calls + 2);
     page.focused = false; view.dispatchEvent(new Event('blur'));
     await catalog.refresh(); expect(load).toHaveBeenCalledTimes(calls + 3);
-    expect(vi.getTimerCount()).toBe(0);
+    // Without focus only the slow fallback timer remains.
+    expect(vi.getTimerCount()).toBe(1);
   });
 
-  it('shares one change stream, refreshes both catalogs immediately and cancels it outside the foreground', async () => {
+  it('shares one change stream, refreshes both catalogs immediately and cancels it only while hidden', async () => {
     const runs: { signal: AbortSignal; push(): void; stopped: boolean }[] = [];
     const watch = vi.fn((signal: AbortSignal) => {
       let queued = 1; let wake: (() => void) | undefined;
@@ -105,13 +112,18 @@ describe('one foreground polling scheduler per Client context', () => {
     runs[0]?.push(); await settle();
     expect(load).toHaveBeenCalledTimes(calls + 1); expect(otherLoad).toHaveBeenCalledTimes(calls + 1);
     expect(vi.getTimerCount()).toBe(1);
+    // A visible window without focus still follows Host pushes.
     page.focused = false; view.dispatchEvent(new Event('blur')); await settle();
+    expect(runs[0]?.signal.aborted).toBe(false);
+    const blurred = load.mock.calls.length;
+    runs[0]?.push(); await settle();
+    expect(load).toHaveBeenCalledTimes(blurred + 1); expect(otherLoad).toHaveBeenCalledTimes(blurred + 1);
+    expect(vi.getTimerCount()).toBe(1);
+    page.focused = true; view.dispatchEvent(new Event('focus')); await settle();
+    expect(watch).toHaveBeenCalledTimes(1);
+    page.visibilityState = 'hidden'; page.dispatchEvent(new Event('visibilitychange')); await settle();
     expect(runs[0]?.signal.aborted).toBe(true); expect(runs[0]?.stopped).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
-    page.focused = true; view.dispatchEvent(new Event('focus')); await settle();
-    expect(watch).toHaveBeenCalledTimes(2);
-    page.visibilityState = 'hidden'; page.dispatchEvent(new Event('visibilitychange')); await settle();
-    expect(runs[1]?.signal.aborted).toBe(true);
     await ctx.fiber.dispose(); expect(vi.getTimerCount()).toBe(0);
   });
 

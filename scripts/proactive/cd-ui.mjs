@@ -42,6 +42,7 @@ export async function checkCdUI(host, dir) {
         assert.equal(await panel.getByLabel(t['proactive.documentName'],{exact:true}).isVisible(),true);
         assert.equal(await panel.getByRole('button',{name:t['proactive.documentSubmit'],exact:true}).isEnabled(),false);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+        await detail.locator('[data-proactive-advanced]').evaluateAll(nodes=>nodes.forEach(node=>{node.open=true;}));
         const feedback=detail.locator('[data-feedback-workflow]');
         const candidate=feedback.locator('[data-feedback-candidate]').first();
         await candidate.getByText(t['proactive.methodEvaluation'],{exact:true}).click();

@@ -1,3 +1,4 @@
+import { IM_PIN } from '../../src/shared/collaboration.js';
 import { openSettings } from './bot-ui-helpers.js';
 // @vitest-environment jsdom
 import { act } from 'react';
@@ -15,7 +16,14 @@ describe('U04/U05 public slot UI', () => {
       await openSettings(app, t === zh.ui ? 'zh' : 'en'); await click(button(app.container, t['team.title']));
       await vi.waitFor(() => expect(app.container.textContent).toContain(t['team.unsupported']));
       expect(app.remote.collaboration.ensure).not.toHaveBeenCalled();
-      await openSettings(app, t === zh.ui ? 'zh' : 'en'); await click(button(app.container, t['im.title']));
+      // Review 2026-12-02 U6: without a dsh-im plugin there is no IM tab at all.
+      await openSettings(app, t === zh.ui ? 'zh' : 'en');
+      expect([...app.container.querySelectorAll('button')].some(b => b.textContent === t['im.title'])).toBe(false);
+      app.remote.im.status.mockResolvedValue({ ok: true, value: { pin: IM_PIN, installed: true, contractDetected: true,
+        inboundSupported: false, outboundSupported: false, reason: 'consumer-gate-unverified' } } as never);
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      await vi.waitFor(() => expect([...app.container.querySelectorAll('button')].some(b => b.textContent === t['im.title'])).toBe(true));
+      await click(button(app.container, t['im.title']));
       expect(app.container.textContent).toContain(t['im.nextStep']);
       expect([...app.container.querySelectorAll('button')].some(b => b.textContent === t['im.bind'] || b.textContent === t['im.send'])).toBe(false);
       expect(app.container.textContent).toContain(t['im.gateHint']);

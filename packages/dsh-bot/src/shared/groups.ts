@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { botKeySchema, resourceId } from './integrations.js';
 import { botRecordFields, utf8Bytes } from './schema.js';
 import { GROUP_MEMBER_LIMIT } from './group-limits.js';
+import { concurrentMembersSchema } from './group-concurrency.js';
 export const GROUP_ROOT_PRESET = 'dsh-bot-group-root';
 export const GROUP_ATTACHMENT_LIMIT = 16;
 export const GROUP_TEXT_MAX_BYTES = 65536;
@@ -73,6 +74,8 @@ export const groupRecordSchema = z.strictObject({
   modelSelection: groupModelSelectionSchema.optional(),
   memberModelSelections: groupMemberModelSelectionsSchema.optional(),
   modelRevision: z.number().int().nonnegative().optional(),
+  /** This group's own simultaneous-member limit; absent (including older records) uses the plugin default. */
+  concurrentMembers: concurrentMembersSchema.optional(),
   nextMemberId: resourceId.optional(),
   membershipRevision: rev,
   exportApprovals: z.array(z.strictObject({ bot: botKeySchema, membershipRevision: rev,
@@ -331,6 +334,8 @@ const groupViewDeliverySchema = groupDeliverySchema.extend({
 export const groupViewSchema = groupSummarySchema.extend({
   /** Computed by the current Host; older responses omit it. */
   memberLimit: z.number().int().min(2).max(GROUP_MEMBER_LIMIT).optional(),
+  /** Plugin default used when the group has no `concurrentMembers`; older Hosts omit it. */
+  concurrentMembersDefault: concurrentMembersSchema.optional(),
   turns: z.array(groupTurnSchema),
   deliveries: z.array(groupViewDeliverySchema),
   messages: z.array(groupMessageSchema),

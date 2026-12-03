@@ -69,7 +69,7 @@ export function useRosterSave(actions: GroupActions, view: GroupView, target: re
   const pending = actions.memberEdits;
   const previous = pending.get(identity);
   const [phase, setPhase] = useState<SavePhase>(() => previous?.phase === 'saved' ? 'saved' : previous ? 'unknown' : 'idle');
-  const [refreshFailed, setRefreshFailed] = useState(previous?.phase === 'saved');
+  const [refreshFailed, setRefreshFailed] = useState(previous?.phase === 'saved' && previous.refreshFailed === true);
   const [latest, setLatest] = useState<GroupView>();
   const [failureKey, setFailureKey] = useState('groups.roster.failed');
   const lock = useRef(false);
@@ -78,8 +78,14 @@ export function useRosterSave(actions: GroupActions, view: GroupView, target: re
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
   const refreshSaved = async () => {
     setRefreshFailed(false);
+    const entry = pending.get(identity);
+    if (entry) entry.refreshFailed = false;
     try { await actions.refreshRoster(key); await afterRefresh?.(); pending.delete(identity); if (mounted.current) onClose(); }
-    catch { setRefreshFailed(true); }
+    catch {
+      const failed = pending.get(identity);
+      if (failed) failed.refreshFailed = true;
+      setRefreshFailed(true);
+    }
   };
   const markSaved = async () => {
     const entry = pending.get(identity);
@@ -91,6 +97,14 @@ export function useRosterSave(actions: GroupActions, view: GroupView, target: re
     lock.current = true;
     try { await refreshSaved(); } finally { lock.current = false; }
   };
+  // The refreshed view can remount this editor (its key follows the membership revision) while the
+  // instance that saved is still refreshing. The new instance finishes that refresh and closes.
+  const resumed = useRef(false);
+  useEffect(() => {
+    if (resumed.current || previous?.phase !== 'saved' || previous.refreshFailed) return;
+    resumed.current = true;
+    void refresh();
+  });
   const loadLatest = async () => {
     if (lock.current) return;
     lock.current = true;

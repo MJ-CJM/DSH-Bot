@@ -64,10 +64,13 @@ test('first enable is scoped and a lost response is checked with the original op
     await app.render(group);
     expect(app.node.textContent).not.toContain('followUp.unknown');
     expect(app.node.textContent).toContain('followUp.paused');
+    // Plain explanation of what shows up here, worded for the group scope.
+    expect(app.node.querySelector('[data-follow-up-hint]')?.textContent).toBe('followUp.hintGroup');
     await app.render(bot);
     await app.click('followUp.recheck');
     expect(followUpPolicy.mock.calls[1]).toEqual(followUpPolicy.mock.calls[0]);
     expect(app.node.textContent).toContain('followUp.enabled');
+    expect(app.node.querySelector('[data-follow-up-hint]')?.textContent).toBe('followUp.hint');
     expect(queryByRole(app.node, 'button', { name: 'followUp.enable' })).toBeNull();
     await app.click('followUp.pause');
     expect(followUpPolicy).toHaveBeenLastCalledWith({

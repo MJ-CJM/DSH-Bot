@@ -305,3 +305,51 @@ describe('explicit fresh native main recovery', () => {
     expect(await f.mains.find('alpha')).toEqual(fresh);
   }));
 });
+
+// Desktop 2026-12-03: a main created while its Bot model was unavailable stayed out of the Bots workspace.
+type Fixture = Awaited<ReturnType<typeof setup>>;
+function botsWorkspace(f: Fixture, { createdAt = 15, listed = [] as readonly string[] } = {}) {
+  const workspace = { id: 'bots', path: '/bots', createdAt: new Date(createdAt).toISOString(), sessionIds: [...listed],
+    attachSession: vi.fn(async (id: string) => { workspace.sessionIds.push(id); }) };
+  f.ctx.provide('workspaceRegistry', { list: () => [workspace], get: (id: string) => id === 'bots' ? workspace : undefined } as unknown as Context['workspaceRegistry']);
+  return workspace;
+}
+describe('Bot main placement in the shared Bots workspace', () => {
+  it('refuses an unavailable Bot model before native creation, so no unlisted session is left', async () => fixture(async f => {
+    f.ctx.provide('llm', { listProviders: () => [{ id: 'local' }], listModels: async () => [{ id: 'chat' }] } as unknown as Context['llm']);
+    f.change({ model: { provider: 'gone', model: 'chat' } });
+    await expect(f.mains.open('alpha')).rejects.toMatchObject({ code: 'bot/preset-failed',
+      message: "Bot 'alpha' model 'gone/chat' is unavailable: Provider 'gone' is unavailable" });
+    f.change({ model: { provider: 'local', model: 'other' } });
+    await expect(f.mains.fresh('alpha', 10, null)).rejects.toMatchObject({ code: 'bot/preset-failed',
+      message: "Bot 'alpha' model 'local/other' is unavailable: Model 'other' is not advertised by provider 'local'" });
+    expect(f.create).not.toHaveBeenCalled(); expect(f.rows).toHaveLength(0); expect(f.mains.boundSessionIds()).toEqual([]);
+    f.change({ model: { provider: 'local', model: 'chat' } });
+    expect(await f.mains.open('alpha')).toEqual({ sessionId: 'created-0' }); expect(f.create).toHaveBeenCalledOnce();
+  }));
+  it('attaches an adopted main that no workspace lists', async () => fixture(async f => {
+    const workspace = botsWorkspace(f), orphan = f.add('orphan', 5, { cwd: '/bots' });
+    expect(await f.mains.open('alpha')).toEqual({ sessionId: orphan.id });
+    expect(workspace.attachSession).toHaveBeenCalledExactlyOnceWith(orphan.id); expect(f.create).not.toHaveBeenCalled();
+    await f.mains.open('alpha'); expect(workspace.attachSession).toHaveBeenCalledOnce();
+  }));
+  it('repairs an unlisted bound main on open only, once per process, without blocking the open', async () => fixture(async f => {
+    const workspace = botsWorkspace(f), main = f.add('bound', 5, { cwd: '/bots' });
+    await f.table.put(JSON.stringify(['alpha', 10]), { botId: 'alpha', botCreatedAt: 10, sessionId: main.id });
+    expect(await f.mains.find('alpha')).toEqual({ sessionId: main.id }); expect(workspace.attachSession).not.toHaveBeenCalled();
+    workspace.attachSession.mockRejectedValueOnce(new Error('cwd no longer resolves'));
+    expect(await f.mains.open('alpha')).toEqual({ sessionId: main.id });
+    await f.mains.open('alpha'); expect(workspace.attachSession).toHaveBeenCalledOnce(); expect(workspace.sessionIds).toEqual([]);
+    await f.reopen(); await f.mains.open('alpha');
+    expect(workspace.attachSession).toHaveBeenCalledTimes(2); expect(workspace.sessionIds).toEqual([main.id]);
+  }));
+  it.each([
+    ['predates the Bots workspace', { createdAt: 25 }, '/bots'],
+    ['lives in another directory', {}, '/old-private-home'],
+    ['is already listed', { listed: ['main'] }, '/bots'],
+  ] as const)('leaves a main that %s where it is', async (_case, options, cwd) => fixture(async f => {
+    const workspace = botsWorkspace(f, options), main = f.add('main', 5, { cwd });
+    expect(await f.mains.open('alpha')).toEqual({ sessionId: main.id });
+    expect(workspace.attachSession).not.toHaveBeenCalled();
+  }));
+});
