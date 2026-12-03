@@ -185,3 +185,21 @@ test('attaches a file directly without configuring a source and preserves the or
     expect(f.actions.resume).toHaveBeenCalledTimes(1);
   } finally { await f.close(); }
 });
+
+test('pending tasks keep one read in flight while Host pushes arrive, then read once more (#79)', async () => {
+  const f = await fixture('en', true);
+  try {
+    expect(f.actions.pending).toHaveBeenCalledTimes(1);
+    let finish: (rows: TaskSupport[]) => void = () => {};
+    f.actions.pending.mockImplementation(() => new Promise<TaskSupport[]>(resolve => { finish = resolve; }));
+    await act(async () => { f.invalidate(); });
+    expect(f.actions.pending).toHaveBeenCalledTimes(2);
+    await act(async () => { for (let i = 0; i < 50; i++) f.invalidate(); });
+    expect(f.actions.pending).toHaveBeenCalledTimes(2);
+    await act(async () => { finish([]); });
+    expect(f.actions.pending).toHaveBeenCalledTimes(3);
+    await act(async () => { finish([snapshot()]); });
+    expect(f.actions.pending).toHaveBeenCalledTimes(3);
+    expect(f.element.querySelector('[data-pending-task-work="work"]')).not.toBeNull();
+  } finally { await f.close(); }
+});

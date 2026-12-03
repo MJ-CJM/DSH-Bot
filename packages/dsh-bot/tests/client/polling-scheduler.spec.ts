@@ -187,3 +187,140 @@ describe('one foreground polling scheduler per Client context', () => {
     }
   });
 });
+
+// #79: a running group pushes a change per group/turn/delivery write, faster than one
+// groups.view round trip. Every push used to cancel the read in flight, so no read ever
+// finished: a saved concurrency limit stayed on "default (4)" and a newly opened group
+// stayed on "loading" until the pushes stopped.
+describe('Host push bursts faster than one read', () => {
+  const READ_MS = 120, PUSH_MS = 55;
+  function pushHarness() {
+    let queued = 1; let wake: (() => void) | undefined;
+    const watch = vi.fn((signal: AbortSignal) => Object.assign((async function* () {
+      const abort = () => wake?.(); signal.addEventListener('abort', abort, { once: true });
+      try {
+        while (!signal.aborted) {
+          if (queued) { queued--; yield { revision: 0 }; continue; }
+          await new Promise<void>((resolve) => { wake = resolve; });
+        }
+      } finally { signal.removeEventListener('abort', abort); }
+    })(), { dispose() { wake?.(); } }));
+    const env = setup(true, { watch });
+    const push = () => { queued++; wake?.(); };
+    let burst: ReturnType<typeof setInterval> | undefined;
+    return {
+      ...env, watch, push,
+      startBurst() { burst = setInterval(push, PUSH_MS); },
+      stopBurst() { clearInterval(burst); },
+    };
+  }
+  /** A group view whose Host value changes when the user saves; each read takes READ_MS. */
+  function slowView(ctx: Context, host: { concurrentMembers?: number }) {
+    const reads = { started: 0, finished: 0, aborted: 0 };
+    const load = vi.fn(async (signal: AbortSignal) => {
+      reads.started++;
+      const value = host.concurrentMembers;
+      signal.addEventListener('abort', () => { reads.aborted++; }, { once: true });
+      await new Promise((resolve) => setTimeout(resolve, READ_MS));
+      reads.finished++;
+      return { view: { concurrentMembers: value } };
+    });
+    const view = createPollingCatalog(ctx, {} as { view?: { concurrentMembers?: number } }, load);
+    return { view, load, reads };
+  }
+
+  it('shows a saved value, then the plugin default, on the open page while pushes keep arriving', async () => {
+    const env = pushHarness(); await settle();
+    const host: { concurrentMembers?: number } = {};
+    const { view, reads } = slowView(env.ctx, host);
+    view.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(view.getSnapshot().view).toEqual({ concurrentMembers: undefined });
+    env.startBurst();
+    await vi.advanceTimersByTimeAsync(1_000);
+
+    host.concurrentMembers = 6; // setConcurrency committed on the Host
+    let saved = false; void view.refresh().then(() => { saved = true; });
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(saved).toBe(true);
+    expect(view.getSnapshot().view?.concurrentMembers).toBe(6);
+
+    delete host.concurrentMembers; // "Use default"
+    let restored = false; void view.refresh().then(() => { restored = true; });
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(restored).toBe(true);
+    expect(view.getSnapshot().view?.concurrentMembers).toBeUndefined();
+
+    // Pushes coalesce behind the read in flight: one read per round trip, not one per push.
+    const before = { ...reads };
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(reads.finished - before.finished).toBeGreaterThanOrEqual(Math.floor(8_000 / READ_MS) - 2);
+    expect(reads.started - before.started).toBeLessThanOrEqual(Math.ceil(8_000 / READ_MS) + 1);
+    // Only the two saves replaced a read (pre-mutation data); pushes never do.
+    expect(reads.aborted - before.aborted).toBe(0);
+    expect(before.aborted).toBe(2);
+    env.stopBurst();
+  });
+
+  it('loads a group opened during a push burst, and again after switching away and back', async () => {
+    const env = pushHarness(); await settle();
+    env.startBurst();
+    await vi.advanceTimersByTimeAsync(500);
+    const first = slowView(env.ctx, { concurrentMembers: 3 });
+    let release = first.view.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(first.view.getSnapshot()).toMatchObject({ loaded: true, view: { concurrentMembers: 3 } });
+
+    release(); first.view.dispose();
+    const other = slowView(env.ctx, {});
+    const releaseOther = other.view.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(other.view.getSnapshot()).toMatchObject({ loaded: true, view: { concurrentMembers: undefined } });
+
+    releaseOther(); other.view.dispose();
+    const back = slowView(env.ctx, { concurrentMembers: 3 });
+    release = back.view.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(back.view.getSnapshot()).toMatchObject({ loaded: true, view: { concurrentMembers: 3 } });
+    release();
+    env.stopBurst();
+  });
+
+  it('follows pushes that arrive during a read with exactly one read that starts after them', async () => {
+    const env = pushHarness(); await settle();
+    const host: { concurrentMembers?: number } = {};
+    const { view, load } = slowView(env.ctx, host);
+    view.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    const calls = load.mock.calls.length;
+    env.push(); await settle();
+    expect(load).toHaveBeenCalledTimes(calls + 1);
+    host.concurrentMembers = 6;
+    env.push(); env.push(); await settle();
+    expect(load).toHaveBeenCalledTimes(calls + 1);
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(load).toHaveBeenCalledTimes(calls + 2);
+    expect(view.getSnapshot().view?.concurrentMembers).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(READ_MS); await settle();
+    expect(view.getSnapshot().view?.concurrentMembers).toBe(6);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(load).toHaveBeenCalledTimes(calls + 2);
+  });
+
+  it('still replaces a read that hangs on the old carrier when the connection resets', async () => {
+    const env = pushHarness(); await settle();
+    let hang = true;
+    const load = vi.fn(async (signal: AbortSignal) => {
+      if (hang) { hang = false; return new Promise<{ n: number }>((_, reject) => { signal.addEventListener('abort', () => reject(new Error('aborted'))); }); }
+      return { n: 1 };
+    });
+    const store = createPollingCatalog(env.ctx, { n: 0 }, load);
+    store.subscribe(() => {}); await settle();
+    env.push(); await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    expect(store.getSnapshot().loaded).toBe(false);
+    env.ctx.emit('connection/reset'); await settle();
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(store.getSnapshot()).toMatchObject({ loaded: true, n: 1 });
+  });
+});

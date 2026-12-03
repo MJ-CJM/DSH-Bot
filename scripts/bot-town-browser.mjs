@@ -167,7 +167,7 @@ try {
         await editorForm.locator('button[type="submit"]').click();
         await page.locator('[data-group-fill-starter]').waitFor();
 
-        // Verify new IA in zh-CN light mode: row click opens Group detail with 4 unified tabs, inline member role editing, single-save rules, clean settings, and Bot detail group list.
+        // Verify new IA in zh-CN light mode: row click opens Group detail with 5 unified tabs, inline member role editing, single-save rules, clean settings, and Bot detail group list.
         await openBotsPanel(page, 'Bots');
         await page.getByRole('button', { name: ui['groups.title'], exact: true }).click();
         const customRow = page.locator('[data-group-directory-row]').filter({ hasText: '手工分工测试群' }).first();
@@ -183,6 +183,7 @@ try {
           ui['groups.view.membersRoles'],
           ui['groups.view.rules'],
           ui['groups.view.activity'],
+          ui['botMode.materials'],
           ui['groups.view.settings'],
         ]);
         await overview.getByRole('button', { name: ui['groups.open'], exact: true }).waitFor();
@@ -234,7 +235,7 @@ try {
         await page.locator(`[data-group-overview="${customGroupId}"]`).waitFor();
       } else {
         // Verify GroupDirectory More menu exposes Save Team to My Town (and omits redundant Profile),
-        // row click opens Group detail with 4 unified tabs, inline roster cancel works, single-save rules, clean settings, and Bot detail group list in dark mode.
+        // row click opens Group detail with 5 unified tabs, inline roster cancel works, single-save rules, clean settings, and Bot detail group list in dark mode.
         await page.getByRole('button', { name: ui['groups.title'], exact: true }).click();
         const moreBtn = page.getByRole('button', { name: `${ui['card.more']} · 手工分工测试群`, exact: true });
         await moreBtn.click();
@@ -253,6 +254,7 @@ try {
           ui['groups.view.membersRoles'],
           ui['groups.view.rules'],
           ui['groups.view.activity'],
+          ui['botMode.materials'],
           ui['groups.view.settings'],
         ]);
         await overview.locator('[data-group-member-role]').filter({ hasText: '首席统筹' }).waitFor();

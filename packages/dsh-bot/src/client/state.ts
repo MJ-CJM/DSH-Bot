@@ -8,6 +8,7 @@ import {
   sharedPollingScheduler,
   validatePollInterval,
   type PollingOptions,
+  type RefreshReason,
 } from './polling-scheduler.js';
 import { structuralEqual } from './structural-equal.js';
 export {
@@ -114,6 +115,8 @@ export function createPollingCatalog<Payload>(
   let epoch = 0;
   let disposed = false;
   let controller: AbortController | undefined;
+  /** A Host push arrived while a read was in flight; read again once it settles. */
+  let stale = false;
   let releaseScheduler: (() => void) | undefined;
   const waiters = new Set<{ epoch: number; resolve: () => void }>();
   const flushWaiters = (upToEpoch?: number) => {
@@ -133,6 +136,7 @@ export function createPollingCatalog<Payload>(
   };
   const cancelRead = () => {
     epoch++;
+    stale = false;
     controller?.abort();
     controller = undefined;
   };
@@ -162,6 +166,8 @@ export function createPollingCatalog<Payload>(
       return changed;
     } finally {
       if (controller === request) controller = undefined;
+      // Pushes during this read changed Host data after it started: follow up once.
+      if (stale && !disposed && current === epoch) void read(false);
     }
   };
   const refresh = (): Promise<void> => {
@@ -174,8 +180,14 @@ export function createPollingCatalog<Payload>(
   };
   const source = {
     polling: false,
-    // Slow requests finish instead of being starved by periodic invalidation.
-    refresh: (supersede: boolean) => (!supersede && controller ? Promise.resolve(undefined) : read(false)),
+    refresh: (reason: RefreshReason): Promise<boolean | undefined> => {
+      if (!controller || reason === 'supersede') return read(false);
+      // Slow requests finish instead of being starved by periodic invalidation. A running
+      // group pushes faster than one view read; cancelling on every push meant no read ever
+      // completed and the page kept its old snapshot (#79). Coalesce pushes into one follow-up.
+      if (reason === 'push') stale = true;
+      return Promise.resolve(undefined);
+    },
   };
   const stop = () => {
     cancelRead();

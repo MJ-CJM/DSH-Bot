@@ -70,10 +70,17 @@ export function PendingTaskSupport({ actions, open, t }: PropsLocale<'dsh-bot'> 
 }) {
   const [rows, setRows] = useState<TaskSupport[]>([]), [failed, setFailed] = useState(false);
   useEffect(() => {
-    let active = true, generation = 0;
-    const refresh = () => { const epoch = ++generation; void actions.pending().then(value => {
-      if (active && epoch === generation) { setRows(value); setFailed(false); }
-    }, () => { if (active && epoch === generation) setFailed(true); }); };
+    // One read at a time; pushes during it ask for one more afterwards. A running group pushes
+    // faster than a read, and a request per push filled the browser's connections to the Host (#79).
+    let active = true, reading = false, again = false;
+    const refresh = () => {
+      if (!active) return;
+      if (reading) { again = true; return; }
+      reading = true; again = false;
+      void actions.pending().then(value => { if (active) { setRows(value); setFailed(false); } },
+        () => { if (active) setFailed(true); })
+        .finally(() => { reading = false; if (again) refresh(); });
+    };
     const off = actions.subscribe?.(refresh); refresh();
     return () => { active = false; off?.(); };
   }, [actions]);
