@@ -9,10 +9,15 @@ export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'sessio
 export function apply(ctx, config) {
   ctx.effect(() => {
     let calls = 0, sideEffects = 0, agent, slowWelcome = false, enteredSlow = false;
-    const caps = [];
+    const caps = [], switchedCalls = [];
+    const newProvider = 'dp-onboarding-selected';
+    const newModel = 'selected-fixture';
     const releases = [], save = (name, value) => writeFile(resolve(config.outputDir, `${name}.json`), JSON.stringify(value, null, 2));
     class Adapter extends LlmAdapter {
-      async listModels(provider) { return [{ provider, id: 'fixture', name: 'Onboarding synthetic fixture' }]; }
+      async listModels(provider) {
+        return [{ provider, id: provider === newProvider ? newModel : 'fixture', name: 'Onboarding synthetic fixture', context: { contextWindow: 100000 } }];
+      }
+      async resolveModel(provider, model) { return (await this.listModels(provider)).find(entry => entry.id === model); }
       async *stream(options) {
         calls++; caps.push(options.maxTokens);
         const input = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && ['user', 'dsh-bot-onboarding'].includes(e.data.source.kind));
@@ -20,11 +25,16 @@ export function apply(ctx, config) {
           enteredSlow = true;
           await new Promise((_resolve,reject)=>{ const abort=()=>reject(options.signal.reason ?? new Error('aborted')); if(options.signal.aborted)abort();else options.signal.addEventListener('abort',abort,{once:true}); });
         }
-        if (input?.data.source.kind === 'dsh-bot-onboarding' && !agent.session.snapshotEvents().some(e => e.type === 'tool/result')) {
-          const id = ToolCallId('welcome-denied'), args = '{}';
+        const switched = input?.data.source.rpcId === 'after-onboarding';
+        if (switched) switchedCalls.push({ provider: options.provider, model: options.model, maxTokens: options.maxTokens });
+        if ((switched && switchedCalls.length === 1)
+            || (input?.data.source.kind === 'dsh-bot-onboarding' && !agent.session.snapshotEvents().some(e => e.type === 'tool/result'))) {
+          const id = ToolCallId(switched ? 'ordinary-tool' : 'welcome-denied');
+          const name = switched ? 'read' : 'onboarding_fixture';
+          const args = switched ? JSON.stringify({ file_path: resolve(config.outputDir, 'budget-input.json') }) : '{}';
           yield { type: 'block-start', index: 0, blockType: 'tool-call' };
-          yield { type: 'tool-call-delta', index: 0, id, name: 'onboarding_fixture', argumentsDelta: args };
-          yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'onboarding_fixture', arguments: args } };
+          yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args };
+          yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } };
           yield { type: 'finish', reason: { kind: 'tool-calls' } }; return;
         }
         const text = input?.data.source.kind === 'dsh-bot-onboarding' ? 'Hello. What should I help with first?' : 'NORMAL_USER_REPLY';
@@ -44,7 +54,7 @@ export function apply(ctx, config) {
         assert.equal(ctx.agents.get(receipt.sessionId),undefined); assert.deepEqual(ctx.llm.listProviders(),[]);
         await save('cold-result',{status:'PASS',receipt,coldNoAgentWake:true,calls:0,realModelRequests:0}); console.log('ONBOARDING_NATIVE_DONE'); return;
       }
-      releases.push(ctx.llm.registerAdapter(['dp-b6b'], new Adapter())); await ctx.dshBots.waitUntilReady();
+      releases.push(ctx.llm.registerAdapter(['dp-b6b', newProvider], new Adapter())); await ctx.dshBots.waitUntilReady();
       const operationId = randomUUID();
       const creation = {operationId,language:'en',bot:{id:'onboarding-native',name:'Onboarding native',memory:{enabled:false,injectLimit:0}}};
       const bot = await ctx.dshBots.createForChat(creation);
@@ -63,10 +73,24 @@ export function apply(ctx, config) {
       assert.equal(events.filter(e=>e.type==='user/message' && e.data.source.kind==='user').length,0);
       assert.equal(sideEffects,0); assert.ok(events.some(e=>e.type==='tool/result' && e.data.message.isError));
       assert.ok(events.some(e=>e.type==='assistant/message' && JSON.stringify(e.data).includes('What should I help')));
+      await save('budget-input','ORDINARY_TOOL_RESULT');
+      await ctx.sessionController.selectModel({sessionId:agent.id,provider:newProvider,model:newModel});
       await ctx.sessionController.prompt({sessionId:agent.id,requestId:'after-onboarding',mode:'queue',content:[{type:'text',text:'USER_TASK'}]},new AbortController().signal); await agent.whenIdle();
       assert.ok(agent.session.snapshotEvents().some(e=>e.type==='assistant/message'&&JSON.stringify(e.data).includes('NORMAL_USER_REPLY')));
       assert.ok(await ctx.sessions.flush(agent.session));
-      assert.equal(caps[0],256); assert.notEqual(caps.at(-1),256);
+      assert.equal(caps[0],256);
+      assert.equal(switchedCalls.length,2);
+      for (const call of switchedCalls) {
+        assert.equal(call.provider,newProvider);
+        assert.equal(call.model,newModel);
+        assert.equal(call.maxTokens,undefined,'ordinary tool steps must use the selected model’s normal output budget');
+      }
+      const ordinaryEvents = agent.session.snapshotEvents().slice(events.length);
+      const ordinaryHeader = ordinaryEvents.find(e => e.type === 'request/header')?.data.header.config;
+      assert.equal(ordinaryHeader?.model,newModel);
+      assert.equal(ordinaryHeader.maxTokens,undefined);
+      assert.ok(ordinaryEvents.some(e => e.type === 'tool/result' && !e.data.message.isError && JSON.stringify(e.data.message).includes('ORDINARY_TOOL_RESULT')));
+      await save('selected-model-budget',{status:'PASS',welcomeMaxTokens:caps[0],switchedCalls,ordinaryHeader,realModelRequests:0});
       const fastSessionId=agent.id;
       const slowOperationId=randomUUID(); await ctx.dshBots.createForChat({operationId:slowOperationId,language:'en',bot:{id:'slow-welcome',name:'Slow welcome',memory:{enabled:false,injectLimit:0}}});
       const slowMain=await ctx.dshBots.openConversation('slow-welcome'); agent=(await ctx.sessionController.resolveAgent(slowMain.sessionId)).agent;

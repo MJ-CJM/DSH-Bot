@@ -69,22 +69,101 @@ describe('onboarding durable eligibility and conservative recovery', () => {
     await f.table.put(JSON.stringify(['alpha',10]),{...row,state:'uncertain'}); expect(owns()).toBe(false);
     expect(onboardingPrompt(f.bot,'zh')).toContain(JSON.stringify({ name:f.bot.name,responsibility:'' }));
   }));
-  it('restores only the exact welcome header and survives cancellation before a later user header is admitted', async () => fixture(async f => {
-    const draft = createUserMessage({ content:[{type:'text',text:'welcome'}],source:{kind:'dsh-bot-onboarding',botId:'alpha',botCreatedAt:10,operationId:f.operationId,sessionId:'main',inputId:'x',context:{form:'notice',summary:'Introduction'}} });
-    const message={...draft,source:{...draft.source,inputId:draft.id}},id=JSON.stringify(['alpha',10]);
-    await f.table.put(id,{botId:'alpha',botCreatedAt:10,operationId:f.operationId,sessionId:'main',state:'completed',updatedAt:1,input:message,controls:{priorMaxTokens:8192,cap:256,provider:'synthetic',model:'fixture'}});
-    f.events.push({type:'turn/start',data:{turn:1},seq:0},{type:'user/message',data:message,seq:1},{type:'request/header',data:{},seq:2});
-    const resolved={provider:'synthetic',model:'fixture',maxTokens:256};
-    expect((await f.service.requestConfig(f.agent as unknown as Agent,resolved,false)).maxTokens).toBe(8192);
+  it('retries restoration after an aborted request and keeps an independent budget on the same model', async () => fixture(async f => {
+    const { resolveConfig, header, add, id, controls } = await completeWelcome(f, 8192);
+    expect((await resolveConfig(welcomeRoute)).maxTokens).toBe(8192);
     expect(f.table.get(id)?.controls?.restored).not.toBe(true);
-    // An abort before header admission leaves exactly the same native header.
-    expect((await f.service.requestConfig(f.agent as unknown as Agent,resolved,false)).maxTokens).toBe(8192);
-    // A receipt marker may survive while a newer Session header does not.
-    await f.table.update(id,current=>({...current,controls:{...current.controls,cap:256,provider:'synthetic',model:'fixture',restored:true}}));
-    expect((await f.service.requestConfig(f.agent as unknown as Agent,resolved,false)).maxTokens).toBe(8192);
-    f.events.push({type:'turn/start',data:{turn:2},seq:3},{type:'request/header',data:{},seq:4});
-    expect((await f.service.requestConfig(f.agent as unknown as Agent,resolved,false)).maxTokens).toBe(256);
-    expect(f.table.get(id)?.controls?.restored).toBe(true);
+    // No native header was admitted for the aborted request, even if the other store flushed first.
+    await f.table.update(id, current => ({ ...current, controls: { ...controls, restored: true } }));
+    expect((await resolveConfig(welcomeRoute)).maxTokens).toBe(8192);
+    add('turn/start', { turn: 2 });
+    header({ ...welcomeRoute, maxTokens: 8192 });
+    expect((await resolveConfig(welcomeRoute)).maxTokens).toBe(256);
   }));
 
+  it('drops the welcome limit after model selection without changing the chosen route or other call options', async () => fixture(async f => {
+    const { resolveConfig, add } = await completeWelcome(f);
+    add('model/selection', selectedRoute);
+    add('turn/start', { turn: 2 });
+    const resolved = { ...selectedRoute, temperature: 0.45 };
+    expect(await resolveConfig(resolved)).toEqual(resolved);
+    expect(await resolveConfig({ ...resolved, maxTokens: 4096 })).toEqual({ ...resolved, maxTokens: 4096 });
+    expect(await resolveConfig({ ...resolved, maxTokens: 256 })).toEqual(resolved);
+    // Cancellation before admission must leave the same restoration available to the retry.
+    expect(await resolveConfig({ ...resolved, maxTokens: 256 })).toEqual(resolved);
+  }));
+
+  it('preserves a subsequent explicit limit matching an admitted adapter default', async () => fixture(async f => {
+    const { resolveConfig, add } = await completeWelcome(f);
+    const capped = { ...selectedRoute, maxTokens: 256 };
+    add('model/selection', selectedRoute);
+    add('turn/start', { turn: 2 });
+    // Native preparation can materialize the same numeric value after the plugin has removed its cap.
+    add('request/header', { header: { config: capped, adapterDefaults: { maxTokens: true } }, reason: 'change' });
+    expect(await resolveConfig(capped)).toEqual(capped);
+  }));
+
+  it('preserves a same-model 256 from an admitted ordinary header without an intervening selection', async () => fixture(async f => {
+    const { resolveConfig, add, header } = await completeWelcome(f, 8192);
+    add('turn/start', { turn: 2 });
+    header(welcomeRoute);
+    expect(await resolveConfig(welcomeRoute)).toEqual(welcomeRoute);
+  }));
+
+  it('keeps an explicit budget from before the welcome when the user changes models', async () => fixture(async f => {
+    const { resolveConfig, add } = await completeWelcome(f, 8192);
+    add('model/selection', selectedRoute);
+    add('turn/start', { turn: 2 });
+    expect(await resolveConfig({ ...selectedRoute, maxTokens: 256 })).toEqual({ ...selectedRoute, maxTokens: 8192 });
+  }));
+
+  it('preserves an independently seeded resume header with the same limit', async () => fixture(async f => {
+    const { resolveConfig, add, header } = await completeWelcome(f);
+    const capped = { ...selectedRoute, maxTokens: 256 };
+    add('model/selection', selectedRoute);
+    add('turn/start', { turn: 2 });
+    header(capped, 'resume');
+    expect(await resolveConfig(capped)).toEqual(capped);
+  }));
+
+  it('recovers an existing conversation with capped headers on the selected model and an old restored receipt', async () => fixture(async f => {
+    const { resolveConfig, add, header, id, controls } = await completeWelcome(f);
+    await f.table.update(id, current => ({ ...current, controls: { ...controls, restored: true } }));
+    add('model/selection', selectedRoute);
+    add('turn/start', { turn: 2 });
+    const capped = { ...selectedRoute, maxTokens: 256 };
+    header(capped);
+    add('turn/end', { turn: 2, reason: { kind: 'max-tokens' } });
+    add('turn/start', { turn: 3 });
+    expect(await resolveConfig(capped)).toEqual(selectedRoute);
+    header(selectedRoute);
+    // Once native history proves the inherited cap ended, a new 256 is an independent choice.
+    header(capped);
+    expect(await resolveConfig(capped)).toEqual(capped);
+  }));
 });
+
+const welcomeRoute = { provider: 'fixture-a', model: 'first', maxTokens: 256 };
+const selectedRoute = { provider: 'fixture-b', model: 'second' };
+
+async function completeWelcome(f: Awaited<ReturnType<typeof setup>>, priorMaxTokens?: number) {
+  const draft = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: {
+    kind: 'dsh-bot-onboarding', botId: 'alpha', botCreatedAt: 10, operationId: f.operationId,
+    sessionId: 'main', inputId: 'x', context: { form: 'notice', summary: 'Introduction' },
+  } });
+  const message = { ...draft, source: { ...draft.source, inputId: draft.id } };
+  const controls = { priorMaxTokens, cap: 256, provider: welcomeRoute.provider, model: welcomeRoute.model };
+  const id = JSON.stringify(['alpha', 10]);
+  await f.table.put(id, { botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main',
+    state: 'completed', updatedAt: 1, input: message, controls });
+  const add = (type: string, data: unknown) => f.events.push({ type, data, seq: f.events.length });
+  const header = (config: Parameters<Onboarding['requestConfig']>[1], reason = 'change') =>
+    add('request/header', { header: { config }, reason });
+  add('turn/start', { turn: 1 });
+  add('user/message', message);
+  header(welcomeRoute, 'initial');
+  add('turn/end', { turn: 1, reason: { kind: 'completed' } });
+  const resolveConfig = (config: Parameters<Onboarding['requestConfig']>[1]) =>
+    f.service.requestConfig(f.agent as unknown as Agent, config, false);
+  return { resolveConfig, header, add, id, controls };
+}
