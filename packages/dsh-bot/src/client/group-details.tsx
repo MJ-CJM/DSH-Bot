@@ -9,6 +9,7 @@ import type { BotRecord } from '../shared/schema.js';
 import type { ExecutionBridge } from './group-execution.js';
 import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
+import { loadErrorKey, requiresRestart } from './restart-required.js';
 import { GroupAvatar } from './components/GroupAvatar.js';
 import { GroupOverview } from './components/GroupOverview.js';
 import { GroupMaterialsList } from './components/GroupMaterials.js';
@@ -54,7 +55,7 @@ function GroupMaterials({ summary, actions, t }: { summary: GroupSummary; action
   const catalog = owned?.id === groupId && owned.createdAt === groupCreatedAt ? owned.source : undefined;
   const { view, error } = useSyncExternalStore(catalog?.subscribe ?? subscribeNoMaterials, catalog?.getSnapshot ?? getEmptyMaterials, catalog?.getSnapshot ?? getEmptyMaterials);
   const key = groupKey(summary.group);
-  if (error) return <p role="alert">{t('groups.disconnected')} <button type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></p>;
+  if (error) return <p role="alert">{t(loadErrorKey(error, 'groups.disconnected'))}{!requiresRestart(error) && <> <button type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></>}</p>;
   if (!view) return <p role="status">{t('groups.loading')}</p>;
   if (view.group.id !== key.groupId || view.group.createdAt !== key.groupCreatedAt || view.group.rootSessionId !== summary.group.rootSessionId)
     return <p role="alert">{t('groups.disconnected')}</p>;
@@ -132,7 +133,7 @@ export function registerGroupDetails(ctx: Context, deps: Dependencies) {
       const summary = catalog.groups.find(({ group }) => group.rootSessionId === props.sessionId &&
         (!target || group.id === target.id && group.createdAt === target.createdAt));
       if (!visible) return null;
-      if (!summary) return <p role="status">{props.t(catalog.error ? 'groups.disconnected' : catalog.loaded ? 'navigation.targetMissing' : 'groups.loading')}</p>;
+      if (!summary) return <p role="status">{props.t(catalog.error ? loadErrorKey(catalog.error, 'groups.disconnected') : catalog.loaded ? 'navigation.targetMissing' : 'groups.loading')}</p>;
       return <GroupDetails key={JSON.stringify([summary.group.id, summary.group.createdAt, navigation.revision])} summary={summary} {...deps} close={() => { if (scope.sidebarRight.isExpanded()) scope.sidebarRight.toggleExpanded(); }} t={props.t} />;
     })), 'dsh-bot: group details body');
   });

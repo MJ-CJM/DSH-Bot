@@ -4,8 +4,9 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { BotCatalog, BotCatalogEntry } from '../state.js';
+import { requiresRestart } from '../restart-required.js';
 import type { ActivityCatalog } from '../activity-state.js';
 import { botSessionRows, previewText, relativeTime, sortBotEntries } from '../activity-view.js';
 import { type ChatLauncherActions, useChatLauncher } from '../chat-launcher.js';
@@ -28,6 +29,12 @@ export interface BotSessionsSidebarInjected extends ChatLauncherActions {
   onOpenSession(id: SessionId): Promise<void>;
   onManage(): void;
   onRefresh(): Promise<void>;
+  /**
+   * Take a polling lease on the Bot catalog; the footer otherwise only observes
+   * it. Held while the open list shows a catalog failure, so a recovered Host is
+   * read again without a manual retry; returns the release.
+   */
+  pollCatalog?(): () => void;
 }
 export type BotSessionsSidebarProps = Pick<PropsRuntime<'sidebar.footer.action'>, 'wide' | 'useSessions'> &
   PropsLocale<'dsh-bot'> &
@@ -69,13 +76,20 @@ export function BotSessionsSidebar({
   onOpenSession,
   onManage,
   onRefresh,
+  pollCatalog,
   t,
 }: BotSessionsSidebarProps) {
   const snapshot = useCatalog((value) => value);
   const sessions = useSessions((value) => value);
   const activity = useActivity((value) => value);
+  // Both reads go through this plugin's Remote; either lasting in the withdrawn state suggests a restart.
+  const restart = requiresRestart([snapshot.error, activity.error]);
   const workspaces = useWorkspaceCatalog((value) => value);
   const [open, setOpen] = useState(false);
+  const catalogFailing = Boolean(snapshot.error);
+  // The restart hint has no retry button, and an observer never reads by itself: poll while the
+  // open list shows the failure, and release the lease once the catalog recovers or the list closes.
+  useEffect(() => (open && catalogFailing && pollCatalog ? pollCatalog() : undefined), [open, catalogFailing, pollCatalog]);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [limits, setLimits] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
@@ -177,10 +191,10 @@ export function BotSessionsSidebar({
           t={t}
         >
           <section className={styles.content} aria-label={t('bots.title')}>
-            {snapshot.error && (
+            {(snapshot.error || restart) && (
               <div role="alert" className={styles.error}>
-                <p>{t('errors.load')}</p>
-                <button
+                <p>{t(restart ? 'errors.restartRequired' : 'errors.load')}</p>
+                {!restart && <button
                   type="button"
                   className={styles.action}
                   onClick={() => {
@@ -188,7 +202,7 @@ export function BotSessionsSidebar({
                   }}
                 >
                   {t('actions.retry')}
-                </button>
+                </button>}
               </div>
             )}
             {!snapshot.loaded && snapshot.loading && (
@@ -196,7 +210,7 @@ export function BotSessionsSidebar({
                 {t('bots.loading')}
               </p>
             )}
-            {activity.error && (
+            {activity.error && !restart && (
               <div role="alert" className={styles.error}>
                 <p>{t('activity.loadError')}</p>
                 <button

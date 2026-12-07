@@ -2,6 +2,7 @@ import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives';
 import { botIdSchema } from '../../shared/ids.js';
 import { BotEditor } from '../components/BotEditor.js';
 import { Modal } from '../components/Modal.js';
+import { RESTART_REQUIRED_CODE } from '../restart-required.js';
 import styles from '../styles/bots.module.css';
 
 import type { BotsPageProps } from './bots-page-types.js';
@@ -82,6 +83,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             {toast?.error && <p role="alert" className={styles.error}>{toast.text}</p>}
             {deleteChanged && <p role="alert" className={styles.error}>{deletionText('delete.changed')}</p>}
             {deletingRunning && <p role="alert" className={styles.warning}>{deletionText('delete.running')}</p>}
+            {model.pageRestart.bots && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
             <p>{deletionText('delete.tasks')}</p>
             <p className={styles.warning}>{t('delete.history')}</p>
             <p className={styles.warning}>{t('manage.deleteImpact')}</p>
@@ -90,9 +92,12 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             ) : memoryCount.failed ? (
               <div role="alert" className={styles.error}>
                 <p>{t('delete.countError')}</p>
-                <Button type="button" className={styles.button} onClick={() => setCountAttempt((value) => value + 1)}>
-                  {t('actions.retry')}
-                </Button>
+                {/* A confirmed withdrawal is explained once by the restart hint above; other failures keep their retry. */}
+                {!(model.pageRestart.bots && memoryCount.code === RESTART_REQUIRED_CODE) && (
+                  <Button type="button" className={styles.button} onClick={() => setCountAttempt((value) => value + 1)}>
+                    {t('actions.retry')}
+                  </Button>
+                )}
               </div>
             ) : (
               <p role="status">{t('delete.countLoading')}</p>
@@ -110,7 +115,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             <Button
               type="button"
               className={styles.dangerButton}
-              disabled={busy || memoryCount.count === undefined || deleteChanged || deletingRunning || Boolean(snapshot.error) || snapshot.loading}
+              disabled={busy || model.pageRestart.bots || memoryCount.count === undefined || deleteChanged || deletingRunning || Boolean(snapshot.error) || snapshot.loading}
               onClick={() => {
                 void perform(
                   () => onDelete(dialog.bot.id, deleteMemories, deleteHome, { createdAt: dialog.bot.createdAt, updatedAt: dialog.bot.updatedAt }),
@@ -130,7 +135,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              if (busy) return;
+              if (busy || model.pageRestart.bots) return;
               const result = botIdSchema.safeParse(copyId);
               setCopyInvalid(!result.success);
               if (result.success)
@@ -144,6 +149,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             <div className={styles.editorBody}>
               <p>{t('duplicate.description', { name: dialog.bot.name })}</p>
               {toast?.error && <p role="alert" className={styles.error}>{toast.text}</p>}
+              {model.pageRestart.bots && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
               <label className={styles.field} htmlFor={copyInput}>
                 {t('duplicate.id')}
                 <Input
@@ -169,7 +175,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
               <Button type="button" className={styles.button} disabled={busy} onClick={() => setDialog(undefined)}>
                 {t('actions.cancel')}
               </Button>
-              <Button type="submit" className={styles.primaryButton} disabled={busy}>
+              <Button type="submit" className={styles.primaryButton} disabled={busy || model.pageRestart.bots}>
                 {t('duplicate.action')}
               </Button>
             </footer>

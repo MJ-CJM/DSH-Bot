@@ -15,6 +15,7 @@ import css from '../styles/bots.module.css?inline';
 
 import type { BotsPageProps } from './bots-page-types.js';
 import { useBotsPage } from './use-bots-page.js';
+import { PageRestartContext } from '../restart-required.js';
 import { BotsTab } from './BotsTab.js';
 import { BotDialogs } from './BotDialogs.js';
 import { TownPage } from './TownPage.js';
@@ -45,7 +46,7 @@ export function BotsPage(page: BotsPageProps) {
     });
   }, [request, page.pageNavigation, settings, model]);
   const text = (key: string) => t(key as Parameters<typeof t>[0]);
-  const { snapshot, pageElement, compact, tab, setTab, section, busy, open, entries, unavailable, toast, setToast } = model;
+  const { snapshot, pageElement, compact, tab, setTab, section, busy, open, entries, unavailable, restartRequired, toast, setToast } = model;
   const selectedGroup = groups?.catalog.getSnapshot().groups.find(row => row.group.id === model.selectedGroup?.id && row.group.createdAt === model.selectedGroup.createdAt);
   const sectionLabel = section === 'bots' ? t('navigation.myBots') : section === 'groups' ? (selectedGroup?.group.name ?? t('groups.title')) : section === 'town' ? t('town.title') : t('chat.recent');
   useStyleSheet('bots', css);
@@ -78,6 +79,18 @@ export function BotsPage(page: BotsPageProps) {
               {t(key === 'bots' ? 'navigation.myBots' : key === 'groups' ? 'groups.title' : key === 'town' ? 'navigation.town' : 'chat.recent')}
             </button>)}
           </nav>
+          {model.restartError && (
+            <div role="alert" className={styles.error} data-restart-required="">
+              <p>{t('errors.restartRequired')}</p>
+              <details>
+                <summary>{t('errors.technicalDetails')}</summary>
+                <p>{model.restartError.code}</p>
+                {model.restartError.message && <p>{model.restartError.message}</p>}
+              </details>
+            </div>
+          )}
+          {/* Sections stay readable so unsaved drafts can be copied; they drop their own load notices and pause Host writes. */}
+          <PageRestartContext.Provider value={model.pageRestart}>
           {tab === 'management' && (<>
             <p className={styles.subtitle}>{t('simple.settingsHint')}</p>
             <SettingsDrafts.Provider value={settings.registry}>
@@ -141,7 +154,7 @@ export function BotsPage(page: BotsPageProps) {
               onOpenSession={onOpenSession}
             />
           )}
-          {snapshot.error && (
+          {snapshot.error && !restartRequired && (
             <div role="alert" className={styles.error}>
               <p>{t(unavailable ? 'errors.unavailable' : 'errors.load')}</p>
               {snapshot.error.code && <p>{snapshot.error.code}</p>}
@@ -179,9 +192,10 @@ export function BotsPage(page: BotsPageProps) {
           )}
           </div>
           {model.showDetail && <BotsTab key={`${model.selected?.bot.id}:${model.selected?.bot.createdAt}`} page={page} model={model} />}
+          </PageRestartContext.Provider>
         </div>
       </div>
-      <BotDialogs page={page} model={model} />
+      <PageRestartContext.Provider value={model.pageRestart}><BotDialogs page={page} model={model} /></PageRestartContext.Provider>
       {settings.confirmation}
       {toast && !toast.error && <Toast key={toast.text} text={toast.text} tone="success" onDone={() => setToast(undefined)} />}
       {toast?.error && (
