@@ -4,7 +4,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSy
 import type { BotCreateInput, BotPatch } from '../../shared/schema.js';
 import { botSessionRows, sortBotEntries } from '../activity-view.js';
 import type { BotDetailRequest } from '../detail-state.js';
-import { requiresRestart } from '../restart-required.js';
+import { restartFault } from '../restart-required.js';
 
 import type { Dialog, BotsPageProps } from './bots-page-types.js';
 import type { GroupActions } from '../groups-state.js';
@@ -352,7 +352,9 @@ export function useBotsPage({
   }
   const unavailable =
     snapshot.error?.code === 'bot/unavailable' || snapshot.error?.code === 'gateway/service-unavailable';
-  const restartRequired = requiresRestart(snapshot.error);
+  // The page reads Bots, activity and groups; any of them lasting in the withdrawn state suggests a restart.
+  const restartError = restartFault([snapshot.error, activity.error, groupList.error]);
+  const restartRequired = restartError !== undefined;
   return {
     snapshot,
     activity,
@@ -415,6 +417,7 @@ export function useBotsPage({
     createdId,
     open,
     unavailable,
+    restartError,
     restartRequired,
   };
 }

@@ -8,7 +8,8 @@ import type { BotsPageInjected } from '../../src/client/pages/BotsPage.js';
 import { readBotsLayout } from '../../scripts/screenshot-support.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
-import { bot, button, click, mountClient } from './helpers.js';
+import { bot, button, click, field, fill, mountClient } from './helpers.js';
+import { requireValue } from './test-required.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 afterEach(async () => {
@@ -115,39 +116,116 @@ describe('background refresh across mounted Bot surfaces', () => {
     expect(app.container.querySelector('[data-bot-detail] header [role="status"]')).toBeNull();
   });
 
-  it.each(['en', 'zh'] as const)('asks for a full DSH restart when the Host withdrew the strict definitions, then recovers (%s)', async (language) => {
+  const withdrawn = (endpoint: string) => ({ ok: false as const, error: new RemoteError('gateway/definition-unavailable',
+    `typert gateway: ${endpoint}: its strict definition was withdrawn and SRC fallback is forbidden`, { endpoint }) });
+  const notices = (root: ParentNode) => [...root.querySelectorAll('[role="alert"]')];
+
+  it.each(['en', 'zh'] as const)('treats one withdrawn read as passing and recovers on its own (%s)', async (language) => {
+    // An in-process plugin reload withdraws and re-registers the definitions between two reads (#86 review).
     const app = await mount(language);
     const copy = language === 'zh' ? zh.ui : en.ui;
     const actions = app.main.inject?.() as unknown as BotsPageInjected;
     const right = await app.mountRightTab();
     const sidebar = await app.mountSidebar();
     await openBotChats(sidebar, language);
-    const row = app.container.querySelector('li > [data-bot-id="alpha-bot"]');
-    expect(row?.closest('[hidden]')).toBeNull();
-    const withdrawn = 'typert gateway: dshBot/list: its strict definition was withdrawn and SRC fallback is forbidden';
-    app.remote.methods.list.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/definition-unavailable', withdrawn, { endpoint: 'dshBot/list' }) });
+    app.remote.methods.list.mockResolvedValueOnce(withdrawn('dshBot/list'));
     await act(async () => actions.onRefresh());
-    const notice = app.container.querySelector('[data-restart-required]');
-    expect(notice?.getAttribute('role')).toBe('alert');
-    expect(notice?.querySelector(':scope > p')?.textContent).toBe(copy['errors.restartRequired']);
-    expect(notice?.querySelector('summary')?.textContent).toBe(copy['errors.technicalDetails']);
-    expect(notice?.querySelector('details')?.textContent).toContain('gateway/definition-unavailable');
-    expect(notice?.querySelector('details')?.textContent).toContain(withdrawn);
-    expect(notice?.querySelector('button')).toBeNull();
-    expect(app.container.textContent).not.toContain(copy['errors.load']);
-    // The sections stay mounted but hidden, so their own "refresh and retry" notices do not compete.
-    expect(row?.closest('[hidden]')).not.toBeNull();
-    for (const root of [right, sidebar]) {
-      const alert = root.querySelector('[role="alert"]');
-      expect(alert?.textContent).toContain(copy['errors.restartRequired']);
-      expect(alert?.textContent).not.toContain(copy['errors.load']);
-      expect(alert?.querySelector('button')).toBeNull();
+    for (const root of [app.container, right, sidebar]) {
+      expect(root.querySelector('[data-restart-required]')).toBeNull();
+      expect(root.textContent).not.toContain(copy['errors.restartRequired']);
     }
+    expect(notices(app.container)[0]?.textContent).toContain(copy['errors.load']);
+    await act(async () => actions.onRefresh());
+    for (const root of [app.container, right, sidebar]) expect(notices(root)).toEqual([]);
+  });
+
+  it.each(['en', 'zh'] as const)('asks for a restart once the withdrawal lasts, keeps drafts readable and pauses saving (%s)', async (language) => {
+    const app = await mount(language);
+    const copy = language === 'zh' ? zh.ui : en.ui;
+    const actions = app.main.inject?.() as unknown as BotsPageInjected;
+    const row = app.container.querySelector('li > [data-bot-id="alpha-bot"]');
+    await click(button(app.container, copy['bots.create']));
+    const dialog = requireValue(app.container.querySelector<HTMLElement>('dialog,[role="dialog"]'));
+    await fill(field(dialog, copy['editor.name']), 'Draft Bot');
+    const load = requireValue(app.remote.methods.list.getMockImplementation());
+    const message = withdrawn('dshBot/list').error.message;
+    app.remote.methods.list.mockImplementation(async () => withdrawn('dshBot/list'));
+    await act(async () => actions.onRefresh());
+    await act(async () => actions.onRefresh());
+    const notice = requireValue(app.container.querySelector('[data-bots-page] > div > div > [data-restart-required]'));
+    expect(notice.getAttribute('role')).toBe('alert');
+    expect(notice.querySelector(':scope > p')?.textContent).toBe(copy['errors.restartRequired']);
+    expect(notice.querySelector('summary')?.textContent).toBe(copy['errors.technicalDetails']);
+    expect(notice.querySelector('details')?.textContent).toContain('gateway/definition-unavailable');
+    expect(notice.querySelector('details')?.textContent).toContain(message);
+    expect(notice.querySelector('button')).toBeNull();
+    expect(app.container.textContent).not.toContain(copy['errors.load']);
+    // Nothing is hidden: the list and the open editor stay readable, and the draft can still be copied.
+    expect(row?.isConnected && row.closest('[hidden]')).toBeNull();
+    const name = field(dialog, copy['editor.name']) as HTMLInputElement;
+    expect(name.value).toBe('Draft Bot');
+    expect(name.disabled).toBe(false);
+    expect(dialog.querySelector('[data-restart-required]')?.textContent).toBe(copy['errors.restartRequired']);
+    const save = requireValue(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+    expect(save.disabled).toBe(true);
+    await act(async () => { save.form?.requestSubmit(); });
+    expect(app.remote.methods.createForChat).not.toHaveBeenCalled();
+    app.remote.methods.list.mockImplementation(load);
     await act(async () => actions.onRefresh());
     expect(app.container.querySelector('[data-restart-required]')).toBeNull();
-    expect(app.container.querySelector('li > [data-bot-id="alpha-bot"]')).toBe(row);
-    expect(row?.closest('[hidden]')).toBeNull();
-    for (const root of [right, sidebar]) expect(root.querySelector('[role="alert"]')).toBeNull();
+    expect(save.disabled).toBe(false);
+    expect((field(dialog, copy['editor.name']) as HTMLInputElement).value).toBe('Draft Bot');
+  });
+
+  it.each(['both', 'activity'] as const)('shows one restart notice and no retry in each sidebar when %s reads stay withdrawn', async (which) => {
+    const app = await mount();
+    const actions = app.main.inject?.() as unknown as BotsPageInjected;
+    const right = await app.mountRightTab();
+    const sidebar = await app.mountSidebar();
+    await openBotChats(sidebar);
+    const loads = [app.remote.methods.list, app.remote.methods.activity.list] as const;
+    const originals = loads.map((method) => requireValue(method.getMockImplementation()));
+    app.remote.methods.activity.list.mockImplementation(async () => withdrawn('dshBot.activity/list'));
+    if (which === 'both') app.remote.methods.list.mockImplementation(async () => withdrawn('dshBot/list'));
+    await act(async () => actions.onRefresh());
+    await act(async () => actions.onRefresh());
+    for (const root of [right, sidebar]) {
+      const alerts = notices(root);
+      expect(alerts.map((alert) => alert.textContent)).toEqual([en.ui['errors.restartRequired']]);
+      expect(alerts[0]?.querySelector('button')).toBeNull();
+      expect(root.textContent).not.toContain(en.ui['errors.load']);
+      expect(root.textContent).not.toContain(en.ui['activity.loadError']);
+      expect([...root.querySelectorAll('button')].map((node) => node.textContent?.trim())).not.toContain(en.ui['actions.retry']);
+    }
+    expect(app.container.querySelector('[data-restart-required]')?.textContent).toContain(en.ui['errors.restartRequired']);
+    loads.forEach((method, index) => { method.mockImplementation(originals[index] as never); });
+    await act(async () => actions.onRefresh());
+    for (const root of [app.container, right, sidebar]) expect(notices(root)).toEqual([]);
+  });
+
+  it('asks for a restart on the Groups page when only the group list stays withdrawn, keeping the new-group draft', async () => {
+    const app = await mount();
+    const actions = app.main.inject?.() as unknown as BotsPageInjected & { groups: { catalog: { refresh(): Promise<void> } } };
+    await click(button(app.container, en.ui['groups.title']));
+    await click(button(app.container, en.ui['groups.create']));
+    await fill(field(app.container, en.ui['groups.name']), 'Unsaved team');
+    const load = requireValue(app.remote.groups.list.getMockImplementation());
+    app.remote.groups.list.mockImplementation(async () => withdrawn('dshBot.groups/list'));
+    await act(async () => actions.groups.catalog.refresh());
+    expect(app.container.querySelector('[data-restart-required]')).toBeNull();
+    expect(app.container.textContent).toContain(en.ui['groups.disconnected']);
+    await act(async () => actions.groups.catalog.refresh());
+    expect(app.container.querySelectorAll('[data-bots-page] > div > div > [data-restart-required]')).toHaveLength(1);
+    expect(app.container.textContent).not.toContain(en.ui['groups.disconnected']);
+    expect([...app.container.querySelectorAll('[role="alert"] button')]).toEqual([]);
+    const name = field(app.container, en.ui['groups.name']) as HTMLInputElement;
+    expect(name.value).toBe('Unsaved team');
+    expect(name.closest('[hidden]')).toBeNull();
+    expect(requireValue(name.form?.querySelector<HTMLButtonElement>('button[type="submit"]')).disabled).toBe(true);
+    app.remote.groups.list.mockImplementation(load);
+    await act(async () => actions.groups.catalog.refresh());
+    expect(app.container.querySelector('[data-restart-required]')).toBeNull();
+    expect((field(app.container, en.ui['groups.name']) as HTMLInputElement).value).toBe('Unsaved team');
   });
 
   it.each(['en', 'zh'] as const)('uses localized new-conversation fallback and omits empty preview in page and dialog (%s)', async (language) => {

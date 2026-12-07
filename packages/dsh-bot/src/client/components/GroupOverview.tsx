@@ -3,7 +3,7 @@ import { MemberRemovalDialog } from './MemberRemovalDialog.js';
 import { InlineRosterManagement, memberEditingReason, rosterMemberName } from './RosterManagement.js';
 import { GroupExportSettings } from './GroupExportSettings.js';
 import { GroupDeleteDialog } from './GroupDeleteDialog.js';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, PathLabel, SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupMember, GroupRecord, GroupSummary, GroupView } from '../../shared/groups.js';
@@ -18,7 +18,7 @@ import type { GroupPermissionState } from '../group-permission-state.js';
 import { type GroupActivityFocus, guestQuestionStatus, groupMemberModel, groupTurnFailure, groupTurnParticipants, groupTurnQuestion, latestMemberDelivery, recentGroupTurns } from '../group-management.js';
 import { groupFailureText } from '../group-failure.js';
 import { groupQuestionDraft } from '../group-recall.js';
-import { loadErrorKey, requiresRestart } from '../restart-required.js';
+import { PageRestartContext, requiresRestart } from '../restart-required.js';
 import { BotAvatar } from './BotAvatar.js';
 import { GroupAvatar } from './GroupAvatar.js';
 import { GroupStatisticsBar } from './GroupStatistics.js';
@@ -74,18 +74,19 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
   }, [actions, id, createdAt]);
   const catalog = owned?.id === id && owned.createdAt === createdAt ? owned.source : undefined;
   const snapshot = useSyncExternalStore(catalog?.subscribe ?? subscribeNoMembersView, catalog?.getSnapshot ?? noMembersView, catalog?.getSnapshot ?? noMembersView);
+  const restart = useContext(PageRestartContext) || requiresRestart(snapshot?.error);
   useStyleSheet('groups', css);
   const view = snapshot?.view;
   const matched = view?.group.id === id && view.group.createdAt === createdAt && view.group.rootSessionId === summary.group.rootSessionId;
   if (!view || !matched) return <section className={styles.compactMembers} aria-label={t('groups.members')}>
-    <p role={snapshot?.error || view ? 'alert' : 'status'}>{t(snapshot?.error ? loadErrorKey(snapshot.error, 'groups.disconnected') : view ? 'groups.disconnected' : 'groups.loading')}</p>
-    {(snapshot?.error || view) && !requiresRestart(snapshot?.error) && <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button>}
+    <p role={restart || snapshot?.error || view ? 'alert' : 'status'}>{t(restart ? 'errors.restartRequired' : snapshot?.error || view ? 'groups.disconnected' : 'groups.loading')}</p>
+    {(snapshot?.error || view) && !restart && <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button>}
   </section>;
   const editingReason = memberEditingReason(view);
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   return <section className={styles.compactMembers} aria-label={t('groups.members')} data-group-members-list={id}>
     {onEdit && canEditMembers(view) && <MemberEditAction view={view} onEdit={onEdit} disabled={Boolean(snapshot?.error)} t={t} />}
-    {snapshot?.error && <p role="alert">{t(loadErrorKey(snapshot.error, 'groups.disconnected'))}{!requiresRestart(snapshot.error) && <> <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></>}</p>}
+    {(restart || snapshot?.error) && <p role="alert">{t(restart ? 'errors.restartRequired' : 'groups.disconnected')}{!restart && <> <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></>}</p>}
     {members.length === 0 && <p>{t('navigation.memberCount', { count: 0 })}</p>}
     {editingReason && <p role="status">{t(editingReason)}</p>}
     {members.map(member => {
@@ -171,6 +172,8 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   };
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
+  // A lasting withdrawal outranks a failed save: nothing saves until DSH restarts, and drafts stay editable.
+  const restart = useContext(PageRestartContext) || requiresRestart(snapshot?.error);
   const [deleting, setDeleting] = useState<GroupRecord>();
   const [archiving, setArchiving] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -228,7 +231,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const uid = useId();
   const viewMatched = Boolean(catalog && view && view.group.id === summary.group.id && view.group.createdAt === summary.group.createdAt && view.group.rootSessionId === summary.group.rootSessionId);
   useStyleSheet('groups', css, viewMatched);
-  if (!catalog || !view) return <p role={snapshot?.error ? 'alert' : 'status'}>{t(snapshot?.error ? loadErrorKey(snapshot.error, 'groups.disconnected') : 'groups.loading')}</p>;
+  if (!catalog || !view) return <p role={restart || snapshot?.error ? 'alert' : 'status'}>{t(restart ? 'errors.restartRequired' : snapshot?.error ? 'groups.disconnected' : 'groups.loading')}</p>;
   if (!viewMatched)
     return <p role="alert">{t('groups.disconnected')}</p>;
   const open = async () => {
@@ -307,7 +310,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       </div>
     </header>}
     {teamsOpen && <TeamRecipes view={view} bots={bots} actions={actions} onClose={() => setTeamsOpen(false)} onSaved={() => Promise.all([catalog.refresh(), actions.catalog.refresh()])} t={t} />}
-    {(error || snapshot.error) && <p role="alert">{t(error ? 'groups.conflict' : loadErrorKey(snapshot.error, 'groups.disconnected'))}</p>}
+    {(restart || error || snapshot.error) && <p role="alert">{t(restart ? 'errors.restartRequired' : error ? 'groups.conflict' : 'groups.disconnected')}</p>}
     {overMemberLimit && <p role="status">{t('groups.memberLimitBlocked', { limit })}</p>}
     {(showHeader || showTabs || view.group.modelSelection || permissionState) && (
       <div className={styles.overviewFacts}>
@@ -458,7 +461,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               variant="primary"
               size="sm"
               data-group-collaboration-save=""
-              disabled={busy || view.group.archived || view.group.state !== 'ready' || !collabDirty || playbookOverLimit || starterOverLimit}
+              disabled={busy || restart || view.group.archived || view.group.state !== 'ready' || !collabDirty || playbookOverLimit || starterOverLimit}
               onClick={() => {
                 const savedOnDemand = activeMode === 'natural' ? activeOnDemand : committedOnDemand;
                 const nextBaselineKey = `${currentGroupKey}:${activeMode}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
@@ -541,11 +544,11 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
         <section className={styles.settingsBlock} data-group-settings-team="" aria-label={t('groups.settings.teamAndTown')}>
           <h4 className={styles.settingsBlockHeading}>{t('groups.settings.teamAndTown')}</h4>
           <div className={styles.settingsBlockActions}>
-            <Button variant="outline" size="sm" data-group-teams="" disabled={busy || view.group.archived} onClick={() => setTeamsOpen(true)}>
+            <Button variant="outline" size="sm" data-group-teams="" disabled={busy || restart || view.group.archived} onClick={() => setTeamsOpen(true)}>
               {t('teams.title')}
             </Button>
             {canSaveGroupToTown && (
-              <Button variant="outline" size="sm" data-group-save-town="" disabled={busy} onClick={saveGroupToTown}>
+              <Button variant="outline" size="sm" data-group-save-town="" disabled={busy || restart} onClick={saveGroupToTown}>
                 {t('town.saveGroupToTown')}
               </Button>
             )}
@@ -575,7 +578,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       </div>
       <footer className={dialogStyles.dialogFooter}>
         <Button disabled={busy} onClick={() => setArchiving(false)}>{t('actions.cancel')}</Button>
-        <Button className={dialogStyles.dangerButton} disabled={busy || view.group.archived} onClick={() => { void archive(); }}>{t('groups.archive')}</Button>
+        <Button className={dialogStyles.dangerButton} disabled={busy || restart || view.group.archived} onClick={() => { void archive(); }}>{t('groups.archive')}</Button>
       </footer>
     </Modal>}
   </article>;

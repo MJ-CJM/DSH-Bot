@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from 'react';
+import { useContext, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type { PropsLocale, StandardPropsOf } from '@deepseek-ai/dsh-client-ui-slots';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -9,6 +9,7 @@ import { activityPageSchema, type ActivityPage } from '../shared/proactive/proto
 import type { BotCatalog, BotCatalogOptions, PollingCatalog } from './state.js';
 import { createPollingCatalog } from './state.js';
 import type { FollowUpSource } from './proactive/follow-up-state.js';
+import { PageRestartContext } from './restart-required.js';
 
 export interface PendingWorkRow {
   id: string; owner: BotKey; name: string; title: string; kind: 'input' | 'review' | 'unknown'; origin?: FollowUpOrigin;
@@ -107,16 +108,19 @@ export function PendingWork({ source, useSessionStatus, t }: PropsLocale<'dsh-bo
 }) {
   const snapshot = useSyncExternalStore(source.catalog.subscribe, source.catalog.getSnapshot, source.catalog.getSnapshot);
   const [failed, setFailed] = useState(false);
+  // The page already shows the restart hint; a second "refresh" notice here would contradict it.
+  const quiet = useContext(PageRestartContext);
+  const loadFailed = !quiet && Boolean(failed || snapshot.error);
   return <>
-    {(snapshot.rows.length > 0 || snapshot.unavailable.length > 0 || snapshot.error || failed) && <section data-pending-follow-up="" aria-label={t('pendingWork.title')}>
+    {((!snapshot.error && snapshot.rows.length > 0) || snapshot.unavailable.length > 0 || loadFailed) && <section data-pending-follow-up="" aria-label={t('pendingWork.title')}>
       <h2>{t('pendingWork.title')}</h2><p>{t('pendingWork.notice')}</p>
       {!snapshot.error && snapshot.rows.map(row => <p key={JSON.stringify([row.owner, row.id])} data-pending-kind={row.kind} data-pending-id={row.id} data-pending-bot={row.owner.botId}><Button variant="ghost"
         onClick={() => { void source.open(row).catch(() => setFailed(true)); }}>
         {row.name} · {t(`pendingWork.${row.kind}`)} · {row.title}
       </Button></p>)}
       {snapshot.unavailable.map(({ owner, name }) => <p role="status" key={JSON.stringify(owner)}>{t('pendingWork.botUnavailable', { name })}</p>)}
-      {(failed || snapshot.error) && <p role="alert">{t('supergroup.unavailable')}</p>}
-      {(failed || snapshot.error || snapshot.unavailable.length > 0) && <Button variant="ghost" onClick={() => {
+      {loadFailed && <p role="alert">{t('supergroup.unavailable')}</p>}
+      {!quiet && (loadFailed || snapshot.unavailable.length > 0) && <Button variant="ghost" onClick={() => {
         setFailed(false); void source.catalog.refresh();
       }}>{t('actions.retry')}</Button>}
     </section>}

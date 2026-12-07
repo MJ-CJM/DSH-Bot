@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { groupKey, type GroupRecord } from '../../shared/groups.js';
@@ -8,6 +8,7 @@ import { conversationKey, forgetRecentPreference } from '../pages/recent-convers
 import { directoryWindow, readDirectoryWindow, writeDirectoryWindow } from '../pages/native-directory.js';
 import styles from '../styles/bots.module.css';
 import { Modal } from './Modal.js';
+import { PageRestartContext, requiresRestart } from '../restart-required.js';
 
 function deleteError(error: unknown) {
   if (hasOperationCode(error, 'busy')) return 'groups.deleteBusy';
@@ -26,6 +27,8 @@ export function GroupDeleteDialog({ group, actions, section = 'groups', onClose,
   onDeleted?(group: GroupRecord): void;
 } & PropsLocale<'dsh-bot'>) {
   const list = useSyncExternalStore(actions.catalog.subscribe, actions.catalog.getSnapshot);
+  // Deleting writes through the Host; a lasting withdrawal blocks it until DSH restarts.
+  const restart = useContext(PageRestartContext) || requiresRestart(list.error);
   const current = list.groups.find(row => row.group.id === group.id && row.group.createdAt === group.createdAt);
   const changed = list.loaded && (!current || current.group.revision !== group.revision);
   const [error, setError] = useState<ReturnType<typeof deleteError>>();
@@ -41,7 +44,7 @@ export function GroupDeleteDialog({ group, actions, section = 'groups', onClose,
   }, [running, error]);
   const callbacks = useRef({ onDeleted, onClose });
   callbacks.current = { onDeleted, onClose };
-  const reason = group.supergroup ? 'groups.deleteManaged' : changed ? 'groups.deleteChanged'
+  const reason = group.supergroup ? 'groups.deleteManaged' : restart ? 'errors.restartRequired' : changed ? 'groups.deleteChanged'
     : running ? 'groups.deleteBusy' : list.error ? 'groups.disconnected' : error;
   const recheck = async () => {
     if (submitting.current) return;

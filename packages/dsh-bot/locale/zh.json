@@ -342,7 +342,7 @@
     "errors.delete": "无法删除此 Bot，请重试。",
     "errors.duplicate": "无法复制此 Bot，请确认 ID 未被使用后重试。",
     "errors.unavailable": "Bot 服务不可用，请重新连接后重试。",
-    "errors.restartRequired": "DSH-Bot 已更新或重新加载，请完全退出 DSH（不只是关闭窗口）后重新打开。只刷新或重试无法恢复。",
+    "errors.restartRequired": "DSH-Bot 服务暂时不可用，页面会继续自动重试。如果刚更新过插件，请先复制未保存的内容，再完全退出 DSH（不只是关闭窗口）后重新打开。",
     "errors.technicalDetails": "技术详情",
     "errors.conflict": "此 Bot ID 已被使用，请更换 ID。",
     "card.start": "打开对话",

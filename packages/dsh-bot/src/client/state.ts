@@ -26,6 +26,16 @@ export interface BotCatalogEntry {
 export interface CatalogError {
   code?: string;
   message: string;
+  /** Consecutive failed reads ending with this same code, capped so repeated failures stay structurally equal. */
+  failures?: number;
+}
+const MAX_COUNTED_FAILURES = 3;
+/** Count a failed read against the previous failure, so callers can tell a passing fault from a lasting one. */
+function failedRead(error: unknown, previous: CatalogError | undefined): CatalogError {
+  const next = diagnostic(error);
+  const failures = next.code !== undefined && previous?.code === next.code
+    ? Math.min((previous.failures ?? 1) + 1, MAX_COUNTED_FAILURES) : 1;
+  return failures > 1 ? { ...next, failures } : next;
 }
 export interface CatalogSnapshot extends PollingSnapshot {
   readonly entries: readonly BotCatalogEntry[];
@@ -160,7 +170,7 @@ export function createPollingCatalog<Payload>(
     } catch (error: unknown) {
       if (disposed || request.signal.aborted || current !== epoch) return;
       if (controller === request) controller = undefined;
-      const changed = publish({ ...snapshot, loading: false, error: diagnostic(error) });
+      const changed = publish({ ...snapshot, loading: false, error: failedRead(error, snapshot.error) });
       if (changed && fromRefresh) scheduler.changed();
       flushWaiters(current);
       return changed;

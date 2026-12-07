@@ -82,6 +82,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             {toast?.error && <p role="alert" className={styles.error}>{toast.text}</p>}
             {deleteChanged && <p role="alert" className={styles.error}>{deletionText('delete.changed')}</p>}
             {deletingRunning && <p role="alert" className={styles.warning}>{deletionText('delete.running')}</p>}
+            {model.restartRequired && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
             <p>{deletionText('delete.tasks')}</p>
             <p className={styles.warning}>{t('delete.history')}</p>
             <p className={styles.warning}>{t('manage.deleteImpact')}</p>
@@ -110,7 +111,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             <Button
               type="button"
               className={styles.dangerButton}
-              disabled={busy || memoryCount.count === undefined || deleteChanged || deletingRunning || Boolean(snapshot.error) || snapshot.loading}
+              disabled={busy || model.restartRequired || memoryCount.count === undefined || deleteChanged || deletingRunning || Boolean(snapshot.error) || snapshot.loading}
               onClick={() => {
                 void perform(
                   () => onDelete(dialog.bot.id, deleteMemories, deleteHome, { createdAt: dialog.bot.createdAt, updatedAt: dialog.bot.updatedAt }),
@@ -130,7 +131,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             noValidate
             onSubmit={(event) => {
               event.preventDefault();
-              if (busy) return;
+              if (busy || model.restartRequired) return;
               const result = botIdSchema.safeParse(copyId);
               setCopyInvalid(!result.success);
               if (result.success)
@@ -144,6 +145,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             <div className={styles.editorBody}>
               <p>{t('duplicate.description', { name: dialog.bot.name })}</p>
               {toast?.error && <p role="alert" className={styles.error}>{toast.text}</p>}
+              {model.restartRequired && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
               <label className={styles.field} htmlFor={copyInput}>
                 {t('duplicate.id')}
                 <Input
@@ -169,7 +171,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
               <Button type="button" className={styles.button} disabled={busy} onClick={() => setDialog(undefined)}>
                 {t('actions.cancel')}
               </Button>
-              <Button type="submit" className={styles.primaryButton} disabled={busy}>
+              <Button type="submit" className={styles.primaryButton} disabled={busy || model.restartRequired}>
                 {t('duplicate.action')}
               </Button>
             </footer>

@@ -15,6 +15,7 @@ import css from '../styles/bots.module.css?inline';
 
 import type { BotsPageProps } from './bots-page-types.js';
 import { useBotsPage } from './use-bots-page.js';
+import { PageRestartContext } from '../restart-required.js';
 import { BotsTab } from './BotsTab.js';
 import { BotDialogs } from './BotDialogs.js';
 import { TownPage } from './TownPage.js';
@@ -78,18 +79,18 @@ export function BotsPage(page: BotsPageProps) {
               {t(key === 'bots' ? 'navigation.myBots' : key === 'groups' ? 'groups.title' : key === 'town' ? 'navigation.town' : 'chat.recent')}
             </button>)}
           </nav>
-          {restartRequired && snapshot.error && (
+          {model.restartError && (
             <div role="alert" className={styles.error} data-restart-required="">
               <p>{t('errors.restartRequired')}</p>
               <details>
                 <summary>{t('errors.technicalDetails')}</summary>
-                <p>{snapshot.error.code}</p>
-                {snapshot.error.message && <p>{snapshot.error.message}</p>}
+                <p>{model.restartError.code}</p>
+                {model.restartError.message && <p>{model.restartError.message}</p>}
               </details>
             </div>
           )}
-          {/* Every section reads through the withdrawn definitions; keep them mounted but hidden until DSH restarts. */}
-          <div hidden={restartRequired}>
+          {/* Sections stay readable so unsaved drafts can be copied; they drop their own load notices and pause Host writes. */}
+          <PageRestartContext.Provider value={restartRequired}>
           {tab === 'management' && (<>
             <p className={styles.subtitle}>{t('simple.settingsHint')}</p>
             <SettingsDrafts.Provider value={settings.registry}>
@@ -191,10 +192,10 @@ export function BotsPage(page: BotsPageProps) {
           )}
           </div>
           {model.showDetail && <BotsTab key={`${model.selected?.bot.id}:${model.selected?.bot.createdAt}`} page={page} model={model} />}
-          </div>
+          </PageRestartContext.Provider>
         </div>
       </div>
-      <BotDialogs page={page} model={model} />
+      <PageRestartContext.Provider value={restartRequired}><BotDialogs page={page} model={model} /></PageRestartContext.Provider>
       {settings.confirmation}
       {toast && !toast.error && <Toast key={toast.text} text={toast.text} tone="success" onDone={() => setToast(undefined)} />}
       {toast?.error && (

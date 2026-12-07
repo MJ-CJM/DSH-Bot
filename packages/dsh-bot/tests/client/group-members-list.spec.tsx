@@ -173,12 +173,16 @@ it('compact member menu opens one direct removal dialog even for an unavailable 
   } finally { await f.close(); }
 });
 
-it('asks for a full DSH restart instead of a refresh when the Host withdrew the group definitions', async () => {
+it('asks for a full DSH restart instead of a refresh once the group definitions stay withdrawn', async () => {
   const f = await fixture('zh');
   try {
     await f.render();
     await vi.waitFor(() => expect(f.element.querySelector('[data-group-members-list]')).toBeTruthy());
-    f.remote.view.mockRejectedValueOnce(new RemoteError('gateway/definition-unavailable', 'its strict definition was withdrawn and SRC fallback is forbidden', { endpoint: 'dshBot.groups/view' }));
+    const withdrawn = new RemoteError('gateway/definition-unavailable', 'its strict definition was withdrawn and SRC fallback is forbidden', { endpoint: 'dshBot.groups/view' });
+    f.remote.view.mockRejectedValueOnce(withdrawn).mockRejectedValueOnce(withdrawn);
+    await f.refresh();
+    // One withdrawn read can be an in-process reload: keep the ordinary notice and its refresh button.
+    expect(f.element.querySelector('[role="alert"]')?.textContent).toContain(f.t('groups.disconnected'));
     await f.refresh();
     const alert = f.element.querySelector('[role="alert"]');
     expect(alert?.textContent).toBe(f.t('errors.restartRequired'));

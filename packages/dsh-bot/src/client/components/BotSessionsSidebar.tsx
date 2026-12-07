@@ -6,7 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { useState } from 'react';
 import type { BotCatalog, BotCatalogEntry } from '../state.js';
-import { loadErrorKey, requiresRestart } from '../restart-required.js';
+import { requiresRestart } from '../restart-required.js';
 import type { ActivityCatalog } from '../activity-state.js';
 import { botSessionRows, previewText, relativeTime, sortBotEntries } from '../activity-view.js';
 import { type ChatLauncherActions, useChatLauncher } from '../chat-launcher.js';
@@ -75,6 +75,8 @@ export function BotSessionsSidebar({
   const snapshot = useCatalog((value) => value);
   const sessions = useSessions((value) => value);
   const activity = useActivity((value) => value);
+  // Both reads go through this plugin's Remote; either lasting in the withdrawn state suggests a restart.
+  const restart = requiresRestart([snapshot.error, activity.error]);
   const workspaces = useWorkspaceCatalog((value) => value);
   const [open, setOpen] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
@@ -178,10 +180,10 @@ export function BotSessionsSidebar({
           t={t}
         >
           <section className={styles.content} aria-label={t('bots.title')}>
-            {snapshot.error && (
+            {(snapshot.error || restart) && (
               <div role="alert" className={styles.error}>
-                <p>{t(loadErrorKey(snapshot.error, 'errors.load'))}</p>
-                {!requiresRestart(snapshot.error) && <button
+                <p>{t(restart ? 'errors.restartRequired' : 'errors.load')}</p>
+                {!restart && <button
                   type="button"
                   className={styles.action}
                   onClick={() => {
@@ -197,7 +199,7 @@ export function BotSessionsSidebar({
                 {t('bots.loading')}
               </p>
             )}
-            {activity.error && (
+            {activity.error && !restart && (
               <div role="alert" className={styles.error}>
                 <p>{t('activity.loadError')}</p>
                 <button

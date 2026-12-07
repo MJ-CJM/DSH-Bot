@@ -1,18 +1,22 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { groupKey } from '../../shared/groups.js';
 import type { GroupActions } from '../groups-state.js';
+import { PageRestartContext } from '../restart-required.js';
 import styles from '../styles/bots.module.css';
 
 /** Counts are an owner projection; opening this locator never reads or approves reply bodies. */
 export function DirectoryPending({ groups, t }: { groups: GroupActions } & PropsLocale<'dsh-bot'>) {
   const snapshot = useSyncExternalStore(groups.catalog.subscribe, groups.catalog.getSnapshot);
   const [failed, setFailed] = useState(false), [opening, setOpening] = useState(false);
+  // The page already shows the restart hint; a second "refresh" notice here would contradict it.
+  const quiet = useContext(PageRestartContext);
   const navigation = useRef<AbortController>();
   useEffect(() => () => navigation.current?.abort(), []);
   const rows = snapshot.groups.filter(row => !row.group.archived && (row.exportPendingCount ?? 0) > 0);
-  if (!rows.length && !failed && !snapshot.error) return null;
+  // Rows are withheld while the list is failing; without them a quiet section would be an empty heading.
+  if ((!rows.length || snapshot.error) && (quiet || (!failed && !snapshot.error))) return null;
   return <section data-directory-export-pending="" aria-label={t('groups.export.queue')}>
     <h2>{t('groups.export.queue')}</h2>
     {!snapshot.error && rows.map(row => <p key={JSON.stringify(groupKey(row.group))}>
@@ -27,6 +31,6 @@ export function DirectoryPending({ groups, t }: { groups: GroupActions } & Props
           });
         }}>{row.group.name} · {t('groups.export.queueCount', { count: row.exportPendingCount ?? 0 })}</Button>
     </p>)}
-    {(failed || snapshot.error) && <p role="alert">{t('groups.disconnected')} <Button variant="ghost" onClick={() => { setFailed(false); void groups.catalog.refresh(); }}>{t('bots.refresh')}</Button></p>}
+    {!quiet && (failed || snapshot.error) && <p role="alert">{t('groups.disconnected')} <Button variant="ghost" onClick={() => { setFailed(false); void groups.catalog.refresh(); }}>{t('bots.refresh')}</Button></p>}
   </section>;
 }

@@ -21,7 +21,8 @@ import { RosterManagement } from './RosterManagement.js';
 import { memoryOnlyIntent, singleMemoryReference } from '../../shared/group-memory-intent.js';
 import { isGroupDelegation, matchAddressedBot, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
 import { resolveGroupMentions } from '../group-mentions.js';
-import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { PageRestartContext, loadErrorKey, requiresRestart } from '../restart-required.js';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import {
   GROUP_ATTACHMENT_LIMIT,
@@ -136,6 +137,8 @@ export function GroupsPanel({
     actions.catalog.getSnapshot,
     actions.catalog.getSnapshot,
   );
+  // The page already shows the restart hint; a second "refresh" notice here would contradict it.
+  const pageRestart = useContext(PageRestartContext);
   const [selected, setSelected] = useState<PageIdentity>();
   const [deleting, setDeleting] = useState<GroupRecord>();
   const [deletedName, setDeletedName] = useState<string>();
@@ -171,7 +174,7 @@ export function GroupsPanel({
   return (
     <SettingsDrafts.Provider value={navigation.registry}><section className={styles.panel} aria-label={t('groups.title')}>
       {!initialCreate && <h2>{t('groups.title')}</h2>}
-      {list.error && <p role="alert">{t('groups.disconnected')}</p>}
+      {list.error && !pageRestart && <p role="alert">{t(loadErrorKey(list.error, 'groups.disconnected'))}</p>}
       {deletedName && <p role="status">{t('groups.deleted', { name: deletedName })}</p>}
       {townNotice && <p role={townNotice.error ? 'alert' : 'status'}>{townNotice.text}</p>}
       {list.loading && !list.loaded && <p role="status">{t('groups.loading')}</p>}
@@ -362,6 +365,8 @@ export function GroupEditor({
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'conflict' | 'member-limit'>();
+  // Fields stay editable so the draft can be copied; only saving waits for the Host.
+  const paused = useContext(PageRestartContext);
   const memberHintId = useId();
   const modeHintId = useId();
   const saveHintId = useId();
@@ -397,7 +402,7 @@ export function GroupEditor({
   // A brand-new group has no history to reveal; consent only matters when an edit adds members.
   const addsMembers = Boolean(initial) && members.some(member => !originalMembers.current.some(original => original.botId === member.botId && original.botCreatedAt === member.botCreatedAt));
   const needsConsent = addsMembers && !confirmed;
-  const saveDisabled = busy || needsConsent || (!creationSaved && !canSaveMembers) || playbookOverLimit || starterOverLimit;
+  const saveDisabled = busy || paused || needsConsent || (!creationSaved && !canSaveMembers) || playbookOverLimit || starterOverLimit;
   const saveRequirements: string[] = [];
   if (!busy && !creationSaved && !canSaveMembers) {
     if (legacyOverLimit) saveRequirements.push(t('groups.saveRequirement.reduceLegacy', { limit }));
@@ -627,6 +632,7 @@ export function GroupEditor({
           {t('groups.saveRequirements', { reasons: saveRequirements.join(requirementSeparator) })}
         </p>
       )}
+      {paused && <p role="alert" data-restart-required="">{t('errors.restartRequired')}</p>}
       <div className={styles.bar}>
         <button type="submit" disabled={saveDisabled} aria-describedby={saveRequirements.length > 0 ? saveHintId : undefined}>
           {t(creationSaved ? 'groups.open' : initial ? 'integrations.save' : 'groups.createSubmit')}
@@ -693,6 +699,8 @@ export function GroupConversation({
   const catalog = workspace ? sharedCatalog : (ownedCatalog?.id === groupId && ownedCatalog.createdAt === groupCreatedAt ? ownedCatalog.source : undefined);
   const snapshot = useSyncExternalStore(catalog?.subscribe ?? subscribeNoGroupView, catalog?.getSnapshot ?? getEmptyGroupView, catalog?.getSnapshot ?? getEmptyGroupView);
   const view = snapshot.view;
+  // Writes fail until DSH restarts; the draft stays in the composer for copying.
+  const restart = useContext(PageRestartContext) || requiresRestart(snapshot.error);
   const automaticGroup = Boolean(view?.group.supergroup ?? summary.group.supergroup);
   const runRequest = useSyncExternalStore(actions.runRequests.subscribe, actions.runRequests.getSnapshot);
   const focusRequest = workspace && runRequest?.sessionId === summary.group.rootSessionId ? runRequest : undefined;
@@ -894,7 +902,7 @@ export function GroupConversation({
   ));
   const memoryConflict = Boolean(sharedDraft.followup && (sharedDraft.memoryStatusOnly || memoryIntent) ||
     sharedDraft.memoryStatusOnly && replyTo && !memoryIntent);
-  const canSend = Boolean(view && !memoryConflict && uploads.length <= GROUP_ATTACHMENT_LIMIT && !overMemberLimit && !busy && !view.group.archived && !view.reason && view.group.state === 'ready' &&
+  const canSend = Boolean(view && !restart && !memoryConflict && uploads.length <= GROUP_ATTACHMENT_LIMIT && !overMemberLimit && !busy && !view.group.archived && !view.reason && view.group.state === 'ready' &&
     (draft.trim() || uploads.length) && uploads.every(row => row.state === 'uploaded'));
   const [modelOpen, setModelOpen] = useState(0), [permissionOpen, setPermissionOpen] = useState(0);
   const commandLauncher = useRef<() => void>();
@@ -1104,7 +1112,7 @@ export function GroupConversation({
   if (!catalog || !view)
     return (
       <p role={snapshot.error ? 'alert' : 'status'}>
-        {t(snapshot.error ? 'groups.disconnected' : 'groups.loading')}
+        {t(restart ? 'errors.restartRequired' : snapshot.error ? 'groups.disconnected' : 'groups.loading')}
       </p>
     );
   const members = view.members.filter((m) => m.enabled && m.removedAt === undefined);
@@ -1161,9 +1169,9 @@ export function GroupConversation({
         </>
       )}
       {overMemberLimit && <p role="status">{t('groups.memberLimitBlocked', { limit })}</p>}
-      {(error || snapshot.error) && <p role="alert">{t(error ? draftErrorText[sharedDraft.errorCode ?? 'conflict'] : 'groups.disconnected', {
+      {(restart || error || snapshot.error) && <p role="alert">{restart ? t('errors.restartRequired') : <>{t(error ? draftErrorText[sharedDraft.errorCode ?? 'conflict'] : 'groups.disconnected', {
         limit, members: members.map(m => lookup(m.id)?.name ?? m.bot.botId).join(', '),
-      })}{error && sharedDraft.errorCode === 'send-failed' && sharedDraft.errorDiagnostic ? ` (${sharedDraft.errorDiagnostic})` : ''}</p>}
+      })}{error && sharedDraft.errorCode === 'send-failed' && sharedDraft.errorDiagnostic ? ` (${sharedDraft.errorDiagnostic})` : ''}</>}</p>}
       {(view.reason || view.group.state !== 'ready') && <p role="alert">{t('groups.recovery')}</p>}
       {!workspace && <>
       <h3>{view.group.name}</h3>
