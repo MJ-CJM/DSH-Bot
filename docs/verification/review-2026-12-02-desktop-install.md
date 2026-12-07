@@ -116,10 +116,27 @@
 | 群设置里的新选项 | PASS | 「深度调研与交叉核验组」→「材料与详情 → 设置」里出现「同时执行」一节：「同时执行的成员数（默认 4）」、输入框、「保存」、「当前：使用默认（4）」和调高代价的说明。截图 `.dsh-dev/desktop-ui-check-2026-12-02/f1-group-settings-tab.jpg`、`f1-group-concurrency-setting.jpg`。只查看，没有修改值。 |
 | 真实模型下的并行效果 | 未执行 | 留给用户：在群设置里改值后，在该群里发起任务查看。 |
 
+## 重新部署：角色说明统一入口（2026-12-07）
+
+按用户要求，把修复 #84（角色设置的命名与入口）的 `review13.tgz` 部署到桌面版。部署前 profile 依赖是发布版 `dsh-botgroup@0.7.8`，由桌面版插件页当天安装。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 正常退出 | PASS（第三次） | 前两次 AppleScript `quit` 后，应用在 13–21 秒内又被打开，安装前检查发现后中止，`~/.dsh` 未改动。经用户确认后第三次退出，2 秒内全部退出，备份和安装期间一直保持关闭。 |
+| 冷备份 | PASS | 完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,568 个条目，权限 0600），另存 profile 文件与 392 个数据文件的清单，目录 `.dsh-dev/desktop-install-1796630442/`。 |
+| 移除旧包、安装新包 | PASS | `remove dsh-botgroup` 后 `add <仓库>/.dsh-dev/review/dsh-botgroup-0.7.8-review13.tgz`（绝对路径，SHA-256 `1d2ceb29…c3a2`），都退出 0。profile 依赖现在指向 `review13.tgz`。 |
+| 安装文件与数据核对 | PASS | 999 个文件与新包逐一一致；数据清单里只有 profile 的 `package.json` 和 `pnpm-lock.yaml` 变了，其中 `package.json` 只改了 `dsh-botgroup` 的版本说明；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | `open -a "DeepSeek Harness"` 后 2 秒内插件写入记忆所有权文件，新包已加载；`package.json` 和 `cordis.yml` 启动后未被改写。 |
+| 侧栏「角色说明」 | PASS | 打开「总管 Bot」的侧栏：概览顶部是常显的「角色说明」，右侧有「编辑」；长文本折叠，下方是「查看完整角色说明」。点「编辑」后在原处出现标题同为「角色说明」的文本框和说明，内容未改时「保存角色说明」不可点；点「取消」回到原样，没有保存。「持续工作」一节显示“尚未设置持续工作，可在「任务与消息」中添加。”截图 `.dsh-dev/desktop-ui-check-2026-12-02/r13-role-panel.jpg`、`r13-role-edit.jpg`。 |
+| 聊天修改未获批的提示 | 未执行 | 需要真实模型发起一次被拒绝的修改，留给用户；隔离宿主上的浏览器验证见 PR #85。 |
+
+部署过程中发现：15:57（安装前、发布版 0.7.8 下）在「总管 Bot」里新开的会话「hello?」回复失败，错误为 `Legacy Bot generation requires safe reattachment`。这与本次改动无关，另行跟进。
+
 ## 回退
 
 先正常退出桌面版，再任选一种方式回退：
 
 - **移除插件**：`DSH_HOME="$HOME/.dsh" scripts/dsh plugin --profile desktop remove dsh-botgroup`，回到安装前"未安装插件"的状态。
+- **退回发布版 0.7.8**：移除插件后，在桌面版「插件」页重新安装 `dsh-botgroup` 0.7.8，即 2026-12-07 部署 `review13.tgz` 之前的状态。`review13` 不迁移存储，聊天中未保存的角色拟稿只在内存里，退回不需要清理数据。
 - **退回 review11 之前的包**：先在设置过「同时执行的成员数」的群里点「恢复默认」。群记录按严格结构校验，旧包可能读不出带这个字段的群。
 - **整份恢复**：用相应备份目录里的 `dsh-before.tar.gz` 恢复整个 `~/.dsh`。这会丢弃安装后产生的全部数据，只在确实需要回到安装前快照时使用。
