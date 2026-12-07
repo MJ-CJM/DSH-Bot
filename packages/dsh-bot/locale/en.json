@@ -342,6 +342,8 @@
     "errors.delete": "Could not delete this Bot. Try again.",
     "errors.duplicate": "Could not duplicate this Bot. Check that the ID is available and try again.",
     "errors.unavailable": "The Bot service is unavailable. Reconnect and try again.",
+    "errors.restartRequired": "The DSH-Bot service is temporarily unavailable; this page keeps retrying. If you just updated the plugin, copy any unsaved text, then quit DSH completely (not just close the window) and reopen it.",
+    "errors.technicalDetails": "Technical details",
     "errors.conflict": "This Bot ID is already in use. Choose a different ID.",
     "card.start": "Open conversation",
     "card.edit": "Edit",

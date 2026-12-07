@@ -3,7 +3,8 @@ import { Input, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { ModelActions, ModelCatalogData } from '../model-catalog-state.js';
 import type { CapabilityKey } from './CapabilitiesPanel.js';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { type FormEvent, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { PageRestartContext } from '../restart-required.js';
 import {
   type BotCreateInput,
   type BotPatch,
@@ -177,6 +178,8 @@ export function BotEditor({
   const [failure, setFailure] = useState(false);
   const [saving, setSaving] = useState(false);
   const disabled = busy || saving || picking;
+  // Fields stay editable so the draft can be copied; only saving waits for the Bot service.
+  const paused = useContext(PageRestartContext).bots;
   const [baseline, setBaseline] = useState<BotDraft>(initialBotDraft);
   const syncedBotKey = useRef(bot ? `${bot.updatedAt}:${serializeDraft(initialBotDraft)}` : '');
   const currentDraft: BotDraft = {
@@ -307,7 +310,7 @@ export function BotEditor({
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (disabled) return;
+    if (disabled || paused) return;
     setFailure(false);
     const fields: BotPatch = {
       name,
@@ -733,6 +736,7 @@ export function BotEditor({
           {t('onboarding.createNotice')}
         </p>
       )}
+      {paused && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
       <footer className={styles.dialogFooter}>
         {embedded ? (
           <button type="button" className={styles.button} onClick={resetDraft} disabled={disabled || !dirty}>
@@ -743,7 +747,7 @@ export function BotEditor({
             {t('actions.cancel')}
           </button>
         )}
-        <button type="submit" className={styles.primaryButton} disabled={disabled}>
+        <button type="submit" className={styles.primaryButton} disabled={disabled || paused}>
           {disabled ? t('editor.saving') : editing ? t('editor.save') : text(creationSaved ? 'chat.openChat' : 'chat.createAndChat')}
         </button>
       </footer>

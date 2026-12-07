@@ -1,9 +1,10 @@
 import { pageNavigation, type BotsSection, type PageIdentity } from './page-navigation.js';
 import { matchesCreation } from './recent-conversations.js';
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { BotCreateInput, BotPatch } from '../../shared/schema.js';
 import { botSessionRows, sortBotEntries } from '../activity-view.js';
 import type { BotDetailRequest } from '../detail-state.js';
+import { requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
 
 import type { Dialog, BotsPageProps } from './bots-page-types.js';
 import type { GroupActions } from '../groups-state.js';
@@ -91,7 +92,7 @@ export function useBotsPage({
       )
     : [];
   const ready = !snapshot.error && !snapshot.loading && selected?.status?.preset.state === 'ok';
-  const [memoryCount, setMemoryCount] = useState<{ count?: number; failed?: boolean }>({});
+  const [memoryCount, setMemoryCount] = useState<{ count?: number; failed?: boolean; code?: string }>({});
   const [countAttempt, setCountAttempt] = useState(0);
   const [deleteMemories, setDeleteMemories] = useState(true);
   const [deleteHome, setDeleteHome] = useState(false);
@@ -227,8 +228,10 @@ export function useBotsPage({
         (count) => {
           if (current) setMemoryCount({ count });
         },
-        () => {
-          if (current) setMemoryCount({ failed: true });
+        (error: unknown) => {
+          // Keep the failure's code: a confirmed withdrawal is explained once by the restart hint instead of a retry.
+          const code = typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string' ? error.code : undefined;
+          if (current) setMemoryCount({ failed: true, ...(code ? { code } : {}) });
         },
       );
     return () => {
@@ -351,6 +354,16 @@ export function useBotsPage({
   }
   const unavailable =
     snapshot.error?.code === 'bot/unavailable' || snapshot.error?.code === 'gateway/service-unavailable';
+  // The page reads Bots, activity and groups; any of them lasting in the withdrawn state shows the hint,
+  // while writes pause only for the service whose own reads confirm the withdrawal.
+  const restartError = restartFault([snapshot.error, activity.error, groupList.error]);
+  const restartRequired = restartError !== undefined;
+  const botsWithdrawn = requiresRestart(snapshot.error);
+  const groupsWithdrawn = requiresRestart(groupList.error);
+  const pageRestart = useMemo<PageRestart>(
+    () => ({ notice: restartRequired, bots: botsWithdrawn, groups: groupsWithdrawn }),
+    [restartRequired, botsWithdrawn, groupsWithdrawn],
+  );
   return {
     snapshot,
     activity,
@@ -413,6 +426,9 @@ export function useBotsPage({
     createdId,
     open,
     unavailable,
+    restartError,
+    restartRequired,
+    pageRestart,
   };
 }
 export type BotsPageModel = ReturnType<typeof useBotsPage>;

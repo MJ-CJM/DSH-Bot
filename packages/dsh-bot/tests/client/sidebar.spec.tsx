@@ -222,6 +222,33 @@ describe('Bot conversations through the supported sidebar footer action', () => 
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('reads the Bot catalog again while the open footer list shows a withdrawal, then releases the lease', async () => {
+    // With the page and right tab closed, the footer only observes the catalog and the restart hint has no retry (#87).
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const app = await setup();
+    await app.show();
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    const load = app.remote.methods.list.getMockImplementation();
+    if (!load) throw new Error('Missing list');
+    const withdrawn = { ok: false as const, error: new RemoteError('gateway/definition-unavailable', 'withdrawn', { endpoint: 'dshBot/list' }) };
+    app.remote.methods.list.mockImplementation(async () => withdrawn);
+    const actions = app.main.inject?.() as unknown as { onRefresh(): Promise<void> };
+    await act(async () => actions.onRefresh());
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    await vi.waitFor(() => expect(app.sidebar.querySelector('[role="alert"]')?.textContent).toBe(en.ui['errors.restartRequired']));
+    expect(button(app.sidebar, en.ui['sidebar.sessions'])).toBeTruthy();
+    app.remote.methods.list.mockImplementation(load);
+    const failedCalls = app.remote.methods.list.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(app.remote.methods.list.mock.calls.length).toBeGreaterThan(failedCalls);
+    expect(app.sidebar.querySelector('[role="alert"]')).toBeNull();
+    // Recovered: the footer is an observer again and no longer polls the catalog.
+    const recoveredCalls = app.remote.methods.list.mock.calls.length;
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(app.remote.methods.list).toHaveBeenCalledTimes(recoveredCalls);
+  });
+
   it('creates directly with the Host preset and offers a keyboard-accessible collapsed action', async () => {
     const app = await setup();
     await app.mountSidebar(false);

@@ -8,6 +8,8 @@ import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 import { GroupMembersList, GroupMembersView, GroupOverview, type GroupOverviewSection } from '../../src/client/components/GroupOverview.js';
 import { GroupEditor } from '../../src/client/components/GroupsPanel.js';
+import { PageRestartContext } from '../../src/client/restart-required.js';
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { RosterManagement } from '../../src/client/components/RosterManagement.js';
 import { SettingsDrafts, useSettingsNavigation } from '../../src/client/components/SettingsNavigation.js';
 import { createGroupActions } from '../../src/client/groups-state.js';
@@ -331,6 +333,105 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(app.container.querySelector('[data-group-settings-danger]')).not.toBeNull();
     expect(app.container.querySelector('[data-group-archive]')).not.toBeNull();
     expect(app.container.querySelector('[data-group-delete]')).not.toBeNull();
+  });
+
+  it('keeps a lasting withdrawal ahead of a failed rules save and pauses saving while the draft stays editable', async () => {
+    const t = makeT('zh');
+    const current: GroupView = view();
+    current.group = { ...current.group, mode: 'natural', playbook: 'Old playbook' };
+    const ctx = new Context();
+    cleanups.push(() => ctx.fiber.dispose());
+    const withdrawn = new RemoteError('gateway/definition-unavailable', 'its strict definition was withdrawn and SRC fallback is forbidden', { endpoint: 'dshBot.groups/edit' });
+    const edit = vi.fn<GroupMethods['edit']>(async () => { throw withdrawn; });
+    const groupView = vi.fn<GroupMethods['view']>(async () => ({ ok: true, value: current }));
+    ctx.provide('remote.dshBot.groups', {
+      view: groupView,
+      list: async () => ({ ok: true, value: [] }),
+      edit,
+      getExportApprovalSettings: async () => ({
+        ok: true,
+        value: { groupRevision: current.group.revision, membershipRevision: current.group.membershipRevision, readers: [], eligibleBots: [], enabledBots: [], canEnable: false },
+      }),
+    } as unknown as GroupMethods);
+    const actions = createGroupActions(ctx, {});
+    const createView = actions.createView;
+    const stores: ReturnType<typeof createView>[] = [];
+    vi.spyOn(actions, 'createView').mockImplementation(key => { const store = createView(key); stores.push(store); return store; });
+    const app = await mountNode(<GroupOverview summary={current} actions={actions} bots={fixtureBots} section="rules" t={t} />);
+    await vi.waitFor(() => expect(app.container.querySelector('[data-group-collaboration-settings]')).not.toBeNull());
+    const playbook = app.container.querySelector('[data-group-settings-playbook]') as HTMLTextAreaElement;
+    const save = app.container.querySelector('[data-group-collaboration-save]') as HTMLButtonElement;
+    await fill(playbook, 'Unsaved playbook');
+    await click(save);
+    await vi.waitFor(() => expect(app.container.querySelector('[role="alert"]')?.textContent).toBe(t('groups.conflict')));
+    groupView.mockRejectedValue(withdrawn);
+    await act(async () => { await stores.at(-1)?.refresh(); });
+    await act(async () => { await stores.at(-1)?.refresh(); });
+    expect([...app.container.querySelectorAll('[role="alert"]')].map(node => node.textContent)).toEqual([t('errors.restartRequired')]);
+    expect(save.disabled).toBe(true);
+    expect(playbook.value).toBe('Unsaved playbook');
+    expect(playbook.disabled).toBe(false);
+    expect(edit).toHaveBeenCalledOnce();
+  });
+
+  it('GroupEditor pauses creation only while the group service is withdrawn, and the restart hint outranks a failed submit', async () => {
+    const t = makeT('en');
+    const records = [bot({ id: 'lead', name: 'Coordinator' }), bot({ id: 'checker', name: 'Checker' })];
+    const onSave = vi.fn<Parameters<typeof GroupEditor>[0]['onSave']>(async () => { throw new Error('withdrawn'); });
+    const editor = (groups: boolean) => <PageRestartContext.Provider value={{ notice: true, bots: !groups, groups }}>
+      <GroupEditor bots={records} onSave={onSave} onCancel={() => {}} t={t} />
+    </PageRestartContext.Provider>;
+    // Only the Bot service is withdrawn: creating a group still goes through.
+    const app = await mountNode(editor(false));
+    const name = app.container.querySelector<HTMLInputElement>(`input[placeholder="${t('groups.namePlaceholder')}"]`) as HTMLInputElement;
+    await fill(name, 'Unsaved team');
+    for (const check of app.container.querySelectorAll<HTMLInputElement>('fieldset:first-of-type input[type="checkbox"]')) await click(check);
+    const submit = app.container.querySelector<HTMLButtonElement>('button[type="submit"]') as HTMLButtonElement;
+    expect(app.container.querySelector('[data-restart-required]')).toBeNull();
+    expect(submit.disabled).toBe(false);
+    await act(async () => { submit.form?.requestSubmit(); });
+    expect(onSave).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(app.container.querySelector('[role="alert"]')?.textContent).toBe(t('groups.conflict')));
+    // The group service is then confirmed withdrawn: one restart hint replaces the generic failure.
+    await app.render(editor(true));
+    expect([...app.container.querySelectorAll('[role="alert"]')].map(node => node.textContent)).toEqual([t('errors.restartRequired')]);
+    expect(submit.disabled).toBe(true);
+    await act(async () => { submit.form?.requestSubmit(); });
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(name.value).toBe('Unsaved team');
+    expect(name.disabled).toBe(false);
+  });
+
+  it('explains inside an open archive dialog why confirming is paused, keeping cancel', async () => {
+    const t = makeT('en');
+    const current: GroupView = view();
+    const ctx = new Context();
+    cleanups.push(() => ctx.fiber.dispose());
+    const withdrawn = new RemoteError('gateway/definition-unavailable', 'its strict definition was withdrawn and SRC fallback is forbidden', { endpoint: 'dshBot.groups/view' });
+    const groupView = vi.fn<GroupMethods['view']>(async () => ({ ok: true, value: current }));
+    ctx.provide('remote.dshBot.groups', {
+      view: groupView,
+      list: async () => ({ ok: true, value: [] }),
+      getExportApprovalSettings: async () => ({
+        ok: true,
+        value: { groupRevision: current.group.revision, membershipRevision: current.group.membershipRevision, readers: [], eligibleBots: [], enabledBots: [], canEnable: false },
+      }),
+    } as unknown as GroupMethods);
+    const actions = createGroupActions(ctx, {});
+    const createView = actions.createView;
+    const stores: ReturnType<typeof createView>[] = [];
+    vi.spyOn(actions, 'createView').mockImplementation(key => { const store = createView(key); stores.push(store); return store; });
+    const app = await mountNode(<GroupOverview summary={current} actions={actions} bots={fixtureBots} section="settings" t={t} />);
+    await vi.waitFor(() => expect(app.container.querySelector('[data-group-archive]')).not.toBeNull());
+    await click(app.container.querySelector('[data-group-archive]') as HTMLElement);
+    const dialog = app.container.querySelector<HTMLElement>('dialog,[role="dialog"]') as HTMLElement;
+    expect(button(dialog, t('groups.archive')).disabled).toBe(false);
+    groupView.mockRejectedValue(withdrawn);
+    await act(async () => { await stores.at(-1)?.refresh(); });
+    await act(async () => { await stores.at(-1)?.refresh(); });
+    expect(dialog.querySelector('[data-restart-required]')?.textContent).toBe(t('errors.restartRequired'));
+    expect(button(dialog, t('groups.archive')).disabled).toBe(true);
+    expect(button(dialog, t('actions.cancel')).disabled).toBe(false);
   });
 
   it('BotsTab overview lists non-archived groups & roles and navigates to group detail on click', async () => {

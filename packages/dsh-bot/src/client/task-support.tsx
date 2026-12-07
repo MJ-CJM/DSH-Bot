@@ -1,10 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { taskSupportSchema, type TaskMaterialInput, type TaskResumeInput, type TaskSupport } from '../shared/task-materials.js';
 import type { BotRecord } from '../shared/schema.js';
 import type { IntegrationActions } from './integrations-state.js';
+import { PageRestartContext } from './restart-required.js';
 import { sharedChangeStream } from './change-stream.js';
 import { ConnectorsPanel } from './components/ConnectorsPanel.js';
 
@@ -69,6 +70,8 @@ export function PendingTaskSupport({ actions, open, t }: PropsLocale<'dsh-bot'> 
   actions: TaskSupportActions; open(origin: TaskOrigin): Promise<void>;
 }) {
   const [rows, setRows] = useState<TaskSupport[]>([]), [failed, setFailed] = useState(false);
+  // The page already shows the restart hint; a second "refresh" notice here would contradict it.
+  const quiet = useContext(PageRestartContext).notice;
   useEffect(() => {
     // One read at a time; pushes during it ask for one more afterwards. A running group pushes
     // faster than a read, and a request per push filled the browser's connections to the Host (#79).
@@ -84,14 +87,14 @@ export function PendingTaskSupport({ actions, open, t }: PropsLocale<'dsh-bot'> 
     const off = actions.subscribe?.(refresh); refresh();
     return () => { active = false; off?.(); };
   }, [actions]);
-  if (!rows.length && !failed) return null;
+  if (!rows.length && (!failed || quiet)) return null;
   return <section data-pending-task-support="" aria-label={t('taskSupport.pending')}>
     <h2>{t('taskSupport.pending')}</h2><p>{t('taskSupport.readReceipt')}</p>
     {rows.map(row => <p key={row.workId} data-pending-task-work={row.workId} data-pending-task-session={row.originSessionId}><Button variant="ghost" onClick={() => { const { workId, owner, originSessionId, inputMessageId } = row;
       void open({ workId, owner, originSessionId, inputMessageId }).catch(() => setFailed(true)); }}>
       {row.ownerName || row.owner.botId} · {t('taskSupport.openOrigin')} ({row.blockers.filter(item => ['ready', 'waiting'].includes(item.state)).length})
     </Button></p>)}
-    {failed && <p role="alert">{t('supergroup.unavailable')}</p>}
+    {failed && !quiet && <p role="alert">{t('supergroup.unavailable')}</p>}
   </section>;
 }
 type SupportPanelProps = PropsLocale<'dsh-bot'> & {
