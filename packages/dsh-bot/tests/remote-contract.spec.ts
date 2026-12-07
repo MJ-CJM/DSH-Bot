@@ -188,7 +188,8 @@ describe('single-source Remote contract', () => {
       .toEqualTypeOf<(id: string, options: BotRemoveOptions | undefined) => Promise<RemoteResult<void>>>();
     expectTypeOf<keyof DshBotRemoteMethods>()
       .toEqualTypeOf<'installBuiltin' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'ensureHome' | 'ensureBotsWorkspace'
-        | 'create' | 'createForChat' | 'startOnboarding' | 'retryOnboarding' | 'onboardingStatus' | 'update' | 'duplicate' | 'delete' | 'memory' | 'activity'>();
+        | 'create' | 'createForChat' | 'startOnboarding' | 'retryOnboarding' | 'onboardingStatus' | 'update' | 'dismissUnsavedRole' | 'duplicate' | 'delete' | 'memory' | 'activity'>();
+    expectTypeOf<DshBotRemoteMethods['dismissUnsavedRole']>().toEqualTypeOf<(id: string, at: number) => Promise<RemoteResult<boolean>>>();
     expectTypeOf<keyof DshBotMemoryRemoteMethods>().toEqualTypeOf<'list' | 'search' | 'save' | 'update' | 'delete' | 'count'
       | 'consolidationStatus' | 'consolidate' | 'decideConsolidation' | 'autoShareStatus' | 'setAutoShare' | 'query' | 'changes' | 'restore' | 'createManaged' | 'revise' | 'confirm' | 'resolve' | 'previewContribution' | 'previewShared'
       | 'quarantineCount' | 'previewForget' | 'chooseForget' | 'cleanupStatuses' | 'retryCleanup' | 'rootInstructions'>();
@@ -200,7 +201,7 @@ describe('single-source Remote contract', () => {
     expect(() => require.resolve('dsh-botgroup/typert')).toThrow();
     expect(require.resolve('dsh-botgroup/remote')).toMatch(/lib\/typert\.remote-client\.js$/);
     expect(TYPERT.invocations).toBe(TYPERT_REMOTE.descriptors);
-    expect(TYPERT.invocations).toHaveLength(47);
+    expect(TYPERT.invocations).toHaveLength(48);
     expect(TYPERT.invocations.map((entry) => `${entry.namespace}/${entry.method}`))
       .toEqual(Object.keys(dshBotRemoteSpec.methods));
     for (const descriptor of TYPERT.invocations) {
@@ -366,9 +367,15 @@ describe('single-source Remote contract', () => {
       } else if (descriptor.method === 'catalogInfo') {
         expect(codec.parse({ presetIdPrefix: 'custom-' })).toEqual({ presetIdPrefix: 'custom-' });
         expect(() => codec.parse({ presetIdPrefix: '', extra: true })).toThrow();
+      } else if (descriptor.method === 'dismissUnsavedRole') {
+        expect(codec.parse(true)).toBe(true);
+        expect(() => codec.parse({ dismissed: true })).toThrow();
       } else if (descriptor.method === 'status') {
         const value = [{ id: 'test-bot', presetId: 'custom-test-bot', preset: { state: 'broken', reason: 'Failed' } }];
         expect(codec.parse(value)).toEqual(value);
+        const unsaved = [{ ...value[0], unsavedRole: { prefix: 'Proposed role', at: 1 } }];
+        expect(codec.parse(unsaved)).toEqual(unsaved);
+        expect(() => codec.parse([{ ...value[0], unsavedRole: { prefix: 'Proposed role', at: -1 } }])).toThrow();
         expect(() => codec.parse([{ ...value[0], preset: { state: 'unknown' } }])).toThrow();
         expect(() => codec.parse([{ id: 'test-bot', preset: { state: 'ok' } }])).toThrow();
       } else if (descriptor.method === 'delete') {

@@ -186,6 +186,12 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			data.records = data.records.map((item) => (item.id === id ? updated : item));
 			return { ok: true, value: updated };
 		}),
+		dismissUnsavedRole: vi.fn<DshBotRemoteMethods["dismissUnsavedRole"]>(async (id, at) => {
+			const row = data.statuses?.find((item) => item.id === id);
+			if (row?.unsavedRole?.at !== at) return { ok: true, value: false };
+			data.statuses = data.statuses?.map((item) => (item.id === id ? { ...item, unsavedRole: undefined } : item));
+			return { ok: true, value: true };
+		}),
 		duplicate: vi.fn<DshBotRemoteMethods["duplicate"]>(async (id, newId) => {
 			const record = data.records.find((item) => item.id === id);
 			if (!record) throw new Error(`Missing test Bot ${id}`);

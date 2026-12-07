@@ -33,6 +33,8 @@ export const botStatusSchema = z.strictObject({
   mainSessionState: z.enum(['ready', 'unavailable']).optional(),
   warnings: z.array(z.enum(['avatar/invalid'])).optional(),
   preset: z.strictObject({ state: z.enum(['ok', 'broken', 'missing']), reason: z.string().optional() }),
+  /** A role description proposed in chat whose save was not approved (process-local; cleared by any role save). */
+  unsavedRole: z.strictObject({ prefix: z.string(), at: z.number().int().nonnegative() }).optional(),
 });
 export const catalogInfoSchema = z.strictObject({ presetIdPrefix: z.string().regex(/^[a-z][a-z0-9-]*$/) });
 export type CatalogInfo = z.output<typeof catalogInfoSchema>;
@@ -233,6 +235,11 @@ export const dshBotRemoteSpec = {
     'dshBot/onboardingStatus': { ...owner, parameters: [botId], result: activityResultCodec('OnboardingStatus', onboardingStatusSchema) },
     'dshBot/create': { ...owner, parameters: [parameter('input', 'BotCreateInput', botCreateSchema)], result: bot },
     'dshBot/update': { ...owner, parameters: [id, parameter('patch', 'BotPatch', botPatchSchema)], result: bot },
+    'dshBot/dismissUnsavedRole': {
+      ...owner,
+      parameters: [id, parameter('at', 'number', z.number().int().nonnegative())],
+      result: codec('boolean', z.boolean()),
+    },
     'dshBot/duplicate': { ...owner, parameters: [id, parameter('newId', 'BotId', botIdSchema)], result: bot },
     // "remove" is reserved by rc.2's Client namespace service.
     'dshBot/delete': {

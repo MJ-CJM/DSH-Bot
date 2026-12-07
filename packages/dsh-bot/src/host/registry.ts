@@ -65,6 +65,41 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   onboarding?: Onboarding;
   supergroup?: Supergroup;
   private readonly personaListeners = new Set<() => void>();
+  /** Role descriptions proposed in chat whose save was not approved. Process-local:
+   * a Host restart forgets this hint, never a saved Bot. A committed role save clears it. */
+  private readonly unsavedRoles = new Map<string, { createdAt: number; prefix: string; at: number }>();
+
+  /** bot_manage reports a chat update of persona.prefix that ended without approval. */
+  noteUnsavedRole(bot: { id: string; createdAt: number }, prefix: string): void {
+    if (this.stores.bots.list().find(row => row.id === bot.id)?.createdAt !== bot.createdAt) return;
+    // Strictly increasing per Bot, so dismissing an older notice never removes a newer draft.
+    const at = Math.max(Date.now(), (this.unsavedRoles.get(bot.id)?.at ?? 0) + 1);
+    this.unsavedRoles.set(bot.id, { createdAt: bot.createdAt, prefix, at });
+    this.invalidate();
+  }
+
+  @Remote
+  async dismissUnsavedRole(id: string, at: number): Promise<boolean> {
+    return this.enqueue(() => {
+      const key = parseInput(botIdSchema, id);
+      if (this.unsavedRoles.get(key)?.at !== at) return false;
+      this.unsavedRoles.delete(key);
+      this.invalidate();
+      return true;
+    });
+  }
+
+  private withUnsavedRoles(rows: BotStatus[]): BotStatus[] {
+    if (!this.unsavedRoles.size) return rows;
+    const generations = new Map(this.stores.bots.list().map(bot => [bot.id, bot.createdAt]));
+    for (const [id, draft] of this.unsavedRoles) {
+      if (generations.get(id) !== draft.createdAt) this.unsavedRoles.delete(id);
+    }
+    return rows.map(row => {
+      const draft = this.unsavedRoles.get(row.id);
+      return draft ? { ...row, unsavedRole: { prefix: draft.prefix, at: draft.at } } : row;
+    });
+  }
   /** Synchronous generation snapshot for preset plugins. It deliberately bypasses
    * the Remote queue: register() activates rows while that queue is held. */
   directorySnapshot() {
@@ -295,7 +330,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
 
   @Remote
   async status(): Promise<BotStatus[]> {
-    const rows = await this.enqueue(() => this.statusRows());
+    const rows = await this.enqueue(async () => this.withUnsavedRoles(await this.statusRows()));
     const mainSessions = this.mainSessions;
     if (!mainSessions) return rows;
     return Promise.all(
@@ -483,6 +518,11 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       const record = await this.transition(id, candidate, () =>
         this.stores.bots.update(id, fields, previous.updatedAt),
       );
+      // Saving a different role, or the proposed text itself, resolves an unsaved chat draft.
+      const draft = this.unsavedRoles.get(id);
+      if (draft && fields.persona && (fields.persona.prefix !== previous.persona.prefix || fields.persona.prefix === draft.prefix)) {
+        this.unsavedRoles.delete(id);
+      }
       this.changed(id, 'update');
       return record;
     }, true);
@@ -541,6 +581,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       if (this.memoryKernel) await retireShard(this.memoryKernel, { botId: key, botCreatedAt: removedBot.createdAt });
       const removeHome = fields.deleteHome ? await this.homes.prepareRemoval(key) : undefined;
       await this.transition(key, undefined, () => this.stores.bots.remove(key, fields));
+      this.unsavedRoles.delete(key);
       this.changed(key, 'remove');
       try {
         await removeHome?.();

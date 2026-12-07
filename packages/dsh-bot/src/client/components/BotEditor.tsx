@@ -487,12 +487,11 @@ export function BotEditor({
             value={description}
             onChange={(event) => setDescription(event.target.value)}
             disabled={disabled}
+            aria-describedby={`${uid}-description-hint`}
           />
         </label>
-        {!editing && <p className={styles.hint}>{text('chat.firstMessage')}</p>}
-        <details data-compatibility-settings="" open={editing}><summary>{t('detail.modelAndWorkspace')}</summary>
-        <details data-bot-persona-settings=""><summary>{t('detail.personaSettings')}</summary>
-        <label className={styles.field}>
+        <p id={`${uid}-description-hint`} className={styles.hint}>{t('editor.descriptionHint')}</p>
+        <label className={styles.field} data-bot-role-field="">
           {t('editor.persona')}
           <textarea
             rows={6}
@@ -500,9 +499,12 @@ export function BotEditor({
             onChange={(event) => setPersona(event.target.value)}
             disabled={disabled}
             aria-invalid={Boolean(errors.persona)}
-            aria-describedby={errors.persona ? `${uid}-persona-error` : undefined}
+            aria-describedby={[`${uid}-persona-hint`, ...(errors.persona ? [`${uid}-persona-error`] : [])].join(' ')}
           />
         </label>
+        <p id={`${uid}-persona-hint`} className={styles.hint}>{t('editor.personaHint')}</p>
+        {!editing && <p className={styles.hint}>{text('chat.firstMessage')}</p>}
+        <details data-bot-persona-settings=""><summary>{t('detail.personaSettings')}</summary>
         <label className={styles.field}>
           {t('editor.template')}
           <select
@@ -528,6 +530,7 @@ export function BotEditor({
           {t('manage.personaComplete')}
         </label>
         </details>
+        <details data-compatibility-settings="" open={editing}><summary>{t('detail.modelAndWorkspace')}</summary>
         <fieldset disabled={disabled}>
           <legend>{t('manage.model')}</legend>
           <p className={styles.hint}>{t('manage.modelHint')}</p>

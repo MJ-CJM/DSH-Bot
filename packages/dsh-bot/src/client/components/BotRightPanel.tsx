@@ -6,6 +6,7 @@ import { Button, IconSettingsOutlineRegular, Modal, SegmentedTabs } from '@deeps
 import { useEffect, useId, useRef, useState } from 'react';
 import type { BotDetailTarget, ProactiveDetailTarget } from '../detail-state.js';
 import type { BotKey } from '../../shared/identity.js';
+import { PERSONA_PREFIX_MAX_BYTES, utf8Bytes, type BotRecord } from '../../shared/schema.js';
 import { useProactiveWork, type ProactiveWorkSource, type ProactiveWorkSnapshot } from '../proactive/work-state.js';
 import { FollowUpPanel, type FollowUpNavigation } from '../proactive/FollowUpPanel.js';
 import { followUpSessionTarget, type FollowUpSource } from '../proactive/follow-up-state.js';
@@ -40,6 +41,10 @@ export interface BotRightPanelInjected {
   onOpenSettings(owner: BotKey): void;
   onOpenMemory?(owner: BotKey): void;
   onOpenWork(owner: BotKey, target?: BotDetailTarget): void;
+  /** Save only the role description (persona.prefix) against the Bot version shown. */
+  onSaveRole?(bot: BotRecord, prefix: string): Promise<void>;
+  /** Hide a role proposed in chat whose save was not approved. */
+  onDismissUnsavedRole?(owner: BotKey, at: number): Promise<void>;
 }
 type Runtime = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'sessionId' | 'useTabInfo'>;
 export type BotRightPanelProps = Runtime & InjectFace<BotRightPanelInjected> & PropsLocale<'dsh-bot'>;
@@ -93,7 +98,7 @@ type BotPanelContentProps = Omit<BotRightPanelProps, 'useTabInfo'> & {
   compact?: boolean;
   onOpenInSidebar?(section: BotPanelSection): void;
 };
-function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSidebar, useCatalog, proactiveWork, followUp, workMaterials, messages, onOpenSession, onStart, onOpenSettings, onOpenMemory, onOpenWork, t }: BotPanelContentProps) {
+function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSidebar, useCatalog, proactiveWork, followUp, workMaterials, messages, onOpenSession, onStart, onOpenSettings, onOpenMemory, onOpenWork, onSaveRole, onDismissUnsavedRole, t }: BotPanelContentProps) {
   useStyleSheet('bot-panel', css);
   const snapshot = useCatalog(value => value);
   const entry = panelEntry(snapshot.entries, sessionId, navigation.params);
@@ -140,7 +145,7 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
       <BotAvatar bot={bot} size={compact ? 40 : 56} />
       <div className={styles.identity}>
         <h2 className={styles.name}>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h2>
-        <p className={styles.description}>{builtinDescription(bot, t('activity.locale')) || t('persona.empty')}</p>
+        {builtinDescription(bot, t('activity.locale')) && <p className={styles.description}>{builtinDescription(bot, t('activity.locale'))}</p>}
       </div>
     </header>
     {state !== undefined && state !== 'ok' && <p role="status" className={styles.warning}>
@@ -157,6 +162,9 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
     <div className={styles.tabs}><SegmentedTabs label={t('botPanel.title')} value={section} onChange={setSection} items={tabs} /></div>
     <RetainedPanel active={section === 'overview'} id={`${uid}-overview-panel`} labelledBy={`${uid}-overview`}>
       <section className={styles.section} data-bot-panel-overview="">
+        <RoleSection key={`${bot.id}:${bot.createdAt}`} bot={bot} unsaved={status?.unsavedRole}
+          onSave={onSaveRole && (prefix => onSaveRole(bot, prefix))}
+          onDismiss={onDismissUnsavedRole && (at => onDismissUnsavedRole(owner, at))} t={t} />
         {followUp && <FollowUpPanel source={followUp} subject={subject} mode="summary" active={visible && section === 'overview'}
           onShowAll={() => { setSection('tasks'); document.getElementById(`${uid}-tasks`)?.focus(); }} t={t} />}
         <div className={styles.taskOverview}>
@@ -181,10 +189,6 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
             <p className={styles.notice}>{t('botPanel.noDuties')}</p>}
           <Button variant="ghost" size="sm" onClick={() => onOpenWork(owner)}>{t('botPanel.manageDuties')}</Button>
         </section>
-        <details className={styles.role}>
-          <summary>{t('botPanel.role')}</summary>
-          <p className={styles.persona}>{[builtinPersona(bot, t('activity.locale')), bot.persona.suffix].filter(Boolean).join('\n\n') || t('persona.empty')}</p>
-        </details>
         {onOpenMemory && <Button variant="ghost" size="sm" onClick={() => onOpenMemory(owner)}>{t('botPanel.personalContext')}</Button>}
         <details className={styles.role}>
           <summary>{t('botPanel.moreInfo')}</summary>
@@ -214,6 +218,96 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
     {onOpenInSidebar && <div className={styles.sidebarAction}>
       <Button variant="ghost" size="sm" onClick={() => onOpenInSidebar(section)}>{t('botPanel.openSidebar')}</Button>
     </div>}
+  </section>;
+}
+
+const errorCode = (error: unknown) => typeof error === 'object' && error !== null && 'code' in error ? error.code : undefined;
+const LONG_ROLE_CHARS = 240;
+const LONG_ROLE_LINES = 6;
+
+/** The one place to read, edit and confirm the role description (persona.prefix). */
+function RoleSection({ bot, unsaved, onSave, onDismiss, t }: PropsLocale<'dsh-bot'> & {
+  bot: BotRecord;
+  unsaved?: { prefix: string; at: number };
+  onSave?(prefix: string): Promise<void>;
+  onDismiss?(at: number): Promise<void>;
+}) {
+  const current = builtinPersona(bot, t('activity.locale'));
+  const [draft, setDraft] = useState<string>();
+  const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict' | 'dismissError'>('idle');
+  const [expanded, setExpanded] = useState(false);
+  const alive = useRef(true);
+  const uid = useId();
+  const field = useRef<HTMLTextAreaElement>(null);
+  const editButton = useRef<HTMLButtonElement>(null);
+  const wasEditing = useRef(false);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const editing = draft !== undefined;
+  // Move focus into the field on edit and back to Edit after saving or cancelling.
+  useEffect(() => {
+    if (editing) field.current?.focus();
+    else if (wasEditing.current) editButton.current?.focus();
+    wasEditing.current = editing;
+  }, [editing]);
+  const edit = (text: string) => { setDraft(text); setState('idle'); };
+  const tooLong = editing && utf8Bytes(draft) > PERSONA_PREFIX_MAX_BYTES;
+  const save = async () => {
+    if (!onSave || draft === undefined || tooLong) return;
+    setState('saving');
+    try {
+      await onSave(draft);
+      if (alive.current) { setDraft(undefined); setState('saved'); }
+    } catch (error) {
+      if (alive.current) setState(errorCode(error) === 'bot/conflict' ? 'conflict' : 'error');
+    }
+  };
+  const dismiss = async (at: number) => {
+    try { await onDismiss?.(at); } catch { if (alive.current) setState('dismissError'); }
+  };
+  const long = current.length > LONG_ROLE_CHARS || current.split('\n').length > LONG_ROLE_LINES;
+  return <section className={styles.section} data-bot-role="" aria-labelledby={`${uid}-role`}>
+    <div className={styles.sectionHeader}>
+      <h3 id={`${uid}-role`}>{t('botPanel.role')}</h3>
+      {onSave && !editing && <Button ref={editButton} variant="ghost" size="sm" data-bot-role-edit="" onClick={() => edit(current)}>{t('botPanel.roleEdit')}</Button>}
+    </div>
+    {unsaved && !editing && <div className={styles.unsaved} role="status" data-bot-role-unsaved="">
+      <p>{t('botPanel.roleUnsaved')}</p>
+      <p className={`${styles.persona} ${styles.clampedShort}`}>{unsaved.prefix}</p>
+      <div className={styles.actions}>
+        {onSave && <Button variant="primary" size="sm" onClick={() => edit(unsaved.prefix)}>{t('botPanel.roleUnsavedEdit')}</Button>}
+        {onDismiss && <Button variant="ghost" size="sm" onClick={() => { void dismiss(unsaved.at); }}>{t('botPanel.roleUnsavedDismiss')}</Button>}
+      </div>
+      {state === 'dismissError' && <p role="alert" className={styles.warning}>{t('errors.save')}</p>}
+    </div>}
+    {editing ? <form className={styles.roleForm} data-bot-role-form="" onSubmit={event => { event.preventDefault(); void save(); }}>
+      <textarea ref={field} rows={8} value={draft} disabled={state === 'saving'} onChange={event => setDraft(event.target.value)}
+        aria-labelledby={`${uid}-role`} aria-describedby={`${uid}-role-hint`} aria-invalid={tooLong || undefined} />
+      <p id={`${uid}-role-hint`} className={styles.notice}>{t('editor.personaHint')}</p>
+      {bot.persona.suffix && <p className={styles.notice}>{t('botPanel.roleSuffixHint')}</p>}
+      {tooLong && <p role="alert" className={styles.warning}>{t('validation.persona')}</p>}
+      {(state === 'error' || state === 'conflict') &&
+        <p role="alert" className={styles.warning}>{t(state === 'conflict' ? 'botPanel.roleConflict' : 'errors.save')}</p>}
+      <div className={styles.actions}>
+        <Button type="submit" variant="primary" size="sm" disabled={state === 'saving' || tooLong || draft === current}>
+          {t(state === 'saving' ? 'editor.saving' : 'botPanel.roleSave')}
+        </Button>
+        <Button type="button" variant="ghost" size="sm" disabled={state === 'saving'} onClick={() => { setDraft(undefined); setState('idle'); }}>
+          {t('actions.cancel')}
+        </Button>
+      </div>
+    </form> : <>
+      <p className={`${current ? styles.persona : styles.notice} ${long && !expanded ? styles.clamped : ''}`} data-bot-role-text="">
+        {current || t('botPanel.roleEmpty')}
+      </p>
+      {long && <div><Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+        {t(expanded ? 'botPanel.roleCollapse' : 'persona.expand')}
+      </Button></div>}
+      {bot.persona.suffix && <details className={styles.role}>
+        <summary>{t('manage.personaSuffix')}</summary>
+        <p className={styles.persona}>{bot.persona.suffix}</p>
+      </details>}
+    </>}
+    {state === 'saved' && !editing && <p role="status" className={styles.notice} data-bot-role-saved="">{t('botPanel.roleSaved')}</p>}
   </section>;
 }
 

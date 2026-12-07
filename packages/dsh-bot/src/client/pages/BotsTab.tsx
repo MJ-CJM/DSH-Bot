@@ -102,7 +102,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
       <Button ref={model.backElement} variant="ghost" onClick={back} disabled={busy || saving}>{t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'town' ? 'town.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}</Button>
       <header className={detailStyles.header}>
         <BotAvatar bot={bot} size={48} />
-        <div className={detailStyles.identity}><h1>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h1><p>{builtinDescription(bot, t('activity.locale')) || t('persona.empty')}</p></div>
+        <div className={detailStyles.identity}><h1>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h1>{builtinDescription(bot, t('activity.locale')) && <p>{builtinDescription(bot, t('activity.locale'))}</p>}</div>
         <div className={detailStyles.actions}>
           <Button variant="primary" disabled={busy || model.navigating || !model.ready} onClick={start}>{t('chat.openChat')}</Button>
           {page.town && (

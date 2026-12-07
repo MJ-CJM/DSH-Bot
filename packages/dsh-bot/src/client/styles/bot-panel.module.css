@@ -14,6 +14,16 @@
 .role { font-size: 13px; }
 .role summary { cursor: pointer; }
 .persona { margin: 8px 0 0; white-space: pre-wrap; font-size: 13px; line-height: 20px; }
+.sectionHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.section > [data-bot-role-text] { margin: 0; }
+.clamped { display: -webkit-box; -webkit-line-clamp: 6; -webkit-box-orient: vertical; overflow: hidden; }
+.clampedShort { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; color: var(--dsw-alias-label-secondary); }
+.unsaved { display: grid; gap: 6px; padding: 8px 10px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); font-size: 13px; }
+.unsaved > p { margin: 0; }
+.roleForm { display: grid; gap: 8px; min-width: 0; }
+.roleForm textarea { box-sizing: border-box; display: block; width: 100%; min-height: 120px; resize: vertical; padding: 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font: inherit; font-size: 13px; line-height: 20px; }
+.roleForm textarea:focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: 2px; }
+.roleForm textarea[aria-invalid="true"] { border-color: var(--dsw-alias-state-error-primary); }
 .taskGroup { display: grid; gap: 4px; }
 .taskOverview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
 .taskOverview h3 { color: var(--dsw-alias-label-primary); }
