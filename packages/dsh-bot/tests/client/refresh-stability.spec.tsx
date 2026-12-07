@@ -115,6 +115,41 @@ describe('background refresh across mounted Bot surfaces', () => {
     expect(app.container.querySelector('[data-bot-detail] header [role="status"]')).toBeNull();
   });
 
+  it.each(['en', 'zh'] as const)('asks for a full DSH restart when the Host withdrew the strict definitions, then recovers (%s)', async (language) => {
+    const app = await mount(language);
+    const copy = language === 'zh' ? zh.ui : en.ui;
+    const actions = app.main.inject?.() as unknown as BotsPageInjected;
+    const right = await app.mountRightTab();
+    const sidebar = await app.mountSidebar();
+    await openBotChats(sidebar, language);
+    const row = app.container.querySelector('li > [data-bot-id="alpha-bot"]');
+    expect(row?.closest('[hidden]')).toBeNull();
+    const withdrawn = 'typert gateway: dshBot/list: its strict definition was withdrawn and SRC fallback is forbidden';
+    app.remote.methods.list.mockResolvedValueOnce({ ok: false, error: new RemoteError('gateway/definition-unavailable', withdrawn, { endpoint: 'dshBot/list' }) });
+    await act(async () => actions.onRefresh());
+    const notice = app.container.querySelector('[data-restart-required]');
+    expect(notice?.getAttribute('role')).toBe('alert');
+    expect(notice?.querySelector(':scope > p')?.textContent).toBe(copy['errors.restartRequired']);
+    expect(notice?.querySelector('summary')?.textContent).toBe(copy['errors.technicalDetails']);
+    expect(notice?.querySelector('details')?.textContent).toContain('gateway/definition-unavailable');
+    expect(notice?.querySelector('details')?.textContent).toContain(withdrawn);
+    expect(notice?.querySelector('button')).toBeNull();
+    expect(app.container.textContent).not.toContain(copy['errors.load']);
+    // The sections stay mounted but hidden, so their own "refresh and retry" notices do not compete.
+    expect(row?.closest('[hidden]')).not.toBeNull();
+    for (const root of [right, sidebar]) {
+      const alert = root.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain(copy['errors.restartRequired']);
+      expect(alert?.textContent).not.toContain(copy['errors.load']);
+      expect(alert?.querySelector('button')).toBeNull();
+    }
+    await act(async () => actions.onRefresh());
+    expect(app.container.querySelector('[data-restart-required]')).toBeNull();
+    expect(app.container.querySelector('li > [data-bot-id="alpha-bot"]')).toBe(row);
+    expect(row?.closest('[hidden]')).toBeNull();
+    for (const root of [right, sidebar]) expect(root.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it.each(['en', 'zh'] as const)('uses localized new-conversation fallback and omits empty preview in page and dialog (%s)', async (language) => {
     const app = await mount(language);
     await openHistory(app, language);

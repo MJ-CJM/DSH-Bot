@@ -3,6 +3,7 @@ import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { expect, it, vi } from 'vitest';
 import { GroupMembersList } from '../../src/client/components/GroupOverview.js';
 import { createGroupActions } from '../../src/client/groups-state.js';
@@ -169,5 +170,22 @@ it('compact member menu opens one direct removal dialog even for an unavailable 
     expect(f.element.querySelectorAll('[data-member-removal]')).toHaveLength(1);
     expect(f.element.querySelectorAll('dialog')).toHaveLength(1);
     expect(f.element.querySelector('[data-member-removal]')?.textContent).toContain('deleted-bot');
+  } finally { await f.close(); }
+});
+
+it('asks for a full DSH restart instead of a refresh when the Host withdrew the group definitions', async () => {
+  const f = await fixture('zh');
+  try {
+    await f.render();
+    await vi.waitFor(() => expect(f.element.querySelector('[data-group-members-list]')).toBeTruthy());
+    f.remote.view.mockRejectedValueOnce(new RemoteError('gateway/definition-unavailable', 'its strict definition was withdrawn and SRC fallback is forbidden', { endpoint: 'dshBot.groups/view' }));
+    await f.refresh();
+    const alert = f.element.querySelector('[role="alert"]');
+    expect(alert?.textContent).toBe(f.t('errors.restartRequired'));
+    expect(alert?.querySelector('button')).toBeNull();
+    expect(f.element.textContent).not.toContain(f.t('groups.disconnected'));
+    expect(f.element.querySelectorAll('[data-group-member]')).toHaveLength(2);
+    await f.refresh();
+    expect(f.element.querySelector('[role="alert"]')).toBeNull();
   } finally { await f.close(); }
 });

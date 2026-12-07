@@ -18,6 +18,7 @@ import type { GroupPermissionState } from '../group-permission-state.js';
 import { type GroupActivityFocus, guestQuestionStatus, groupMemberModel, groupTurnFailure, groupTurnParticipants, groupTurnQuestion, latestMemberDelivery, recentGroupTurns } from '../group-management.js';
 import { groupFailureText } from '../group-failure.js';
 import { groupQuestionDraft } from '../group-recall.js';
+import { loadErrorKey, requiresRestart } from '../restart-required.js';
 import { BotAvatar } from './BotAvatar.js';
 import { GroupAvatar } from './GroupAvatar.js';
 import { GroupStatisticsBar } from './GroupStatistics.js';
@@ -77,14 +78,14 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
   const view = snapshot?.view;
   const matched = view?.group.id === id && view.group.createdAt === createdAt && view.group.rootSessionId === summary.group.rootSessionId;
   if (!view || !matched) return <section className={styles.compactMembers} aria-label={t('groups.members')}>
-    <p role={snapshot?.error || view ? 'alert' : 'status'}>{t(snapshot?.error || view ? 'groups.disconnected' : 'groups.loading')}</p>
-    {(snapshot?.error || view) && <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button>}
+    <p role={snapshot?.error || view ? 'alert' : 'status'}>{t(snapshot?.error ? loadErrorKey(snapshot.error, 'groups.disconnected') : view ? 'groups.disconnected' : 'groups.loading')}</p>
+    {(snapshot?.error || view) && !requiresRestart(snapshot?.error) && <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button>}
   </section>;
   const editingReason = memberEditingReason(view);
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   return <section className={styles.compactMembers} aria-label={t('groups.members')} data-group-members-list={id}>
     {onEdit && canEditMembers(view) && <MemberEditAction view={view} onEdit={onEdit} disabled={Boolean(snapshot?.error)} t={t} />}
-    {snapshot?.error && <p role="alert">{t('groups.disconnected')} <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></p>}
+    {snapshot?.error && <p role="alert">{t(loadErrorKey(snapshot.error, 'groups.disconnected'))}{!requiresRestart(snapshot.error) && <> <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></>}</p>}
     {members.length === 0 && <p>{t('navigation.memberCount', { count: 0 })}</p>}
     {editingReason && <p role="status">{t(editingReason)}</p>}
     {members.map(member => {
@@ -227,7 +228,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const uid = useId();
   const viewMatched = Boolean(catalog && view && view.group.id === summary.group.id && view.group.createdAt === summary.group.createdAt && view.group.rootSessionId === summary.group.rootSessionId);
   useStyleSheet('groups', css, viewMatched);
-  if (!catalog || !view) return <p role={snapshot?.error ? 'alert' : 'status'}>{t(snapshot?.error ? 'groups.disconnected' : 'groups.loading')}</p>;
+  if (!catalog || !view) return <p role={snapshot?.error ? 'alert' : 'status'}>{t(snapshot?.error ? loadErrorKey(snapshot.error, 'groups.disconnected') : 'groups.loading')}</p>;
   if (!viewMatched)
     return <p role="alert">{t('groups.disconnected')}</p>;
   const open = async () => {
@@ -306,7 +307,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       </div>
     </header>}
     {teamsOpen && <TeamRecipes view={view} bots={bots} actions={actions} onClose={() => setTeamsOpen(false)} onSaved={() => Promise.all([catalog.refresh(), actions.catalog.refresh()])} t={t} />}
-    {(error || snapshot.error) && <p role="alert">{t(error ? 'groups.conflict' : 'groups.disconnected')}</p>}
+    {(error || snapshot.error) && <p role="alert">{t(error ? 'groups.conflict' : loadErrorKey(snapshot.error, 'groups.disconnected'))}</p>}
     {overMemberLimit && <p role="status">{t('groups.memberLimitBlocked', { limit })}</p>}
     {(showHeader || showTabs || view.group.modelSelection || permissionState) && (
       <div className={styles.overviewFacts}>

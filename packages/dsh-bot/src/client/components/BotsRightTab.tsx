@@ -11,6 +11,7 @@ import type { ActivityCatalog } from '../activity-state.js';
 import { botSessionRows, sortBotEntries } from '../activity-view.js';
 import { useChatLauncher, type ChatLauncherActions } from '../chat-launcher.js';
 import type { BotCatalog } from '../state.js';
+import { loadErrorKey, requiresRestart } from '../restart-required.js';
 import { BotList } from './BotList.js';
 import { useStyleSheet } from '../use-style-sheet.js';
 import styles from '../styles/right-tab.module.css';
@@ -111,8 +112,8 @@ export function BotsRightTab({
       )}
       {(catalog.error || activity.error) && (
         <div role="alert" className={styles.notice}>
-          <p>{t(catalog.error ? 'errors.load' : 'activity.loadError')}</p>
-          <Button
+          <p>{t(catalog.error ? loadErrorKey(catalog.error, 'errors.load') : 'activity.loadError')}</p>
+          {!requiresRestart(catalog.error) && <Button
             variant="ghost"
             size="sm"
             onClick={() => {
@@ -120,7 +121,7 @@ export function BotsRightTab({
             }}
           >
             {t('actions.retry')}
-          </Button>
+          </Button>}
         </div>
       )}
       {error && (

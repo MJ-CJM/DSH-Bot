@@ -45,7 +45,7 @@ export function BotsPage(page: BotsPageProps) {
     });
   }, [request, page.pageNavigation, settings, model]);
   const text = (key: string) => t(key as Parameters<typeof t>[0]);
-  const { snapshot, pageElement, compact, tab, setTab, section, busy, open, entries, unavailable, toast, setToast } = model;
+  const { snapshot, pageElement, compact, tab, setTab, section, busy, open, entries, unavailable, restartRequired, toast, setToast } = model;
   const selectedGroup = groups?.catalog.getSnapshot().groups.find(row => row.group.id === model.selectedGroup?.id && row.group.createdAt === model.selectedGroup.createdAt);
   const sectionLabel = section === 'bots' ? t('navigation.myBots') : section === 'groups' ? (selectedGroup?.group.name ?? t('groups.title')) : section === 'town' ? t('town.title') : t('chat.recent');
   useStyleSheet('bots', css);
@@ -78,6 +78,18 @@ export function BotsPage(page: BotsPageProps) {
               {t(key === 'bots' ? 'navigation.myBots' : key === 'groups' ? 'groups.title' : key === 'town' ? 'navigation.town' : 'chat.recent')}
             </button>)}
           </nav>
+          {restartRequired && snapshot.error && (
+            <div role="alert" className={styles.error} data-restart-required="">
+              <p>{t('errors.restartRequired')}</p>
+              <details>
+                <summary>{t('errors.technicalDetails')}</summary>
+                <p>{snapshot.error.code}</p>
+                {snapshot.error.message && <p>{snapshot.error.message}</p>}
+              </details>
+            </div>
+          )}
+          {/* Every section reads through the withdrawn definitions; keep them mounted but hidden until DSH restarts. */}
+          <div hidden={restartRequired}>
           {tab === 'management' && (<>
             <p className={styles.subtitle}>{t('simple.settingsHint')}</p>
             <SettingsDrafts.Provider value={settings.registry}>
@@ -141,7 +153,7 @@ export function BotsPage(page: BotsPageProps) {
               onOpenSession={onOpenSession}
             />
           )}
-          {snapshot.error && (
+          {snapshot.error && !restartRequired && (
             <div role="alert" className={styles.error}>
               <p>{t(unavailable ? 'errors.unavailable' : 'errors.load')}</p>
               {snapshot.error.code && <p>{snapshot.error.code}</p>}
@@ -179,6 +191,7 @@ export function BotsPage(page: BotsPageProps) {
           )}
           </div>
           {model.showDetail && <BotsTab key={`${model.selected?.bot.id}:${model.selected?.bot.createdAt}`} page={page} model={model} />}
+          </div>
         </div>
       </div>
       <BotDialogs page={page} model={model} />

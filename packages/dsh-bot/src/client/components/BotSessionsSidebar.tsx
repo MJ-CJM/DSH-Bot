@@ -6,6 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { useState } from 'react';
 import type { BotCatalog, BotCatalogEntry } from '../state.js';
+import { loadErrorKey, requiresRestart } from '../restart-required.js';
 import type { ActivityCatalog } from '../activity-state.js';
 import { botSessionRows, previewText, relativeTime, sortBotEntries } from '../activity-view.js';
 import { type ChatLauncherActions, useChatLauncher } from '../chat-launcher.js';
@@ -179,8 +180,8 @@ export function BotSessionsSidebar({
           <section className={styles.content} aria-label={t('bots.title')}>
             {snapshot.error && (
               <div role="alert" className={styles.error}>
-                <p>{t('errors.load')}</p>
-                <button
+                <p>{t(loadErrorKey(snapshot.error, 'errors.load'))}</p>
+                {!requiresRestart(snapshot.error) && <button
                   type="button"
                   className={styles.action}
                   onClick={() => {
@@ -188,7 +189,7 @@ export function BotSessionsSidebar({
                   }}
                 >
                   {t('actions.retry')}
-                </button>
+                </button>}
               </div>
             )}
             {!snapshot.loaded && snapshot.loading && (
