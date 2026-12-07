@@ -490,7 +490,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     onOpenSettings: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt }),
     onOpenWork: (owner, target) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target }),
     // Only persona.prefix changes; the version check refuses to overwrite a newer edit.
-    onSaveRole: async (bot, prefix) => {
+    onSaveRole: async (bot, prefix, seenUnsavedAt) => {
       try {
         await mutate(() => remote().update(bot.id, {
           persona: { ...bot.persona, prefix }, expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt,
@@ -498,6 +498,14 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       } catch (error) {
         if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'bot/conflict') await catalog.refresh();
         throw error;
+      }
+      // Resolve the chat proposal the user was shown; one that arrived while they edited stays.
+      if (seenUnsavedAt !== undefined) {
+        try {
+          await mutate(() => remote().dismissUnsavedRole(bot.id, seenUnsavedAt));
+        } catch {
+          // The role is saved; the proposal simply stays until it is dismissed.
+        }
       }
     },
     onDismissUnsavedRole: ({ botId }, at) => mutate(() => remote().dismissUnsavedRole(botId, at)),

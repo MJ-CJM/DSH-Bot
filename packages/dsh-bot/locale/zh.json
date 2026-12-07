@@ -2354,11 +2354,11 @@
     "botPanel.roleSave": "保存角色说明",
     "botPanel.roleSaved": "已保存。从下一次回复起按新的角色说明工作。",
     "botPanel.roleEmpty": "尚未设置角色说明。点「编辑」写下它长期扮演的角色和工作方式。",
-    "botPanel.roleUnsaved": "聊天中提出的角色说明尚未保存：这次修改没有获得批准。若 Bot 已把内容记入记忆，它只作为记忆使用，不会显示在这里。",
+    "botPanel.roleUnsaved": "聊天中提出的角色说明尚未保存。若 Bot 已把内容记入记忆，它只作为记忆使用，不会显示在这里。",
     "botPanel.roleUnsavedEdit": "编辑并保存",
     "botPanel.roleUnsavedDismiss": "忽略",
     "botPanel.roleSuffixHint": "下方的「角色说明补充」不在这里修改，可在「完整设置」中调整。",
-    "botPanel.roleConflict": "这个 Bot 刚在别处更新过。你的修改仍在上方，再次保存会以它为准。",
+    "botPanel.roleConflict": "这个 Bot 刚在别处更新过，当前保存的角色说明如下。你的修改仍在上方，再次保存会以你的修改为准。",
     "botPanel.roleCollapse": "收起"
   },
   "config": {

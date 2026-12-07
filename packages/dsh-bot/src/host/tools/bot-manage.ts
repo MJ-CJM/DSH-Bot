@@ -27,10 +27,11 @@ type Registry = Pick<DshBotRegistry, 'list' | 'get' | 'create' | 'update' | 'rem
   memoryFor(botId: string): Pick<ReturnType<DshBotRegistry['memoryFor']>, 'count'>;
   noteUnsavedRole?: DshBotRegistry['noteUnsavedRole'];
 };
-/** Appended to a denied role update so the model states plainly what was and was not saved. */
-export const UNSAVED_ROLE_GUIDANCE = 'The role description (persona.prefix) was NOT saved: approval was not granted. Do not say it was saved. '
+/** Appended to a role update that was not written, so the model states plainly what was and was not saved.
+ * Neutral about why: the error above it carries the real reason (rejected approval, policy or Host guard). */
+export const UNSAVED_ROLE_GUIDANCE = 'The role description (persona.prefix) was NOT saved; the error above gives the reason. Do not say it was saved. '
   + 'If you recorded the same request with a memory tool, say it was saved as a memory only and the role description is still unsaved. '
-  + 'The user can review and save the proposed text directly in the Bot side panel under Role > Edit (角色说明 > 编辑).';
+  + 'The user can review and save the proposed text directly in the Bot side panel under Role > Review and save (角色说明 > 编辑并保存).';
 const activeTools = new WeakMap<Agent, () => void>();
 
 type Dictionary = typeof en.tools;
@@ -312,8 +313,9 @@ export function registerBotManageTool(
           { prepend: true },
         ),
       );
-      // A role update that never reached the tool body was denied, rejected, cancelled or
-      // had no approval channel. Keep its text for the Bot panel and tell the model.
+      // A role update that never reached the tool body was denied, rejected, cancelled, had no
+      // approval channel, or was blocked by a Host guard after approval. Keep its text for the
+      // Bot panel and tell the model, unless the text is already the saved role.
       releases.push(owner.ctx.on('tools/post-execute', async (exec, result, next) => {
         const proposed = exec.name === BOT_MANAGE_TOOL_NAME ? proposedRoles.get(exec.token) : undefined;
         proposedRoles.delete(exec.token);
@@ -321,13 +323,16 @@ export function registerBotManageTool(
         if (!proposed || !result.isError || !active || exec.signal.aborted || decision.kind !== 'accept' || decision.value !== undefined) {
           return decision;
         }
+        let pending = false;
         try {
-          registry.noteUnsavedRole?.({ id: proposed.id, createdAt: proposed.createdAt }, proposed.prefix);
+          pending = registry.noteUnsavedRole?.({ id: proposed.id, createdAt: proposed.createdAt }, proposed.prefix) ?? false;
         } catch (error) {
           owner.ctx.logger.warn('[dsh-bot] unsaved role note failed', {
             botId: proposed.id, phase: 'unsaved-role', ...redactedErrorMetadata(error),
           });
         }
+        // The requested text is already the saved role (unchanged, or saved from the panel meanwhile).
+        if (!pending) return decision;
         return {
           kind: 'accept',
           content: [...(decision.content ?? result.content), { type: 'text', text: UNSAVED_ROLE_GUIDANCE }],

@@ -84,4 +84,66 @@ describe('bot_manage role updates that are not approved', () => {
     await registry.create({ id: 'alpha', name: 'Alpha again' });
     expect(await unsaved(registry)).toBeUndefined();
   }));
+
+  it('keeps a pending draft when a rejected request did not change the saved role', async () => withFixture(async ({ ctx, registry, create, execute }) => {
+    const owner = create();
+    await registry.create({ id: 'alpha', name: 'Alpha', persona: { prefix: 'Role A' } });
+    ctx.on('approval/request', async () => 'rejected');
+    failure(await execute(owner.agent, roleUpdate('Role B')));
+    const draft = requireValue(await unsaved(registry));
+    expect(draft.prefix).toBe('Role B');
+    // Only the supplement changes; the request carries the saved role A unchanged.
+    const result = await execute(owner.agent, roleUpdate('Role A', { persona: { prefix: 'Role A', suffix: 'Answer briefly.' } }));
+    failure(result);
+    expect(text(result)).toContain('rejected');
+    expect(text(result)).not.toContain(UNSAVED_ROLE_GUIDANCE);
+    expect(await unsaved(registry)).toEqual(draft);
+    // Proposing the pending text again keeps its version, so an open Dismiss still matches.
+    failure(await execute(owner.agent, roleUpdate('Role B')));
+    expect(await unsaved(registry)).toEqual(draft);
+  }));
+
+  it('does not mark a role unsaved when the panel saved it while approval was pending', async () => withFixture(async ({ ctx, registry, create, execute }) => {
+    const owner = create();
+    await registry.create({ id: 'alpha', name: 'Alpha' });
+    ctx.on('approval/request', async () => {
+      const current = await registry.get('alpha');
+      await registry.update('alpha', { persona: { prefix: ROLE }, expectedCreatedAt: current.createdAt, expectedUpdatedAt: current.updatedAt });
+      return 'rejected';
+    });
+    const result = await execute(owner.agent, roleUpdate());
+    failure(result);
+    expect(text(result)).not.toContain(UNSAVED_ROLE_GUIDANCE);
+    expect((await registry.get('alpha')).persona.prefix).toBe(ROLE);
+    expect(await unsaved(registry)).toBeUndefined();
+  }));
+
+  it('keeps a draft that arrived while another role was saved', async () => withFixture(async ({ ctx, registry, create, execute }) => {
+    const owner = create();
+    await registry.create({ id: 'alpha', name: 'Alpha' });
+    ctx.on('approval/request', async () => 'rejected');
+    failure(await execute(owner.agent, roleUpdate('Proposal B')));
+    const draft = requireValue(await unsaved(registry));
+    // The panel saves the text the user was editing (proposal A); B is not dismissed by it.
+    let current = await registry.get('alpha');
+    await registry.update('alpha', { persona: { prefix: 'Proposal A' }, expectedCreatedAt: current.createdAt, expectedUpdatedAt: current.updatedAt });
+    expect(await unsaved(registry)).toEqual(draft);
+    current = await registry.get('alpha');
+    await registry.update('alpha', { persona: { prefix: 'Proposal B' }, expectedCreatedAt: current.createdAt, expectedUpdatedAt: current.updatedAt });
+    expect(await unsaved(registry)).toBeUndefined();
+  }));
+
+  it('keeps the Host reason and says nothing about approval when a guard blocks an approved update', async () => withFixture(async ({ ctx, registry, create, execute }) => {
+    const owner = create();
+    await registry.create({ id: 'alpha', name: 'Alpha' });
+    ctx.on('approval/request', async () => 'allowed-once');
+    owner.agent.ctx.tools.guard(exec => exec.name === 'bot_manage' ? 'Workspace policy blocks Bot changes in this session' : undefined);
+    const result = await execute(owner.agent, roleUpdate());
+    failure(result);
+    expect(text(result)).toContain('Workspace policy blocks Bot changes in this session');
+    expect(text(result)).toContain(UNSAVED_ROLE_GUIDANCE);
+    expect(UNSAVED_ROLE_GUIDANCE).not.toMatch(/approv/i);
+    expect((await registry.get('alpha')).persona.prefix).toBe('');
+    expect((await unsaved(registry))?.prefix).toBe(ROLE);
+  }));
 });

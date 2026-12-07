@@ -2354,11 +2354,11 @@
     "botPanel.roleSave": "Save role",
     "botPanel.roleSaved": "Saved. Replies from the next one on follow this role.",
     "botPanel.roleEmpty": "No role yet. Choose Edit to describe its lasting role and way of working.",
-    "botPanel.roleUnsaved": "The role proposed in chat isn't saved: the change wasn't approved. If the Bot saved it as a memory, it is used only as a memory and isn't shown here.",
+    "botPanel.roleUnsaved": "The role proposed in chat isn't saved. If the Bot saved it as a memory, it is used only as a memory and isn't shown here.",
     "botPanel.roleUnsavedEdit": "Review and save",
     "botPanel.roleUnsavedDismiss": "Dismiss",
     "botPanel.roleSuffixHint": "The role supplement below is changed in Full settings, not here.",
-    "botPanel.roleConflict": "This Bot was just updated elsewhere. Your text is still above; saving again replaces the role with it.",
+    "botPanel.roleConflict": "This Bot was just updated elsewhere; its saved role is shown below. Your text is still above; saving again replaces the role with yours.",
     "botPanel.roleCollapse": "Show less"
   },
   "config": {

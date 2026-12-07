@@ -65,17 +65,26 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   onboarding?: Onboarding;
   supergroup?: Supergroup;
   private readonly personaListeners = new Set<() => void>();
-  /** Role descriptions proposed in chat whose save was not approved. Process-local:
-   * a Host restart forgets this hint, never a saved Bot. A committed role save clears it. */
+  /** Role descriptions proposed in chat that were not written. Process-local: a Host restart
+   * forgets this hint, never a saved Bot. Saving the proposed text, or dismissing it, clears it. */
   private readonly unsavedRoles = new Map<string, { createdAt: number; prefix: string; at: number }>();
 
-  /** bot_manage reports a chat update of persona.prefix that ended without approval. */
-  noteUnsavedRole(bot: { id: string; createdAt: number }, prefix: string): void {
-    if (this.stores.bots.list().find(row => row.id === bot.id)?.createdAt !== bot.createdAt) return;
+  /**
+   * bot_manage reports a chat update of persona.prefix that ended before it was written.
+   * @returns whether the text is now pending: false when it is already the saved role,
+   * so a request that kept the role (or one the panel saved meanwhile) leaves the pending draft alone.
+   */
+  noteUnsavedRole(bot: { id: string; createdAt: number }, prefix: string): boolean {
+    const saved = this.stores.bots.list().find(row => row.id === bot.id);
+    if (saved?.createdAt !== bot.createdAt || saved.persona.prefix === prefix) return false;
+    const previous = this.unsavedRoles.get(bot.id);
+    // The same proposal again keeps its version, so an open Dismiss still matches it.
+    if (previous?.prefix === prefix) return true;
     // Strictly increasing per Bot, so dismissing an older notice never removes a newer draft.
-    const at = Math.max(Date.now(), (this.unsavedRoles.get(bot.id)?.at ?? 0) + 1);
+    const at = Math.max(Date.now(), (previous?.at ?? 0) + 1);
     this.unsavedRoles.set(bot.id, { createdAt: bot.createdAt, prefix, at });
     this.invalidate();
+    return true;
   }
 
   @Remote
@@ -518,11 +527,9 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       const record = await this.transition(id, candidate, () =>
         this.stores.bots.update(id, fields, previous.updatedAt),
       );
-      // Saving a different role, or the proposed text itself, resolves an unsaved chat draft.
-      const draft = this.unsavedRoles.get(id);
-      if (draft && fields.persona && (fields.persona.prefix !== previous.persona.prefix || fields.persona.prefix === draft.prefix)) {
-        this.unsavedRoles.delete(id);
-      }
+      // Saving the proposed text resolves an unsaved chat draft. A different text leaves it for the
+      // user: it may have arrived while they edited; the panel dismisses the draft it showed them.
+      if (fields.persona && this.unsavedRoles.get(id)?.prefix === fields.persona.prefix) this.unsavedRoles.delete(id);
       this.changed(id, 'update');
       return record;
     }, true);

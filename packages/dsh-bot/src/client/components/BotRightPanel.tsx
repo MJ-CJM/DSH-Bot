@@ -41,9 +41,10 @@ export interface BotRightPanelInjected {
   onOpenSettings(owner: BotKey): void;
   onOpenMemory?(owner: BotKey): void;
   onOpenWork(owner: BotKey, target?: BotDetailTarget): void;
-  /** Save only the role description (persona.prefix) against the Bot version shown. */
-  onSaveRole?(bot: BotRecord, prefix: string): Promise<void>;
-  /** Hide a role proposed in chat whose save was not approved. */
+  /** Save only the role description (persona.prefix) against the Bot version shown, then
+   * dismiss the chat proposal the editor was opened with (its `at`), never a newer one. */
+  onSaveRole?(bot: BotRecord, prefix: string, seenUnsavedAt?: number): Promise<void>;
+  /** Hide a role proposed in chat that was not saved. */
   onDismissUnsavedRole?(owner: BotKey, at: number): Promise<void>;
 }
 type Runtime = Pick<PropsRuntime<'sidebar.right.pane.tab'>, 'sessionId' | 'useTabInfo'>;
@@ -163,7 +164,7 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
     <RetainedPanel active={section === 'overview'} id={`${uid}-overview-panel`} labelledBy={`${uid}-overview`}>
       <section className={styles.section} data-bot-panel-overview="">
         <RoleSection key={`${bot.id}:${bot.createdAt}`} bot={bot} unsaved={status?.unsavedRole}
-          onSave={onSaveRole && (prefix => onSaveRole(bot, prefix))}
+          onSave={onSaveRole && ((prefix, seenAt) => onSaveRole(bot, prefix, seenAt))}
           onDismiss={onDismissUnsavedRole && (at => onDismissUnsavedRole(owner, at))} t={t} />
         {followUp && <FollowUpPanel source={followUp} subject={subject} mode="summary" active={visible && section === 'overview'}
           onShowAll={() => { setSection('tasks'); document.getElementById(`${uid}-tasks`)?.focus(); }} t={t} />}
@@ -225,40 +226,70 @@ const errorCode = (error: unknown) => typeof error === 'object' && error !== nul
 const LONG_ROLE_CHARS = 240;
 const LONG_ROLE_LINES = 6;
 
+/** A role edit in progress: the text, the role it started from and the chat proposal it was opened with. */
+interface RoleDraft {
+  text: string;
+  /** The saved role when editing began; absent once the user has seen a conflict and chose to keep editing. */
+  base?: { updatedAt: number; prefix: string };
+  /** `at` of the chat proposal shown when the editor opened. */
+  seenAt?: number;
+}
+/** Unsaved role edits by Bot generation, so moving from a preview to the side panel keeps the text. */
+const roleDrafts = new Map<string, RoleDraft>();
+
 /** The one place to read, edit and confirm the role description (persona.prefix). */
 function RoleSection({ bot, unsaved, onSave, onDismiss, t }: PropsLocale<'dsh-bot'> & {
   bot: BotRecord;
   unsaved?: { prefix: string; at: number };
-  onSave?(prefix: string): Promise<void>;
+  onSave?(prefix: string, seenAt?: number): Promise<void>;
   onDismiss?(at: number): Promise<void>;
 }) {
   const current = builtinPersona(bot, t('activity.locale'));
-  const [draft, setDraft] = useState<string>();
+  const key = `${bot.id}:${bot.createdAt}`;
+  const [draft, setDraftState] = useState<RoleDraft | undefined>(() => roleDrafts.get(key));
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'error' | 'conflict' | 'dismissError'>('idle');
   const [expanded, setExpanded] = useState(false);
   const alive = useRef(true);
   const uid = useId();
   const field = useRef<HTMLTextAreaElement>(null);
   const editButton = useRef<HTMLButtonElement>(null);
-  const wasEditing = useRef(false);
+  // A draft restored on mount does not take focus; only Edit, Save and Cancel move it.
+  const wasEditing = useRef(draft !== undefined);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const editing = draft !== undefined;
   // Move focus into the field on edit and back to Edit after saving or cancelling.
   useEffect(() => {
-    if (editing) field.current?.focus();
-    else if (wasEditing.current) editButton.current?.focus();
+    if (editing && !wasEditing.current) field.current?.focus();
+    else if (!editing && wasEditing.current) editButton.current?.focus();
     wasEditing.current = editing;
   }, [editing]);
-  const edit = (text: string) => { setDraft(text); setState('idle'); };
-  const tooLong = editing && utf8Bytes(draft) > PERSONA_PREFIX_MAX_BYTES;
+  const setDraft = (next: RoleDraft | undefined) => {
+    if (next) roleDrafts.set(key, next); else roleDrafts.delete(key);
+    if (alive.current) setDraftState(next);
+  };
+  const edit = (text: string, seenAt = unsaved?.at) => {
+    setDraft({ text, base: { updatedAt: bot.updatedAt, prefix: bot.persona.prefix }, ...(seenAt === undefined ? {} : { seenAt }) });
+    setState('idle');
+  };
+  const tooLong = editing && utf8Bytes(draft.text) > PERSONA_PREFIX_MAX_BYTES;
   const save = async () => {
-    if (!onSave || draft === undefined || tooLong) return;
+    if (!onSave || !draft || tooLong) return;
+    // The role changed elsewhere since editing began: show it and keep the draft; saving again replaces it.
+    if (draft.base && bot.updatedAt !== draft.base.updatedAt && bot.persona.prefix !== draft.base.prefix) {
+      setDraft({ ...draft, base: { updatedAt: bot.updatedAt, prefix: bot.persona.prefix } });
+      setState('conflict');
+      return;
+    }
     setState('saving');
     try {
-      await onSave(draft);
-      if (alive.current) { setDraft(undefined); setState('saved'); }
+      await onSave(draft.text, draft.seenAt);
+      roleDrafts.delete(key);
+      if (alive.current) { setDraftState(undefined); setState('saved'); }
     } catch (error) {
-      if (alive.current) setState(errorCode(error) === 'bot/conflict' ? 'conflict' : 'error');
+      const conflict = errorCode(error) === 'bot/conflict';
+      // The Host saw a newer version than this panel; the catalog is refreshed and shows it.
+      if (conflict) setDraft({ text: draft.text, ...(draft.seenAt === undefined ? {} : { seenAt: draft.seenAt }) });
+      if (alive.current) setState(conflict ? 'conflict' : 'error');
     }
   };
   const dismiss = async (at: number) => {
@@ -274,21 +305,24 @@ function RoleSection({ bot, unsaved, onSave, onDismiss, t }: PropsLocale<'dsh-bo
       <p>{t('botPanel.roleUnsaved')}</p>
       <p className={`${styles.persona} ${styles.clampedShort}`}>{unsaved.prefix}</p>
       <div className={styles.actions}>
-        {onSave && <Button variant="primary" size="sm" onClick={() => edit(unsaved.prefix)}>{t('botPanel.roleUnsavedEdit')}</Button>}
+        {onSave && <Button variant="primary" size="sm" onClick={() => edit(unsaved.prefix, unsaved.at)}>{t('botPanel.roleUnsavedEdit')}</Button>}
         {onDismiss && <Button variant="ghost" size="sm" onClick={() => { void dismiss(unsaved.at); }}>{t('botPanel.roleUnsavedDismiss')}</Button>}
       </div>
       {state === 'dismissError' && <p role="alert" className={styles.warning}>{t('errors.save')}</p>}
     </div>}
     {editing ? <form className={styles.roleForm} data-bot-role-form="" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <textarea ref={field} rows={8} value={draft} disabled={state === 'saving'} onChange={event => setDraft(event.target.value)}
+      <textarea ref={field} rows={8} value={draft.text} disabled={state === 'saving'} onChange={event => setDraft({ ...draft, text: event.target.value })}
         aria-labelledby={`${uid}-role`} aria-describedby={`${uid}-role-hint`} aria-invalid={tooLong || undefined} />
       <p id={`${uid}-role-hint`} className={styles.notice}>{t('editor.personaHint')}</p>
       {bot.persona.suffix && <p className={styles.notice}>{t('botPanel.roleSuffixHint')}</p>}
       {tooLong && <p role="alert" className={styles.warning}>{t('validation.persona')}</p>}
-      {(state === 'error' || state === 'conflict') &&
-        <p role="alert" className={styles.warning}>{t(state === 'conflict' ? 'botPanel.roleConflict' : 'errors.save')}</p>}
+      {state === 'error' && <p role="alert" className={styles.warning}>{t('errors.save')}</p>}
+      {state === 'conflict' && <div className={styles.unsaved} data-bot-role-conflict="">
+        <p role="alert" className={styles.warning}>{t('botPanel.roleConflict')}</p>
+        <p className={`${current ? styles.persona : styles.notice} ${styles.clampedShort}`} data-bot-role-current="">{current || t('botPanel.roleEmpty')}</p>
+      </div>}
       <div className={styles.actions}>
-        <Button type="submit" variant="primary" size="sm" disabled={state === 'saving' || tooLong || draft === current}>
+        <Button type="submit" variant="primary" size="sm" disabled={state === 'saving' || tooLong || draft.text === current}>
           {t(state === 'saving' ? 'editor.saving' : 'botPanel.roleSave')}
         </Button>
         <Button type="button" variant="ghost" size="sm" disabled={state === 'saving'} onClick={() => { setDraft(undefined); setState('idle'); }}>

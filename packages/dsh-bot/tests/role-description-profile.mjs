@@ -69,7 +69,9 @@ export function apply(ctx, config) {
       const saved = await wait(async () => { const row = await ctx.dshBots.get('rea'); return row.persona.prefix && row; }, 'role saved from the panel');
       ok('the panel saved the reviewed text as persona.prefix', saved.persona.prefix === `${PROPOSED}\n${ADDED}`);
       ok('the panel left the one-line intro unchanged', saved.description === INTRO);
-      ok('saving the role cleared the unsaved notice', (await unsaved()) === undefined);
+      // The panel saved an edited text, so the Host keeps the draft; the panel then dismisses the one it opened.
+      ok('saving the role cleared the notice it was opened from',
+        await wait(async () => (await unsaved()) === undefined, 'notice cleared after the panel save', 30000));
       const before = adapter.requests.length;
       await prompt('这周有什么要做的？');
       const request = adapter.requests.slice(before).join('\n');

@@ -5,6 +5,7 @@ import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 import { BOT_PANEL_ID } from '../../src/client/components/BotRightPanel.js';
 import type { BotStatus } from '../../src/shared/remote-contract.js';
+import type { BotRecord } from '../../src/shared/schema.js';
 import { bot, button, click, fill, mountClient } from './helpers.js';
 import { requireValue } from './test-required.js';
 
@@ -24,14 +25,26 @@ async function mountPanel(language: 'en' | 'zh', options: { persona?: string; de
     language, remote => { remote.data.statuses = [status]; }, {}, undefined, true);
   cleanups.push(app.dispose);
   await app.unmountPage();
-  const panel = await app.mountEntry('sidebar.right.pane.tab', entry => entry.key === BOT_PANEL_ID, { sessionId: 'alpha-main', useTabInfo: navigation() });
-  cleanups.push(panel.unmount);
+  const mount = async () => {
+    const mounted = await app.mountEntry('sidebar.right.pane.tab', entry => entry.key === BOT_PANEL_ID, { sessionId: 'alpha-main', useTabInfo: navigation() });
+    cleanups.push(mounted.unmount);
+    return mounted;
+  };
+  let panel = await mount();
   const role = () => {
     const section = panel.container.querySelector<HTMLElement>('[data-bot-role]');
     if (!section) throw new Error('Role section missing');
     return section;
   };
-  return { app, panel, role };
+  /** Another window changes the Bot; this client's catalog then refreshes. */
+  const changeElsewhere = async (patch: Partial<BotRecord>, unsavedRole?: BotStatus['unsavedRole']) => {
+    app.remote.data.records = app.remote.data.records.map(row => row.id === 'alpha-bot' ? { ...row, ...patch, updatedAt: row.updatedAt + 1 } : row);
+    if (unsavedRole) app.remote.data.statuses = app.remote.data.statuses?.map(row => ({ ...row, unsavedRole }));
+    await app.setSessions({});
+  };
+  /** The panel closes and opens again, as when a preview hands over to the side panel. */
+  const remount = async () => { await panel.unmount(); panel = await mount(); };
+  return { app, role, changeElsewhere, remount, panel: () => panel };
 }
 
 describe('Bot panel role description', () => {
@@ -43,7 +56,7 @@ describe('Bot panel role description', () => {
     expect(role().closest('details')).toBeNull();
     expect(role().querySelector('[data-bot-role-text]')?.textContent).toBe(ui['botPanel.roleEmpty']);
     // An empty one-line intro is not replaced by a role prompt in the header.
-    expect(panel.container.querySelector('header')?.textContent).not.toContain(ui['persona.empty']);
+    expect(panel().container.querySelector('header')?.textContent).not.toContain(ui['persona.empty']);
 
     await click(button(role(), ui['botPanel.roleEdit']));
     const textarea = role().querySelector('textarea');
@@ -124,5 +137,60 @@ describe('Bot panel role description', () => {
     await click(toggle);
     expect(requireValue(role().querySelector('[data-bot-role-text]')).className).not.toMatch(/clamped/);
     expect(button(role(), en.ui['botPanel.roleCollapse']).getAttribute('aria-expanded')).toBe('true');
+  });
+
+  it('does not overwrite a role saved elsewhere after editing began', async () => {
+    const { app, role, changeElsewhere } = await mountPanel('en', { persona: 'Old role' });
+    await click(button(role(), en.ui['botPanel.roleEdit']));
+    await fill(requireValue(role().querySelector('textarea')), 'Mine');
+    await changeElsewhere({ persona: { prefix: 'Theirs' } });
+    await click(button(role(), en.ui['botPanel.roleSave']));
+    // The first save shows the conflict and the role saved elsewhere, and keeps the draft.
+    expect(app.remote.methods.update).not.toHaveBeenCalled();
+    expect(role().querySelector('[role="alert"]')?.textContent).toBe(en.ui['botPanel.roleConflict']);
+    expect(role().querySelector('[data-bot-role-current]')?.textContent).toBe('Theirs');
+    expect(role().querySelector('textarea')?.value).toBe('Mine');
+    // Saving again is the user's choice to replace it, against the version they have now seen.
+    const seen = requireValue(app.remote.data.records.find(row => row.id === 'alpha-bot'));
+    await click(button(role(), en.ui['botPanel.roleSave']));
+    expect(app.remote.methods.update).toHaveBeenCalledExactlyOnceWith('alpha-bot', {
+      persona: { prefix: 'Mine' }, expectedCreatedAt: seen.createdAt, expectedUpdatedAt: seen.updatedAt,
+    });
+    expect(role().querySelector('[data-bot-role-text]')?.textContent).toBe('Mine');
+  });
+
+  it('saves over changes elsewhere that left the role as it was', async () => {
+    const { app, role, changeElsewhere } = await mountPanel('en', { persona: 'Old role' });
+    await click(button(role(), en.ui['botPanel.roleEdit']));
+    await fill(requireValue(role().querySelector('textarea')), 'Mine');
+    await changeElsewhere({ description: 'Changed elsewhere' });
+    await click(button(role(), en.ui['botPanel.roleSave']));
+    expect(app.remote.methods.update).toHaveBeenCalledExactlyOnceWith('alpha-bot', expect.objectContaining({ persona: { prefix: 'Mine' } }));
+    expect(role().querySelector('[data-bot-role-text]')?.textContent).toBe('Mine');
+  });
+
+  it('dismisses only the chat proposal it was opened with', async () => {
+    const first = { prefix: ROLE, at: 1_800_000_000_000 };
+    const { app, role, changeElsewhere } = await mountPanel('en', { unsaved: first });
+    await click(button(role(), en.ui['botPanel.roleUnsavedEdit']));
+    // A newer proposal arrives while the user edits the first one.
+    await changeElsewhere({}, { prefix: 'A newer proposal.', at: first.at + 1 });
+    await click(button(role(), en.ui['botPanel.roleSave']));
+    expect(app.remote.methods.update).toHaveBeenCalledExactlyOnceWith('alpha-bot', expect.objectContaining({ persona: { prefix: ROLE } }));
+    expect(app.remote.methods.dismissUnsavedRole).toHaveBeenCalledExactlyOnceWith('alpha-bot', first.at);
+    expect(role().querySelector('[data-bot-role-text]')?.textContent).toBe(ROLE);
+    expect(role().querySelector('[data-bot-role-unsaved]')?.textContent).toContain('A newer proposal.');
+  });
+
+  it('keeps an unsaved edit when the panel opens again', async () => {
+    const { role, remount } = await mountPanel('en', { persona: 'Old role' });
+    await click(button(role(), en.ui['botPanel.roleEdit']));
+    await fill(requireValue(role().querySelector('textarea')), 'Half written');
+    await remount();
+    expect(role().querySelector('textarea')?.value).toBe('Half written');
+    await click(button(role(), en.ui['actions.cancel']));
+    await remount();
+    expect(role().querySelector('textarea')).toBeNull();
+    expect(role().querySelector('[data-bot-role-text]')?.textContent).toBe('Old role');
   });
 });
