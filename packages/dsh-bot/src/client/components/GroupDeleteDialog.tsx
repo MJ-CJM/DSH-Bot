@@ -28,7 +28,7 @@ export function GroupDeleteDialog({ group, actions, section = 'groups', onClose,
 } & PropsLocale<'dsh-bot'>) {
   const list = useSyncExternalStore(actions.catalog.subscribe, actions.catalog.getSnapshot);
   // Deleting writes through the Host; a lasting withdrawal blocks it until DSH restarts.
-  const restart = useContext(PageRestartContext) || requiresRestart(list.error);
+  const restart = useContext(PageRestartContext).groups || requiresRestart(list.error);
   const current = list.groups.find(row => row.group.id === group.id && row.group.createdAt === group.createdAt);
   const changed = list.loaded && (!current || current.group.revision !== group.revision);
   const [error, setError] = useState<ReturnType<typeof deleteError>>();

@@ -11,7 +11,7 @@ export function DirectoryPending({ groups, t }: { groups: GroupActions } & Props
   const snapshot = useSyncExternalStore(groups.catalog.subscribe, groups.catalog.getSnapshot);
   const [failed, setFailed] = useState(false), [opening, setOpening] = useState(false);
   // The page already shows the restart hint; a second "refresh" notice here would contradict it.
-  const quiet = useContext(PageRestartContext);
+  const quiet = useContext(PageRestartContext).notice;
   const navigation = useRef<AbortController>();
   useEffect(() => () => navigation.current?.abort(), []);
   const rows = snapshot.groups.filter(row => !row.group.archived && (row.exportPendingCount ?? 0) > 0);

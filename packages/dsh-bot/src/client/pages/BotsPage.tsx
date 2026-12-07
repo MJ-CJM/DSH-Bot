@@ -90,7 +90,7 @@ export function BotsPage(page: BotsPageProps) {
             </div>
           )}
           {/* Sections stay readable so unsaved drafts can be copied; they drop their own load notices and pause Host writes. */}
-          <PageRestartContext.Provider value={restartRequired}>
+          <PageRestartContext.Provider value={model.pageRestart}>
           {tab === 'management' && (<>
             <p className={styles.subtitle}>{t('simple.settingsHint')}</p>
             <SettingsDrafts.Provider value={settings.registry}>
@@ -195,7 +195,7 @@ export function BotsPage(page: BotsPageProps) {
           </PageRestartContext.Provider>
         </div>
       </div>
-      <PageRestartContext.Provider value={restartRequired}><BotDialogs page={page} model={model} /></PageRestartContext.Provider>
+      <PageRestartContext.Provider value={model.pageRestart}><BotDialogs page={page} model={model} /></PageRestartContext.Provider>
       {settings.confirmation}
       {toast && !toast.error && <Toast key={toast.text} text={toast.text} tone="success" onDone={() => setToast(undefined)} />}
       {toast?.error && (

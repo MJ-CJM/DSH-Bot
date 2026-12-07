@@ -670,6 +670,8 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       ),
     'dsh-bot: sidebar entry',
   );
+  // One stable function, so the footer's effect keeps a single lease instead of re-acquiring per render.
+  const pollCatalog = () => catalog.subscribe(() => {});
   ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'dsh-bot-sessions', order: 20, locale: namespace,
     inject: (): BotSessionsSidebarInjected => ({
@@ -685,6 +687,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       onRefresh: refresh,
       onOpenSession: openSession,
       onManage: () => { if (active) ctx.layout.selectPanel('dsh-bot' as MainPanelId); },
+      pollCatalog,
     }),
   }, BotSessionsSidebar)), 'dsh-bot: sidebar conversations');
   await registerSupergroup(ctx, groups, catalog, executionBridge, { actions: taskSupport, integrations, openSession: page.onOpenSession, focus: taskFocus });

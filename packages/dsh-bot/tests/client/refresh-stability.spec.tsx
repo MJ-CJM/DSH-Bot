@@ -228,6 +228,61 @@ describe('background refresh across mounted Bot surfaces', () => {
     expect((field(app.container, en.ui['groups.name']) as HTMLInputElement).value).toBe('Unsaved team');
   });
 
+  it('pauses only the writes of the withdrawn service: a withdrawn group list keeps Bot saving, withdrawn activity keeps group creation', async () => {
+    const app = await mount();
+    const actions = app.main.inject?.() as unknown as BotsPageInjected & { groups: { catalog: { refresh(): Promise<void> } } };
+    const groupsLoad = requireValue(app.remote.groups.list.getMockImplementation());
+    app.remote.groups.list.mockImplementation(async () => withdrawn('dshBot.groups/list'));
+    await act(async () => actions.groups.catalog.refresh());
+    await act(async () => actions.groups.catalog.refresh());
+    expect(app.container.querySelectorAll('[data-bots-page] > div > div > [data-restart-required]')).toHaveLength(1);
+    await click(button(app.container, en.ui['bots.create']));
+    const dialog = requireValue(app.container.querySelector<HTMLElement>('dialog,[role="dialog"]'));
+    await fill(field(dialog, en.ui['editor.name']), 'Still saved');
+    expect(dialog.querySelector('[data-restart-required]')).toBeNull();
+    const save = requireValue(dialog.querySelector<HTMLButtonElement>('button[type="submit"]'));
+    expect(save.disabled).toBe(false);
+    await act(async () => { save.form?.requestSubmit(); });
+    await vi.waitFor(() => expect(app.remote.methods.createForChat).toHaveBeenCalledOnce());
+    expect(app.remote.methods.createForChat.mock.calls[0]?.[0]).toMatchObject({ bot: { name: 'Still saved' } });
+    app.remote.groups.list.mockImplementation(groupsLoad);
+    await act(async () => actions.groups.catalog.refresh());
+
+    const activityLoad = requireValue(app.remote.methods.activity.list.getMockImplementation());
+    app.remote.methods.activity.list.mockImplementation(async () => withdrawn('dshBot.activity/list'));
+    await act(async () => actions.onRefresh());
+    await act(async () => actions.onRefresh());
+    expect(app.container.querySelector('[data-restart-required]')?.textContent).toContain(en.ui['errors.restartRequired']);
+    await click(button(app.container, en.ui['groups.title']));
+    await click(button(app.container, en.ui['groups.create']));
+    const name = field(app.container, en.ui['groups.name']) as HTMLInputElement;
+    expect(name.form?.querySelector('[data-restart-required]')).toBeNull();
+    app.remote.methods.activity.list.mockImplementation(activityLoad);
+  });
+
+  it('drops the memory-count retry in the delete dialog only once the Bot service is confirmed withdrawn', async () => {
+    const app = await mount();
+    const actions = app.main.inject?.() as unknown as BotsPageInjected;
+    app.remote.methods.memory.count.mockResolvedValue(withdrawn('dshBot.memory/count'));
+    await click(button(app.container, `${en.ui['card.more']} Alpha Bot`));
+    await click(button(app.container, en.ui['actions.delete']));
+    const dialog = requireValue(app.container.querySelector<HTMLElement>('dialog'));
+    await vi.waitFor(() => expect(dialog.textContent).toContain(en.ui['delete.countError']));
+    // One failed count can be a reload in progress: the retry stays.
+    expect(button(dialog, en.ui['actions.retry'])).toBeTruthy();
+    const load = requireValue(app.remote.methods.list.getMockImplementation());
+    app.remote.methods.list.mockImplementation(async () => withdrawn('dshBot/list'));
+    await act(async () => actions.onRefresh());
+    await act(async () => actions.onRefresh());
+    expect(dialog.querySelector('[data-restart-required]')?.textContent).toBe(en.ui['errors.restartRequired']);
+    expect(dialog.textContent).toContain(en.ui['delete.countError']);
+    expect([...dialog.querySelectorAll('button')].map(node => node.textContent?.trim())).not.toContain(en.ui['actions.retry']);
+    const calls = app.remote.methods.memory.count.mock.calls.length;
+    expect(button(dialog, en.ui['actions.delete']).disabled).toBe(true);
+    expect(app.remote.methods.memory.count).toHaveBeenCalledTimes(calls);
+    app.remote.methods.list.mockImplementation(load);
+  });
+
   it.each(['en', 'zh'] as const)('uses localized new-conversation fallback and omits empty preview in page and dialog (%s)', async (language) => {
     const app = await mount(language);
     await openHistory(app, language);

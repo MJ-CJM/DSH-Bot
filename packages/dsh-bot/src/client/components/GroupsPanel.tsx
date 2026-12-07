@@ -138,7 +138,7 @@ export function GroupsPanel({
     actions.catalog.getSnapshot,
   );
   // The page already shows the restart hint; a second "refresh" notice here would contradict it.
-  const pageRestart = useContext(PageRestartContext);
+  const pageRestart = useContext(PageRestartContext).notice;
   const [selected, setSelected] = useState<PageIdentity>();
   const [deleting, setDeleting] = useState<GroupRecord>();
   const [deletedName, setDeletedName] = useState<string>();
@@ -365,8 +365,8 @@ export function GroupEditor({
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<'conflict' | 'member-limit'>();
-  // Fields stay editable so the draft can be copied; only saving waits for the Host.
-  const paused = useContext(PageRestartContext);
+  // Fields stay editable so the draft can be copied; only saving waits for the group service.
+  const paused = useContext(PageRestartContext).groups;
   const memberHintId = useId();
   const modeHintId = useId();
   const saveHintId = useId();
@@ -456,7 +456,8 @@ export function GroupEditor({
       }}
     >
       <h3>{t(initial ? 'groups.edit' : 'groups.create')}</h3>
-      {error && <p role="alert">{t(creationSaved ? 'groups.createdOpenFailed' : error === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit })}</p>}
+      {/* A confirmed group-service withdrawal outranks this submit's generic failure; the member limit stays specific. */}
+      {error && !(paused && (creationSaved || error !== 'member-limit')) && <p role="alert">{t(creationSaved ? 'groups.createdOpenFailed' : error === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit })}</p>}
       <label>
         {t('groups.name')}
         <input disabled={busy || creationSaved} placeholder={t('groups.namePlaceholder')} value={creationSaved ? createdName ?? name : name} onChange={(e) => setName(e.target.value)} />
@@ -700,7 +701,7 @@ export function GroupConversation({
   const snapshot = useSyncExternalStore(catalog?.subscribe ?? subscribeNoGroupView, catalog?.getSnapshot ?? getEmptyGroupView, catalog?.getSnapshot ?? getEmptyGroupView);
   const view = snapshot.view;
   // Writes fail until DSH restarts; the draft stays in the composer for copying.
-  const restart = useContext(PageRestartContext) || requiresRestart(snapshot.error);
+  const restart = useContext(PageRestartContext).groups || requiresRestart(snapshot.error);
   const automaticGroup = Boolean(view?.group.supergroup ?? summary.group.supergroup);
   const runRequest = useSyncExternalStore(actions.runRequests.subscribe, actions.runRequests.getSnapshot);
   const focusRequest = workspace && runRequest?.sessionId === summary.group.rootSessionId ? runRequest : undefined;

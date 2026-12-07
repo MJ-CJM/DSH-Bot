@@ -178,8 +178,8 @@ export function BotEditor({
   const [failure, setFailure] = useState(false);
   const [saving, setSaving] = useState(false);
   const disabled = busy || saving || picking;
-  // Fields stay editable so the draft can be copied; only saving waits for the Host.
-  const paused = useContext(PageRestartContext);
+  // Fields stay editable so the draft can be copied; only saving waits for the Bot service.
+  const paused = useContext(PageRestartContext).bots;
   const [baseline, setBaseline] = useState<BotDraft>(initialBotDraft);
   const syncedBotKey = useRef(bot ? `${bot.updatedAt}:${serializeDraft(initialBotDraft)}` : '');
   const currentDraft: BotDraft = {

@@ -74,7 +74,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
   }, [actions, id, createdAt]);
   const catalog = owned?.id === id && owned.createdAt === createdAt ? owned.source : undefined;
   const snapshot = useSyncExternalStore(catalog?.subscribe ?? subscribeNoMembersView, catalog?.getSnapshot ?? noMembersView, catalog?.getSnapshot ?? noMembersView);
-  const restart = useContext(PageRestartContext) || requiresRestart(snapshot?.error);
+  const restart = useContext(PageRestartContext).groups || requiresRestart(snapshot?.error);
   useStyleSheet('groups', css);
   const view = snapshot?.view;
   const matched = view?.group.id === id && view.group.createdAt === createdAt && view.group.rootSessionId === summary.group.rootSessionId;
@@ -173,7 +173,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(false);
   // A lasting withdrawal outranks a failed save: nothing saves until DSH restarts, and drafts stay editable.
-  const restart = useContext(PageRestartContext) || requiresRestart(snapshot?.error);
+  const restart = useContext(PageRestartContext).groups || requiresRestart(snapshot?.error);
   const [deleting, setDeleting] = useState<GroupRecord>();
   const [archiving, setArchiving] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
@@ -574,7 +574,9 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     {archiving && <Modal title={t('groups.archiveConfirmTitle')} busy={busy} onClose={() => setArchiving(false)} t={t}>
       <div className={dialogStyles.editorBody}>
         <p>{t('groups.archiveConfirm', { name: view.group.name })}</p>
-        {error && <p role="alert" className={dialogStyles.error}>{t('groups.conflict')}</p>}
+        {/* The dialog covers the overview, so it repeats why confirming is paused; cancel stays available. */}
+        {restart ? <p role="alert" className={dialogStyles.error} data-restart-required="">{t('errors.restartRequired')}</p>
+          : error && <p role="alert" className={dialogStyles.error}>{t('groups.conflict')}</p>}
       </div>
       <footer className={dialogStyles.dialogFooter}>
         <Button disabled={busy} onClick={() => setArchiving(false)}>{t('actions.cancel')}</Button>

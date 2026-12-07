@@ -71,7 +71,7 @@ export function PendingTaskSupport({ actions, open, t }: PropsLocale<'dsh-bot'> 
 }) {
   const [rows, setRows] = useState<TaskSupport[]>([]), [failed, setFailed] = useState(false);
   // The page already shows the restart hint; a second "refresh" notice here would contradict it.
-  const quiet = useContext(PageRestartContext);
+  const quiet = useContext(PageRestartContext).notice;
   useEffect(() => {
     // One read at a time; pushes during it ask for one more afterwards. A running group pushes
     // faster than a read, and a request per push filled the browser's connections to the Host (#79).

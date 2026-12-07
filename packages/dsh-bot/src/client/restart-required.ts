@@ -28,8 +28,17 @@ export const loadErrorKey = <Key extends string>(faults: Faults, fallback: Key):
   requiresRestart(faults) ? 'errors.restartRequired' : fallback;
 
 /**
- * True below a page that already shows the restart hint. Nested sections then
- * replace their own "refresh" notices and buttons (dropping them, or naming the
- * restart next to an editor), keep drafts readable, and pause saving.
+ * What a page knows about withdrawn services. `notice` is true while the page
+ * shows the restart hint: nested sections then replace their own "refresh"
+ * notices and buttons and keep drafts readable. Each service flag pauses only
+ * the writes that go through it, because the Host registers the Bot service
+ * (`dsh-bot`: Bots, activity, memory) and the group service (`dsh-bot/groups`)
+ * separately, so one can stay withdrawn while the other still saves.
  */
-export const PageRestartContext = createContext(false);
+export interface PageRestart {
+  readonly notice: boolean;
+  readonly bots: boolean;
+  readonly groups: boolean;
+}
+export const NO_PAGE_RESTART: PageRestart = Object.freeze({ notice: false, bots: false, groups: false });
+export const PageRestartContext = createContext<PageRestart>(NO_PAGE_RESTART);

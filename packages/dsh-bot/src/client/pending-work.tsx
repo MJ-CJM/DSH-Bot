@@ -109,7 +109,7 @@ export function PendingWork({ source, useSessionStatus, t }: PropsLocale<'dsh-bo
   const snapshot = useSyncExternalStore(source.catalog.subscribe, source.catalog.getSnapshot, source.catalog.getSnapshot);
   const [failed, setFailed] = useState(false);
   // The page already shows the restart hint; a second "refresh" notice here would contradict it.
-  const quiet = useContext(PageRestartContext);
+  const quiet = useContext(PageRestartContext).notice;
   const loadFailed = !quiet && Boolean(failed || snapshot.error);
   return <>
     {((!snapshot.error && snapshot.rows.length > 0) || snapshot.unavailable.length > 0 || loadFailed) && <section data-pending-follow-up="" aria-label={t('pendingWork.title')}>
