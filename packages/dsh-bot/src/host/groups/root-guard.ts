@@ -3,7 +3,11 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import { GROUP_ROOT_PRESET } from '../../shared/groups.js';
 import { OperationError } from '../common/operations.js';
+import en from '../../../locale/en.json' with { type: 'json' };
+import zh from '../../../locale/zh.json' with { type: 'json' };
 export const name = 'dsh-bot-group-root-guard';
+/** Host errors carry no reader locale, so the refusal states both languages. */
+export const ROOT_MODE_UNAVAILABLE = `${zh.ui['groups.rootModeUnavailable']}\n${en.ui['groups.rootModeUnavailable']}`;
 interface SetupPermit {
   agent: Agent; messageId: string; fingerprint: string; valid: () => boolean;
   run: () => Promise<void>; consumed: boolean; completed: boolean; turn?: number;
@@ -51,6 +55,9 @@ export function apply(ctx: Context) {
   }, { prepend: true }), 'dsh-bot: group root no-model guard');
   ctx.effect(() => ctx.on('agent/request', async ({ agent }, next) => {
     if (agent.session.header.agentPreset === GROUP_ROOT_PRESET) throw new OperationError('unavailable');
+    // The native mode picker can switch a blank regular conversation to this preset in place: its
+    // header keeps the original mode, so the guard above does not see it. It has no group to run.
+    if (ctx.get('agentPresets')?.composedPreset(agent.ctx) === GROUP_ROOT_PRESET) throw new Error(ROOT_MODE_UNAVAILABLE);
     return next();
   }, { prepend: true }), 'dsh-bot: group root request prohibition');
 }

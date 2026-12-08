@@ -1281,6 +1281,8 @@
     "groups.quoteUnavailable": "原文不可用",
     "groups.queued": "已排队",
     "groups.presetName": "群聊",
+    "groups.presetDescription": "仅供 Bots 页创建的群聊使用。普通会话选它后无法发送消息，请改选其他模式。",
+    "groups.rootModeUnavailable": "「群聊」模式只用于 Bots 页创建的群聊，不能用于普通会话。请新建会话并选择其他模式，或到 Bots 页的「群聊」里创建群聊。",
     "groups.createdOpenFailed": "群聊已创建，但打开失败。请重试打开；不会重复建群。",
     "groups.quoteLoading": "正在加载引用…",
     "groups.model": "模型",

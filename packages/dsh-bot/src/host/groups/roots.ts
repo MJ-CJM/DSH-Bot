@@ -16,9 +16,14 @@ import type { GroupState, GroupRoot } from './state.js';
 /** The native header shows this name verbatim. A desktop Host process may report an English
  * locale while the person works in Chinese, so the built-in team's own names, when present,
  * decide the language; the process locale is only the fallback. */
+const groupRootLocale = (locale: string, teamNames: readonly string[]) =>
+  (teamNames.length ? teamNames.some(name => /\p{Script=Han}/u.test(name)) : /^zh\b/i.test(locale)) ? zh : en;
 export function groupRootPresetName(locale = Intl.DateTimeFormat().resolvedOptions().locale, teamNames: readonly string[] = []): string {
-  const chinese = teamNames.length ? teamNames.some(name => /\p{Script=Han}/u.test(name)) : /^zh\b/i.test(locale);
-  return chinese ? zh.ui['groups.presetName'] : en.ui['groups.presetName'];
+  return groupRootLocale(locale, teamNames).ui['groups.presetName'];
+}
+/** The native mode picker also lists this preset; say it only serves Bots-page groups. */
+export function groupRootPresetDescription(locale = Intl.DateTimeFormat().resolvedOptions().locale, teamNames: readonly string[] = []): string {
+  return groupRootLocale(locale, teamNames).ui['groups.presetDescription'];
 }
 
 export class GroupRoots {
@@ -33,6 +38,7 @@ export class GroupRoots {
             owner.agentPresets.register({
               id: GROUP_ROOT_PRESET,
               name: groupRootPresetName(undefined, teamNames),
+              description: groupRootPresetDescription(undefined, teamNames),
               plugins: [{ id: 'group-root-guard', name: 'dsh-botgroup/group-root-guard' }],
             }),
           'dsh-bot: group root preset',

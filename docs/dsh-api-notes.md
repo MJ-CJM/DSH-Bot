@@ -2083,3 +2083,11 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 - **修复：** 选择事件中，Agent 进入本 Bot 代际且尚未初始化时补跑同一初始化（source 与主会话恢复一致为 `resume`）。初始化推迟一个微任务，让被离开的 preset 先在自己的监听器里释放绑定；创建、选择与主会话恢复共用同一个进行中的初始化，不会重复注册。快速连续切换时只有最后选中的 Bot 完成绑定。初始化完成前（毫秒级）发出的请求仍会被拒绝。
 - **拒绝文案：** 仍无法登记的 Bot 会话（插件重载后的旧代际、初始化失败）改为中英双语的可操作提示（`tools.bot_context.notAttached`）。rc.5 中从 `llm/stream` 抛出的错误在 `turn/end` 里都记为 `UNKNOWN`，只保留文案，所以不另设错误码。
 - **验证：** `tests/bot-context.spec.ts` 以公开 scope 与 `agent-preset/selected` 事件覆盖空白会话切入、重复事件、Bot 之间切换、切回 standard、快速连续切换和与主会话恢复并发；去掉修复后前两项失败。`tests/deepening/admission-startup-failure.spec.ts` 覆盖拒绝文案与普通 preset 放行。真实宿主中的原生选择器切换需在桌面版验证。
+
+### 原生「模式」里的「群聊」（2026-12-08，#92）
+
+- **现象：** 群聊根会话的 preset `dsh-bot-group-root` 经 `agentPresets.register` 注册，原生「模式」选择器把它和其他 preset 一起列为「群聊」（无描述时显示「暂无描述」）。rc.2 `PresetDefinition` 没有隐藏字段（见上节），插件无法把它移出列表。
+- **原问题：** `group-root-guard` 只看 `agent.session.header.agentPreset`。普通会话以 `standard` 创建后在原生选择器里切到「群聊」，`agentPresets.select` 原地重组、header 不变，于是该会话绕过了无模型守卫，在只含守卫插件的 preset 上照常请求模型，没有任何群聊可运行。
+- **修复：** `agent/request`（`prepend: true`）在 header 判断之外，再用公开的 `agentPresets.composedPreset(agent.ctx)` 读取 Agent 实际所用 preset；是群聊根而 header 不是时，抛出中英双语提示（`ui.groups.rootModeUnavailable`）：说明「群聊」只用于 Bots 页创建的群聊，请新建会话并选其他模式，或到 Bots 页创建群聊。真正的群聊根仍走原有的 `OperationError('unavailable')`。`select` 只在首轮前可用，切回其他模式后守卫插件随 preset 卸载，会话不受影响。
+- **描述：** 注册时补 `description`（`ui.groups.presetDescription`），与名称用同一语言判定（内置团队名含汉字或进程 locale 为 zh 时用中文）。
+- **验证：** `tests/group-root-guard.spec.ts` 用公开 scope 绑定模拟原生重组：普通会话在群聊 preset 下请求被拒并带双语文案，切回 standard 后放行；真正的群聊根仍是 `unavailable`；描述语言判定。去掉修复后第一项失败。真实桌面版中的原生选择器尚需验证。

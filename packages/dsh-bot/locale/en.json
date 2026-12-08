@@ -1281,6 +1281,8 @@
     "groups.quoteUnavailable": "Original message unavailable",
     "groups.queued": "Queued",
     "groups.presetName": "Group chat",
+    "groups.presetDescription": "Used only by groups created on the Bots page. A regular conversation set to this mode cannot send messages; choose another mode.",
+    "groups.rootModeUnavailable": "The Group chat mode only runs groups created on the Bots page and cannot be used in a regular conversation. Start a new conversation with another mode, or create a group under Bots → Group chat.",
     "groups.createdOpenFailed": "Group created, but opening failed. Retry opening; no duplicate group will be created.",
     "groups.quoteLoading": "Loading quoted message…",
     "groups.model": "Model",
