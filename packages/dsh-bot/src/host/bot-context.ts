@@ -449,11 +449,35 @@ export function apply(ctx: Context, config: Config): void {
         throw error;
       }
     };
-    const offCreated = ctx.on('agent/created', async ({ agent, source }) => { await prepare(agent, source); return undefined; });
+    // One preparation per Agent at a time: creation, a native preset switch and
+    // the Bot main recovery can all ask for the same Agent.
+    const preparing = new Map<Agent, Promise<void>>();
+    const prepareOnce = (agent: Agent, source: SessionStartSource, afterSiblings = false) => {
+      const pending = preparing.get(agent);
+      if (pending) return pending;
+      const run = (async () => {
+        // Selection listeners run synchronously in turn; the preset being left
+        // releases its binding in its own listener, so start after them.
+        if (afterSiblings) await Promise.resolve();
+        if (!agents.has(agent)) await prepare(agent, source);
+      })().finally(() => { if (preparing.get(agent) === run) preparing.delete(agent); });
+      preparing.set(agent, run);
+      return run;
+    };
+    const offCreated = ctx.on('agent/created', async ({ agent, source }) => { await prepareOnce(agent, source); return undefined; });
     const offSelected = ctx.on('agent-preset/selected', (sessionId) => {
       const agent = ctx.agents.get(sessionId);
-      const cleanup = agent && agents.get(agent);
-      if (!agent || !cleanup || ownsPreset(agent)) return;
+      if (!agent) return;
+      // Native blank preset selection recomposes in place without replaying
+      // agent/created (#91): an Agent entering this Bot is prepared here.
+      if (ownsPreset(agent)) {
+        if (agents.has(agent)) return;
+        return prepareOnce(agent, 'resume', true).catch(() => {
+          ctx.logger.warn(`[dsh-bot] Bot context unavailable after preset selection bot=${botId}`);
+        });
+      }
+      const cleanup = agents.get(agent);
+      if (!cleanup) return;
       // Retain egress and onboarding guards when a turnless record still
       // carries business content, pending input, or prior data-flow facts.
       let disposable = false;
@@ -470,7 +494,7 @@ export function apply(ctx: Context, config: Config): void {
     blankPreparations.set(presetScope, async (agent, expected) => {
       if (!ownsPreset(agent) || expected.botId !== botId || expected.botCreatedAt !== binding.botCreatedAt)
         throw new DshBotError('bot/conflict', 'Bot preset scope changed');
-      if (!agents.has(agent)) await prepare(agent, 'resume');
+      await prepareOnce(agent, 'resume');
     });
     return async () => {
       stopped = true;

@@ -271,6 +271,10 @@ describe('exclusive native group message projection', () => {
         onOpenSession={async () => {}} t={(key => en.ui[key as keyof typeof en.ui]) as PropsLocale<'dsh-bot'>['t']} />));
       const status = element.querySelector('[data-group-stop="error"]');
       expect(status?.textContent).toBe(`${en.ui['groups.partial']} · ${text}${code}`);
+      // Report entry beside the failure: the code reaches the draft, the provider's message does not.
+      const draft = new URL(element.querySelector<HTMLAnchorElement>('[data-report-issue] a')?.href ?? '').searchParams.get('body') ?? '';
+      expect(draft).toContain(`Error code: ${code || '未知 / unknown'}`);
+      if (failure) expect(draft).not.toContain(failure.message);
     } finally { await act(async () => root.unmount()); }
   });
   it('keeps a claimed Bot message when its stored failure detail is malformed', () => {

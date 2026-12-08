@@ -158,7 +158,11 @@ describe('background refresh across mounted Bot surfaces', () => {
     expect(notice.querySelector('summary')?.textContent).toBe(copy['errors.technicalDetails']);
     expect(notice.querySelector('details')?.textContent).toContain('gateway/definition-unavailable');
     expect(notice.querySelector('details')?.textContent).toContain(message);
-    expect(notice.querySelector('button')).toBeNull();
+    // No refresh button: the only controls are the issue report entry.
+    expect([...notice.querySelectorAll('button')].filter(control => !control.closest('[data-report-issue]'))).toEqual([]);
+    const report = new URL(requireValue(notice.querySelector<HTMLAnchorElement>('[data-report-issue] a')).href).searchParams;
+    expect(report.get('title')).toBe('Bug: gateway/definition-unavailable');
+    expect(report.get('body')).not.toContain(message);
     expect(app.container.textContent).not.toContain(copy['errors.load']);
     // Nothing is hidden: the list and the open editor stay readable, and the draft can still be copied.
     expect(row?.isConnected && row.closest('[hidden]')).toBeNull();
@@ -217,7 +221,7 @@ describe('background refresh across mounted Bot surfaces', () => {
     await act(async () => actions.groups.catalog.refresh());
     expect(app.container.querySelectorAll('[data-bots-page] > div > div > [data-restart-required]')).toHaveLength(1);
     expect(app.container.textContent).not.toContain(en.ui['groups.disconnected']);
-    expect([...app.container.querySelectorAll('[role="alert"] button')]).toEqual([]);
+    expect([...app.container.querySelectorAll('[role="alert"] button')].filter(control => !control.closest('[data-report-issue]'))).toEqual([]);
     const name = field(app.container, en.ui['groups.name']) as HTMLInputElement;
     expect(name.value).toBe('Unsaved team');
     expect(name.closest('[hidden]')).toBeNull();

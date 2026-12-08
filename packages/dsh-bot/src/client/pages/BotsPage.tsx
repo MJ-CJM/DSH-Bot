@@ -19,6 +19,7 @@ import { PageRestartContext } from '../restart-required.js';
 import { BotsTab } from './BotsTab.js';
 import { BotDialogs } from './BotDialogs.js';
 import { TownPage } from './TownPage.js';
+import { ReportIssue } from '../components/ReportIssue.js';
 export type { BotsPageInjected, BotsPageProps } from './bots-page-types.js';
 
 const noPageRequest = () => undefined;
@@ -66,6 +67,7 @@ export function BotsPage(page: BotsPageProps) {
               <p className={styles.subtitle}>{tab === 'management' ? t('navigation.settingsFrom', { name: sectionLabel }) : t('bots.subtitle')}</p>
             </div>
             <div className={styles.actions}>
+              <ReportIssue t={t} />
               <button type="button" ref={model.settingsButton} className={styles.button} data-settings-navigation="" onClick={() => settings.leave(() => { if (tab === 'management') model.returnFromSettings(); else setTab('management'); })}>{tab === 'management' ? t('navigation.returnTo', { name: sectionLabel }) : text('chat.settings')}</button>
             </div>
           </header>
@@ -87,6 +89,7 @@ export function BotsPage(page: BotsPageProps) {
                 <p>{model.restartError.code}</p>
                 {model.restartError.message && <p>{model.restartError.message}</p>}
               </details>
+              <ReportIssue feature="bots" code={model.restartError.code} t={t} />
             </div>
           )}
           {/* Sections stay readable so unsaved drafts can be copied; they drop their own load notices and pause Host writes. */}

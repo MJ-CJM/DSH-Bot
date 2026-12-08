@@ -118,7 +118,7 @@ export function apply(ctx, config) {
         owner.effect(() => () => replacement.close());
       } });
       await generation.await();
-      await assert.rejects(() => consume(ctx.llm.stream(options)), /Legacy Bot generation/);
+      await assert.rejects(() => consume(ctx.llm.stream(options)), /connected to its Bot/);
       assert.equal(adapter.count, 3); await generation.dispose(); oldStatic();
       const prepared = await ctx.llm.prepareCall(options), lazy = prepared.stream({ ...options, ...prepared.config });
       adapter.hold = true; agent.followup(message('IN_FLIGHT'));

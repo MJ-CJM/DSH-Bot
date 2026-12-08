@@ -7,6 +7,7 @@ import { sameBot } from '../../shared/identity.js';
 import { groupExportReviewStatus } from '../../shared/group-export-review.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { BotAvatar } from './BotAvatar.js';
+import { ReportIssue } from './ReportIssue.js';
 import { groupFailureCode, groupStopText } from '../group-failure.js';
 import { formatBytes } from '../format-bytes.js';
 import { groupMemoryWriteCounts, guestQuestionStatus } from '../group-management.js';
@@ -133,6 +134,7 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
           {m.failure && groupFailureCode(m.failure) && <span className={styles.failureCode}>{groupFailureCode(m.failure)}</span>}
           {m.failure?.requestId && <span>{t('groups.failureRequestId')} <code className={styles.failureRequestId}>{m.failure.requestId}</code></span>}
         </p>}
+      {m.stopReason === 'error' && <ReportIssue feature="groups" code={m.failure?.code} status={m.failure?.status} t={t} />}
       {disclosure && isLongGroupText(m.text) && <button type="button" className={styles.replyFoldFooter} data-group-reply-collapse={m.id} aria-controls={bodyId}
         onClick={() => { returnToHeader.current = true; disclosure.toggle(); }}>{t('groups.replies.collapseThis')}</button>}
       </>}

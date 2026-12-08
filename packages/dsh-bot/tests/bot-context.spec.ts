@@ -386,6 +386,57 @@ describe('Bot preset context using the published scope and tool services', () =>
     expect(ctx.tools.get('bot_manage', changing.subject)).toBeUndefined();
   }));
 
+  it('prepares a blank native session that switches into a Bot preset and releases it on the way out (#91)', async () => withFixture(async ({
+    ctx, preset, plainPreset, agent, ensureHome,
+  }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const beta = await preset('beta');
+    const blank = agent(standard.key);
+    await blank.announce();
+    expect(botContext.getBotBinding(blank.subject)).toBeUndefined();
+
+    // Native agentPresets.select recomposes in place and emits only agent-preset/selected.
+    await blank.select(alpha.key);
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'alpha', botCreatedAt: 1 });
+    expect(ctx.tools.get('inherited_tool', blank.subject)).toBeUndefined();
+    expect(ensureHome).toHaveBeenCalledWith('alpha');
+    // A repeated selection event for the same Bot does not prepare twice.
+    await blank.select(alpha.key);
+    expect(ensureHome).toHaveBeenCalledTimes(1);
+
+    // Moving between Bots hands the binding over; leaving for standard releases it.
+    await blank.select(beta.key);
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'beta', botCreatedAt: 1 });
+    expect(ctx.tools.get('inherited_tool', blank.subject)).toBeDefined();
+    await blank.select(standard.key);
+    await vi.waitFor(() => expect(botContext.getBotBinding(blank.subject)).toBeUndefined());
+  }));
+
+  it('binds only the last Bot of a quick series of native selections (#91)', async () => withFixture(async ({ ctx, preset, plainPreset, agent }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const beta = await preset('beta');
+    const blank = agent(standard.key);
+    await blank.announce();
+    await Promise.all([blank.select(alpha.key), blank.select(beta.key)]);
+    await vi.waitFor(() => expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'beta', botCreatedAt: 1 }));
+    expect(ctx.tools.get('inherited_tool', blank.subject)).toBeDefined();
+  }));
+
+  it('shares one preparation between a native selection and the Bot main recovery (#91)', async () => withFixture(async ({ preset, plainPreset, agent, ensureHome }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const blank = agent(standard.key);
+    await blank.announce();
+    const selected = blank.select(alpha.key);
+    const recover = botContext.blankBotPreparation(blank.subject);
+    if (!recover) throw new Error('Missing Bot recovery for the selected preset');
+    await Promise.all([selected, recover(blank.subject, { botId: 'alpha', botCreatedAt: 1 })]);
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'alpha', botCreatedAt: 1 });
+    expect(ensureHome).toHaveBeenCalledTimes(1);
+  }));
+
   it('captures policy once per preset generation and keeps live agents stable', async () => withFixture(async ({ ctx, records, presetBot, preset, agent }) => {
     const old = await preset('alpha');
     const before = agent(old.key);

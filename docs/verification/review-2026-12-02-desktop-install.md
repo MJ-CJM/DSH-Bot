@@ -132,6 +132,37 @@
 
 部署过程中发现：15:57（安装前、发布版 0.7.8 下）在「总管 Bot」里新开的会话「hello?」回复失败，错误为 `Legacy Bot generation requires safe reattachment`。这与本次改动无关，另行跟进。
 
+## 重新部署：报错处反馈问题（2026-12-08，#88）
+
+按用户要求，把实现 #88（报错处一键反馈问题）的 `review14.tgz` 部署到桌面版。该包基于最新 main（已含 #85、#87），分支 `feat/inline-issue-feedback` 未提交。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 确认没有运行中的对话 | PASS | 退出前 10 分钟内 `sessions`、`storages` 下没有文件改动。 |
+| 正常退出与冷备份 | PASS | AppleScript `quit` 后 1 秒内应用和桌面宿主都退出，备份和安装期间保持关闭；完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,574 个条目，权限 0600），另存 profile 文件与 419 个数据文件的清单，目录 `.dsh-dev/desktop-install-1796733808/`。清单里凭据文件只记大小和修改时间。 |
+| 移除旧包、安装新包 | PASS | `remove dsh-botgroup` 后 `add <仓库>/.dsh-dev/review/dsh-botgroup-0.7.8-review14.tgz`（绝对路径，SHA-256 `236a5fb5…05a4`），都退出 0。profile 依赖现在指向 `review14.tgz`，`review13.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 999 个文件与新包逐一一致；数据清单里只有 profile 的 `package.json`（只改了安装包路径）、`pnpm-lock.yaml` 和两份安装日志变了；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | `open -a "DeepSeek Harness"` 后约 2 秒插件写入记忆所有权文件，新包已加载。 |
+| 桌面界面：「反馈问题」入口与打开浏览器 | 未执行 | 待在 Bots 页点一次「反馈问题」，确认 `target="_blank"` 交给系统浏览器并打开预填草稿；亮色与暗色主题同时查看。 |
+
+用户验收时在「深度调研 Bot」的新会话「hh」里遇到 `Legacy Bot generation requires safe reattachment`，即 #91：会话以 `standard` 创建后在原生「模式」里切到 Bot，插件没有补做 Bot 初始化。定位见 [API 笔记](../dsh-api-notes.md#原生模式切到-bot-后首条消息失败2026-12-0891)，修复后按下一节重新部署。
+
+## 重新部署：原生「模式」切到 Bot（2026-12-08，#91）
+
+按用户要求，把同时包含 #88 与 #91 修复的 `review15.tgz` 部署到桌面版。分支 `feat/inline-issue-feedback` 未提交。
+
+| 步骤 | 结果 | 说明 |
+| --- | --- | --- |
+| 确认没有运行中的对话 | PASS | 退出前 5 分钟内 `sessions`、`storages` 下没有文件改动；近 6 小时动过的 8 个会话，最后一轮都已结束。 |
+| 正常退出与冷备份 | PASS | AppleScript `quit` 后 1 秒内全部退出，备份和安装期间保持关闭；完整 `~/.dsh` 打包为 `dsh-before.tar.gz`（8,587 个条目，权限 0600），另存 profile 文件与 429 个数据文件的清单，目录 `.dsh-dev/desktop-install-1796737965/`。 |
+| 移除旧包、安装新包 | PASS | `remove dsh-botgroup` 后 `add <仓库>/.dsh-dev/review/dsh-botgroup-0.7.8-review15.tgz`（绝对路径，SHA-256 `feb1859f…c516`），都退出 0。profile 依赖现在指向 `review15.tgz`，`review14.tgz` 已不再被引用。 |
+| 安装文件与数据核对 | PASS | 999 个文件与新包逐一一致；数据清单里只有 profile 的 `package.json`（只改了安装包路径）、`pnpm-lock.yaml` 和两份安装日志变了；`cordis.patch.yml` 未改动。 |
+| 正常重新打开 | PASS | 约 2 秒后插件写入记忆所有权文件，新包已加载。 |
+| 桌面界面：新会话切到 Bot 后发消息 | PASS | 经用户同意由 Claude 的电脑操作完成：点「新会话」，工作区改为「默认工作区」，「标准模式」改为「通用助手」，发送 `hello`。约 7 秒后通用助手正常回复，没有「本轮运行失败」。会话日志核对：header 为 `standard`，随后 `agent-preset/selected → bot-assistant`，系统提示包含 DSH-Bot 的 Bot 段落，`turn/end` 为 completed。产生 1 次真实模型请求（glm-5.3-flash）。 |
+| 桌面界面：「反馈问题」入口 | 部分 | Bots 页头部「高级设置」左侧显示「反馈问题」「复制反馈内容」，暗色主题下清晰。按电脑操作的链接安全规则，没有代点外部链接；为免覆盖用户剪贴板，也没有点「复制反馈内容」。这两项和亮色主题留给用户。 |
+
+另见：12-08 用户在「深度调研 Bot」模式下新开的会话「hh」，在这次重启后被改名为「深度调研 Bot」，并成为该 Bot 的主对话（Bots 页显示它的最后一条消息）。原因是既有的主对话迁移逻辑：启动时，没有主对话绑定的 Bot 会采用最近一个使用该 Bot 模式的会话作主对话，并按 Bot 名称重命名（`main-session.ts` 的 `resolve` → `pin`）。与本次修复无关，记录备查。
+
 ## 回退
 
 先正常退出桌面版，再任选一种方式回退：

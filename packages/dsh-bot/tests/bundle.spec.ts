@@ -207,6 +207,7 @@ describe('built bundle contract', () => {
     expect(Object.keys(en.tools).sort()).toEqual(Object.keys(zh.tools).sort());
     for (const dictionary of [en.tools, zh.tools]) {
       expect(Object.keys(dictionary).sort()).toEqual([
+        'bot_context.notAttached',
         'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.fullAccess', 'bot_delegate.guidance',
         'bot_follow_up.approval', 'bot_follow_up.description', 'bot_follow_up.guidance',
         'bot_group_recall.description', 'bot_group_recall.guidance',
