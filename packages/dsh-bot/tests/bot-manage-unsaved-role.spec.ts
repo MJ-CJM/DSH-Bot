@@ -133,6 +133,42 @@ describe('bot_manage role updates that are not approved', () => {
     expect(await unsaved(registry)).toBeUndefined();
   }));
 
+  it('keeps the pending draft when a request that kept the role is rejected after the panel saved another one', async () => withFixture(async ({ ctx, registry, create, execute }) => {
+    const owner = create();
+    await registry.create({ id: 'alpha', name: 'Alpha', persona: { prefix: 'Role A' } });
+    let approve = async (): Promise<ApprovalOutcome> => 'rejected';
+    ctx.on('approval/request', () => approve());
+    failure(await execute(owner.agent, roleUpdate('Role B')));
+    const draft = requireValue(await unsaved(registry));
+    // Only the supplement changes; while it awaits approval the panel saves role C.
+    approve = async () => {
+      const current = await registry.get('alpha');
+      await registry.update('alpha', { persona: { prefix: 'Role C' }, expectedCreatedAt: current.createdAt, expectedUpdatedAt: current.updatedAt });
+      return 'rejected';
+    };
+    const result = await execute(owner.agent, roleUpdate('Role A', { persona: { prefix: 'Role A', suffix: 'Answer briefly.' } }));
+    failure(result);
+    expect(text(result)).not.toContain(UNSAVED_ROLE_GUIDANCE);
+    expect((await registry.get('alpha')).persona.prefix).toBe('Role C');
+    expect(await unsaved(registry)).toEqual(draft);
+  }));
+
+  it('keeps the policy error and the pending draft when a denied request was based on an old version', async () => withFixture(async ({ ctx, registry, create, execute }) => {
+    const owner = create();
+    const bot = await registry.create({ id: 'alpha', name: 'Alpha' });
+    ctx.on('approval/request', async () => 'rejected');
+    failure(await execute(owner.agent, roleUpdate('Role B')));
+    const draft = requireValue(await unsaved(registry));
+    await registry.update('alpha', { description: 'Changed since the model read it' });
+    owner.agent.ctx.on('tools/pre-execute', async (): Promise<PreToolDecision> =>
+      ({ kind: 'deny', reason: 'Session policy denies Bot changes', info: { name: 'FixturePolicyError', code: 'fixture/denied' } }));
+    const result = await execute(owner.agent, roleUpdate('Role Z', { expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt }));
+    failure(result, 'fixture/denied');
+    expect(text(result)).toContain('Session policy denies Bot changes');
+    expect(text(result)).not.toContain(UNSAVED_ROLE_GUIDANCE);
+    expect(await unsaved(registry)).toEqual(draft);
+  }));
+
   it('keeps the Host reason and says nothing about approval when a guard blocks an approved update', async () => withFixture(async ({ ctx, registry, create, execute }) => {
     const owner = create();
     await registry.create({ id: 'alpha', name: 'Alpha' });
