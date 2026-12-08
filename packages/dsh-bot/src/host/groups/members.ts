@@ -4,6 +4,7 @@ import { normalizeSessionTitle } from '@deepseek-ai/dsh-session-title';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import {
   GROUP_ROOT_PRESET,
+  GROUP_ROOT_SESSION_PREFIX,
   groupKey,
   groupCreateSchema,
   groupEditSchema,
@@ -64,7 +65,7 @@ export class GroupMembers {
         operationId: input.operationId,
         createDigest: hash,
         name: input.name,
-        rootSessionId: `group-root-${randomUUID()}`,
+        rootSessionId: `${GROUP_ROOT_SESSION_PREFIX}${randomUUID()}`,
         rootPresetId: GROUP_ROOT_PRESET,
         cwd,
         mode: input.mode,
