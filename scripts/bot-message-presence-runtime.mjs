@@ -92,9 +92,11 @@ try {
     check(`${language}/${theme}/${width}: compact content has no horizontal overflow`, await noOverflow()
       && await reviewerPanel.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await page.screenshot({ animations: 'disabled', path: join(out, `${language}-${theme}-${width}-preview-peer.png`) });
-    const role = reviewerPanel.getByText(t['botPanel.role'], { exact: true });
-    check(`${language}/${theme}/${width}: the role description starts collapsed`, await role.evaluate(el => !el.parentElement.open));
-    await role.click();
+    const role = reviewerPanel.locator('[data-bot-role]');
+    check(`${language}/${theme}/${width}: the role description is visible with its edit entry`,
+      await role.getByRole('heading', { name: t['botPanel.role'], exact: true }).isVisible()
+      && await role.locator('xpath=ancestor::details').count() === 0
+      && await role.getByRole('button', { name: t['botPanel.roleEdit'], exact: true }).isVisible());
     await page.setViewportSize({ width, height: 240 });
     const scroll = await dialog.evaluate(el => {
       const region = [...el.querySelectorAll('div')].find(node => getComputedStyle(node).overflowY === 'auto' && node.scrollHeight > node.clientHeight);

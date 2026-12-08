@@ -18,14 +18,28 @@ import {
 } from '../../shared/schema.js';
 import { DshBotError, parseInput } from '../errors.js';
 import { availableRoutes, routeAdvertised } from '../common/model-routes.js';
+import { redactedErrorMetadata } from '../common/operations.js';
 import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
 import type { DshBotRegistry } from '../registry.js';
 
 export const BOT_MANAGE_TOOL_NAME = 'bot_manage';
 type Registry = Pick<DshBotRegistry, 'list' | 'get' | 'create' | 'update' | 'remove' | 'config'> & {
   memoryFor(botId: string): Pick<ReturnType<DshBotRegistry['memoryFor']>, 'count'>;
+  noteUnsavedRole?: DshBotRegistry['noteUnsavedRole'];
 };
+/** Appended to a role update that was not written, so the model states plainly what was and was not saved.
+ * Neutral about why: the error above it carries the real reason (rejected approval, policy or Host guard). */
+export const UNSAVED_ROLE_GUIDANCE = 'The role description (persona.prefix) was NOT saved; the error above gives the reason. Do not say it was saved. '
+  + 'If you recorded the same request with a memory tool, say it was saved as a memory only and the role description is still unsaved. '
+  + 'The user can review and save the proposed text directly in the Bot side panel under Role > Review and save (角色说明 > 编辑并保存).';
 const activeTools = new WeakMap<Agent, () => void>();
+/** The update targets this exact Bot version and its role text differs from the saved one. */
+const changesRole = (
+  input: { persona?: { prefix: string }; expectedCreatedAt?: number; expectedUpdatedAt?: number },
+  saved: Pick<BotRecord, 'createdAt' | 'updatedAt' | 'persona'>,
+) => !!input.persona && input.persona.prefix !== saved.persona.prefix
+  && (input.expectedCreatedAt === undefined || input.expectedCreatedAt === saved.createdAt)
+  && (input.expectedUpdatedAt === undefined || input.expectedUpdatedAt === saved.updatedAt);
 
 type Dictionary = typeof en.tools;
 function translate(
@@ -187,9 +201,13 @@ export function registerBotManageTool(
     // The native execution token binds the exact reviewed patch to one call.
     // Legacy callers acquire their snapshot here, never at post-approval execution.
     const reviewedUpdates = new Map<ToolExecution['token'], BotPatch>();
+    // Role text proposed by an update that has not reached the tool body yet.
+    // Left over at post-execute means the save was not approved.
+    const proposedRoles = new Map<ToolExecution['token'], { id: string; createdAt: number; prefix: string }>();
     const cleanup = () => {
       active = false;
       reviewedUpdates.clear();
+      proposedRoles.clear();
       if (activeTools.get(owner) === dispose) activeTools.delete(owner);
       onDisposed?.();
       const errors: unknown[] = [];
@@ -210,6 +228,13 @@ export function registerBotManageTool(
             if (exec.name !== BOT_MANAGE_TOOL_NAME) return next();
             const args = readArguments(exec, owner);
             const decision = await next();
+            if (decision.kind === 'deny' && args.action === 'update' && args.input.persona) {
+              // A stale or unchanged request keeps the policy's own error and any pending draft.
+              const current = await registry.get(args.id).catch(() => undefined);
+              if (current && changesRole(args.input, current)) {
+                proposedRoles.set(exec.token, { id: args.id, createdAt: current.createdAt, prefix: args.input.persona.prefix });
+              }
+            }
             if (
               args.action === 'list' ||
               args.action === 'get' ||
@@ -234,6 +259,10 @@ export function registerBotManageTool(
                   expectedUpdatedAt: snapshot.updatedAt,
                 };
                 reviewedUpdates.set(exec.token, reviewed);
+                // Only a role the approval snapshot would actually change; a carried-over prefix is not a proposal.
+                if (args.input.persona && changesRole(args.input, snapshot)) {
+                  proposedRoles.set(exec.token, { id: args.id, createdAt: snapshot.createdAt, prefix: args.input.persona.prefix });
+                }
               }
               // Refuse an unrunnable route before asking the user to approve it; the Bot preset
               // would reject it later anyway (same advertised-catalog rule).
@@ -297,7 +326,33 @@ export function registerBotManageTool(
           { prepend: true },
         ),
       );
-      releases.push(owner.ctx.on('tools/result', exec => { reviewedUpdates.delete(exec.token); }));
+      // A role update that never reached the tool body was denied, rejected, cancelled, had no
+      // approval channel, or was blocked by a Host guard after approval. Keep its text for the
+      // Bot panel and tell the model, unless the text is already the saved role.
+      releases.push(owner.ctx.on('tools/post-execute', async (exec, result, next) => {
+        const proposed = exec.name === BOT_MANAGE_TOOL_NAME ? proposedRoles.get(exec.token) : undefined;
+        proposedRoles.delete(exec.token);
+        const decision = await next();
+        if (!proposed || !result.isError || !active || exec.signal.aborted || decision.kind !== 'accept' || decision.value !== undefined) {
+          return decision;
+        }
+        let pending = false;
+        try {
+          pending = registry.noteUnsavedRole?.({ id: proposed.id, createdAt: proposed.createdAt }, proposed.prefix) ?? false;
+        } catch (error) {
+          owner.ctx.logger.warn('[dsh-bot] unsaved role note failed', {
+            botId: proposed.id, phase: 'unsaved-role', ...redactedErrorMetadata(error),
+          });
+        }
+        // The requested text is already the saved role (unchanged, or saved from the panel meanwhile).
+        if (!pending) return decision;
+        return {
+          kind: 'accept',
+          content: [...(decision.content ?? result.content), { type: 'text', text: UNSAVED_ROLE_GUIDANCE }],
+          ...(decision.additionalContexts ? { additionalContexts: decision.additionalContexts } : {}),
+        };
+      }));
+      releases.push(owner.ctx.on('tools/result', exec => { reviewedUpdates.delete(exec.token); proposedRoles.delete(exec.token); }));
       releases.push(
         owner.ctx.tools.register(
           defineTool({
@@ -418,6 +473,8 @@ export function registerBotManageTool(
                   case 'create':
                     return { action: args.action, bots: [modelView(await registry.create(args.input))] };
                   case 'update': {
+                    // Approved: a failure from here on is not an approval outcome.
+                    proposedRoles.delete(exec.token);
                     const reviewed = reviewedUpdates.get(exec.token);
                     reviewedUpdates.delete(exec.token);
                     if (!reviewed) throw new DshBotError('bot/conflict', 'No reviewed update snapshot; request fresh approval');

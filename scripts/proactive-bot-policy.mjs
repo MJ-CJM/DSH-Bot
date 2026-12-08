@@ -89,7 +89,12 @@ async function verifyObservationUi(){
   await overview.getByText(t['botPanel.taskGroup.decide'],{exact:true}).waitFor();
   if(overviewCapture){
    await page.screenshot({path:overviewCapture});
-   for(const key of ['botPanel.role','botPanel.moreInfo']){
+   // The role description is always visible, with its edit entry beside it.
+   const role=overview.locator('[data-bot-role]');
+   await role.getByRole('heading',{name:t['botPanel.role'],exact:true}).waitFor();
+   assert.equal(await role.locator('xpath=ancestor::details').count(),0);
+   assert.ok(await role.getByRole('button',{name:t['botPanel.roleEdit'],exact:true}).isVisible());
+   for(const key of ['botPanel.moreInfo']){
     const disclosure=overview.locator('details').filter({has:page.getByText(t[key],{exact:true})});
     assert.equal(await disclosure.getAttribute('open'),null);
     await disclosure.locator('summary').click();

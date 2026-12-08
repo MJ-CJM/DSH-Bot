@@ -123,6 +123,26 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     expect(app.remote.data.records[0]?.model).toEqual(original.model);
   });
 
+  it.each(['en', 'zh'] as const)('labels the role the same way as the Bot panel and shows it before advanced settings (%s)', async language => {
+    const ui = language === 'zh' ? zh.ui : en.ui;
+    const app = await mount([bot({ id: 'alpha-bot', name: 'Alpha Bot', description: 'Weekly reports', persona: { prefix: 'Original role' } })], language);
+    await openEditor(app, language);
+    expect(ui['editor.persona']).toBe(ui['botPanel.role']);
+    const role = field(app.container, ui['editor.persona']);
+    expect(role.value).toBe('Original role');
+    // Visible without opening any collapsed section, and explained next to its sibling field.
+    expect(role.closest('details')).toBeNull();
+    expect(role.getAttribute('aria-describedby')?.split(' ').map(id => document.getElementById(id)?.textContent))
+      .toContain(ui['editor.personaHint']);
+    const intro = field(app.container, ui['editor.description']);
+    expect(intro.value).toBe('Weekly reports');
+    expect(document.getElementById(intro.getAttribute('aria-describedby') ?? '')?.textContent).toBe(ui['editor.descriptionHint']);
+    expect(intro.compareDocumentPosition(role) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const advanced = app.container.querySelector('[data-bot-persona-settings]');
+    expect(advanced?.querySelector('summary')?.textContent).toBe(ui['detail.personaSettings']);
+    expect(advanced?.closest('[data-compatibility-settings]')).toBeNull();
+  });
+
   it('shows Remote failures as alerts, preserves the edit form, and can recover by retrying', async () => {
     const app = await mount([bot()]);
     await openEditor(app);
