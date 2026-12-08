@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
+import { act } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
@@ -244,6 +245,48 @@ describe('Bot panel role description', () => {
     await click(button(other(), en.ui['actions.cancel']));
     expect(role().querySelector('textarea')).toBeNull();
     expect(role().querySelector('[data-bot-role-text]')?.textContent).toBe('Old role');
+  });
+
+  it.each(['saved', 'conflict', 'failed'] as const)('waits in every panel while a save from another panel is pending (%s)', async outcome => {
+    const { app, role, openAnother } = await mountPanel('en', { persona: 'Old role' });
+    await click(button(role(), en.ui['botPanel.roleEdit']));
+    await fill(requireValue(role().querySelector('textarea')), 'Role A');
+    let reply!: () => void;
+    const update = app.remote.methods.update.getMockImplementation();
+    app.remote.methods.update.mockImplementationOnce(async (id, patch) => {
+      await new Promise<void>(resolve => { reply = resolve; });
+      if (outcome === 'saved') return requireValue(update)(id, patch);
+      return { ok: false, error: outcome === 'conflict' ? new RemoteError('bot/conflict', 'Bot changed', {}) : new RemoteError('bot/unavailable', 'Host unavailable', {}) };
+    });
+    // The preview sends A, then the user opens the side panel before the Host replies.
+    await click(button(role(), en.ui['botPanel.roleSave']));
+    const other = await openAnother();
+    const field = requireValue(other().querySelector('textarea'));
+    expect(field.value).toBe('Role A');
+    // The side panel shows the same pending save, so no second text can be typed or sent meanwhile.
+    expect(field.disabled).toBe(true);
+    expect(button(other(), en.ui['editor.saving']).disabled).toBe(true);
+    expect(button(other(), en.ui['actions.cancel']).disabled).toBe(true);
+    await act(async () => { reply(); });
+    expect(app.remote.methods.update).toHaveBeenCalledOnce();
+    if (outcome === 'saved') {
+      expect(other().querySelector('textarea')).toBeNull();
+      expect(other().querySelector('[data-bot-role-text]')?.textContent).toBe('Role A');
+      // Focus stays where the user is; only the panel that saved moves it.
+      expect(document.activeElement).not.toBe(button(other(), en.ui['botPanel.roleEdit']));
+      return;
+    }
+    // A refused save keeps the text in both panels, with the reason, and it can be edited and sent again.
+    for (const panel of [role(), other()]) {
+      expect(panel.querySelector('textarea')?.value).toBe('Role A');
+      expect(panel.querySelector('textarea')?.disabled).toBe(false);
+      expect(panel.querySelector('[role="alert"]')?.textContent).toBe(en.ui[outcome === 'conflict' ? 'botPanel.roleConflict' : 'errors.save']);
+    }
+    await fill(requireValue(other().querySelector('textarea')), 'Role B');
+    expect(role().querySelector('textarea')?.value).toBe('Role B');
+    await click(button(other(), en.ui['botPanel.roleSave']));
+    expect(app.remote.methods.update).toHaveBeenLastCalledWith('alpha-bot', expect.objectContaining({ persona: { prefix: 'Role B' } }));
+    expect(other().querySelector('[data-bot-role-text]')?.textContent).toBe('Role B');
   });
 
   it('saves a chat proposal that equals the translated text of a built-in role', async () => {
