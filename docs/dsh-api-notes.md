@@ -2032,7 +2032,7 @@ V051 setup 最终真实 Host 通过：`.dsh-dev/groups-workspace/1793260808752-2
 
 - 本插件 owner Remote `openConversationExact({ botId, botCreatedAt })` 为目录入口提供精确 Bot 代际；旧 `openConversation(botId)` 保持单参数兼容。已保存主会话指针若不再合格，两者都拒绝自动创建替代会话，显式 fresh 恢复继续使用原指针 CAS。状态中的 `boundMainSessionId` 仅指向当前 Bot 代际的原耐久地址；`mainSessionState: unavailable` 是单项读失败，不影响其他 Bot。
 - 复用公开 `sessionController.projections({ sessionId }, signal)` 核对冷会话的 sequenced 当前 preset，不把 migration-required 的缓存提示当成身份保证，不 inspect 正文或激活 Agent。驻留 Session 的有效投影先于旧进程绑定；新建会话也必须通过同一身份检查，不能接受原生空白复用时降为 standard 的结果。
-- 群输入先读取准确同代 `groups/view` 以确定普通群或 Supergroup，再核对自动工作的原 group/work 地址；未知分类不回退到普通发送。原生审批／问题优先占据 composer；只有目录精确 root 或原生 group-root preset 证明的会话可挂群输入。未提交的路由读取在 composer 卸载时失效，已提交写入仍核对原回执，不以取消读取推断写入失败。
+- 群输入先读取准确同代 `groups/view` 以确定普通群或 Supergroup，再核对自动工作的原 group/work 地址；未知分类不回退到普通发送。原生审批／问题优先占据 composer；只有目录精确 root，或 id 以 `group-root-` 开头且原生 preset 为群聊根的会话可挂群输入（2026-12-09 #92 起，普通会话选「群聊」模式保留原生输入框）。未提交的路由读取在 composer 卸载时失效，已提交写入仍核对原回执，不以取消读取推断写入失败。
 - `GroupSummary.exportPendingCount` 是可选的安全计数投影：只包含仍可直接拒绝的 held 回传，不读取预览正文。读者失效或过期仍可计入可安全丢弃项；已归档、已交付、缺失 flow 和尚未重建的旧 native-failure 不计入。该计数不发布、不重建、不清理任何正文。源码回归与同包运行证据分别记录。
 
 ## 群后台与 Bot 互问的工具边界（2026-11-28，#68）
