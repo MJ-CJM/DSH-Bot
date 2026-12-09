@@ -318,6 +318,7 @@ describe('built bundle contract', () => {
     await owner.await();
     let plugin: { inject: string[]; apply: (ctx: Context) => Promise<void> } | undefined;
     runInNewContext(readFileSync(require.resolve('dsh-botgroup/client'), 'utf8'), {
+      AbortController,
       window: { location: { pathname: '/' }, __ModuleLoader__: {
         load: (entry: { factory: (require: (id: string) => unknown) => typeof plugin }) => {
           plugin = entry.factory((id) => id === '@deepseek-ai/dsh-client-ui-primitives' ? primitives :
@@ -367,7 +368,7 @@ describe('built bundle contract', () => {
           'dshBot.proactive/pause', 'dshBot.proactive/revokeSource',
           'dshBot.proactive/adjustSuggestion','dshBot.proactive/botSuggestions','dshBot.proactive/responsibilities','dshBot.proactive/changeResponsibility','dshBot.proactive/workHistory','dshBot.proactive/workspaceReview','dshBot.proactive/feedbackOverview','dshBot.proactive/feedbackContexts','dshBot.proactive/feedbackWorkflow','dshBot.proactive/feedbackCandidate','dshBot.proactive/feedbackHistory','dshBot.proactive/forgetSource',
         'dshBot/catalogInfo', 'dshBot/create', 'dshBot/createForChat', 'dshBot/startOnboarding', 'dshBot/retryOnboarding', 'dshBot/onboardingStatus', 'dshBot/delete', 'dshBot/duplicate', 'dshBot/ensureBotsWorkspace', 'dshBot/ensureHome', 'dshBot/get',
-          'dshBot/installBuiltin', 'dshBot/teamUsage', 'dshBot/list', 'dshBot/openConversation', 'dshBot/openConversationExact', 'dshBot/status', 'dshBot/update', 'dshBot/dismissUnsavedRole', 'dshBot/watch',
+          'dshBot/installBuiltin', 'dshBot/teamUsage', 'dshBot/list', 'dshBot/openConversation', 'dshBot/openConversationExact', 'dshBot/resolveWorkspaceBlank', 'dshBot/status', 'dshBot/update', 'dshBot/dismissUnsavedRole', 'dshBot/watch',
         'schedule/catalog', 'schedule/delete', 'schedule/history', 'schedule/list', 'schedule/update',
         'dshBot.memory/previewForget', 'dshBot.memory/chooseForget', 'dshBot.memory/cleanupStatuses',
         'dshBot.memory/retryCleanup', 'dshBot.memory/rootInstructions',

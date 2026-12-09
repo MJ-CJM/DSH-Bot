@@ -1,5 +1,13 @@
 # DSH API 核实记录
 
+## 2026-12-10 Bots 工作区的原生「新会话」（#90）
+
+在隔离的官方 `0.2.2-rc.5` Web 宿主里，先让一个 Bot 主会话保持空白，再从 Bots 工作区的另一个会话点侧栏「新会话」。主分支 `393b1ee` 上，原生工作区复用了这个空白 ID，将当前 preset 从 Bot 改成 `standard`。Bot 的持久绑定仍指向原 ID，输入区随即显示身份保护提示。#92 的「其他会话切到 Bot 模式」处理的是另一个 ID。
+
+插件新增 owner Remote `dshBot/resolveWorkspaceBlank({ botId, botCreatedAt, sessionId })`。Host 核对准确的 Bot 代际、持久绑定和原生身份。若客户端读到旧状态而原主会话身份已确认，返回原 ID，客户端刷新 preset 投影与 Bot 目录。若创建时的 Bot preset 被切换到宿主默认 preset，复用既有的空白主会话恢复流程，核对空闲状态、消息历史、收件箱、资料标签及工作区成员关系。确认后，原 ID 恢复 Bot 身份，公开的 `sessionController.create({ workspaceId })` 为普通会话分配另一个 ID。身份冲突时继续暂停发送。
+
+隔离浏览器实测覆盖英文亮色与中文暗色。在同一入口直接发送的首条消息进入独立的 `standard` 会话；从 Bots 目录打开原 Bot，首条消息仍使用原 ID 和该 Bot 的人设。将另一个已绑定主会话切到非默认的 `minimal` 后，界面继续显示保护提示并隐藏输入框。验证使用本地模拟模型。
+
 ## 2026-12-03 每个群单独设置同时执行的成员数
 
 - **没有新增 DSH API 或依赖**：这是插件自己的数据。群记录 `groupRecordSchema` 新增可选字段 `concurrentMembers`（1–16 的整数），与群默认模型、成员模型覆盖存在同一条群记录里，经原有 `storageDomain` 群表和 `putGroup` 保存，不另建配置存储。旧群记录没有该字段，照常读取，调度时用插件配置 `groupConcurrentMembers`（默认 4）。

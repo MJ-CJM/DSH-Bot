@@ -166,6 +166,7 @@ describe('single-source Remote contract', () => {
     expectTypeOf<DshBotRegistry['get']>().toEqualTypeOf<DshBotMethods['get']>();
     expectTypeOf<DshBotRegistry['openConversation']>().toEqualTypeOf<DshBotMethods['openConversation']>();
     expectTypeOf<DshBotRegistry['openConversationExact']>().toEqualTypeOf<DshBotMethods['openConversationExact']>();
+    expectTypeOf<DshBotRegistry['resolveWorkspaceBlank']>().toEqualTypeOf<DshBotMethods['resolveWorkspaceBlank']>();
     expectTypeOf<DshBotRegistry['ensureHome']>().toEqualTypeOf<DshBotMethods['ensureHome']>();
     expectTypeOf<DshBotRemoteMethods['ensureHome']>().toEqualTypeOf<(botId: string) => Promise<RemoteResult<{ path: string }>>>();
     expectTypeOf<DshBotRegistry['ensureBotsWorkspace']>().toEqualTypeOf<DshBotMethods['ensureBotsWorkspace']>();
@@ -187,7 +188,7 @@ describe('single-source Remote contract', () => {
     expectTypeOf<DshBotRemoteMethods['delete']>()
       .toEqualTypeOf<(id: string, options: BotRemoveOptions | undefined) => Promise<RemoteResult<void>>>();
     expectTypeOf<keyof DshBotRemoteMethods>()
-      .toEqualTypeOf<'installBuiltin' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'ensureHome' | 'ensureBotsWorkspace'
+      .toEqualTypeOf<'installBuiltin' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'resolveWorkspaceBlank' | 'ensureHome' | 'ensureBotsWorkspace'
         | 'create' | 'createForChat' | 'startOnboarding' | 'retryOnboarding' | 'onboardingStatus' | 'update' | 'dismissUnsavedRole' | 'duplicate' | 'delete' | 'memory' | 'activity'>();
     expectTypeOf<DshBotRemoteMethods['dismissUnsavedRole']>().toEqualTypeOf<(id: string, at: number) => Promise<RemoteResult<boolean>>>();
     expectTypeOf<keyof DshBotMemoryRemoteMethods>().toEqualTypeOf<'list' | 'search' | 'save' | 'update' | 'delete' | 'count'
@@ -201,7 +202,7 @@ describe('single-source Remote contract', () => {
     expect(() => require.resolve('dsh-botgroup/typert')).toThrow();
     expect(require.resolve('dsh-botgroup/remote')).toMatch(/lib\/typert\.remote-client\.js$/);
     expect(TYPERT.invocations).toBe(TYPERT_REMOTE.descriptors);
-    expect(TYPERT.invocations).toHaveLength(48);
+    expect(TYPERT.invocations).toHaveLength(49);
     expect(TYPERT.invocations.map((entry) => `${entry.namespace}/${entry.method}`))
       .toEqual(Object.keys(dshBotRemoteSpec.methods));
     for (const descriptor of TYPERT.invocations) {
@@ -225,6 +226,14 @@ describe('single-source Remote contract', () => {
       expect(() => result.encode?.(invalid, () => null)).toThrow();
       expect(() => result.decode?.(invalid)).toThrow();
     }
+  });
+  it('requires the exact Bot generation and selected session in a workspace blank request', () => {
+    const codec = TYPERT_REMOTE.methods['dshBot/resolveWorkspaceBlank']?.input({ strict: true }).create();
+    if (!codec) throw new Error('Missing workspace blank input');
+    const target = { botId: 'test-bot', botCreatedAt: 10, sessionId: 'main' };
+    expect(codec.parse({ input: target })).toEqual({ input: target });
+    for (const input of [{ botId: 'test-bot', sessionId: 'main' }, { ...target, sessionId: '' }, { ...target, agentPreset: 'standard' }])
+      expect(() => codec.parse({ input })).toThrow();
   });
   it('declares a zero-argument cancellable stream and validates every invalidation frame', () => {
     const watch = TYPERT_REMOTE.descriptors.find((entry) => entry.method === 'watch');
@@ -353,7 +362,7 @@ describe('single-source Remote contract', () => {
       } else if (descriptor.method === 'watch') {
         expect(codec.parse({ revision: 0 })).toEqual({ revision: 0 });
         expect(() => codec.parse({ revision: -1 })).toThrow();
-      } else if (descriptor.method === 'openConversation' || descriptor.method === 'openConversationExact') {
+      } else if (descriptor.method === 'openConversation' || descriptor.method === 'openConversationExact' || descriptor.method === 'resolveWorkspaceBlank') {
         expect(codec.parse({ sessionId: 'main' })).toEqual({ sessionId: 'main' });
         expect(() => codec.parse({ sessionId: '' })).toThrow();
       } else if (descriptor.method === 'ensureHome') {

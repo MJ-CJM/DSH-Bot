@@ -33,6 +33,14 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     await registry.openConversationExact({ botId: 'alpha', botCreatedAt: bot.createdAt });
     expect(open).toHaveBeenLastCalledWith('alpha', bot.createdAt);
   }));
+  it('requires an owner to resolve a reused native workspace blank', async () => withFacility(async ({ start }) => {
+    const { registry } = await start();
+    const resolveWorkspaceBlank = vi.fn();
+    registry.mainSessions = { resolveWorkspaceBlank } as unknown as NonNullable<typeof registry.mainSessions>;
+    await expect(registry.resolveWorkspaceBlank({ botId: 'alpha', botCreatedAt: 10, sessionId: 'main' }))
+      .rejects.toThrow('Owner access required');
+    expect(resolveWorkspaceBlank).not.toHaveBeenCalled();
+  }));
   it('keeps historical avatar identities while the inbox summary includes only the main conversation', async () => withFacility(async ({ start }) => {
     const { registry } = await start();
     const bot = await registry.create({ id: 'alpha', name: 'Alpha' });
