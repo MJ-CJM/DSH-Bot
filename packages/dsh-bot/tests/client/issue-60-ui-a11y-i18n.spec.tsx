@@ -76,6 +76,7 @@ function makeBotCatalog(records = bots): BotCatalog {
   };
   return {
     subscribe: () => () => {},
+    observe: () => () => {},
     getSnapshot: () => snapshot,
     refresh: async () => {},
     dispose: () => {},
@@ -301,16 +302,18 @@ describe('Issue #60: UI & visual bug fixes', () => {
     expect(element.querySelector('section')?.className).toContain('fallbackComposer');
 
     // registerBotMainGuard fallback composer
-    const registered: Array<{ component: (props: { matched: { botId: string }; t: PropsLocale<'dsh-bot'>['t'] }) => JSX.Element }> = [];
+    type GuardProps = { matched: { botId: string; sessionId?: string; blank?: boolean }; t: PropsLocale<'dsh-bot'>['t'] };
+    const registered: Array<{ component: (props: GuardProps) => JSX.Element }> = [];
     const guardCtx = new Context();
     guardCtx.provide('slots', {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (_opts: unknown, component: (props: { matched: { botId: string }; t: PropsLocale<'dsh-bot'>['t'] }) => JSX.Element) => {
+      register: (_opts: unknown, component: (props: GuardProps) => JSX.Element) => {
         registered.push({ component });
         return () => {};
       },
     } as never);
-    registerBotMainGuard(guardCtx, botCatalog, () => {});
+    const openMain = vi.fn(async () => {});
+    registerBotMainGuard(guardCtx, botCatalog, () => {}, openMain);
     const GuardComponent = registered[0]?.component;
     expect(GuardComponent).toBeDefined();
     await act(async () => {
@@ -319,6 +322,32 @@ describe('Issue #60: UI & visual bug fixes', () => {
     const guardSection = element.querySelector('[data-bot-main-unavailable="alpha"]');
     expect(guardSection?.className).toContain('fallbackComposer');
     expect(document.head.querySelector('style[data-dsh-bot-style="groups"]')).not.toBeNull();
+    // One entry per Bot (#92): another conversation in the Bot's mode points to its main conversation.
+    const OtherComponent = registered[1]?.component;
+    expect(OtherComponent).toBeDefined();
+    const alphaName = botCatalog.getSnapshot().entries.find(entry => entry.bot.id === 'alpha')?.bot.name ?? '';
+    // A conversation with history stays readable; only the button opens the main conversation.
+    await act(async () => {
+      root.render(OtherComponent ? <OtherComponent matched={{ botId: 'alpha', sessionId: 'side', blank: false }} t={t} /> : null);
+    });
+    const other = element.querySelector('[data-bot-other-conversation="alpha"]');
+    expect(other?.className).toContain('fallbackComposer');
+    expect(other?.querySelector('[role="status"]')?.textContent).toBe(t('chat.notMain', { name: alphaName }));
+    expect(openMain).not.toHaveBeenCalled();
+    const openButton = other?.querySelector('button');
+    expect(openButton?.textContent).toBe(t('sidebar.newSession', { name: alphaName }));
+    await act(async () => openButton?.click());
+    expect(openMain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'alpha' }));
+    // A blank conversation switched to the Bot opens its main conversation at once, once.
+    openMain.mockClear();
+    await act(async () => {
+      root.render(OtherComponent ? <OtherComponent matched={{ botId: 'alpha', sessionId: 'fresh', blank: true }} t={t} /> : null);
+    });
+    expect(element.querySelector('[data-bot-other-conversation="alpha"] [role="status"]')?.textContent).toBe(t('chat.openingMain', { name: alphaName }));
+    await act(async () => {
+      root.render(OtherComponent ? <OtherComponent matched={{ botId: 'alpha', sessionId: 'fresh', blank: true }} t={t} /> : null);
+    });
+    expect(openMain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'alpha' }));
     await guardCtx.fiber.dispose();
 
     // GroupSessionHover inline theme tokens

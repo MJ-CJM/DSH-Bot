@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis';
 import { type Agent, type ModelSelection, type ModelSelectionRef, installModelSelection } from '@deepseek-ai/dsh-agent';
-import { ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { bindScopeParent, createScope, scopeChainOf, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
@@ -8,6 +8,7 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-user-approval';
 import { describe, expect, it, vi } from 'vitest';
 import * as botContext from '../src/host/bot-context.js';
+import { notMainRefusal } from '../src/host/main-entry.js';
 import { workerReservations } from '../src/host/groups/worker-tool.js';
 import { Config as RegistryConfig } from '../lib/host/registry.js';
 import { registerStandardBotManage } from '../src/host/tools/bot-manage.js';
@@ -435,6 +436,34 @@ describe('Bot preset context using the published scope and tool services', () =>
     await Promise.all([selected, recover(blank.subject, { botId: 'alpha', botCreatedAt: 1 })]);
     expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'alpha', botCreatedAt: 1 });
     expect(ensureHome).toHaveBeenCalledTimes(1);
+  }));
+
+  it('lets a person talk to a Bot only in its main conversation and leaves group members alone (#92)', async () => withFixture(async ({
+    ctx, preset, plainPreset, agent,
+  }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const main = agent(alpha.key), child = agent(alpha.key), side = agent(standard.key);
+    Object.assign(child.subject.session.header, { parentSession: 'group-root', agentPreset: 'bot-alpha' });
+    workerReservations.set(child.subject.session.id, { rootId: 'group-root', presetId: 'bot-alpha', childId: child.subject.session.id,
+      turnId: 'turn', deliveryId: 'delivery', audience: [], isActive: () => true });
+    Object.assign(ctx.dshBots, {
+      botSnapshot: () => ({ name: 'alpha' }),
+      mainSessions: { boundSessionId: () => main.subject.session.id, find: async () => ({ sessionId: main.subject.session.id }) },
+    });
+    try { await main.announce(); await child.announce(); await side.announce(); } finally { workerReservations.delete(child.subject.session.id); }
+    await side.select(alpha.key);
+    const send = async (subject: Agent) => {
+      const signal = new AbortController().signal;
+      const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello?' }] })];
+      await ctx.waterfall(scopeTarget(subject, subject), 'agent/pre-step', { agent: subject, messages, turn: 1, step: 1, signal },
+        async () => ({ kind: 'enter' as const, messages }));
+      return ctx.waterfall(scopeTarget(subject, subject), 'agent/request', { agent: subject, turn: 1, step: 1, signal },
+        async () => ({ provider: 'seed', model: 'seed' }));
+    };
+    await expect(send(main.subject)).resolves.toMatchObject({ provider: 'seed' });
+    await expect(send(child.subject)).resolves.toMatchObject({ provider: 'seed' });
+    await expect(send(side.subject)).rejects.toThrow(notMainRefusal('alpha'));
   }));
 
   it('captures policy once per preset generation and keeps live agents stable', async () => withFixture(async ({ ctx, records, presetBot, preset, agent }) => {

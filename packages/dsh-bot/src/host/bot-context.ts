@@ -39,6 +39,7 @@ import { BOT_MANAGE_TOOL_NAME, registerBotPresetManage } from './tools/bot-manag
 import { registerBotPresetActivity } from './activity/tracker.js';
 import { BOT_DELEGATE_TOOL_NAME, registerDelegateTool } from './delegate/tool.js';
 import { registerSupergroupTool } from './supergroup/tool.js';
+import { protectMainEntry } from './main-entry.js';
 
 // Compatibility only: do not pass retired local tools to native restrict(),
 // which rejects unknown names. Keep unrelated unknown names strict.
@@ -286,6 +287,7 @@ export function apply(ctx: Context, config: Config): void {
             }
           }
           bindings.set(agent, binding);
+          if (!child && !groupChild && !scoped) releases.push(protectMainEntry(ctx, agent, binding));
           if (!readOnlyGroupFollowUp && !bot.tools.deny.includes('bot_supergroup') && !agent.session.header.parentSession) {
             releases.push(registerSupergroupTool(agent));
           }

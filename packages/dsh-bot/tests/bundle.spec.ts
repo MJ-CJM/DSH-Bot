@@ -390,8 +390,8 @@ describe('built bundle contract', () => {
         ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         mode === 'missing-registry' ? ['conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
       expect(releases.sort()).toEqual([...resources, ...rolledBack,
-        // Execution and unavailable Bot mains have separate scoped composers.
-        'conversation.composer', 'conversation.composer',
+        // Execution, unavailable Bot mains and other Bot conversations (#92 one entry) have separate scoped composers.
+        'conversation.composer', 'conversation.composer', 'conversation.composer',
         // Bot badge, first-chat guidance and group badge each own a header slot.
         'conversation.session.header.utilities', 'conversation.session.header.utilities',
         'sidebar.session.row.leading', 'sidebar.session.row.hover'].sort());
