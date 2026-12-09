@@ -241,6 +241,10 @@ it.each([['en', undefined], ['zh', undefined], ['en', 'reply-first']] as const)(
       expect(notice?.textContent).toContain(f.t('groups.failure.quota'));
       expect(notice?.textContent).toContain('QUOTA · 402');
       expect(notice?.closest('[hidden]')).toBeNull();
+      const report = notice?.nextElementSibling?.querySelector<HTMLAnchorElement>(':scope a');
+      expect(report?.closest('[data-report-issue]')).not.toBeNull();
+      expect(new URL(report?.href ?? '').searchParams.get('title')).toBe('Bug: QUOTA · 402');
+      expect(report?.href).not.toContain('r-1');
     }
     expect(question.querySelector('[data-group-execution-card="delivery-first"]')?.textContent).toContain(f.t('groups.failure.quota'));
     expect(f.question('second').querySelector('[data-group-member-failure]')).toBeNull();

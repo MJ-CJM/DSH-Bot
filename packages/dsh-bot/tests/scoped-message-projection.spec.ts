@@ -67,6 +67,25 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0])
     async close() { release(); await messaging.close(); await workDomain.close(); bindings.delete(a); bindings.delete(b); left.scope.dispose(); right.scope.dispose(); } };
 }
 
+test('the sender sees a drafted request as sent for it, and the recipient still sees a record (#92)', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const request = await s.messaging.projectScoped({ ...s.input, drafted: true });
+    const row = need(s.store.get(request.messageId));
+    const sent = JSON.stringify(need(row.outgoingInput).content), received = JSON.stringify(need(row.nativeInput).content);
+    expect(sent).toContain('Sent for you: the Host drafted this message from the user');
+    expect(sent).not.toContain('Record only');
+    expect(received).toContain('Record only: a copy of a teammate exchange');
+    expect(s.messaging.isDisplayMessage(s.a, need(row.outgoingInput))).toBe(true);
+    // The sender's card reads the body from the last line (client/messaging.tsx), so it still shows exactly what was delivered.
+    const text = need(row.outgoingInput).content.map(block => block.type === 'text' ? block.text : '').join('');
+    expect(JSON.parse(text.slice(text.lastIndexOf('\n') + 1))).toBe(s.input.content);
+    // A deliverable over the message limit fails as too long, never as an approval rejection.
+    await expect(s.messaging.projectScoped({ ...s.input, operationId: 'too-long', content: 'x'.repeat(32769) }))
+      .rejects.toMatchObject({ code: 'dsh-bot/message-too-large' });
+  } finally { await s.close(); }
+}));
+
 test('actual request and answer are visible in both real main logs without waking either private main', () => withIntegrations(async f => {
   const s = await fixture(f);
   try {

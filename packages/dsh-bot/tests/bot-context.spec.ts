@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis';
 import { type Agent, type ModelSelection, type ModelSelectionRef, installModelSelection } from '@deepseek-ai/dsh-agent';
-import { ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { bindScopeParent, createScope, scopeChainOf, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
@@ -8,6 +8,7 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-user-approval';
 import { describe, expect, it, vi } from 'vitest';
 import * as botContext from '../src/host/bot-context.js';
+import { notMainRefusal } from '../src/host/main-entry.js';
 import { workerReservations } from '../src/host/groups/worker-tool.js';
 import { Config as RegistryConfig } from '../lib/host/registry.js';
 import { registerStandardBotManage } from '../src/host/tools/bot-manage.js';
@@ -384,6 +385,142 @@ describe('Bot preset context using the published scope and tool services', () =>
     expect(requestApproval).toHaveBeenCalledTimes(3);
     await standardOwner.dispose();
     expect(ctx.tools.get('bot_manage', changing.subject)).toBeUndefined();
+  }));
+
+  it('prepares a blank native session that switches into a Bot preset and releases it on the way out (#91)', async () => withFixture(async ({
+    ctx, preset, plainPreset, agent, ensureHome,
+  }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const beta = await preset('beta');
+    const blank = agent(standard.key);
+    await blank.announce();
+    expect(botContext.getBotBinding(blank.subject)).toBeUndefined();
+
+    // Native agentPresets.select recomposes in place and emits only agent-preset/selected.
+    await blank.select(alpha.key);
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'alpha', botCreatedAt: 1 });
+    expect(ctx.tools.get('inherited_tool', blank.subject)).toBeUndefined();
+    expect(ensureHome).toHaveBeenCalledWith('alpha');
+    // A repeated selection event for the same Bot does not prepare twice.
+    await blank.select(alpha.key);
+    expect(ensureHome).toHaveBeenCalledTimes(1);
+
+    // Moving between Bots hands the binding over; leaving for standard releases it.
+    await blank.select(beta.key);
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'beta', botCreatedAt: 1 });
+    expect(ctx.tools.get('inherited_tool', blank.subject)).toBeDefined();
+    await blank.select(standard.key);
+    await vi.waitFor(() => expect(botContext.getBotBinding(blank.subject)).toBeUndefined());
+  }));
+
+  it('binds only the last Bot of a quick series of native selections (#91)', async () => withFixture(async ({ ctx, preset, plainPreset, agent }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const beta = await preset('beta');
+    const blank = agent(standard.key);
+    await blank.announce();
+    await Promise.all([blank.select(alpha.key), blank.select(beta.key)]);
+    await vi.waitFor(() => expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'beta', botCreatedAt: 1 }));
+    expect(ctx.tools.get('inherited_tool', blank.subject)).toBeDefined();
+  }));
+
+  it('shares one preparation between a native selection and the Bot main recovery (#91)', async () => withFixture(async ({ preset, plainPreset, agent, ensureHome }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const blank = agent(standard.key);
+    await blank.announce();
+    const selected = blank.select(alpha.key);
+    const recover = botContext.blankBotPreparation(blank.subject);
+    if (!recover) throw new Error('Missing Bot recovery for the selected preset');
+    await Promise.all([selected, recover(blank.subject, { botId: 'alpha', botCreatedAt: 1 })]);
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'alpha', botCreatedAt: 1 });
+    expect(ensureHome).toHaveBeenCalledTimes(1);
+  }));
+
+  it('leaves the model alone when the conversation leaves the Bot while its model list loads (#92 review)', async () => withFixture(async ({
+    records, preset, plainPreset, agent, listModels,
+  }) => {
+    const record = records.get('alpha');
+    if (!record) throw new Error('Missing fixture');
+    record.model = { provider: 'bot-provider', model: 'bot-model' };
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const blank = agent(standard.key);
+    await blank.announce();
+    const select = vi.fn();
+    Object.assign(blank.subject, { model: { select } });
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    listModels.mockImplementationOnce(async () => {
+      entered(); await pending;
+      return [{ id: 'bot-model', name: 'Bot', provider: 'bot-provider' }];
+    });
+    const entering = blank.select(alpha.key);
+    await started;
+    await blank.select(standard.key);
+    release();
+    await entering;
+    expect(select).not.toHaveBeenCalled();
+    expect(botContext.getBotBinding(blank.subject)).toBeUndefined();
+  }));
+
+  it('prepares a conversation that returns to the same Bot afresh, untouched by the earlier cleanup (#92 review)', async () => withFixture(async ({
+    ctx, preset, plainPreset, agent,
+  }) => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const firstOff = vi.fn(async () => {}), secondOff = vi.fn(async () => {});
+    const attach = vi.fn(async () => {
+      if (attach.mock.calls.length === 1) { await pending; return firstOff; }
+      return secondOff;
+    });
+    ctx.provide('dshBotConnectors', { attach } as unknown as Context['dshBotConnectors']);
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const blank = agent(standard.key);
+    await blank.announce();
+    const first = blank.select(alpha.key);
+    await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(1));
+    // Leave while the connectors still start, then come back to the same Bot.
+    await blank.select(standard.key);
+    const second = blank.select(alpha.key);
+    await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(2));
+    release();
+    await Promise.all([first, second]);
+    await vi.waitFor(() => expect(firstOff).toHaveBeenCalledTimes(1));
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'alpha', botCreatedAt: 1 });
+    expect(secondOff).not.toHaveBeenCalled();
+  }));
+
+  it('lets a person talk to a Bot only in its main conversation and leaves group members alone (#92)', async () => withFixture(async ({
+    ctx, preset, plainPreset, agent,
+  }) => {
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const main = agent(alpha.key), child = agent(alpha.key), side = agent(standard.key);
+    Object.assign(child.subject.session.header, { parentSession: 'group-root', agentPreset: 'bot-alpha' });
+    workerReservations.set(child.subject.session.id, { rootId: 'group-root', presetId: 'bot-alpha', childId: child.subject.session.id,
+      turnId: 'turn', deliveryId: 'delivery', audience: [], isActive: () => true });
+    Object.assign(ctx.dshBots, {
+      botSnapshot: () => ({ name: 'alpha' }),
+      mainSessions: { boundSessionId: () => main.subject.session.id, find: async () => ({ sessionId: main.subject.session.id }) },
+    });
+    try { await main.announce(); await child.announce(); await side.announce(); } finally { workerReservations.delete(child.subject.session.id); }
+    await side.select(alpha.key);
+    const send = async (subject: Agent) => {
+      const signal = new AbortController().signal;
+      const messages = [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello?' }] })];
+      await ctx.waterfall(scopeTarget(subject, subject), 'agent/pre-step', { agent: subject, messages, turn: 1, step: 1, signal },
+        async () => ({ kind: 'enter' as const, messages }));
+      return ctx.waterfall(scopeTarget(subject, subject), 'agent/request', { agent: subject, turn: 1, step: 1, signal },
+        async () => ({ provider: 'seed', model: 'seed' }));
+    };
+    await expect(send(main.subject)).resolves.toMatchObject({ provider: 'seed' });
+    await expect(send(child.subject)).resolves.toMatchObject({ provider: 'seed' });
+    await expect(send(side.subject)).rejects.toThrow(notMainRefusal('alpha'));
   }));
 
   it('captures policy once per preset generation and keeps live agents stable', async () => withFixture(async ({ ctx, records, presetBot, preset, agent }) => {

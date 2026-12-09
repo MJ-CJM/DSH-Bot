@@ -261,7 +261,7 @@ export function apply(ctx, config) {
       assert.match(desktop.unavailable, /dp-loopback\/missing/);
       assert.doesNotMatch(desktop.retried, /approval-denied/);
       assert.equal(scenario.requests, 1);
-      // D3: Full access (never) explains the blocked delegation; the explicit peer handoff still works.
+      // D3: approval never without the full sandbox explains the blocked delegation; the explicit peer handoff still works.
       const approval = ctx.get('approval');
       approval.setPolicy(agents.chief, 'never');
       scenario = { requests: 0, async *chief(results) {

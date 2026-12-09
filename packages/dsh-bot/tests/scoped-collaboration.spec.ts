@@ -74,6 +74,9 @@ test('automatic execution uses exact Host input, not caller private arguments, a
     parent: f.owner, agentPreset: 'bot-beta', maxDepth: 1 } });
   expect(JSON.parse((spec.request.prompt[0] as { text: string }).text)).toMatchObject({ kind: 'dsh-bot-message-request',
     question: 'A standalone question for beta', sender: { id: 'alpha' }, recipient: { id: 'beta' } });
+  // Text-only execution (#92, live run 2026-12-09): the recipient returns a file's content and the sender saves it.
+  expect(JSON.parse((spec.request.prompt[0] as { text: string }).text).instruction).toContain('cannot create, read or send files');
+  expect(JSON.parse((draft.request.prompt[0] as { text: string }).text).instruction).toContain('ask for the complete file content');
   expect(result.actualRequest).toBe('A standalone question for beta');
   expect(result).toMatchObject({ from: f.scope.owner, to: f.scope.readers[1], requestMessageId: 'operation:request', replyMessageId: 'operation:reply' });
   expect(f.projectScoped).toHaveBeenNthCalledWith(1, expect.objectContaining({ kind: 'request', content: result.actualRequest }));
@@ -138,6 +141,24 @@ test('a checked child cannot write a prepared operation for an ancestor route', 
   expect(await f.service.execute(prepared, {}, f.controller.signal)).toMatchObject({ status: 'completed' });
   expect(f.hooks.finish).toHaveBeenCalledOnce();
   expect(f.hooks.finish).toHaveBeenCalledWith(f.scope, expect.objectContaining({ status: 'completed' }));
+  await f.service.close();
+});
+
+test('a checked child refuses answerIds instead of ignoring them (#92 review)', async () => {
+  const f = fixture();
+  const initial = f.startActivation.getMockImplementation();
+  if (!initial) throw new Error('No activation');
+  let refused: unknown;
+  f.startActivation.mockImplementation(async spec => {
+    const activation = await initial(spec);
+    if (getScopedCollaborationBinding(f.child())?.phase === 'draft') return activation;
+    refused = await f.service.preparePeer(f.child(), 'gamma', 'nested-answers',
+      { action: 'send', to: 'gamma', mode: 'ask', content: 'Check this', answerIds: ['audience'] }, f.controller.signal).catch(error => error);
+    return activation;
+  });
+  const prepared = await f.service.prepare(f.owner, 'beta', 'root', {}, f.controller.signal);
+  expect(await f.service.execute(prepared, {}, f.controller.signal)).toMatchObject({ status: 'completed' });
+  expect(refused).toMatchObject({ code: 'dsh-bot/answers-not-sent' });
   await f.service.close();
 });
 

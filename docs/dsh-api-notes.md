@@ -14,7 +14,7 @@
 - **工作区归属是一份名单**：侧栏按每个工作区记录里的 `sessionIds` 归类，不按会话目录推断；不在任何名单里的会话显示在「未分组」。按目录补登只在工作区存储第一次初始化时做一次。来源：锁定 rc.2 的 `@deepseek-ai/dsh-workspace` 源码，与桌面版 0.2.2-rc.5 包内同名实现一致。
 - **`sessionController.create({ workspaceId })` 先建会话、后加入工作区**：Agent 准备阶段抛错时，会话日志已写入磁盘，但不会再调用 `attachSession()`。在与桌面版同一运行时的隔离宿主上实测：Bot 模型不可用时打开主聊天被拒，仍留下一个不在任何名单里的会话。插件因此在调用 `create` 前先按同一规则检查 Bot 模型（`assertBotRoute`）。
 - **`Workspace.attachSession(sessionId)`**：公开方法。它会核对会话 header 的 `cwd` 经 realpath 后等于工作区路径，已在名单里时为空操作。插件只在打开主聊天时调用它，并且只对满足以下条件的主聊天调用：不在任何工作区名单里、`cwd` 等于「Bots」工作区路径、创建时间不早于该工作区的 `createdAt`（ISO 字符串）。比工作区更早的主聊天可能是随被删除的工作区离开的，保持原样。读取用 `workspaceRegistry.list()` / `get(id)`，实体的 `sessionIds` 已按 header 索引过滤。桌面版包内没有调用 `detachSession()` 的界面入口。
-- **「完全权限」下的审批**：桌面版选「完全权限」后，会话记录 `approval/policy: never`。需要审批的工具调用随即记为 `approval/decided: rejected`，不是放行；`bot_message` 每次发送都要审批，所以在这个模式下一定被拒。来源：桌面版会话记录（只读）。
+- **「完全权限」下的审批**：桌面版选「完全权限」后，会话记录 `approval/policy: never`。需要审批的工具调用随即记为 `approval/decided: rejected`，不是放行；当时这次 `bot_message` 要审批，所以在这个模式下一定被拒。来源：桌面版会话记录（只读）。2026-12-09 起，需要分享确认的 `bot_message` 在这个模式下不再提出确认，改为说明原因，见文末「「完全权限」下回答队友的提问」；同日再改为由 Bot 自己决定、直接分享，见文末「「完全权限」由 Bot 自己决定」。
 
 ## 2026-12-03 桌面版复验问题修复
 
@@ -25,7 +25,7 @@
 
 ## 2026-12-02 桌面版实测问题修复
 
-- **完全权限下的委派**：公开 `@deepseek-ai/dsh-user-approval` 的 `ApprovalService.overrideOf(session)` 返回会话最后一次记录的审批策略。为 `never`（桌面版「完全权限」）时，`bot_delegate` 在提出审批前直接返回说明，不再让 DSH 以「the user rejected tool」自动拒绝。插件不批准任何请求，也不改策略；`overrideOf` 只能读到会话里的覆盖值，读不到部署默认值。
+- **完全权限下的委派**：公开 `@deepseek-ai/dsh-user-approval` 的 `ApprovalService.overrideOf(session)` 返回会话最后一次记录的审批策略。为 `never`（桌面版「完全权限」）时，`bot_delegate` 在提出审批前直接返回说明，不再让 DSH 以「the user rejected tool」自动拒绝。插件不批准任何请求，也不改策略；`overrideOf` 只能读到会话里的覆盖值，读不到部署默认值。2026-12-09 起，真正的「完全权限」（`never` 加沙箱 `danger-full-access`）直接委派、不再说明，只有 `never` 而不是完全权限时才说明，见文末「「完全权限」由 Bot 自己决定」。
 - **原生重复调用提醒**：`repeat-tool-reminder` 是 DSH 已发布的原生消息来源（见 `@deepseek-ai/dsh-session-format-v3-to-v4` 的来源列表），由 agent loop 在同一轮里重复调用工具时插入。它不是新的用户输入，也不是后台汇报，现在和其他原生上下文来源一样，不影响派活来源判断和数据流标签。锁定的 rc.2 包里没有生成这条提醒的代码，是在桌面版运行记录里看到的。
 - **可用模型列表**：杂活哥未选模型时的提示、`bot_manage` 保存模型前的检查，都用已记录的 `llm.listProviders()` / `llm.listModels(provider)`，与 Bot preset 采用模型时的规则相同。桌面版的 `list_subagent_models` 不在锁定 rc.2 的原生工具里，没有加入插件的原生工具白名单。
 - **Markdown 显示**：队友消息原文改用公开 `@deepseek-ai/dsh-client-ui-primitives` 的 `MarkdownText`（群时间线已在用），由宿主提供实际渲染。
@@ -2032,7 +2032,7 @@ V051 setup 最终真实 Host 通过：`.dsh-dev/groups-workspace/1793260808752-2
 
 - 本插件 owner Remote `openConversationExact({ botId, botCreatedAt })` 为目录入口提供精确 Bot 代际；旧 `openConversation(botId)` 保持单参数兼容。已保存主会话指针若不再合格，两者都拒绝自动创建替代会话，显式 fresh 恢复继续使用原指针 CAS。状态中的 `boundMainSessionId` 仅指向当前 Bot 代际的原耐久地址；`mainSessionState: unavailable` 是单项读失败，不影响其他 Bot。
 - 复用公开 `sessionController.projections({ sessionId }, signal)` 核对冷会话的 sequenced 当前 preset，不把 migration-required 的缓存提示当成身份保证，不 inspect 正文或激活 Agent。驻留 Session 的有效投影先于旧进程绑定；新建会话也必须通过同一身份检查，不能接受原生空白复用时降为 standard 的结果。
-- 群输入先读取准确同代 `groups/view` 以确定普通群或 Supergroup，再核对自动工作的原 group/work 地址；未知分类不回退到普通发送。原生审批／问题优先占据 composer；只有目录精确 root 或原生 group-root preset 证明的会话可挂群输入。未提交的路由读取在 composer 卸载时失效，已提交写入仍核对原回执，不以取消读取推断写入失败。
+- 群输入先读取准确同代 `groups/view` 以确定普通群或 Supergroup，再核对自动工作的原 group/work 地址；未知分类不回退到普通发送。原生审批／问题优先占据 composer；只有目录精确 root，或 id 以 `group-root-` 开头且原生 preset 为群聊根的会话可挂群输入（2026-12-09 #92 起，普通会话选「群聊」模式保留原生输入框）。未提交的路由读取在 composer 卸载时失效，已提交写入仍核对原回执，不以取消读取推断写入失败。
 - `GroupSummary.exportPendingCount` 是可选的安全计数投影：只包含仍可直接拒绝的 held 回传，不读取预览正文。读者失效或过期仍可计入可安全丢弃项；已归档、已交付、缺失 flow 和尚未重建的旧 native-failure 不计入。该计数不发布、不重建、不清理任何正文。源码回归与同包运行证据分别记录。
 
 ## 群后台与 Bot 互问的工具边界（2026-11-28，#68）
@@ -2069,3 +2069,157 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 - 聊天中 `bot_manage update` 改 `persona.prefix` 却没有写入时（上游 `deny`；`approval.request` 返回 rejected/cancelled/unavailable；或批准后被 `tools.guard` 拒绝——锁定版本在 `allowed-once` 之后才执行 `guardReason`，见 `lib/index.js` 的 `prepareExecution`），工具正文不会运行，结果以 `isError` 进入公开 `tools/post-execute` waterfall（锁定版本 `dsh-tools` 的 `post-result` 分支，见 `lib/types/index.js` 的 `prepareExecution`/`postExecute`）。本插件在该 Agent scope 的 post-execute 中：先确认请求确实会改当前版本的角色：审批路径用审批快照比较 prefix；上游 deny 路径读取当前 Bot，传入版本已过期或 prefix 与已保存的相同就不登记，保留原错误和已有拟稿。随后在 post-execute 中：①把拟保存文本交给 `DshBotRegistry.noteUnsavedRole`，它先与当前已保存的 prefix 比较，相同（请求没改角色，或审批期间已从侧栏保存）就不记录并返回 false；②只在确实记录时以 `accept` 保留原拒绝内容，并追加一句给模型的说明：不说原因（原因在前面的错误里），要求它不要说已保存、若已记入记忆就说明“只记入了记忆”。自身参数校验、版本冲突、路线不可用等在 pre-execute 抛出的错误走 `final-result`，不经过 post-execute，不产生提示；调用方取消（signal 已中止）同样不提示。
 - 未保存的拟稿只存在 Host 进程内存（重启即消失，不影响已保存的 Bot），随 `dshBot/status` 的 `unsavedRole {prefix, at}` 返回，并按 Bot 生日校验。保存与拟稿相同的文本、删除 Bot 会清除；保存其他文本不清除，因为拟稿可能是用户编辑期间才到达的。`dshBot/dismissUnsavedRole(id, at)` 只清除 `at` 完全一致的那一条：旧提示的「忽略」、以及侧栏保存后按打开编辑器时看到的 `at` 自动清除，都不会删掉后来的新拟稿。同一段文本再次被拒绝时沿用原 `at`。
 - 运行证据：`tests/bot-manage-unsaved-role.spec.ts` 使用真实 ToolRuntime、ApprovalService 与 JSON 注册表，覆盖 rejected/cancelled/unavailable、既有 deny 策略、批准后被 `tools.guard` 拒绝、批准、非角色字段、未改角色的请求、审批期间已从侧栏保存、编辑期间到达的新拟稿、审批中从侧栏改存别的角色后拒绝只改 suffix 的请求、策略拒绝基于旧版本的请求、版本冲突、清除与忽略；`tests/client/bot-panel-role.spec.tsx` 覆盖侧栏编辑、别处改过角色时先提示冲突、只改其他字段时照常保存、服务端冲突后保留草稿、超长拒绝、未保存提示的「编辑并保存」与「忽略」、保存后只清除打开时看到的拟稿、重新挂载后保留草稿、Host 冲突后关闭重开再遇新版本仍要求确认、已打开的同一 Bot 面板同步草稿、一个面板保存未返回时另一面板只能等待（成功、冲突、失败三种回执）、内置角色译文作为聊天提案时可保存。隔离 Web Host + 打包 Client 的浏览器检查 `scripts/role-description-browser.mjs --mock-only`（脚本化进程内模型，无网络）通过 43 项浏览器检查和 6 项 Host 检查：未保存提示经 `dshBot/status` 到达侧栏，侧栏保存后原处显示、下一轮模型请求带上新角色说明，「忽略」经真实 Remote 清除，中英文、亮暗主题、1280/390 宽度无溢出。拒绝路径的 Host 端记录以单测（真实 ToolRuntime）为准，浏览器检查直接调用 `noteUnsavedRole` 模拟。2026-12-07 已把评审前的 `review13.tgz` 部署到桌面版并查看侧栏（见[桌面安装记录](verification/review-2026-12-02-desktop-install.md)）；评审修复未部署到桌面版，**真实模型下的拒绝路径未验证**。
+
+### 报错处反馈问题（2026-12-08，#88）
+
+- **不复用原生反馈表单：** `ctx.feedbackUi.openSession(sessionId)`（`@deepseek-ai/dsh-client-ui-message-feedback/client`）只打开 Session 级弹窗（`dialog.open({kind:'session'})`），没有目标仓库或预填参数；反馈作为 Session 日志事件记录，并随对话日志投递给 DSH。它无法把问题交给 DSH-Bot 维护者，还会带上会话内容。参考源码不在本机约定位置，本条依据桌面版 0.2.2-rc.5 安装包内该包的 README 与 `lib/client.js` 只读核对；群聊 `/feedback` 仍保持原生行为。
+- **改用 GitHub 预填草稿：** `src/client/report-issue.ts` 只用 Client 已有的数据拼出 `issues/new?title=&body=` 链接和同一份可复制文本，不调用 Remote，Host 不可用时也能用。字段只有：已加载 Client 的插件版本、DSH 版本（rc.2 公开 Client 类型中未找到读取接口，固定写「未知」）、`navigator.userAgentData.platform`/`navigator.platform`、功能（Bots 页/群聊）、错误码与 HTTP 状态。错误码须是纯字母分段（如 `QUOTA`、`gateway/definition-unavailable`），否则写「未知」；失败原文、请求 ID、会话 ID、名称与路径均不带入。
+- **入口：** Bots 页头部常驻、Bots 页重启提示、群聊消息 `stopReason === 'error'` 与无回复的成员失败行。链接用 `<a target="_blank" rel="noopener noreferrer">`；剪贴板不可用时显示只读文本供手动复制。桌面版中链接是否交给系统浏览器打开，需在桌面版实测后记录。
+
+### 原生「模式」切到 Bot 后首条消息失败（2026-12-08，#91）
+
+- **现象与根因：** 普通会话先以 `standard` 创建，再在输入框上方的原生「模式」里选中某个 Bot，首条消息即报 `Legacy Bot generation requires safe reattachment`，完全退出重开后同一会话恢复正常（本机两份会话日志的事件类型与 preset 字段核实）。原生 `agentPresets.select` 在空白会话上原地重组，只追加 `agent-preset/selected` 事件，不重发 `agent/created`；宿主在 `session/event` 中以 `ctx.emit` 转发该事件，不等待监听器（桌面版 0.2.2-rc.5 安装包内 `dsh-agent-preset-registry/lib/index.js` 只读核对）。`bot-context` 只在 `agent/created` 中执行 Bot 初始化（含 `memoryAdmission.protect`），选择事件只处理离开 Bot 的清理，因此该 Agent 从未登记，`llm/stream` 准入把它当作旧代际残留拒绝。管理工具与活动跟踪早已在选择事件中补登，只有 Bot 初始化漏了。
+- **为何不从原生列表隐藏 Bot：** rc.2 `PresetDefinition` 只有 `id/name/description/order/plugins`，没有隐藏或不可选字段，插件无法把 Bot 从原生「模式」列表中去掉，因此改为让切换真正生效。
+- **修复：** 选择事件中，Agent 进入本 Bot 代际且尚未初始化时补跑同一初始化（source 与主会话恢复一致为 `resume`）。初始化推迟一个微任务，让被离开的 preset 先在自己的监听器里释放绑定；创建、选择与主会话恢复共用同一个进行中的初始化，不会重复注册。快速连续切换时只有最后选中的 Bot 完成绑定。初始化完成前（毫秒级）发出的请求仍会被拒绝。
+- **拒绝文案：** 仍无法登记的 Bot 会话（插件重载后的旧代际、初始化失败）改为中英双语的可操作提示（`tools.bot_context.notAttached`）。rc.5 中从 `llm/stream` 抛出的错误在 `turn/end` 里都记为 `UNKNOWN`，只保留文案，所以不另设错误码。
+- **验证：** `tests/bot-context.spec.ts` 以公开 scope 与 `agent-preset/selected` 事件覆盖空白会话切入、重复事件、Bot 之间切换、切回 standard、快速连续切换和与主会话恢复并发；去掉修复后前两项失败。`tests/deepening/admission-startup-failure.spec.ts` 覆盖拒绝文案与普通 preset 放行。真实宿主中的原生选择器切换需在桌面版验证。
+
+### 原生「模式」里的「群聊」（2026-12-08，#92）
+
+- **现象：** 群聊根会话的 preset `dsh-bot-group-root` 经 `agentPresets.register` 注册，原生「模式」选择器把它和其他 preset 一起列为「群聊」（无描述时显示「暂无描述」）。rc.2 `PresetDefinition` 没有隐藏字段（见上节），插件无法把它移出列表。
+- **原问题：** `group-root-guard` 只看 `agent.session.header.agentPreset`。普通会话以 `standard` 创建后在原生选择器里切到「群聊」，`agentPresets.select` 原地重组、header 不变，于是该会话绕过了无模型守卫，在只含守卫插件的 preset 上照常请求模型，没有任何群聊可运行。
+- **修复：** `agent/request`（`prepend: true`）在 header 判断之外，再用公开的 `agentPresets.composedPreset(agent.ctx)` 读取 Agent 实际所用 preset；是群聊根而 header 不是时，抛出中英双语提示（`ui.groups.rootModeUnavailable`）：说明「群聊」只用于 Bots 页创建的群聊，请新建会话并选其他模式，或到 Bots 页创建群聊。真正的群聊根仍走原有的 `OperationError('unavailable')`。`select` 只在首轮前可用，切回其他模式后守卫插件随 preset 卸载，会话不受影响。
+- **描述：** 注册时补 `description`（`ui.groups.presetDescription`），与名称用同一语言判定（内置团队名含汉字或进程 locale 为 zh 时用中文）。
+- **客户端输入框：** 桌面实测发现，插件的 `conversation.composer` 槽只要会话模式（公开 session list 的 `projectionValues.agentPreset`）是群聊根就接管输入框；普通会话因而只看到「暂时无法确认群的发送方式」，模式切换也被隐藏，消息到不了 Host。现在只有 `group-root-` 开头的会话 id（`GROUP_ROOT_SESSION_PREFIX`，自 2026-10-24 引入群聊起所有群聊根都用此前缀，Host 的 `hasGroupParent` 早已依赖它）才能凭模式接管；已在群目录里的会话照旧接管。
+- **验证：** `tests/group-root-guard.spec.ts` 用公开 scope 绑定模拟原生重组：普通会话在群聊 preset 下请求被拒并带双语文案，切回 standard 后放行；真正的群聊根仍是 `unavailable`；描述语言判定。`tests/client/group-routing.spec.tsx` 覆盖普通会话 id 不被接管。去掉各自修复后对应测试失败。桌面版 review17 实测见[安装记录](verification/review-2026-12-02-desktop-install.md)。
+
+### 每个 Bot 只有一个对话入口（2026-12-09，#92）
+
+- **现象：** 原生「模式」列表列出全部 Bot（rc.2 无法隐藏，见上），任何会话都能切成某个 Bot，于是同一个 Bot 有多个对话。只有主对话是这个 Bot 的身份：队友消息（`bot_message`）、定时任务和 Bots 页动态都挂在主对话上。桌面实测：在非主对话「Greeting」里让总管 Bot 交给杂活哥，`bot_message` 的 `send`、`result`、`list` 都返回 `DSH-Bot: conflict`，模型随后改用一次性 `bot_delegate` 并请求审批。
+- **Host：** `src/host/main-entry.ts` 只对顶层会话（非子会话、非群聊成员、非 Supergroup 协作）注册。`agent/pre-step`（`prepend: true`）看本步输入是否含 `source.kind === 'user'`；不是主对话就在同一步的 `agent/request` 抛出中英双语提示（`ui.chat.notMainRefusal`），不发模型请求。`agent/request` 载荷没有消息，所以在 pre-step 判定、在 request 拒绝；这条路径在「群聊」模式已实测会显示提示且不记录这条输入。主对话判定先读同步的 `mainSessions.boundSessionId`；尚无绑定时调用既有 `mainSessions.find`，它按更新时间领用最近的合格会话（通常就是当前会话）并改名；领用失败或无合格会话时放行，不把人锁在外面。队友消息（`dsh-bot-message`）、主动巡检（`dsh-bot-proactive-ci`）等有自己的来源，不受影响。
+- **客户端：** `bot-main-guard.tsx` 在同一 `conversation.composer` 槽再注册一项：会话当前模式（公开 session list 的 `projectionValues.agentPreset`）等于某个 Bot 的 `presetId`，且该 Bot 已有主对话（`boundMainSessionId ?? mainSessionId`）而不是当前会话时，若会话仍是空白（公开 session list 行的 `blank`，即还没有消息，常见于新会话在原生「模式」里选了 Bot），直接打开该 Bot 的主对话（复用 `startExact`，每个会话只自动打开一次）；有历史的会话保留可读，输入框换成「这不是 {name} 的主对话」卡片和「打开 {name} 的对话」按钮（失败时打开 Bot 页）。选择只在 Conversation 渲染时执行，启动时 Bot 目录常在首次渲染之后才到（桌面 review18 实测：当时打开的多余对话仍是原生输入框），所以 Bot→主对话映射变化时（`catalog.watch`，被动通知，不发起读取、不占轮询租约）替换这项注册，让已打开的对话重新选择。原生审批仍优先；新会话草稿页（尚无 sessionId）不受影响，DSH 在输入第一个字时才建会话，此后才跳转，已输入的字留在那个空白会话的草稿里（`ComposerChainProps` 不提供草稿，无法带走）。被留下的空白会话不会困住之后的新会话：原生复用空白会话时会替换其记录的模式（`SessionCreateRequest.agentPreset` 文档；桌面 review19 实测：再点「新会话」回到「标准模式」并停留，草稿保留）。
+- **保留：** #91 的补做初始化仍需要（无主对话时当前会话会成为主对话）。已有的多余对话不删除、不移动，只是不能再发消息。
+- **验证：** `tests/main-entry.spec.ts`（主对话放行、非主对话拒绝并带双语文案、队友/巡检来源放行、无主对话时领用当前会话、无法确立主对话时放行）、`tests/bot-context.spec.ts`（顶层 Bot 会话拒绝、主对话与群聊成员放行；去掉注册后失败）、`tests/client/bot-main-guard.spec.ts` 与 `issue-60-ui-a11y-i18n.spec.tsx`（卡片选择规则、文案与按钮）。
+
+### 「完全权限」下回答队友的提问（2026-12-09，#92）
+
+- **现象：** 桌面版里，深度调研 Bot 向总管 Bot 发了固定的进度询问（`bot_message` `action=query`、`topic=progress`）。总管的主对话设为「完全权限」（会话记录 `approval/policy: never`，`sandboxMode: danger-full-access`，12-03 由桌面窗口切换）。总管回复时，插件请求分享确认（`dsh_bot_export_message`），DSH 在 1 毫秒内记为 `approval/decided: rejected`，工具报 `Data export not approved`。总管随后改用其他通道仍失败；深度调研只能看到问题「待回复」，直到过期。来源：桌面版会话记录（只读，只读取事件类型和工具名）。
+- **后续：** 同日用户改为「完全权限」由 Bot 自己决定，本节的说明只在「`never` 但不是完全权限」时使用，键名也已改名，见下文「「完全权限」由 Bot 自己决定」。
+- **为什么要确认：** 0.7.2 起，回答队友的固定询问（`queryTopic`）一律要用户确认：答案来自回答方和用户的私聊，发给另一个 Bot 前要看准确正文。普通提问、普通回复不需要确认，所以上文「`bot_message` 每次发送都要审批」只对需要确认的这几种成立。这条规则不变，用户已确认保留（2026-12-09）。
+- **改动：** `ManagedOutlets.confirmationNeeded()` 从 `request()` 拆出，只判断是否需要确认，不提出确认。`src/host/common/confirmations.ts` 用公开 `ApprovalService.overrideOf(session) ?? config.policy` 读会话实际策略。`bot_message` 在 `never` 下遇到需要确认的分享时，不再提出注定被拒的确认：
+  - 回复：不发回答方写的正文，改由插件发一条固定说明给提问方（中英双语，`tools.bot_message.fullAccessNotice`），只含原因和改法。它和固定询问一样用独立来源 `peer-status-<id>`，读者只有这两个 Bot，没有私有来源版本，所以不需要确认。这条说明占用该询问唯一的回复位，回答方再试会得到 `conflict`。回答方的工具结果是 `fullAccessReply`，说明已告知对方、不要重试或换通道。
+  - 主动发送（如 `sharePrivate`）：直接拒绝，返回 `fullAccessSend`，不留下消息记录。
+  - 插件不批准任何请求，也不改审批策略。切回「工作区内修改」（`ask`）后，同样的分享照常在回答方的对话里请求确认。
+- **验证：** `tests/messaging-service.spec.ts` 新增 1 项：`never` 下回复固定询问不调用 `approval.request`，提问方收到说明且不含原答案，再次回复冲突；`never` 下 `sharePrivate` 发送被拒且不留记录；切回 `ask` 后同一发送请求确认。去掉策略判断后，该测试以 `Data export not approved` 失败。
+
+### #92 复核修复（2026-12-09）
+
+按 PR #92 的行内复核修复，每项都有回归测试；去掉修复后，两个 `prepare` 竞态测试失败（已实测）。
+
+- **同批的用户插话与后台消息：** 公开 `agent/pre-step` 合同允许返回 `{ kind: 'enter', messages }` 替换本步消息。非主对话里，若本步只有用户输入，仍在 `agent/request` 拒绝（显示双语提示、不发模型请求）；若同时领取了队友消息、定时或巡检消息，只从本步去掉用户输入，其余消息照常进入。被去掉的输入不提交，DSH 也不记录（`commits neither`）；对话里的指路卡说明原因。`tests/main-entry.spec.ts`。
+- **主对话的判定细分为四种：** `boundSessionId` 等于当前会话为主对话；否则调用 `mainSessions.find()`：找到当前会话即领用，找到别的会话为「其他对话」；没找到时，有保存的绑定即「主对话打不开」，没有绑定即「没有可领用的会话」（例如会话早于 Bot 创建）。后者先用 `openConversationExact` 建好主对话，再拒绝这条输入，避免首条消息留在旧窗口。主对话打不开时，Host 和客户端都改为指向恢复入口（刷新，或在 Bot 详情里开启新的主对话），不再引导打开它；Host 文案 `ui.chat.mainUnavailableRefusal`，卡片文案 `ui.chat.mainUnavailable`。`find()` 本身出错时仍放行。
+- **委派子会话：** 客户端会话行的 `parentId` 或 `origin: 'subagent'` 表示子会话（公开 `SessionSummary` 字段），保留原生输入框，委派运行中仍可补充要求。Host 本就只对顶层会话注册。
+- **空白会话复用：** 自动打开按「会话 + Bot」去重，会话不再匹配（切回其他模式）时清除记录；同一空白 id 再选 B、再选 A 都会跳转。跳转失败时退出「正在打开」，显示按钮以便重试。
+- **`prepare` 的两个竞态：** 每次离开 Bot 模式，该 Agent 的进入计数加一。模型列表返回后、写入模型前，以及每个等待之后，都核对仍是同一次进入；离开时丢弃进行中的共享初始化，再次进入会重新初始化。旧清理只释放自己的连接器（连接器按每次 attach 释放）。
+- **反馈草稿的错误码：** 由格式判断改为白名单 `src/shared/public-error-codes.ts`：DSH 公开的模型错误码（`@deepseek-ai/dsh-llm` 常量与提供方使用的类别、`UNKNOWN`、`gateway/definition-unavailable`）、本项目的 `DshBotError` 与 `OperationError` 码，插件抛出的 `automation/*` 与杂活哥模型码，以及群聊界面已解释的结构化码（`APPROVAL_REJECTED`、`ACCOUNT_SIGNED_OUT` 等）。其他值一律记为「未知」，有效 HTTP 状态保留；界面本地仍显示原码。`DshBotErrorCode` 类型改由同一列表推导。
+- **群聊根的判定：** Host 与客户端一致：真正的群聊根是 header 为群聊预设，且 id 以 `group-root-` 开头或是已知群的根（`Groups.isRoot`，覆盖引入前缀前创建的群）。普通 id 的会话即使创建时就用了群聊预设，也走 `agent/request` 的双语用途提示，不再在 `pre-step` 被当成群聊根拒绝；真正的群聊根仍不请求模型。
+
+### 「完全权限」由 Bot 自己决定（2026-12-09，#92）
+
+- **用户决定：** 「完全权限」就是开放，由 Bot 自己决定与队友的协作；在这个模式下还要确认，用起来反直觉。这取代上文「保留确认」的决定。
+- **怎么认定「完全权限」：** 桌面版的「完全权限」预设是审批 `never` 加沙箱 `danger-full-access`，用户选它时要勾选原生风险确认。`src/host/common/confirmations.ts` 的 `fullAccess(agent)` 同时核对两者：审批用公开 `ApprovalService.overrideOf(session) ?? config.policy`，沙箱用公开 `ctx.sandboxPolicy.resolve({ session }).mode`（`@deepseek-ai/dsh-sandbox-policy`，已在 peer 依赖中）。只有 `never` 而沙箱不是完全访问（例如只读加 `never`）不算，仍按原生语义失败关闭。
+- **放开的确认（只限 Bot 之间）：**
+  - 数据分享：目标是 Bot 时，`ManagedOutlets.request()` 直接签发一次性授权，不再调用 `approval.request`。授权仍绑定准确正文和目标，照常做出口检查并记录。覆盖回答队友的固定询问、`sharePrivate` 发送和委派的任务正文。
+  - `bot_message`：插话（`priority=interrupt`），以及总管未经点名派活给杂活哥，不再要求确认。
+  - `bot_delegate`（未开启群聊协作时的旧委派路线）：不再提出审批，执行时仍核对目标 Bot 的身份和预设。
+  - 原生决定本身是 `deny`、`cancel` 或 `ask` 时照原生处理，插件不改。
+- **保持不变：**
+  - 发往外部目标（连接器、外部通知）的分享仍要确认，在「完全权限」下仍会被自动拒绝。
+  - 队友消息唤起的那一轮仍只能用通信和私有记忆查询工具。这是防止一个 Bot 的文字驱动另一个 Bot 执行命令的边界，不是确认。
+  - 记忆确认（`bot_memory_confirm`）是用户为事实作证，不由 Bot 代替。管理 Bot、主动跟进等其他审批也不变。
+  - 「工作区内修改」（`ask`）下照旧逐次确认。
+- **只有 `never` 时：** 上文的固定说明和拒绝文案只在「`never` 但不是完全权限」时使用。键名改为 `tools.bot_message.approvalOffNotice`、`approvalOffReply`、`approvalOffSend` 和 `tools.bot_delegate.approvalOff`，文案改为提示切到「完全权限」或「工作区内修改」。
+- **告诉模型（桌面实测后补充）：** 只放开插件的确认还不够。DSH 在 `never` 下给模型的固定说明是「需要审批的操作会被自动拒绝」，总管又在对话里见过几次旧版的拒绝，于是收到队友提问后不再尝试回复，只在自己的对话里作答（桌面 15:42）。现在每次请求的 `dsh-bot:teammates` 上下文在「完全权限」下多一段说明（`tools.bot_message.fullAccessGuidance`）：回答队友、发消息、插话和委派都直接送达，那条通用说明和此前的拒绝不适用，队友提问用 `action=reply` 回答。文本由 `src/host/messaging/guidance.ts` 的 `teammatesGuidance()` 生成。
+- **验证：** `tests/messaging-service.spec.ts` 新增 1 项：完全权限下私密回答和 `sharePrivate` 发送直接送达，不调用 `approval.request`；外部目标仍请求确认并被拒；切回 `ask` 后同一发送请求确认。新文件 `tests/full-access-collaboration.spec.ts` 4 项：完全权限下委派直接开始；`never` 加工作区沙箱仍说明、不委派；完全访问沙箱加 `ask` 仍确认；插话在完全权限下不确认，在 `ask` 下确认。让 `fullAccess` 恒为 false 后，三项完全权限测试失败（已实测）。另有 1 项：只有「完全权限」时 `teammatesGuidance()` 才带这段说明。
+
+### 派活时用户的回答没送到、第二次交换被期限中止（2026-12-09，#92）
+
+- **桌面实测（19:02–19:05）：** 用户让总管请深度调研写 loop transformer 报告。深度调研先回了拆题和问题，总管用原生问题卡片问用户，用户选了四项，总管再把确认口径发给深度调研。三处出错：
+  - 发出去的不是总管写的口径。不在协作子任务里的发送方，消息由一个「起草」子会话按用户原话重写（主对话的私有草稿不作为正文，原设计不变）。起草只拿到用户那句「写个 loop transformer 的报告」和上一轮问答，看不到卡片里的回答，于是写成「用户没回答六项，建议按默认开工、读者为研究者」。
+  - 同一条用户消息下的所有交换共用一个协作任务（`peer:` 开头），期限从第一次发送算起 5 分钟（`supergroup.timeoutMs`）。中途问用户用掉了大部分时间，第二次交换在深度调研作答时被中止，总管收到 `Error: deadline`。
+  - 之后总管重发两次，分别得到 `conflict`（引用了已取消的那次交换）和 `approval-denied`（协作任务已取消）。两者都和审批无关，但总管据此判断「确认被自动拒了」，建议用户把审批改回「会询问」。
+  - 总管还把重写后的回执副本当成「另一条通道里有人改了口径」：副本只写着「队友交换记录」，没说是代它发出的版本。
+- **原生问题卡片的记录格式：** 来源是桌面会话记录（只读）。DSH 原生工具名是 `ask_user_question`（插件已列在 `data-flow/native-tools.ts`），会话里记作：
+  - 公开会话事件 `tool/call`：`name` 为该工具名，`arguments` 为 `{"questions":[{"id","header","question","options":[{"label","description"}]}]}`；
+  - 对应的 `tool/result`：`message.content[0].text` 为 `{"answers":[{"id","selected":[选项文字],"custom"?:自填文字}]}`。没有得到回答时是 `isError: true` 的错误结果（桌面记录里有 2 次）。
+  - 锁定 rc.2 的已安装包里只有客户端把这个工具名归到「questions」显示，宿主实现不在其中。参考源码目录本机已不存在，所以格式以桌面记录为准，尚未对照源码。
+- **改动：**
+  - 起草带上回答：`src/host/common/human-answers.ts` 的 `humanAnswers()` 读取用户最新消息之后、同一会话里该工具的成功结果，配上问题文字，得到 `{question, answer}` 列表。错误、压缩后无法解析或非该工具的结果都跳过，总量受 `messageMaxBytes` 限制，超出时保留最近的回答。有回答时起草输入为 `{"request": 原话, "userAnswers": [...]}`，追问时在原有的 `followUp`、上一轮问答之外加 `userAnswers`。起草指令（中英 `tools.bot_supergroup.messageDraftInstructions`）补充：如实转达这些回答，已回答的项不另提默认值，不说用户没回答。用户读过问题并亲自作答，所以按本轮的用户输入对待，和用户原话同等；主对话的其余内容仍不进入起草。
+  - 期限按交换顺延：`authorizeCollaboration()` 为同一条用户消息新增一次交换时，若协作任务仍在运行或已正常结束，期限改为「现在 + `timeoutMs`」，并重新设定计时器（`armDeadline()`）。总次数仍受 `maxRequests`（默认 24）限制。已取消（用户停止、超时、模式变更、重启）的任务不重开。
+  - 准确的错误：新增操作码 `dsh-bot/exchange-closed`，用于 `peer:` 任务已取消、已失效或过期，以及追问引用的交换已结束、失败或找不到。`bot_message` 把它和超时（中止原因 `deadline`）转成中英文说明：`tools.bot_message.exchangeClosed`、`tools.bot_message.exchangeTimedOut`，HarnessError 码分别为 `automation/exchange-closed`、`automation/exchange-timeout`。说明里写明这不是审批拒绝、改审批没用、不要重试，并请用户发新消息继续。非 `peer:` 的群协作任务仍报 `approval-denied`，不变。
+  - 回执写清：插件起草的请求在发送方主对话里的副本，改用 `scopedSentNote`：Host 按用户原话起草并原样送达，你写的正文没有原样发出，答复会作为工具结果返回，不要重发。收件方的副本和答复副本仍用原来的「Record only」说明。卡片仍从最后一行读取正文，显示不变。
+- **验证：**
+  - `tests/supergroup-service.spec.ts` 新增 3 项：
+    - 起草输入带上本轮卡片回答，不带更早的回答、错误结果和其他工具的结果，也不带主对话草稿；没有回答时仍是原话；
+    - 4 分钟后的第二次交换得到从自己开始的完整期限，越过第一次的期限仍在运行；已正常结束且过期的任务还能开始新交换；交换超出自己的期限后被取消，此后再发报 `exchange-closed`；
+    - 追问引用已结束的交换报 `exchange-closed`。
+  - `tests/scoped-message-projection.spec.ts` 新增 1 项：起草请求的发送方副本用新说明，收件方仍是记录说明，卡片正文不变。
+  - `tests/full-access-collaboration.spec.ts` 新增 1 项：交换结束和超时都返回说明文字，不含 `approval-denied`。
+  - 把 `supergroup/service.ts` 退回改动前，上面 3 项服务层测试都失败（已实测）。
+  - 桌面实测（review24）：用户的四项卡片回答写进了实际发出的消息，发送副本用新说明，交换一次完成。期限顺延和新错误说明没有在桌面触发。见 `docs/verification/review-2026-12-02-desktop-install.md`。
+
+### 队友轮里的选项卡，以及让队友「写成文件」（2026-12-09，#92）
+
+- **选项卡（桌面 19:26）：** 总管用普通异步方式问深度调研（消息不以「让／问／请 + Bot 名」开头时走这条路）。深度调研的回复唤起总管的队友轮；总管想用原生选项卡问用户，被队友轮的工具边界拒绝，只能列清单请用户回文字。
+  - 改动：`MessagingSafety.protect()` 在队友轮放行原生 `ask_user_question`（插件仍在隔离协作执行里禁用它）。选项卡只是向用户提问，由用户读题作答，不替队友执行任何操作；其他工具照旧只放行通信和私有记忆查询。拒绝文案相应写为「communication, question card and private memory lookup tools」。
+  - 答完之后：原有的防循环规则不允许被某个 Bot 唤起的一轮再给同一路径上的 Bot 发新消息，所以用户答完也转不回去。现在，若这一轮在队友消息之后有用户答过的选项卡结果，`send` 按用户推动的新一轮交换处理：从本 Bot 开始新线程（`hop` 1，路径 `[本 Bot, 收件人]`，无 `parentMessageId`），`origin.userMessageId` 用那条答复结果的原生消息 id（`latestAnswerId()`，`src/host/common/human-answers.ts`）。没有作答（错误结果）时规则不变，Bot 之间无人参与的来回仍被拦下。
+  - 模型说明：`tools.bot_message.peerGuidance` 补一句：被队友唤起且需要用户决定时，用原生选项卡问；用户答完后可以用 `action=send` 把回答发给这位队友。
+- **写成 md 文件（桌面 19:38）：** 用户说「让他把上述内容写到 md 文件里，把 md 文件发我就行」。深度调研回复说做不到：没有文件工具，也不知道「上述内容」是什么。总管最后自己把大纲写成文件交付。两个原因：
+  - 起草只拿到「把上述内容写到 md 文件里」。承接上一轮的判断只认句首的「刚才／这个／上一条…」，句中的「上述」不算。现在同一位队友有上一轮问答时，任务里出现「上述、上面、前面、刚刚、刚才、上一轮、这份、那份、the above、previous、earlier」也带上上一轮问答（`previousQuestion`、`previousAnswer`）。这是推断出的引用：上一轮答复不可用时不带，也不阻止发送；显式 `inReplyToContext` 的规则不变。上一轮问答本来就在这两个 Bot 之间交换过，不扩大可见范围。起草指令补充：任务指向之前的内容时，把它完整写进消息。
+  - 隔离协作执行只开放 `bot_message` 和 `bot_delegate`（「P0 文字协作」，附件和文件另列为 P1，见 `tasks/supergroup/AUTHORIZATION.md`）。这个边界不变。收件方指令说明：本次只返回文本，被要求写文件时把完整内容和建议文件名作为答复交回，由发件方保存并交付。起草指令说明：用户要文件时请收件 Bot 交回完整内容。发件方的 `peerGuidance` 说明：队友无法替你创建文件，拿到完整内容后用原生 `write` 保存、`present` 交付，并注明内容出自该队友。
+- **消息长度：** 一份 3000 字的中文 Markdown 约 10 KB，超过原默认上限 8192 字节，会在投递时失败，而且报的是 `approval-denied`。现在：
+  - `messageMaxBytes` 默认值改为允许的最大值 32768；
+  - 超长单独报 `dsh-bot/message-too-large`（隔离协作的投递和普通发送都是），不再混在 `approval-denied` / `invalid` 里；
+  - `bot_message` 把它转成中英说明 `tools.bot_message.tooLarge`（工具错误码 `automation/message-too-large`）：这不是审批拒绝，请队友缩短或分段，上限在插件设置 `messageMaxBytes`。
+- **验证：**
+  - `tests/messaging-safety.spec.ts` 新增 1 项：队友轮能用选项卡，其他工具仍被拦，拒绝文案提到选项卡。
+  - `tests/messaging-service.spec.ts` 新增 1 项：被 alpha 唤起的 beta 不能主动再发给 alpha；选项卡未作答仍不行；作答后可发，且是 beta 开始的新线程。把 `safety.ts`、`reply-routing.ts` 退回改动前，这 2 项都失败（已实测）。
+  - `tests/supergroup-service.spec.ts` 新增 1 项：「把上述内容写到 md 文件里」带上上一轮问答；上一轮不可用时只用原话，不报错。
+  - `tests/scoped-collaboration.spec.ts`：收件方和起草指令带有文件说明。
+  - `tests/scoped-message-projection.spec.ts`：超长报 `message-too-large`。
+  - `tests/full-access-collaboration.spec.ts`：超长返回说明，不含 `approval-denied`。
+  - 桌面 review25（22:22–22:35，记录见 `docs/verification/review-2026-12-02-desktop-install.md`）：
+    - 选项卡：用 19:26 的句式「先问深度调研 bot：……」复现。总管异步发送；深度调研的回复唤起队友轮，选项卡正常弹出（3 问）。答完后，总管用 `action=send` 把回答发回深度调研，没有报错。存下的消息是新线程：`hop` 1，`depth` 1，路径 `[chief, deep-researcher]`，无 `parentMessageId`，`origin.userMessageId` 等于那条答复结果的消息 id。深度调研随后在下一个队友轮交回大纲。
+    - 写成文件，分两种情况：
+      - 上一轮已拿到完整回答：总管不再问队友，直接用 `write` 按原文保存并 `present` 交付，注明内容出自深度调研。
+      - 要求改写上一轮内容（「让他把上述内容扩写到 300 字左右，再写到 md 文件里发我」）：起草输入带有 `followUp`、`previousQuestion`、`previousAnswer`。发出的消息完整引用了上一轮的正文和来源链接，而总管自己的调用文本里没有这些链接。深度调研交回完整稿，总管保存、交付并注明出处。
+    - 超长消息说明：没有在桌面触发。
+
+### #92 第二轮复核修复（2026-12-09 晚）
+
+按 PR #92 第二轮行内复核修复，每项都有回归测试。
+
+- **卡片回答只随所属任务发出（P1）：** 同一条消息里，用户可能既让总管派活给队友，又交代一件只给总管的私事，并都用选项卡确认。此前起草会收进这一轮全部卡片回答。现在 `bot_message send` 新增可选参数 `answerIds`：Bot 列出与这项任务有关的问题 id（即它在 `ask_user_question` 里写的 `questions[].id`），起草只带这些回答；没列出的留在本对话，不传 `answerIds` 时不带任何回答。`peerGuidance` 补一句说明。测试：`tests/supergroup-service.spec.ts`，覆盖正常的需求澄清和同一轮的私事。
+- **非主对话里只带原生上下文的输入：** 切换原生审批策略后提问，DSH 会把 `user-approval` 上下文和用户输入一起交给 `agent/pre-step`。此前这算作「同批还有其他消息」，删掉用户输入后只凭审批通知调用模型。现在剩余消息全是原生上下文（`NATIVE_AMBIENT_SOURCE_KINDS`）时，照旧整步拒绝并显示双语提示；有真正的队友、定时或巡检消息时，只去掉用户输入。
+- **读取主对话出错：** 主对话已绑定到别的会话时，`mainSessions.find()` 出错不再放行当前会话，改为提示稍后重试（`ui.chat.mainRetryRefusal`）。只有确实没有绑定时才放行。
+- **主对话创建失败：** 会话不能成为主对话、而 `openConversationExact` 又失败时，提示重试或恢复（同一文案），不再引导「打开主对话」。
+- **未送达的回复重试：** 关闭审批、但不是「完全权限」时，回复只发出固定说明并返回 `automation/approval-off`。记录里现在存 `withheld: true`；用同一调用重试时返回相同的错误，不再报告 `queued`。
+- **跳转失败后重挂：** 「空白会话自动打开主对话」的去重记录同时保存失败状态。目录变化导致卡片重挂时，显示「不是主对话」和按钮，不会停在「正在打开」。测试：`tests/client/bot-main-guard-jump.spec.tsx`，去掉修复后失败（已实测）。
+- **「完全权限」下给杂活哥的多分句派活：** 转发范围仍要核对。审批关闭时，这种确认只会被拒，所以改为直接报 `dsh-bot/dispatch-scope`，再转成工具错误 `automation/dispatch-scope`，说明需要用引号写明正文（例如 `让杂活哥：「检查构建，随后按模块汇总」`），不再显示成审批拒绝。审批开启时仍弹出确认，用户拒绝仍为 `approval-denied`。「完全权限」的总管在有杂活哥时会多收到一句提示（`tools.bot_message.fullAccessDispatchGuidance`）。测试：`tests/supergroup-service.spec.ts`、`tests/full-access-collaboration.spec.ts`。
+
+### #92 第三轮复核修复（2026-12-09 晚）
+
+- **跨卡重名的问题 id：** 两张卡都用了同一个问题 id（例如团队评审和私人提醒都叫 `time`）时，单凭 id 分不清指哪张卡，`answerIds` 列出它也不附带任何一方的回答；id 唯一时照常附带。实现按卡片的调用 id 区分（`src/host/common/human-answers.ts`）。测试：`tests/supergroup-service.spec.ts`。
+- **普通发送不接受 `answerIds`：** `answerIds` 只作用于宿主根据用户原话起草的任务。没有走起草的发送（例如被队友唤起后回派）原样发送 `content`，带 `answerIds` 时现在直接拒绝，报 `automation/answers-not-sent`（中英说明 `tools.bot_message.answersNotSent`：把回答写进 `content`，去掉 `answerIds` 重发），不再返回 `queued`。`peerGuidance` 相应说明。测试：`tests/full-access-collaboration.spec.ts`。
+- **读取出错后重读绑定：** `find()` 可能先写入首次主绑定、再因保存标题失败抛错。出错后现在重新读取该 Bot 代际的绑定：绑定到当前会话即放行，绑定到别的会话即提示重试，确实没有绑定才放行。测试：`tests/main-entry.spec.ts`。
+- **派活提示与 Supergroup 无关：** 多分句转发范围的核对在 Supergroup 开关两种状态下都生效，「完全权限」总管的提示不再只在关闭时出现。
+- **跳转记录的归属：** 自动跳转的失败回调只更新自己发起时写入的记录对象。同一空白会话里，上一次跳转迟到的失败不会把仍在进行的下一次跳转显示为失败。测试：`tests/client/bot-main-guard-jump.spec.tsx`。
+
+上面两项新测试（跨卡重名、迟到的失败）在上一提交的实现上失败（已实测）。
+
+### #92 第四轮复核修复（2026-12-10）
+
+- **关闭的卡也计入重名：** 问题 id 是否在多张卡间重名，现在按这一轮所有 `ask_user_question` 调用里出现过的题目判断，不论用户是否作答。一张已答、一张关闭且都用了 `time` 时，`answerIds: ['time']` 不附带已答那张的回答。测试：`tests/supergroup-service.spec.ts`。
+- **共享工作里的选中回答：** 同一条用户消息已有运行中的 Supergroup 工作时，未点名的 `bot_message send` 复用那份工作（`hasSharedWork`），起草用的是工作本身的任务。此前 `answerIds` 在这里被忽略，交换照常完成。现在共享工作的起草输入 `userTask` 改为 `{"request": 工作任务, "userAnswers": [...]}`，回答按与点名派活相同的范围、重名和大小规则核对（新 hook `sharedAnswers`）；没有 `answerIds` 时不变。隔离执行中的成员没有自己的卡片回答，带 `answerIds` 时报 `dsh-bot/answers-not-sent`（工具错误 `automation/answers-not-sent`）。测试：`tests/supergroup-service.spec.ts`（真实的 Supergroup + ScopedCollaboration 夹具）、`tests/scoped-collaboration.spec.ts`。
+
+上面两项的新测试在 `88a294d` 上失败（已实测）。

@@ -34,7 +34,7 @@ flowchart LR
 | Agent 绑定 | [`bot-context.ts`](../packages/dsh-bot/src/host/bot-context.ts) | 每个 Agent 的身份、工具限制、记忆提示、模型路由、群 worker 能力 | — |
 | 记忆与数据流 | [`memory/`](../packages/dsh-bot/src/host/memory/service.ts)、[`data-flow/`](../packages/dsh-bot/src/host/data-flow/egress.ts) | 私有/共享记忆、修订谱系、遗忘与恢复；读过私有来源的输出在外发前按受众审查 | `dsh_bot_memory` |
 | 群聊 | [`groups/`](../packages/dsh-bot/src/host/groups/service.ts) | 群根会话、成员 worker、路由（@、回复、轮流、本地按需选人）、回传审查与直发授权 | `dsh_bot_groups`、`dsh_bot_group_export_reviews` |
-| Bot 互发消息 | [`messaging/`](../packages/dsh-bot/src/host/messaging/service.ts) | Bot 间问答与回执，私有内容分享前确认 | `dsh_bot_messaging` |
+| Bot 互发消息 | [`messaging/`](../packages/dsh-bot/src/host/messaging/service.ts) | Bot 间问答与回执，私有内容分享前确认；「完全权限」下由 Bot 自己决定、直接分享；只关闭审批而不是完全权限时，不提出确认，改由插件告知提问方原因；起草发出的问题带上用户本轮在原生问题卡片里的回答，同一条用户消息下每次交换各有完整时限；队友轮可用原生选项卡问用户，作答后可把回答发回队友；队友只交回文本，文件由发起方保存 | `dsh_bot_messaging` |
 | Supergroup | [`supergroup/`](../packages/dsh-bot/src/host/supergroup/service.ts) | 按任务自动组队、途中请专家、原对话交付 | `dsh_bot_supergroup` |
 | 主动跟进 | [`proactive/`](../packages/dsh-bot/src/host/proactive/service.ts) | 非定时的条件跟进、待处理事项、任务资料与续办 | `dsh_bot_proactive` |
 | 小镇 | [`town/`](../packages/dsh-bot/src/host/town/service.ts)、[`town-catalog.ts`](../packages/dsh-bot/src/shared/town-catalog.ts) | 126 张离线模板、填表入驻、缺谁补谁组队、我的小镇导入导出 | `dsh_bot_town` |
@@ -146,7 +146,7 @@ home 固定从公开 `resolveDshHome()` 推导，不跟随自定义技能 `dataD
 - Client 的所有打开入口调用 `dshBot/openConversation(botId)`，取得同一个 sessionId 后用 `uiWorkspace.openSession` 导航；同一 Host 中并发打开串行合并。列表每 Bot 一行显示主会话活动，详情仅显示主对话；“新会话”改为“打开对话”。
 - 初次对账只使用公开 `sessionController.list` 的更新时间/投影、活跃 Session header 或 `sessionPersistence.stat().header`，绝不调用 inspect/search 读取历史内容。选最近活跃、身份匹配且不是 origin=subagent、parentSession、fork、delegationDepth 的会话；映射持久化后不随其他历史活跃度变化。live Agent 还须具有本包精确 Bot 生日绑定。
 - 没有历史候选时，只在打开/立即运行时惰性创建：`ensureBotsWorkspace` → `sessionController.create({workspaceId, agentPreset})` → flush → sidecar。新会话 cwd 为共享 Bots 根，preset 默认 `bot-<id>`，保留宿主配置的前缀。迁移会话保持原 cwd/工作区；DSH 不提供任意改 header cwd 的公开 API，移动会破坏原生工作区路径约束。`defaultCwd` 保留兼容读取/编辑，但不再选择新主会话位置。
-- 其余原有会话不删除、不改标题、不改工作区/归档状态，在原生普通历史保留，仅在 Bots 的主会话展示中隐藏。已映射主会话被删除或不再属于此 Bot 时，保留 sidecar 墓碑；下次打开创建新主会话，不复活隐藏历史。同 ID Bot 重建用新生日，已映射给旧生日的会话不得被重新领用。
+- 其余原有会话不删除、不改标题、不改工作区/归档状态，在原生普通历史保留，仅在 Bots 的主会话展示中隐藏。每个 Bot 只有主对话一个入口（2026-12-09，#92）：这些会话，以及在原生「模式」里切到 Bot 的其他会话，不再接收人直接输入——还没有消息的新会话在原生「模式」里选了 Bot，客户端直接打开该 Bot 的主对话；有历史的会话可读，但输入框换成指向主对话的卡片；Host 拒绝 `source.kind=user` 的输入；队友消息、定时任务、主动巡检、子会话和群聊成员不受影响。Bot 尚无主对话时，第一条人输入经既有迁移把当前会话登记为主对话。已映射主会话被删除或不再属于此 Bot 时，保留 sidecar 墓碑；下次打开创建新主会话，不复活隐藏历史。同 ID Bot 重建用新生日，已映射给旧生日的会话不得被重新领用。
 - 原生 `sessionController.rename` 写入 `session/title`、`source.kind=user`，取消未完成自动标题并固定后续标题。Bot 更新完成后同步 rename；初始化对账/重新打开也会修复标题。显式外部标题变更由事件观察器按 microtask 合并修复，自己的 rename 不再次排队；卸载清理订阅并排空队列。标题遵守原生空白/控制字符规范化和宿主字节上限；普通 Bot 名称保持完全一致。
 - Bot 改名与会话 rename 没有跨存储事务。rename/flush 失败会报告错误，已保存的 Bot 名不回滚；后续对账可重试。映射写入前先 flush 新会话，崩溃留下的未映射会话可由下轮元数据迁移领用；绝不以清理方式删除用户会话。
 

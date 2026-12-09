@@ -27,6 +27,8 @@ import { availableRoutes } from '../common/model-routes.js';
 import { Config, type SupergroupConfig } from './config.js';
 import { ScopedCollaboration, getScopedCollaborationBinding, type CollaborationScope, type CollaborationResult, type PeerTask } from './collaboration.js';
 import { addressedPeerTask } from './peer-task.js';
+import { humanAnswers } from '../common/human-answers.js';
+import { confirmationsOff } from '../common/confirmations.js';
 import { precedingPeerAsk } from '../messaging/result-recall.js';
 
 export const supergroupDomain = defineDomain({ name: 'dsh_bot_supergroup', version: 1,
@@ -136,6 +138,11 @@ export class Supergroup {
         const messageId = this.ctx.get('dshBotMessaging')?.provenance(agent).userMessageId;
         const work = messageId && this.domain.table('works').get(`supergroup:${hash([agent.id, messageId])}`);
         return !!work && !!this.active.get(work.id) && work.readers.some(reader => reader.botId === targetId);
+      },
+      sharedAnswers: (agent, args) => {
+        const messageId = this.ctx.get('dshBotMessaging')?.provenance(agent).userMessageId;
+        const ids = (args as { answerIds?: readonly string[] }).answerIds ?? [];
+        return messageId && ids.length ? humanAnswers(agent, messageId, this.registry.config.messageMaxBytes, ids) : [];
       },
       authorize: (...args) => this.authorizeCollaboration(...args),
       reserve: scope => this.reserveCollaborationRequest(scope),
@@ -258,6 +265,9 @@ export class Supergroup {
       const material = addressedPeerTask(human.text, targetId, aliases, true);
       if (!material) throw new OperationError('approval-denied');
       if (material !== addressed) {
+        // The forwarded range still needs the person's confirmation. With approvals off it can only be rejected:
+        // say that, and how to quote the exact text, instead of a bare approval rejection (review on #92).
+        if (confirmationsOff(agent)) throw new OperationError('dispatch-scope');
         const preview = (dict: typeof en) => dict.ui['builtin.reviewDispatch'].replace('{target}', () => bot.name + ' (' + bot.id + ')')
           .replace('{route}', () => bot.model!.provider + '/' + bot.model!.model).replace('{text}', () => material);
         const displayReason = { en: preview(en), zh: preview(zh) };
@@ -276,14 +286,28 @@ export class Supergroup {
     const target = { botId: bot.id, botCreatedAt: bot.createdAt };
     const text = addressed ?? (samePeer && neutral ? human.text.trim() : undefined);
     if (!text) return;
-    const task = { target, messageId: human.messageId, inputDigest: hash(human.text), text };
+    // The person's answers to native questions in this turn are their input too, but only the ones the Bot names for
+    // this task go with it: the same message may hold a private matter for this Bot alone (review on #92).
+    const answerIds = (args as { answerIds?: readonly string[] }).answerIds ?? [];
+    const answers = answerIds.length ? humanAnswers(agent, human.messageId, this.registry.config.messageMaxBytes, answerIds) : [];
+    const userAnswers = answers.length ? { userAnswers: answers } : {};
+    const task = { target, messageId: human.messageId, inputDigest: hash(human.text),
+      text: answers.length ? JSON.stringify({ request: text, ...userAnswers }) : text };
     const continuation = neutral || /^(?:其中|刚才|该|这个|那(?:个|条)|上(?:个|一条)|基于|再|why\b|can you elaborate)/iu.test(text);
-    const requestId = explicit ?? (samePeer && continuation ? prior.id : undefined);
+    // A reference back anywhere in the task, such as "把上述内容写到 md 文件里" (live run 2026-12-09), means the last
+    // answer from this same teammate: without it the clean recipient had no idea what "上述内容" was.
+    const refersBack = samePeer && !continuation &&
+      /上述|上面|前面|刚刚|刚才|上一?轮|这份|那份|\bthe above\b|\bprevious(?:ly)?\b|\bearlier\b/iu.test(text);
+    const requestId = explicit ?? (samePeer && (continuation || refersBack) ? prior.id : undefined);
     if (!requestId) return task;
     const read = (snapshot = false) => messaging.peerResult(agent, targetId, requestId, true, snapshot);
     const result = await read();
+    // An inferred reference only adds context when that answer is usable; it never blocks the request itself.
+    if (refersBack && !explicit && (result.status !== 'completed' || !result.scoped)) return task;
+    // A stopped, failed or unknown reference has no answer to build on. Say so instead of a race-like conflict.
+    if (['closed', 'failed', 'missing'].includes(result.status)) throw new OperationError('exchange-closed');
     if (result.status !== 'completed' || !result.scoped) throw new OperationError('conflict');
-    return { ...task, text: JSON.stringify({ followUp: text, previousQuestion: result.question, previousAnswer: result.content }),
+    return { ...task, text: JSON.stringify({ followUp: text, ...userAnswers, previousQuestion: result.question, previousAnswer: result.content }),
       validate: async () => {
         const current = await read(true);
         if (current.status !== 'completed' || !current.scoped || current.question !== result.question || current.content !== result.content)
@@ -309,13 +333,21 @@ export class Supergroup {
       if (!target || peer && target.createdAt !== peer.target.botCreatedAt ||
         parent && !parent.scope.readers.some(key => key.botId === target.id && key.botCreatedAt === target.createdAt))
         throw new OperationError('approval-denied');
-      const existingWork = this.domain.table('works').get(id);
-      if (existingWork && (existingWork.inputMessageId !== human.messageId || ['cancelled', 'unknown'].includes(existingWork.state) ||
-        existingWork.configDigest !== this.configDigest() || Date.now() >= existingWork.expiresAt ||
-        peer && !existingWork.readers.some(key => same(key, peer.target)))) throw new OperationError('approval-denied');
+      const storedWork = this.domain.table('works').get(id);
+      operationId = hash([agent.session.id, callId]);
+      // A direct peer work lives as long as its exchanges: each new exchange for the same human message gets a full
+      // window from its own start (live run 2026-12-09: asking the user in between used up the window shared with the
+      // first exchange, and the second was cancelled mid-reply). maxRequests still bounds the total.
+      const renewed = !!peer && !!storedWork && storedWork.inputMessageId === human.messageId &&
+        ['running', 'completed', 'partial'].includes(storedWork.state) && storedWork.configDigest === this.configDigest() &&
+        !storedWork.collaboration?.operations.some(row => row.id === operationId);
+      const existingWork = storedWork && renewed ? { ...storedWork, expiresAt: Date.now() + config.timeoutMs } : storedWork;
+      if (existingWork && (existingWork.inputMessageId !== human.messageId || peer && !existingWork.readers.some(key => same(key, peer.target))))
+        throw new OperationError('approval-denied');
+      if (existingWork && (['cancelled', 'unknown'].includes(existingWork.state) || existingWork.configDigest !== this.configDigest() ||
+        Date.now() >= existingWork.expiresAt)) throw new OperationError(peer ? 'exchange-closed' : 'approval-denied');
       if (existingWork && existingWork.readers.some(key => !pool.some(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt)))
         throw new OperationError('approval-denied');
-      operationId = hash([agent.session.id, callId]);
       const collaboration = existingWork?.collaboration ?? { requests: 0, operations: [] };
       const prior = collaboration.operations.find(row => row.id === operationId);
       if (prior) {
@@ -342,8 +374,10 @@ export class Supergroup {
       const candidate = existingRuntime ?? this.runtime(draftWork, origin, projectedText, human.messageId,
         revisions, new AbortController().signal, undefined, peer?.inputDigest);
       try {
-        if (existingWork) await candidate.authority.check();
-        else await this.verifyAuthority(draftWork, origin, human.messageId, revisions, candidate.controller.signal, undefined, peer?.inputDigest);
+        // A renewal is checked against the window it will store; the stored one may already have passed.
+        if (existingWork && !renewed) await candidate.authority.check();
+        else await this.verifyAuthority(draftWork, origin, human.messageId, candidate.revisions, candidate.controller.signal,
+          undefined, peer?.inputDigest, renewed);
         const nextOperations = prior ? collaboration.operations : [
           ...collaboration.operations,
           { id: operationId, digest: argumentDigest, target: { botId: target.id, botCreatedAt: target.createdAt }, state: 'prepared' as const },
@@ -351,30 +385,10 @@ export class Supergroup {
         if (!existingWork || !prior) {
           await this.put({ ...draftWork, state: 'running', collaboration: { ...collaboration, operations: nextOperations } });
         }
-        if (!existingRuntime) {
-          this.active.set(id, candidate);
-          candidate.timer = setTimeout(() => {
-            try {
-              if (this.read(id).state === 'completed') {
-                candidate.controller.abort('deadline');
-                candidate.detach();
-                if (this.active.get(id) === candidate) this.active.delete(id);
-              } else {
-                void this.cancelCurrent(id, 'deadline').catch(error => {
-                  this.ctx.logger?.warn?.('[dsh-bot] Supergroup collaboration deadline cancel failed', {
-                    workId: id, phase: 'collaboration-deadline', ...redactedErrorMetadata(error),
-                  });
-                });
-              }
-            } catch (error) {
-              this.ctx.logger?.warn?.('[dsh-bot] Supergroup collaboration deadline check failed', {
-                workId: id, phase: 'collaboration-deadline', ...redactedErrorMetadata(error),
-              });
-              candidate.controller.abort('deadline');
-              candidate.detach();
-              if (this.active.get(id) === candidate) this.active.delete(id);
-            }
-          }, Math.max(1, draftWork.expiresAt - Date.now()));
+        if (!existingRuntime) this.active.set(id, candidate);
+        if (!existingRuntime || renewed) {
+          candidate.authority.expiresAt = draftWork.expiresAt;
+          this.armDeadline(id, candidate, draftWork.expiresAt);
         }
         runtime = candidate;
       } catch (error) {
@@ -483,6 +497,32 @@ export class Supergroup {
         if (current.state !== state) await this.put({ ...current, state });
       });
     }
+  }
+  /** Cancels unfinished collaboration when its window ends; re-arming replaces the previous timer. */
+  private armDeadline(id: string, runtime: Runtime, expiresAt: number) {
+    clearTimeout(runtime.timer);
+    runtime.timer = setTimeout(() => {
+      try {
+        if (this.read(id).state === 'completed') {
+          runtime.controller.abort('deadline');
+          runtime.detach();
+          if (this.active.get(id) === runtime) this.active.delete(id);
+        } else {
+          void this.cancelCurrent(id, 'deadline').catch(error => {
+            this.ctx.logger?.warn?.('[dsh-bot] Supergroup collaboration deadline cancel failed', {
+              workId: id, phase: 'collaboration-deadline', ...redactedErrorMetadata(error),
+            });
+          });
+        }
+      } catch (error) {
+        this.ctx.logger?.warn?.('[dsh-bot] Supergroup collaboration deadline check failed', {
+          workId: id, phase: 'collaboration-deadline', ...redactedErrorMetadata(error),
+        });
+        runtime.controller.abort('deadline');
+        runtime.detach();
+        if (this.active.get(id) === runtime) this.active.delete(id);
+      }
+    }, Math.max(1, expiresAt - Date.now()));
   }
   private async reserveCollaborationRequest(scope: CollaborationScope) {
     await scope.check();

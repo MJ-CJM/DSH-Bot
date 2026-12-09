@@ -207,14 +207,15 @@ describe('built bundle contract', () => {
     expect(Object.keys(en.tools).sort()).toEqual(Object.keys(zh.tools).sort());
     for (const dictionary of [en.tools, zh.tools]) {
       expect(Object.keys(dictionary).sort()).toEqual([
-        'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.fullAccess', 'bot_delegate.guidance',
+        'bot_context.notAttached',
+        'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.approvalOff', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.guidance',
         'bot_follow_up.approval', 'bot_follow_up.description', 'bot_follow_up.guidance',
         'bot_group_recall.description', 'bot_group_recall.guidance',
         'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.delete',
         'bot_manage.approval.deleteMemories', 'bot_manage.approval.keepMemories', 'bot_manage.approval.personaPreview',
         'bot_manage.approval.selfDelete', 'bot_manage.approval.selfUpdate', 'bot_manage.approval.update',
-        'bot_memory.confirm.approval', 'bot_message.approval', 'bot_message.description', 'bot_message.failedError', 'bot_message.failedModel', 'bot_message.failedStopped', 'bot_message.interruptWarning', 'bot_message.peerGuidance', 'bot_message.queryProgress', 'bot_message.queryResult',
-        'bot_message.recall.ambiguous', 'bot_message.recall.closed', 'bot_message.recall.failed', 'bot_message.recall.missing', 'bot_message.recall.pending', 'bot_message.recall.unknown', 'bot_notify.approval', 'bot_notify.description',
+        'bot_memory.confirm.approval', 'bot_message.answersNotSent', 'bot_message.approval', 'bot_message.approvalOffNotice', 'bot_message.approvalOffReply', 'bot_message.approvalOffSend', 'bot_message.description', 'bot_message.dispatchScope', 'bot_message.exchangeClosed', 'bot_message.exchangeTimedOut', 'bot_message.failedError', 'bot_message.failedModel', 'bot_message.failedStopped', 'bot_message.fullAccessDispatchGuidance', 'bot_message.fullAccessGuidance', 'bot_message.interruptWarning', 'bot_message.peerGuidance', 'bot_message.queryProgress', 'bot_message.queryResult',
+        'bot_message.recall.ambiguous', 'bot_message.recall.closed', 'bot_message.recall.failed', 'bot_message.recall.missing', 'bot_message.recall.pending', 'bot_message.recall.unknown', 'bot_message.tooLarge', 'bot_notify.approval', 'bot_notify.description',
         'bot_supergroup.collaborationGuidance', 'bot_supergroup.collaborationRevoked', 'bot_supergroup.description', 'bot_supergroup.identity', 'bot_supergroup.instructions',
         'bot_supergroup.messageDraftInstructions', 'bot_supergroup.messageEmptyReply', 'bot_supergroup.messageFailed', 'bot_supergroup.messageNotified', 'bot_supergroup.messageReceiverInstructions',
         'bot_supergroup.scope', 'bot_supergroup.taskQuestion', 'bot_supergroup.textToolBoundary', 'bot_supergroup.unadmittedInput',
@@ -389,8 +390,8 @@ describe('built bundle contract', () => {
         ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         mode === 'missing-registry' ? ['conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
       expect(releases.sort()).toEqual([...resources, ...rolledBack,
-        // Execution and unavailable Bot mains have separate scoped composers.
-        'conversation.composer', 'conversation.composer',
+        // Execution, unavailable Bot mains and other Bot conversations (#92 one entry) have separate scoped composers.
+        'conversation.composer', 'conversation.composer', 'conversation.composer',
         // Bot badge, first-chat guidance and group badge each own a header slot.
         'conversation.session.header.utilities', 'conversation.session.header.utilities',
         'sidebar.session.row.leading', 'sidebar.session.row.hover'].sort());

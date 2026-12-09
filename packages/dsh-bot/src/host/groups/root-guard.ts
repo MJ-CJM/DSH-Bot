@@ -1,9 +1,13 @@
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
-import { GROUP_ROOT_PRESET } from '../../shared/groups.js';
+import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX } from '../../shared/groups.js';
 import { OperationError } from '../common/operations.js';
+import en from '../../../locale/en.json' with { type: 'json' };
+import zh from '../../../locale/zh.json' with { type: 'json' };
 export const name = 'dsh-bot-group-root-guard';
+/** Host errors carry no reader locale, so the refusal states both languages. */
+export const ROOT_MODE_UNAVAILABLE = `${zh.ui['groups.rootModeUnavailable']}\n${en.ui['groups.rootModeUnavailable']}`;
 interface SetupPermit {
   agent: Agent; messageId: string; fingerprint: string; valid: () => boolean;
   run: () => Promise<void>; consumed: boolean; completed: boolean; turn?: number;
@@ -42,15 +46,23 @@ export async function runRootSetup(agent: Agent, message: UserMessage, valid: ()
 }
 /** Retained preset generation owns the listener, even for a Controller-owned root. */
 export function apply(ctx: Context) {
+  // The same rule as the client's group composer: a root has a `group-root-` id, or is the root of a known
+  // group. A regular conversation created or switched into this mode is neither and gets the guidance below.
+  const genuineRoot = (agent: Agent) => agent.session.header.agentPreset === GROUP_ROOT_PRESET &&
+    (agent.session.id.startsWith(GROUP_ROOT_SESSION_PREFIX) || Boolean(ctx.get('dshBotGroups')?.isRoot(agent.session.id)));
   ctx.effect(() => ctx.on('agent/pre-step', async ({ agent, messages, turn }, next) => {
-    if (agent.session.header.agentPreset !== GROUP_ROOT_PRESET) return next();
+    if (!genuineRoot(agent)) return next();
     const decision = await next();
     if (decision.kind !== 'reject' && await executeRootSetup(agent, messages, turn))
       return { kind: 'enter' as const, messages: [] };
     return { kind: 'reject' as const };
   }, { prepend: true }), 'dsh-bot: group root no-model guard');
   ctx.effect(() => ctx.on('agent/request', async ({ agent }, next) => {
-    if (agent.session.header.agentPreset === GROUP_ROOT_PRESET) throw new OperationError('unavailable');
+    if (genuineRoot(agent)) throw new OperationError('unavailable');
+    // A regular conversation in this mode has no group to run: switched in place by the native mode
+    // picker (its header keeps the original mode), or created with this preset under a regular id.
+    if (agent.session.header.agentPreset === GROUP_ROOT_PRESET ||
+      ctx.get('agentPresets')?.composedPreset(agent.ctx) === GROUP_ROOT_PRESET) throw new Error(ROOT_MODE_UNAVAILABLE);
     return next();
   }, { prepend: true }), 'dsh-bot: group root request prohibition');
 }

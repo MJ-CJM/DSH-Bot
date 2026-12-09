@@ -4,6 +4,8 @@ import { botRecordFields, utf8Bytes } from './schema.js';
 import { GROUP_MEMBER_LIMIT } from './group-limits.js';
 import { concurrentMembersSchema } from './group-concurrency.js';
 export const GROUP_ROOT_PRESET = 'dsh-bot-group-root';
+/** Every group root session id has carried this prefix since groups were introduced. */
+export const GROUP_ROOT_SESSION_PREFIX = 'group-root-';
 export const GROUP_ATTACHMENT_LIMIT = 16;
 export const GROUP_TEXT_MAX_BYTES = 65536;
 export const GROUP_PLAYBOOK_MAX_BYTES = 4096;

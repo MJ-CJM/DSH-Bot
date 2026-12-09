@@ -7,10 +7,14 @@ import { digest, OperationError } from '../common/operations.js';
 import { getBotBinding } from '../bot-context.js';
 import { invocation } from './safety.js';
 import { outlets } from '../data-flow/tool-guard.js';
+import { fullAccess } from '../common/confirmations.js';
 import type { MessagingSafety } from './safety.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
+import { Config as SupergroupSettings } from '../supergroup/config.js';
+import { hasOperationCode } from '../../shared/operation-errors.js';
+import { HarnessError } from '@deepseek-ai/dsh-llm';
 export function registerMessageTool(agent: Agent, safety: MessagingSafety): () => void {
   const ctx = agent.ctx;
   const registry = ctx.get('dshBots');
@@ -20,6 +24,27 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
   const owning = async () => getScopedCollaborationBinding(agent)?.bot ?? current().exact(agent);
   const stamp = async (input: MessageToolInput, exec: ToolExecution, target: unknown) => digest([input, target, invocation(agent, exec), await registry.get((await owning()).botId), agent.session.snapshotEvents().filter((e) => e.type === 'user/message').map((e) => e.type === 'user/message' ? e.data.id : '')]);
   let active = true;
+  /** A teammate exchange that ended must not read as an approval rejection (live run 2026-12-09: the model blamed
+   * approval and told the user to change the permission mode). */
+  /** Tool texts in the language of the person's latest message. */
+  const localTools = () => {
+    const said = agent.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
+    const text = said?.type === 'user/message' ? said.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
+    return (/\p{Script=Han}/u.test(text) ? zh : en).tools;
+  };
+  const exchangeEnded = (error: unknown, to: string) => {
+    const tools = localTools();
+    if (hasOperationCode(error, 'exchange-closed')) return new HarnessError(tools['bot_message.exchangeClosed'], 'automation/exchange-closed');
+    if (hasOperationCode(error, 'dispatch-scope')) return new HarnessError(tools['bot_message.dispatchScope']
+      .replace(/\{to\}/g, () => registry.botSnapshot?.(to)?.name ?? to), 'automation/dispatch-scope');
+    if (hasOperationCode(error, 'answers-not-sent')) return new HarnessError(tools['bot_message.answersNotSent'], 'automation/answers-not-sent');
+    if (hasOperationCode(error, 'message-too-large')) return new HarnessError(tools['bot_message.tooLarge']
+      .replace('{limit}', () => String(registry.config.messageMaxBytes)), 'automation/message-too-large');
+    if (error !== 'deadline') return error;
+    const minutes = String(Math.max(1, Math.round(SupergroupSettings(registry.config.supergroup).timeoutMs / 60000)));
+    return new HarnessError(tools['bot_message.exchangeTimedOut'].replace('{to}', () => to).replace('{minutes}', () => minutes),
+      'automation/exchange-timeout');
+  };
   const read = async (exec: ToolExecution) => {
     exec.signal.throwIfAborted();
     if (!active || !safety.active || exec.agent !== agent || exec.parent !== undefined)
@@ -56,6 +81,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
         reviewTeamDispatch = !addressedPeerTask(text, target.botId, await registry.list());
       }
       if (ordinary && !reviewTeamDispatch && (getScopedCollaborationBinding(agent) || outlets(registry))) return decision;
+      // Desktop 「完全权限」: the Bot decides how it talks to its teammates (interrupts, unprompted dispatch).
+      if (decision.kind !== 'ask' && fullAccess(agent)) return decision;
       const from = getBotBinding(agent);
       const values = { from: from?.botId ?? '', to: typeof target === 'string' ? target : target.botId,
         mode: input.action === 'reply' ? 'reply' : input.mode, content: input.content,
@@ -81,7 +108,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
         topic: { type: 'string', enum: ['capabilities', 'progress', 'previous-result'] },
         to: { type: 'string' }, content: { type: 'string' }, mode: { type: 'string', enum: ['ask', 'notify'] },
         priority: { type: 'string', enum: ['normal', 'interrupt'] }, replyTo: { type: 'string' }, requestId: { type: 'string' },
-        sharePrivate: { type: 'boolean' }, inReplyToContext: { type: 'string' }, cursor: { type: 'string' }, limit: { type: 'integer' },
+        sharePrivate: { type: 'boolean' }, inReplyToContext: { type: 'string' }, answerIds: { type: 'array', items: { type: 'string' } },
+        cursor: { type: 'string' }, limit: { type: 'integer' },
       },
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -101,12 +129,18 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
           return { items };
         }
         const collaboration = ctx.get('dshBotCollaboration');
-        const prepared = input.action === 'send' && input.priority === 'normal' && !input.sharePrivate
-          ? await collaboration?.preparePeer(agent, input.to, invocation(agent, exec), input, exec.signal) : undefined;
-        if (prepared) {
-          if (!collaboration) throw new OperationError('unavailable');
-          return { ...await collaboration.execute(prepared, input, exec.signal) };
-        }
+        try {
+          const prepared = input.action === 'send' && input.priority === 'normal' && !input.sharePrivate
+            ? await collaboration?.preparePeer(agent, input.to, invocation(agent, exec), input, exec.signal) : undefined;
+          if (prepared) {
+            if (!collaboration) throw new OperationError('unavailable');
+            return { ...await collaboration.execute(prepared, input, exec.signal) };
+          }
+        } catch (error) { throw exchangeEnded(error, input.action === 'send' ? input.to : ''); }
+        // answerIds only shapes a task the Host drafts from the person's words. This send carries content as written,
+        // so refuse rather than report a queued message without the chosen answers (review on #92).
+        if (input.action === 'send' && input.answerIds?.length)
+          throw new HarnessError(localTools()['bot_message.answersNotSent'], 'automation/answers-not-sent');
         if (getScopedCollaborationBinding(agent)) throw new OperationError('approval-denied');
         if (typeof target === 'string') throw new OperationError('invalid');
         exec.signal.throwIfAborted();
@@ -114,6 +148,7 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
           digest([agent.session.id, invocation(agent, exec)]), proposals.get(exec)?.targets ?? [], exec.signal,
           () => active && (!humanId || current().provenance(agent).userMessageId === humanId));
         try { return await current().send(agent, input, invocation(agent, exec), exec.signal); }
+        catch (error) { throw exchangeEnded(error, target.botId); }
         finally { safety.revoke(digest([agent.session.id, invocation(agent, exec)])); }
       },
     }));

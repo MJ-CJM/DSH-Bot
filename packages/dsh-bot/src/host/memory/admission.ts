@@ -8,6 +8,15 @@ import { isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@dee
 import { preserveInbox } from './preserve-inbox.js';
 import { removalNotice } from './history.js';
 import type { MemoryKernel } from './op-log.js';
+import en from '../../../locale/en.json' with { type: 'json' };
+import zh from '../../../locale/zh.json' with { type: 'json' };
+
+/**
+ * A Bot-preset request whose Agent was never prepared in this plugin generation: a
+ * generation left over from a reload, or a preparation that failed or is still
+ * running. The Host cannot tell the UI language here, so both languages are shown.
+ */
+export const BOT_NOT_ATTACHED = `${zh.tools['bot_context.notAttached']}\n${en.tools['bot_context.notAttached']}`;
 
 export class MemoryAdmission {
   private kernel?: MemoryKernel;
@@ -164,7 +173,7 @@ export class MemoryAdmission {
       }
       // During startup, unknown ownership, a pending cleanup or shutdown, block the whole runtime.
       try { this.assertAllowed(); } catch (error) { this.denied++; throw error; }
-      if (preset?.startsWith(this.presetPrefix)) { this.denied++; throw new Error('Legacy Bot generation requires safe reattachment'); }
+      if (preset?.startsWith(this.presetPrefix)) { this.denied++; throw new Error(BOT_NOT_ATTACHED); }
       yield* next(); return;
     }
     const kernel = this.kernel;

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm';
-import { MemoryAdmission } from '../../src/host/memory/admission.js';
+import { BOT_NOT_ATTACHED, MemoryAdmission } from '../../src/host/memory/admission.js';
 import type { MemoryKernel } from '../../src/host/memory/op-log.js';
 
 type StreamListener = (options: GenerateOptions, next: () => AsyncIterable<StreamChunk>) => AsyncIterable<StreamChunk>;
@@ -95,5 +95,19 @@ describe('MemoryAdmission permanent startup failure', () => {
     const admission = new MemoryAdmission(ctx as unknown as Context);
     admission.markStartupFailed();
     await expect(consume(stream(listeners)(foreign(), respond))).rejects.toThrow('Memory admission blocked');
+  });
+
+  it('explains in both languages why an unprepared Bot-preset session cannot run, and lets other presets through (#91)', async () => {
+    const bot = stubCtx('bot-deep-researcher');
+    const botAdmission = new MemoryAdmission(bot.ctx);
+    botAdmission.start(fakeKernel());
+    await expect(consume(stream(bot.listeners)(foreign(), respond))).rejects.toThrow(BOT_NOT_ATTACHED);
+    expect(BOT_NOT_ATTACHED).toMatch(/对应的 Bot[\s\S]*connected to its Bot/);
+    expect(botAdmission.denied).toBe(1);
+    const plain = stubCtx('standard');
+    const plainAdmission = new MemoryAdmission(plain.ctx);
+    plainAdmission.start(fakeKernel());
+    await consume(stream(plain.listeners)(foreign(), respond));
+    expect(plainAdmission.denied).toBe(0);
   });
 });

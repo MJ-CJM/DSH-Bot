@@ -8,6 +8,7 @@ import { flowEnvelopeSchema, flowRecordSchema, type FlowEnvelope, type FlowRecor
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { envelopeSchema } from '../../shared/messaging.js';
 import { ExportAuthorizationRequired, type EgressChecker } from './egress.js';
+import { fullAccess } from '../common/confirmations.js';
 import type { OnceGrant } from './grants.js';
 import { MemoryLineage } from './lineage.js';
 import { mergeLabels } from './labels.js';
@@ -87,17 +88,29 @@ export class ManagedOutlets {
       epoch: this.kernel.epoch, policyRevision: this.kernel.policyRevision,
     } });
   }
-  /** Data export approval is distinct from generic native tool execution approval. */
-  async request(agent: Agent, envelope: FlowEnvelope, signal: AbortSignal, requireConfirmation = false): Promise<OnceGrant | undefined> {
+  /** Whether sharing this envelope needs the user's exact-content confirmation. Other refusals still throw. */
+  confirmationNeeded(envelope: FlowEnvelope, signal: AbortSignal, requireConfirmation = false): boolean {
     signal = this.signal(signal); signal.throwIfAborted();
     try {
       this.checker.check(envelope, undefined, undefined, signal);
-      if (!requireConfirmation) return;
+      return requireConfirmation;
     } catch (error) {
       if (!/authorization|Shared is not public/.test(String(error))) throw error;
+      return true;
     }
+  }
+  /** Data export approval is distinct from generic native tool execution approval. */
+  async request(agent: Agent, envelope: FlowEnvelope, signal: AbortSignal, requireConfirmation = false): Promise<OnceGrant | undefined> {
+    signal = this.signal(signal); signal.throwIfAborted();
+    if (!this.confirmationNeeded(envelope, signal, requireConfirmation)) return;
     const approval = agent.ctx.get('approval');
     if (!approval || agent.session.id !== envelope.binding.invocation.split('/')[0]) throw new Error('No export approval context');
+    // Desktop 「完全权限」: the Bot decides what it shares with another Bot. The once grant still
+    // binds this exact content and target; external targets keep their confirmation.
+    if (envelope.binding.target.kind === 'bot' && fullAccess(agent)) {
+      const grant = this.checker.grants.issue(envelope.binding, envelope.content);
+      this.checker.check(envelope, grant, undefined, signal); return grant;
+    }
     const describe = (dictionary: typeof en) => {
       const target = envelope.binding.target;
       if (envelope.outlet === 'message' && target.kind === 'bot') {

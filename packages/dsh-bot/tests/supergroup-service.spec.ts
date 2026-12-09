@@ -929,6 +929,37 @@ async function realCollaborationFixture(options: { peerMessaging?: boolean } = {
   };
 }
 
+// Review on #92: an exchange of a running shared Supergroup work dropped the answers the Bot named in answerIds,
+// although the exchange completed. The draft must get them with the shared task, and only those.
+test('an exchange of a running shared work carries the card answers the Bot names into the draft (#92 review)', async () => {
+  const f = await realCollaborationFixture();
+  const outer = new AbortController();
+  const ask = (callId: string, questions: unknown) => ({ type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions }) } });
+  const answer = (callId: string, value: unknown) => ({ type: 'tool/result', seq: 0, data: { turn: 1, step: 1,
+    message: { role: 'tool', toolCallId: callId, isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] } } });
+  try {
+    const delegateArgs = { targetBotId: 'beta', task: 'Prepare a release report' };
+    const prepared = await f.channel.prepare(f.agent, 'beta', 'delegate-call', delegateArgs, outer.signal);
+    f.events([
+      { type: 'user/message', seq: 1, data: { id: 'human-one', source: { kind: 'user' }, content: [{ type: 'text', text: 'Exact human task' }] } },
+      ask('report', [{ id: 'audience', question: '报告给谁看？' }]), answer('report', { answers: [{ id: 'audience', selected: ['工程师'] }] }),
+      ask('private', [{ id: 'reminder', question: '提醒你复诊的时间？' }]), answer('private', { answers: [{ id: 'reminder', selected: ['PRIVATE_REMINDER_CANARY'] }] }),
+    ]);
+    const msgArgs = { action: 'send', to: 'beta', mode: 'ask', priority: 'normal', content: 'Follow up', answerIds: ['audience'] };
+    const shared = need(await f.channel.preparePeer(f.agent, 'beta', 'shared-msg', msgArgs, outer.signal));
+    expect(shared.scope.workId).toBe(prepared.scope.workId);
+    await f.channel.execute(prepared, delegateArgs, outer.signal);
+    expect((await f.channel.execute(shared, msgArgs, outer.signal)).status).toBe('completed');
+    const drafts = f.startActivation.mock.calls.map(([spec]) => JSON.parse(need(spec.request.prompt[0]).text) as { kind: string; userTask?: string })
+      .filter(packet => packet.kind === 'dsh-bot-message-draft');
+    const userTask = need(drafts.at(-1)?.userTask);
+    expect(JSON.parse(userTask)).toEqual({ request: 'Exact human task', userAnswers: [{ question: '报告给谁看？', answer: '工程师' }] });
+    expect(userTask).not.toMatch(/PRIVATE_REMINDER|复诊/);
+    // Without answerIds the shared draft keeps the task as it was.
+    expect(drafts[0]?.userTask).toBe('Exact human task');
+  } finally { await f.service.close(); }
+});
+
 test('real Supergroup + ScopedCollaboration preserves idempotent same-callId receipt read after peer completion while cleaning runtime resources (#57)', async () => {
   const f = await realCollaborationFixture({ peerMessaging: true });
   const hooks = collaborationHooks(f.service);
@@ -1100,4 +1131,158 @@ test('real Supergroup + ScopedCollaboration preserves delegate and shared-work b
         .rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
     } finally { await f.service.close(); }
   }
+});
+
+// Live run 2026-12-09 (#92): the clean draft dropped the person's answers, and the shared window cancelled a later exchange.
+test('the clean draft carries the answers the Bot names for the task, and no other card answer (#92)', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const ask = (callId: string, questions: unknown) => ({ type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions }) } });
+  const answer = (callId: string, value: unknown, isError = false) => ({ type: 'tool/result', seq: 0, data: { turn: 1, step: 1,
+    message: { role: 'tool', toolCallId: callId, isError, content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] } } });
+  try {
+    f.events([
+      ask('old', [{ id: 'old', question: 'An earlier question' }]), answer('old', { answers: [{ id: 'old', selected: ['OLD_ANSWER_CANARY'] }] }),
+      { type: 'user/message', seq: 2, data: { id: 'peer-input', source: { kind: 'user' }, content: [{ type: 'text', text: '问 beta：「写个报告」' }] } },
+      ask('scope', [{ id: 'audience', header: '读者', question: '报告给谁看？' }, { id: 'length', header: '篇幅' }]),
+      answer('scope', { answers: [{ id: 'audience', selected: ['技术人员（推荐）'] }, { id: 'length', selected: [], custom: '约 3 千字' }] }),
+      // A private matter for the main Bot alone, settled with a card in the same turn (review on #92).
+      ask('private', [{ id: 'reminder', question: '提醒你复诊的时间？' }]),
+      answer('private', { answers: [{ id: 'reminder', selected: ['PRIVATE_REMINDER_CANARY'] }] }),
+      ask('failed', [{ id: 'x', question: 'Unanswered' }]), answer('failed', 'dismissed', true),
+      { type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId: 'other', name: 'other_tool', arguments: '{}' } },
+      answer('other', { answers: [{ id: 'x', selected: ['NOT_A_NATIVE_QUESTION'] }] }),
+    ]);
+    // Only the answers the Bot names for this task go with it; the private one and unknown ids stay out.
+    const prepared = need(await channel.preparePeer(f.agent, 'beta', 'scoped', { action: 'send', mode: 'ask', content: 'PRIVATE_MAIN_DRAFT',
+      answerIds: ['audience', 'length', 'x', 'old', 'missing'] }, signal()));
+    expect(JSON.parse(prepared.scope.text)).toEqual({ request: '写个报告', userAnswers: [
+      { question: '报告给谁看？', answer: '技术人员（推荐）' }, { question: '篇幅', answer: '约 3 千字' }] });
+    expect(prepared.scope.text).not.toMatch(/OLD_ANSWER_CANARY|NOT_A_NATIVE_QUESTION|PRIVATE_MAIN_DRAFT|PRIVATE_REMINDER|复诊/);
+    // Without named answers no card answer leaves the conversation.
+    const unnamed = need(await channel.preparePeer(f.agent, 'beta', 'unnamed', { action: 'send', mode: 'ask', content: 'x' }, signal()));
+    expect(unnamed.scope.text).toBe('写个报告');
+    // Two cards that both used the id `time` (a team review and a private reminder): the id cannot say which card
+    // it means, so neither answer goes; a unique id still does (review on #92).
+    f.events([
+      { type: 'user/message', seq: 2, data: { id: 'two-cards', source: { kind: 'user' }, content: [{ type: 'text', text: '问 beta：「排评审」' }] } },
+      ask('review', [{ id: 'time', question: '团队评审定在什么时候？' }, { id: 'room', question: '评审用哪个会议室？' }]),
+      answer('review', { answers: [{ id: 'time', selected: ['周三下午'] }, { id: 'room', selected: ['301'] }] }),
+      ask('reminder', [{ id: 'time', question: '什么时候提醒你吃药？' }]),
+      answer('reminder', { answers: [{ id: 'time', selected: ['PRIVATE_TIME_CANARY'] }] }),
+    ]);
+    const shared = need(await channel.preparePeer(f.agent, 'beta', 'two-cards', { action: 'send', mode: 'ask', content: 'x',
+      answerIds: ['time', 'room'] }, signal()));
+    expect(JSON.parse(shared.scope.text)).toEqual({ request: '排评审', userAnswers: [{ question: '评审用哪个会议室？', answer: '301' }] });
+    expect(shared.scope.text).not.toMatch(/PRIVATE_TIME_CANARY|吃药|周三下午/);
+    // One card answered, the other closed: the closed card still used `time`, so the private answer stays out.
+    f.events([
+      { type: 'user/message', seq: 2, data: { id: 'one-closed', source: { kind: 'user' }, content: [{ type: 'text', text: '问 beta：「排评审」' }] } },
+      ask('reminder', [{ id: 'time', question: '什么时候提醒你吃药？' }]),
+      answer('reminder', { answers: [{ id: 'time', selected: ['19:00'] }] }),
+      ask('review', [{ id: 'time', question: '团队评审定在什么时候？' }]), answer('review', 'closed by the person', true),
+    ]);
+    const closed = need(await channel.preparePeer(f.agent, 'beta', 'one-closed', { action: 'send', mode: 'ask', content: 'x',
+      answerIds: ['time'] }, signal()));
+    expect(closed.scope.text).toBe('排评审');
+    // Without answers the task stays the person's exact words.
+    f.human('next-input', '问 beta：「检查构建」');
+    expect(need(await channel.preparePeer(f.agent, 'beta', 'plain', { content: 'x' }, signal())).scope.text).toBe('检查构建');
+  } finally { await f.service.close(); }
+});
+
+// Review on #92: with approvals off (Full access), Chief handing Sidekick a request of several clauses cannot get the
+// forwarded text confirmed. It must say so and how to quote it, not fail as a bare approval rejection.
+test('a multi-clause dispatch to the helper Bot with approvals off asks for quoted text, not an approval (#92)', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const bots = await f.registry.list() as unknown as Array<{ id: string; builtinRole?: string; model?: unknown }>;
+  Object.assign(need(bots.find(bot => bot.id === 'alpha')), { builtinRole: 'chief' });
+  Object.assign(need(bots.find(bot => bot.id === 'beta')), { builtinRole: 'sidekick', model: { provider: 'p', model: 'm' } });
+  let policy = 'never';
+  const request = vi.fn(async () => 'rejected');
+  Object.assign(f.agent, { ctx: { get: (name: string) => name === 'approval' ? { overrideOf: () => undefined, config: { get policy() { return policy; } }, request } : undefined } });
+  try {
+    f.human('peer-input', '让beta检查构建，随后按模块汇总');
+    await expect(channel.preparePeer(f.agent, 'beta', 'clauses', { content: 'x' }, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-scope' });
+    expect(request).not.toHaveBeenCalled();
+    // The quoted form names the exact text, so nothing needs confirming.
+    f.human('quoted-input', '让beta：「检查构建，随后按模块汇总」');
+    expect(need(await channel.preparePeer(f.agent, 'beta', 'quoted', { content: 'x' }, signal())).scope.text).toBe('检查构建，随后按模块汇总');
+    // With approvals on, the person still confirms the range; declining stays an approval rejection.
+    policy = 'on-request';
+    f.human('asked-input', '让beta检查构建，随后按模块汇总');
+    await expect(channel.preparePeer(f.agent, 'beta', 'asked', { content: 'x' }, signal())).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    expect(request).toHaveBeenCalledOnce();
+  } finally { await f.service.close(); }
+});
+
+test('each exchange for the same human message gets a full window, and an ended work says so', async () => {
+  vi.useFakeTimers({ now: 1_000_000, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const hooks = collaborationHooks(f.service);
+  try {
+    f.human('peer-input', '问 beta：「检查构建」');
+    const first = need(await channel.preparePeer(f.agent, 'beta', 'first', { content: 'one' }, signal()));
+    await vi.advanceTimersByTimeAsync(240_000);
+    // Asking the person in between must not use up the second exchange's time.
+    const second = need(await channel.preparePeer(f.agent, 'beta', 'second', { content: 'two' }, signal()));
+    expect(second.scope.workId).toBe(first.scope.workId);
+    expect(second.scope.expiresAt).toBe(1_000_000 + 240_000 + 300_000);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(need(f.table.get(first.scope.workId)).state).toBe('running');
+    await hooks.finishCollaboration(first.scope, completedCollaboration(first.scope));
+    await hooks.finishCollaboration(second.scope, completedCollaboration(second.scope));
+    expect(need(f.table.get(first.scope.workId)).state).toBe('completed');
+    // A settled work whose window passed still admits a new exchange for the same message.
+    await vi.advanceTimersByTimeAsync(600_000);
+    const third = need(await channel.preparePeer(f.agent, 'beta', 'third', { content: 'three' }, signal()));
+    expect(third.scope.expiresAt).toBe(Date.now() + 300_000);
+    expect(need(f.table.get(first.scope.workId))).toMatchObject({ state: 'running' });
+    // An exchange that outlives its own window is cancelled, and the work then reports that it ended.
+    await vi.advanceTimersByTimeAsync(300_001);
+    expect(need(f.table.get(first.scope.workId))).toMatchObject({ state: 'cancelled', reason: 'deadline' });
+    await expect(channel.preparePeer(f.agent, 'beta', 'fourth', { content: 'four' }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/exchange-closed' });
+  } finally { await f.service.close(); vi.useRealTimers(); }
+});
+
+test('a follow-up that references a stopped exchange says the exchange ended', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  try {
+    Object.assign(need(f.ctx.get('dshBotMessaging')), { peerResult: async () => ({ status: 'closed', requestId: 'scoped:old' }) });
+    f.human('peer-input', '问 beta：「按确认的口径开工」');
+    await expect(channel.preparePeer(f.agent, 'beta', 'follow-up', { content: 'x', inReplyToContext: 'scoped:old' }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/exchange-closed' });
+    expect(f.table.size).toBe(0);
+  } finally { await f.service.close(); }
+});
+
+test('a reference back to the teammate\'s last answer brings that answer into the draft (#92)', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const messaging = need(f.ctx.get('dshBotMessaging'));
+  const turn = (earlier: string, current: string) => {
+    f.events([
+      { type: 'user/message', seq: 1, data: { id: earlier, source: { kind: 'user' }, content: [{ type: 'text', text: '让 beta 写个大纲' }] } },
+      { type: 'user/message', seq: 2, data: { id: current, source: { kind: 'user' }, content: [{ type: 'text', text: '让 beta 把上述内容写到 md 文件里' }] } },
+    ]);
+    Object.assign(f.agent.session, { surface: { nodes: [1, 2] } });
+    const ask = { envelope: { id: `scoped:${earlier}`, fromSessionId: f.agent.id, mode: 'ask', to: { botId: 'beta', botCreatedAt: 1 },
+      origin: { sessionId: f.agent.id, userMessageId: earlier } } };
+    Object.assign(messaging, { store: { rows: () => [ask] } });
+  };
+  try {
+    // Live run 2026-12-09: "上述内容" reached the clean recipient without the outline it meant.
+    turn('earlier', 'peer-input');
+    const peerResult = vi.fn(async () => ({ status: 'completed', requestId: 'scoped:earlier', question: 'Write an outline',
+      content: 'OUTLINE_BODY', scoped: true }));
+    Object.assign(messaging, { peerResult });
+    const prepared = need(await channel.preparePeer(f.agent, 'beta', 'md', { content: 'x' }, signal()));
+    expect(JSON.parse(prepared.scope.text)).toEqual({ followUp: '把上述内容写到 md 文件里',
+      previousQuestion: 'Write an outline', previousAnswer: 'OUTLINE_BODY' });
+    expect(peerResult).toHaveBeenCalledWith(f.agent, 'beta', 'scoped:earlier', true, false);
+    // An earlier answer that cannot be used adds nothing, and does not block the request.
+    turn('earlier-2', 'next-input');
+    Object.assign(messaging, { peerResult: async () => ({ status: 'pending', requestId: 'scoped:earlier-2' }) });
+    expect(need(await channel.preparePeer(f.agent, 'beta', 'md-2', { content: 'x' }, signal())).scope.text)
+      .toBe('把上述内容写到 md 文件里');
+  } finally { await f.service.close(); }
 });

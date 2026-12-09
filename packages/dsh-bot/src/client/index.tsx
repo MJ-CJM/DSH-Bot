@@ -513,7 +513,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const openBot = (id: string, section?: BotPanelSection) => {
     if (active && !botPanel.open(id, section)) showBotPage(id);
   };
-  registerBotMainGuard(ctx, catalog, showBotPage);
+  registerBotMainGuard(ctx, catalog, showBotPage, bot => startExact(bot));
   const askBot = async (bot: Pick<BotRecord, 'id' | 'createdAt'>, prompt: string, signal?: AbortSignal) => {
     if (!active || signal?.aborted) return;
     const navigation = ctx.layout.beginNavigation();

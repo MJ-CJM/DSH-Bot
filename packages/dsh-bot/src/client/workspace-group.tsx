@@ -6,7 +6,7 @@ import type { ComposerChainProps, ConversationNodeDefinition } from '@deepseek-a
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsLocale, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots';
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
-import { GROUP_ROOT_PRESET, groupKeySchema, groupMessageAttachment, groupFailureSchema, speakerSchema, type GroupMessage } from '../shared/groups.js';
+import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX, groupKeySchema, groupMessageAttachment, groupFailureSchema, speakerSchema, type GroupMessage } from '../shared/groups.js';
 import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import type { ModelActions } from './model-catalog-state.js';
@@ -89,8 +89,11 @@ export function selectGroupComposer(owner: Pick<ComposerChainProps, 'sessionId'>
   if (owner.pendingInteraction != null) return null;
   const id = owner.sessionId;
   if (!id) return null;
+  // The native mode picker also offers the group root preset to a regular conversation. Only a
+  // group root session id may claim the composer before the catalog loads; a regular conversation
+  // keeps the native composer, so it can still switch modes and the Host explains the refusal.
   return actions.catalog.getSnapshot().groups.some(row => row.group.rootSessionId === id) ||
-    preset === GROUP_ROOT_PRESET ? { sessionId: id } : null;
+    (preset === GROUP_ROOT_PRESET && id.startsWith(GROUP_ROOT_SESSION_PREFIX)) ? { sessionId: id } : null;
 }
 export function WorkspaceGroupComposer({ matched, actions, bots, models, createPermissionState, commandServices, executionBridge, managementViews = defaultGroupManagementViews, onOpenSession, t }: {
   executionBridge?: ExecutionBridge; commandServices?: GroupCommandServices; managementViews?: GroupManagementViewStore;

@@ -8,6 +8,7 @@ import { digest, OperationError } from '../common/operations.js';
 import type { MessagingAuthorization } from './core.js';
 import { isLiveScopedCollaboration } from '../supergroup/collaboration.js';
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
+import { NATIVE_ASK_TOOL } from '../common/human-answers.js';
 const reads = new Set(['bot_memory_search', 'bot_memory_list']);
 const teammateKinds = new Set(['dsh-bot-message', 'dsh-bot-message-sent', 'dsh-bot-message-wake']);
 export function teammateTurn(agent: Agent): boolean {
@@ -59,10 +60,13 @@ export class MessagingSafety implements MessagingAuthorization {
         if (exec.name === 'bot_message' && exec.parent !== undefined) return 'bot_message is disabled inside run_code';
         if (!teammateTurn(agent)) return;
         if (!this.active || exec.agent !== agent || exec.parent !== undefined) return 'Teammate tool boundary is unavailable';
+        // The native question card only asks the person, who reads and answers it themselves (live run 2026-12-09:
+        // a teammate's questions woke the chief, which could not ask the user). It runs nothing for the teammate.
+        if (exec.name === NATIVE_ASK_TOOL && !isLiveScopedCollaboration(agent)) return;
         const permitted = reads.has(exec.name) || exec.name === 'bot_message' ||
           (exec.name === 'bot_delegate' && isLiveScopedCollaboration(agent));
         if (!permitted || !ownsWorkerCapability(agent, exec.name))
-          return 'Teammate turns can only use this Bot’s communication and private memory lookup tools';
+          return 'Teammate turns can only use this Bot’s communication, question card and private memory lookup tools';
       };
       const wakeOff = ctx.on('agent/pre-step', async (payload, next) =>
         withoutWakeControls(payload.messages, await next()));

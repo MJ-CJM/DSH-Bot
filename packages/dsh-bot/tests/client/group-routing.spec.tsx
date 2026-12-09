@@ -95,6 +95,9 @@ it('only claims proven group roots, and always yields to native pending interact
     expect(selectGroupComposer({ sessionId: id as never }, f.actions)).toBeNull();
     expect(selectGroupComposer({ sessionId: id as never }, f.actions, 'standard')).toBeNull();
     expect(selectGroupComposer({ sessionId: id as never }, f.actions, GROUP_ROOT_PRESET)).toEqual({ sessionId: id });
+    // A regular conversation switched to the group root mode in the native picker keeps the native composer.
+    const regular = 'session-12345678-1234-1234-1234-123456789abc';
+    expect(selectGroupComposer({ sessionId: regular as never }, f.actions, GROUP_ROOT_PRESET)).toBeNull();
     f.actions.catalog.reset({ groups: [summary()] });
     expect(selectGroupComposer({ sessionId: f.data.group.rootSessionId as never, pendingInteraction: {} as never }, f.actions, GROUP_ROOT_PRESET)).toBeNull();
     expect(selectGroupComposer({ sessionId: f.data.group.rootSessionId as never }, f.actions)).toEqual({ sessionId: f.data.group.rootSessionId });

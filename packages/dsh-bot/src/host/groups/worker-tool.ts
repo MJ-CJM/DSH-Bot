@@ -6,7 +6,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
 import { OperationError, digest } from '../common/operations.js';
-import type { GroupModelSelection } from '../../shared/groups.js';
+import { GROUP_ROOT_SESSION_PREFIX, type GroupModelSelection } from '../../shared/groups.js';
 import type { GroupState } from './state.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { checkSupergroup, reserveSupergroupRequest } from './supergroup-admission.js';
@@ -45,7 +45,7 @@ export function isLiveGroupWorker(agent: Agent): boolean {
 }
 export function hasGroupParent(agent: Agent): boolean {
   // A group-root marker can only remove capabilities, never grant them.
-  return Boolean(agent.session.header.parentSession?.startsWith('group-root-') || getGroupWorkerBinding(agent));
+  return Boolean(agent.session.header.parentSession?.startsWith(GROUP_ROOT_SESSION_PREFIX) || getGroupWorkerBinding(agent));
 }
 export function protectGroupWorker(agent: Agent) {
   if (!hasGroupParent(agent)) return;

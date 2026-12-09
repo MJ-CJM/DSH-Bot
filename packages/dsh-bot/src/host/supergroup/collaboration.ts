@@ -15,6 +15,7 @@ import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
 import { digest, OperationError, redactedErrorMetadata } from '../common/operations.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import type { HumanAnswer } from '../common/human-answers.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 
 /** Issued only by the existing Supergroup work owner, never reconstructed from tool arguments. */
@@ -58,6 +59,8 @@ export interface CollaborationResult {
 export interface CollaborationHooks {
   peerTask?(agent: Agent, targetBotId: string, args: unknown, signal: AbortSignal): Promise<PeerTask | undefined>;
   hasSharedWork?(agent: Agent, targetBotId: string): Promise<boolean>;
+  /** The person's card answers that `args.answerIds` names for this message, checked as for a peer task. */
+  sharedAnswers?(agent: Agent, args: unknown): HumanAnswer[];
   authorize(agent: Agent, targetBotId: string, callId: string, signal: AbortSignal, argumentDigest: string, peer?: PeerTask): Promise<CollaborationScope>;
   reserve(scope: CollaborationScope): Promise<void>;
   finish(scope: CollaborationScope, result: CollaborationResult): Promise<void>;
@@ -86,6 +89,8 @@ export interface CollaborationPrepared {
   argumentDigest: string;
   path: readonly BotKey[];
   promptText: string;
+  /** Card answers the Bot named for this exchange of a shared work; the draft receives them with the task. */
+  userAnswers?: readonly HumanAnswer[];
   maxDepth: number;
   mode: 'ask' | 'notify';
   childId?: string;
@@ -186,18 +191,26 @@ export class ScopedCollaboration {
   }
   async preparePeer(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal) {
     signal.throwIfAborted();
-    if (getScopedCollaborationBinding(agent)) return this.prepare(agent, targetBotId, callId, args, signal);
+    const named = ((args as { answerIds?: readonly string[] }).answerIds ?? []).length > 0;
+    if (getScopedCollaborationBinding(agent)) {
+      // A clean worker has no card answers of its own: refuse answerIds rather than ignore them (review on #92).
+      if (named) throw new OperationError('answers-not-sent');
+      return this.prepare(agent, targetBotId, callId, args, signal);
+    }
     const peer = await this.hooks.peerTask?.(agent, targetBotId, args, signal);
     if (peer) return this.prepare(agent, targetBotId, callId, args, signal, peer);
     if (this.preparations.get(agent)?.has(callId))
       return this.prepare(agent, targetBotId, callId, args, signal);
     // Only an independently established work can authorize an unaddressed task.
     // A global setting alone must never turn an unrelated DM into a shared prompt.
+    // An exchange of a shared work drafts from that work's task: the answers the Bot names go with it, checked as
+    // for a peer task, instead of being dropped while the exchange still completes (review on #92).
     if (this.enabled() && await this.hooks.hasSharedWork?.(agent, targetBotId))
-      return this.prepare(agent, targetBotId, callId, args, signal);
+      return this.prepare(agent, targetBotId, callId, args, signal, undefined, named ? this.hooks.sharedAnswers?.(agent, args) ?? [] : []);
     return undefined;
   }
-  async prepare(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal, peer?: PeerTask): Promise<CollaborationPrepared> {
+  async prepare(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal, peer?: PeerTask,
+    userAnswers: readonly HumanAnswer[] = []): Promise<CollaborationPrepared> {
     if (this.lifetime.signal.aborted || !(peer ? this.registry.config.messagingEnabled : this.enabled())) throw new OperationError('approval-denied');
     signal.throwIfAborted();
     let rows = this.preparations.get(agent);
@@ -215,11 +228,12 @@ export class ScopedCollaboration {
       signal.throwIfAborted();
       return prepared;
     }
-    const task = this.prepareFresh(agent, targetBotId, callId, args, signal, peer);
+    const task = this.prepareFresh(agent, targetBotId, callId, args, signal, peer, userAnswers);
     rows.set(callId, { target: targetBotId, digest: argumentDigest, task });
     try { return await task; } catch (error) { rows.delete(callId); throw error; }
   }
-  private async prepareFresh(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal, peer?: PeerTask): Promise<CollaborationPrepared> {
+  private async prepareFresh(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal, peer?: PeerTask,
+    userAnswers: readonly HumanAnswer[] = []): Promise<CollaborationPrepared> {
     this.messaging();
     const from = getBotBinding(agent), parent = getScopedCollaborationBinding(agent);
     if (!from || parent && (parent.agent !== agent || parent.phase === 'draft')) throw new OperationError('approval-denied');
@@ -243,7 +257,8 @@ export class ScopedCollaboration {
       // Only an exact clean worker may supply a narrower question. Its data-flow label is checked again at dispatch.
       const promptText = parent ? question : scope.text;
       return { agent, target: to, revision: target.updatedAt, presetId: status.presetId, senderPresetId: senderStatus.presetId, scope, callId,
-        argumentDigest: digest(args), path: [...path, to], promptText, maxDepth, mode: proposed.mode === 'notify' ? 'notify' : 'ask' };
+        argumentDigest: digest(args), path: [...path, to], promptText, ...(!parent && userAnswers.length ? { userAnswers } : {}),
+        maxDepth, mode: proposed.mode === 'notify' ? 'notify' : 'ask' };
     } catch (error) {
       // An admission revoked between the work receipt and final preflight must not remain forever prepared.
       await this.hooks.finish(scope, { workId: scope.workId, operationId: scope.operationId,
@@ -298,11 +313,13 @@ export class ScopedCollaboration {
     const sender = await this.registry.get(from.botId), recipient = await this.registry.get(target.botId);
     const identities = { sender: { id: sender.id, name: sender.name }, recipient: { id: recipient.id, name: recipient.name } };
     let actualRequest = prepared.promptText; let labelSessionId: string = agent.session.id;
-    if (!getScopedCollaborationBinding(agent)) {
+    const drafted = !getScopedCollaborationBinding(agent);
+    if (drafted) {
       // A clean sender creates the actual outbound question. The main chat's private proposal is not a payload.
       const draftPrompt = JSON.stringify({ kind: 'dsh-bot-message-draft', mode: prepared.mode,
         instruction: en.tools['bot_supergroup.messageDraftInstructions'], ...identities,
-        recipient: { ...identities.recipient, description: recipient.description ?? '' }, userTask: scope.text });
+        recipient: { ...identities.recipient, description: recipient.description ?? '' },
+        userTask: prepared.userAnswers?.length ? JSON.stringify({ request: scope.text, userAnswers: prepared.userAnswers }) : scope.text });
       const draft = await this.child(prepared, workSignal, from, prepared.senderPresetId, draftPrompt, 'draft');
       if (draft.status !== 'completed') {
         const failed: CollaborationResult = { workId: scope.workId, operationId: scope.operationId,
@@ -316,7 +333,7 @@ export class ScopedCollaboration {
     await check();
     const request = await messaging.projectScoped({ workId: scope.workId, operationId: scope.operationId,
       origin: { bot: scope.owner, sessionId: scope.origin.session.id, userMessageId: scope.messageId },
-      from, to: target, content: actualRequest, kind: 'request', mode: prepared.mode, labelSessionId,
+      from, to: target, content: actualRequest, kind: 'request', mode: prepared.mode, labelSessionId, drafted,
       readers: scope.readers, check, signal: workSignal });
     prepared.requestMessageId = request.messageId;
     if (prepared.mode === 'notify') {

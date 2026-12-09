@@ -77,6 +77,10 @@ export class Groups {
     await this.roots.start();
   }
   open(...args: Parameters<GroupRoots['open']>) { return this.roots.open(...args); }
+  /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
+  isRoot(sessionId: string): boolean {
+    return [...this.state.table('groups').entries()].some(([, group]) => group.rootSessionId === sessionId);
+  }
   deleteGroup(key: GroupKey, expectedRevision: number) { return this.deletion.remove(key, expectedRevision); }
   create(value: unknown) { return this.membership.create(value); }
   createSupergroup(value: unknown, authority: SupergroupAuthority) { return this.membership.create(value, authority); }

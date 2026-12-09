@@ -39,6 +39,8 @@ import { BOT_MANAGE_TOOL_NAME, registerBotPresetManage } from './tools/bot-manag
 import { registerBotPresetActivity } from './activity/tracker.js';
 import { BOT_DELEGATE_TOOL_NAME, registerDelegateTool } from './delegate/tool.js';
 import { registerSupergroupTool } from './supergroup/tool.js';
+import { protectMainEntry } from './main-entry.js';
+import { teammatesGuidance } from './messaging/guidance.js';
 
 // Compatibility only: do not pass retired local tools to native restrict(),
 // which rejects unknown names. Keep unrelated unknown names strict.
@@ -125,9 +127,14 @@ export function apply(ctx: Context, config: Config): void {
     const presetScope = scopeOf(ctx);
     if (!presetScope) throw new Error('Bot context requires a preset scope');
     const ownsPreset = (agent: Agent) => scopeChainOf(scopeOf(agent.ctx)).includes(presetScope);
+    // Each time an Agent leaves this Bot's mode its entry count moves on. A preparation that started
+    // for an earlier entry stops at its next await instead of writing into the current one (#92 review).
+    const leaves = new WeakMap<Agent, number>();
     let stopped = false;
     const prepare = async (agent: Agent, source: SessionStartSource) => {
       if (bindings.has(agent)) throw new Error(`Agent ${agent.id} already has a Bot binding`);
+      const entry = leaves.get(agent) ?? 0;
+      const current = () => !stopped && ownsPreset(agent) && (leaves.get(agent) ?? 0) === entry;
       const groupBinding = getGroupWorkerBinding(agent);
       const groupChild = hasGroupParent(agent);
       const workerMode = groupBinding && groupWorkerMode(agent, groupBinding);
@@ -152,16 +159,17 @@ export function apply(ctx: Context, config: Config): void {
       // Newer Hosts freeze the route before agent/request. rc.2 uses the assembly hooks below.
       const selection = (agent as Agent & { model?: { select(value: NonNullable<typeof model>): void;
         current?(): { provider: string; model: string } | undefined } }).model;
+      // The model list is read asynchronously; a conversation that left this Bot meanwhile keeps its own model.
       if (model && (shouldUseBotModel(agent) || scoped && bot.builtinRole === 'sidekick')) {
         await validateModel();
-        selection?.select(model);
+        if (current()) selection?.select(model);
       } else if (model && selection && bot.builtinRole === 'sidekick' && !getGroupWorkerBinding(agent)?.modelSelection) {
         // A Sidekick runs only on its own chosen model, so that model also applies to a chat that
         // already has history (desktop 2026-12-03). An unavailable model must not stop the chat from
         // opening; the route check then explains it when a run starts.
-        try { await validateModel(); selection.select(model); } catch { /* reported by the route check */ }
+        try { await validateModel(); if (current()) selection.select(model); } catch { /* reported by the route check */ }
       }
-      if (stopped) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unloading`);
+      if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
       const admission = ctx.dshBots.memoryAdmission;
       admission?.protect(agent);
       const memory = !cleanTask && memoryPolicy.enabled ? ctx.dshBots.memoryFor(botId) : undefined;
@@ -190,7 +198,7 @@ export function apply(ctx: Context, config: Config): void {
           ].join(' ');
         } else if (groupChild) homeText = 'Use the shared group question and your available Bot tools. Other Bots’ private conversations are unavailable.';
       }
-      if (stopped || !ownsPreset(agent)) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
+      if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
       const retainedGuards: Array<() => void> = [];
       const dispose = agent.ctx.effect(() => {
         const releases: Array<() => void> = [];
@@ -286,6 +294,7 @@ export function apply(ctx: Context, config: Config): void {
             }
           }
           bindings.set(agent, binding);
+          if (!child && !groupChild && !scoped) releases.push(protectMainEntry(ctx, agent, binding));
           if (!readOnlyGroupFollowUp && !bot.tools.deny.includes('bot_supergroup') && !agent.session.header.parentSession) {
             releases.push(registerSupergroupTool(agent));
           }
@@ -307,19 +316,7 @@ export function apply(ctx: Context, config: Config): void {
               releases.push(registerMessageTool(agent, safety));
               if (!agent.session.header.parentSession) releases.push(registerResultRecall(agent, ctx.dshBots));
               releases.push(agent.ctx.systemPrompt.context({ name: 'dsh-bot:teammates', order: memorySectionOrder, required: true,
-                interpolate: false, text: () => {
-                  const rows = ctx.dshBots.directorySnapshot().filter((b) => b.id !== botId)
-                    .map((b) => ({ ...b, description: [...b.description].slice(0, 160).join('') }));
-                  let text = `${en.tools['bot_message.peerGuidance']}\n`;
-                  if (ctx.dshBots.config.supergroup.enabled) text += `${en.tools['bot_supergroup.collaborationGuidance']}\n`;
-                  let incomplete = false;
-                  for (const row of rows) {
-                    const line = `${JSON.stringify(row)}\n`;
-                    if (Buffer.byteLength(text + line) > ctx.dshBots.config.messageDirectoryBytes - 100) { incomplete = true; break; }
-                    text += line;
-                  }
-                  return text + (incomplete ? 'Directory incomplete. Use bot_message action=list to page through all teammates.' : '');
-                } }));
+                interpolate: false, text: () => teammatesGuidance(agent, ctx.dshBots, botId) }));
             }
           }
           releases.push(
@@ -443,17 +440,44 @@ export function apply(ctx: Context, config: Config): void {
         for (const name of deny.filter(name => name.startsWith('mcp__') && (!(cleanTask || groupChild) || executionWorker))) {
           if (!agent.ctx.tools.get(name, agent)) throw new Error(`Bot deny names unavailable connector tool ${name}`);
         }
-        if (stopped) throw new DshBotError('bot/unavailable', 'Bot context is unloading');
+        if (!current()) throw new DshBotError('bot/unavailable', 'Bot context is unloading or was left');
       } catch (error) {
         await cleanup();
         throw error;
       }
     };
-    const offCreated = ctx.on('agent/created', async ({ agent, source }) => { await prepare(agent, source); return undefined; });
+    // One preparation per Agent at a time: creation, a native preset switch and
+    // the Bot main recovery can all ask for the same Agent.
+    const preparing = new Map<Agent, Promise<void>>();
+    const prepareOnce = (agent: Agent, source: SessionStartSource, afterSiblings = false) => {
+      const pending = preparing.get(agent);
+      if (pending) return pending;
+      const run = (async () => {
+        // Selection listeners run synchronously in turn; the preset being left
+        // releases its binding in its own listener, so start after them.
+        if (afterSiblings) await Promise.resolve();
+        if (!agents.has(agent)) await prepare(agent, source);
+      })().finally(() => { if (preparing.get(agent) === run) preparing.delete(agent); });
+      preparing.set(agent, run);
+      return run;
+    };
+    const offCreated = ctx.on('agent/created', async ({ agent, source }) => { await prepareOnce(agent, source); return undefined; });
     const offSelected = ctx.on('agent-preset/selected', (sessionId) => {
       const agent = ctx.agents.get(sessionId);
-      const cleanup = agent && agents.get(agent);
-      if (!agent || !cleanup || ownsPreset(agent)) return;
+      if (!agent) return;
+      // Native blank preset selection recomposes in place without replaying
+      // agent/created (#91): an Agent entering this Bot is prepared here.
+      if (ownsPreset(agent)) {
+        if (agents.has(agent)) return;
+        return prepareOnce(agent, 'resume', true).catch(() => {
+          ctx.logger.warn(`[dsh-bot] Bot context unavailable after preset selection bot=${botId}`);
+        });
+      }
+      // Leaving: a later return to this Bot is a new entry with its own preparation.
+      leaves.set(agent, (leaves.get(agent) ?? 0) + 1);
+      preparing.delete(agent);
+      const cleanup = agents.get(agent);
+      if (!cleanup) return;
       // Retain egress and onboarding guards when a turnless record still
       // carries business content, pending input, or prior data-flow facts.
       let disposable = false;
@@ -470,7 +494,7 @@ export function apply(ctx: Context, config: Config): void {
     blankPreparations.set(presetScope, async (agent, expected) => {
       if (!ownsPreset(agent) || expected.botId !== botId || expected.botCreatedAt !== binding.botCreatedAt)
         throw new DshBotError('bot/conflict', 'Bot preset scope changed');
-      if (!agents.has(agent)) await prepare(agent, 'resume');
+      await prepareOnce(agent, 'resume');
     });
     return async () => {
       stopped = true;

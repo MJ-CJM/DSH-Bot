@@ -1,0 +1,41 @@
+.report {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: normal;
+}
+.action {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dsw-alias-state-business-primary);
+  font: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.action:hover {
+  text-decoration: underline;
+}
+.action:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+.status {
+  color: var(--dsw-alias-label-secondary);
+}
+.text {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: min(360px, 100%);
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 8px;
+  padding: 8px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  resize: vertical;
+}

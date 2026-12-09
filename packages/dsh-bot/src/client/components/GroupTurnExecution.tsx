@@ -2,7 +2,7 @@ import { defaultStatisticsTurn, statisticsDeliveries } from '../group-statistics
 import { RelayDetails } from './RelayDetails.js';
 import { GroupMemberStatistics } from './GroupStatistics.js';
 import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
-import { useCallback, useId, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { PropsLocale, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupTurn, GroupView } from '../../shared/groups.js';
 import { sameBot } from '../../shared/identity.js';
@@ -12,6 +12,7 @@ import type { BotCatalog } from '../state.js';
 import type { ExecutionBridge } from '../group-execution.js';
 import { GroupMemberProcess, GroupPermissionDenialProbe } from './GroupMemberProcess.js';
 import { BotAvatar } from './BotAvatar.js';
+import { ReportIssue } from './ReportIssue.js';
 import { groupFailureCode, groupFailureText } from '../group-failure.js';
 import { groupMemoryWriteCounts, guestQuestionStatus } from '../group-management.js';
 import { exportStatusKey, GroupTurnAttention, turnExportStatus } from './GroupExportReview.js';
@@ -113,11 +114,11 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
       {t('groups.permissionDenied', { names: new Intl.ListFormat(t('activity.locale'), { type: 'conjunction' }).format(deniedNames) })}</p>}
     {/* A failed member without a reply message would otherwise show its cause only inside the collapsed details. */}
     {deliveries.flatMap(delivery => delivery.state === 'failed' && delivery.failure && !delivery.outputMessageId ? [{ delivery, failure: delivery.failure }] : [])
-      .map(({ delivery, failure }) => <p key={delivery.id} role="status" className={styles.memberFailure} data-group-member-failure={delivery.id}>
+      .map(({ delivery, failure }) => <Fragment key={delivery.id}><p role="status" className={styles.memberFailure} data-group-member-failure={delivery.id}>
         {t('groups.memberFailed', { name: nameOf(delivery), reason: groupFailureText(failure, t) })}
         {groupFailureCode(failure) && <span className={styles.failureCode}>{groupFailureCode(failure)}</span>}
         {failure.requestId && <span>{t('groups.failureRequestId')} <code className={styles.failureRequestId}>{failure.requestId}</code></span>}
-      </p>)}
+      </p><ReportIssue feature="groups" code={failure.code} status={failure.status} t={t} /></Fragment>)}
     {!turn.guestQuestion?.via && !expanded && exportState === 'groups.export.pending' && <p role="status">{t('groups.export.pending')}</p>}
     {hasReview && <GroupExportQueueLink view={view} actions={actions} t={t} />}
     {exportState === 'groups.export.expiredStatus' && <GroupExportQueueLink view={view} actions={actions} stale t={t} />}
