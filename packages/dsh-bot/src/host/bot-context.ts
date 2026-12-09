@@ -40,6 +40,7 @@ import { registerBotPresetActivity } from './activity/tracker.js';
 import { BOT_DELEGATE_TOOL_NAME, registerDelegateTool } from './delegate/tool.js';
 import { registerSupergroupTool } from './supergroup/tool.js';
 import { protectMainEntry } from './main-entry.js';
+import { teammatesGuidance } from './messaging/guidance.js';
 
 // Compatibility only: do not pass retired local tools to native restrict(),
 // which rejects unknown names. Keep unrelated unknown names strict.
@@ -315,19 +316,7 @@ export function apply(ctx: Context, config: Config): void {
               releases.push(registerMessageTool(agent, safety));
               if (!agent.session.header.parentSession) releases.push(registerResultRecall(agent, ctx.dshBots));
               releases.push(agent.ctx.systemPrompt.context({ name: 'dsh-bot:teammates', order: memorySectionOrder, required: true,
-                interpolate: false, text: () => {
-                  const rows = ctx.dshBots.directorySnapshot().filter((b) => b.id !== botId)
-                    .map((b) => ({ ...b, description: [...b.description].slice(0, 160).join('') }));
-                  let text = `${en.tools['bot_message.peerGuidance']}\n`;
-                  if (ctx.dshBots.config.supergroup.enabled) text += `${en.tools['bot_supergroup.collaborationGuidance']}\n`;
-                  let incomplete = false;
-                  for (const row of rows) {
-                    const line = `${JSON.stringify(row)}\n`;
-                    if (Buffer.byteLength(text + line) > ctx.dshBots.config.messageDirectoryBytes - 100) { incomplete = true; break; }
-                    text += line;
-                  }
-                  return text + (incomplete ? 'Directory incomplete. Use bot_message action=list to page through all teammates.' : '');
-                } }));
+                interpolate: false, text: () => teammatesGuidance(agent, ctx.dshBots, botId) }));
             }
           }
           releases.push(

@@ -2139,4 +2139,5 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
   - 记忆确认（`bot_memory_confirm`）是用户为事实作证，不由 Bot 代替。管理 Bot、主动跟进等其他审批也不变。
   - 「工作区内修改」（`ask`）下照旧逐次确认。
 - **只有 `never` 时：** 上文的固定说明和拒绝文案只在「`never` 但不是完全权限」时使用。键名改为 `tools.bot_message.approvalOffNotice`、`approvalOffReply`、`approvalOffSend` 和 `tools.bot_delegate.approvalOff`，文案改为提示切到「完全权限」或「工作区内修改」。
-- **验证：** `tests/messaging-service.spec.ts` 新增 1 项：完全权限下私密回答和 `sharePrivate` 发送直接送达，不调用 `approval.request`；外部目标仍请求确认并被拒；切回 `ask` 后同一发送请求确认。新文件 `tests/full-access-collaboration.spec.ts` 4 项：完全权限下委派直接开始；`never` 加工作区沙箱仍说明、不委派；完全访问沙箱加 `ask` 仍确认；插话在完全权限下不确认，在 `ask` 下确认。让 `fullAccess` 恒为 false 后，三项完全权限测试失败（已实测）。
+- **告诉模型（桌面实测后补充）：** 只放开插件的确认还不够。DSH 在 `never` 下给模型的固定说明是「需要审批的操作会被自动拒绝」，总管又在对话里见过几次旧版的拒绝，于是收到队友提问后不再尝试回复，只在自己的对话里作答（桌面 15:42）。现在每次请求的 `dsh-bot:teammates` 上下文在「完全权限」下多一段说明（`tools.bot_message.fullAccessGuidance`）：回答队友、发消息、插话和委派都直接送达，那条通用说明和此前的拒绝不适用，队友提问用 `action=reply` 回答。文本由 `src/host/messaging/guidance.ts` 的 `teammatesGuidance()` 生成。
+- **验证：** `tests/messaging-service.spec.ts` 新增 1 项：完全权限下私密回答和 `sharePrivate` 发送直接送达，不调用 `approval.request`；外部目标仍请求确认并被拒；切回 `ask` 后同一发送请求确认。新文件 `tests/full-access-collaboration.spec.ts` 4 项：完全权限下委派直接开始；`never` 加工作区沙箱仍说明、不委派；完全访问沙箱加 `ask` 仍确认；插话在完全权限下不确认，在 `ask` 下确认。让 `fullAccess` 恒为 false 后，三项完全权限测试失败（已实测）。另有 1 项：只有「完全权限」时 `teammatesGuidance()` 才带这段说明。

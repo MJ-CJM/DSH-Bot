@@ -13,6 +13,8 @@ import { registerDelegateTool } from '../src/host/delegate/tool.js';
 import { fullAccess } from '../src/host/common/confirmations.js';
 import { registerMessageTool } from '../src/host/messaging/tool.js';
 import { MessagingSafety } from '../src/host/messaging/safety.js';
+import { teammatesGuidance } from '../src/host/messaging/guidance.js';
+import { Config as RegistryConfig } from '../src/host/registry-config.js';
 import en from '../locale/en.json' with { type: 'json' };
 
 // Desktop 「完全权限」 = approval never + sandbox danger-full-access (#92): the Bot decides its own delegation.
@@ -93,4 +95,17 @@ test('Full access lets a Bot interrupt a teammate without a confirmation, and as
     expect(send).toHaveBeenCalledOnce();
     expect(f.approvals).toHaveBeenCalledTimes(asked);
   }
+});
+
+test('the teammate guidance tells only a Full access Bot that replies go through directly', () => {
+  const registry = { config: RegistryConfig({}), directorySnapshot: () => [
+    { id: 'alpha', name: 'Alpha', description: 'Owner' }, { id: 'beta', name: 'Beta', description: 'Teammate' }] } as unknown as Parameters<typeof teammatesGuidance>[1];
+  const agent = (policy: 'ask' | 'never', mode: string) => ({ session: {}, ctx: { get: (name: string) =>
+    name === 'approval' ? { overrideOf: () => undefined, config: { policy } } : name === 'sandboxPolicy' ? { resolve: () => ({ mode }) } : undefined } }) as unknown as Agent;
+  const full = teammatesGuidance(agent('never', 'danger-full-access'), registry, 'alpha');
+  expect(full).toContain(en.tools['bot_message.fullAccessGuidance']);
+  expect(full).toContain('"id":"beta"');
+  expect(full).not.toContain('"id":"alpha"');
+  for (const [policy, mode] of [['ask', 'danger-full-access'], ['never', 'workspace-write']] as const)
+    expect(teammatesGuidance(agent(policy, mode), registry, 'alpha')).not.toContain(en.tools['bot_message.fullAccessGuidance']);
 });
