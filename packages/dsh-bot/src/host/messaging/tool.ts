@@ -12,6 +12,9 @@ import type { MessagingSafety } from './safety.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
+import { Config as SupergroupSettings } from '../supergroup/config.js';
+import { hasOperationCode } from '../../shared/operation-errors.js';
+import { HarnessError } from '@deepseek-ai/dsh-llm';
 export function registerMessageTool(agent: Agent, safety: MessagingSafety): () => void {
   const ctx = agent.ctx;
   const registry = ctx.get('dshBots');
@@ -21,6 +24,18 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
   const owning = async () => getScopedCollaborationBinding(agent)?.bot ?? current().exact(agent);
   const stamp = async (input: MessageToolInput, exec: ToolExecution, target: unknown) => digest([input, target, invocation(agent, exec), await registry.get((await owning()).botId), agent.session.snapshotEvents().filter((e) => e.type === 'user/message').map((e) => e.type === 'user/message' ? e.data.id : '')]);
   let active = true;
+  /** A teammate exchange that ended must not read as an approval rejection (live run 2026-12-09: the model blamed
+   * approval and told the user to change the permission mode). */
+  const exchangeEnded = (error: unknown, to: string) => {
+    const said = agent.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
+    const text = said?.type === 'user/message' ? said.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
+    const tools = (/\p{Script=Han}/u.test(text) ? zh : en).tools;
+    if (hasOperationCode(error, 'exchange-closed')) return new HarnessError(tools['bot_message.exchangeClosed'], 'automation/exchange-closed');
+    if (error !== 'deadline') return error;
+    const minutes = String(Math.max(1, Math.round(SupergroupSettings(registry.config.supergroup).timeoutMs / 60000)));
+    return new HarnessError(tools['bot_message.exchangeTimedOut'].replace('{to}', () => to).replace('{minutes}', () => minutes),
+      'automation/exchange-timeout');
+  };
   const read = async (exec: ToolExecution) => {
     exec.signal.throwIfAborted();
     if (!active || !safety.active || exec.agent !== agent || exec.parent !== undefined)
@@ -104,12 +119,14 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
           return { items };
         }
         const collaboration = ctx.get('dshBotCollaboration');
-        const prepared = input.action === 'send' && input.priority === 'normal' && !input.sharePrivate
-          ? await collaboration?.preparePeer(agent, input.to, invocation(agent, exec), input, exec.signal) : undefined;
-        if (prepared) {
-          if (!collaboration) throw new OperationError('unavailable');
-          return { ...await collaboration.execute(prepared, input, exec.signal) };
-        }
+        try {
+          const prepared = input.action === 'send' && input.priority === 'normal' && !input.sharePrivate
+            ? await collaboration?.preparePeer(agent, input.to, invocation(agent, exec), input, exec.signal) : undefined;
+          if (prepared) {
+            if (!collaboration) throw new OperationError('unavailable');
+            return { ...await collaboration.execute(prepared, input, exec.signal) };
+          }
+        } catch (error) { throw exchangeEnded(error, input.action === 'send' ? input.to : ''); }
         if (getScopedCollaborationBinding(agent)) throw new OperationError('approval-denied');
         if (typeof target === 'string') throw new OperationError('invalid');
         exec.signal.throwIfAborted();

@@ -2141,3 +2141,29 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 - **只有 `never` 时：** 上文的固定说明和拒绝文案只在「`never` 但不是完全权限」时使用。键名改为 `tools.bot_message.approvalOffNotice`、`approvalOffReply`、`approvalOffSend` 和 `tools.bot_delegate.approvalOff`，文案改为提示切到「完全权限」或「工作区内修改」。
 - **告诉模型（桌面实测后补充）：** 只放开插件的确认还不够。DSH 在 `never` 下给模型的固定说明是「需要审批的操作会被自动拒绝」，总管又在对话里见过几次旧版的拒绝，于是收到队友提问后不再尝试回复，只在自己的对话里作答（桌面 15:42）。现在每次请求的 `dsh-bot:teammates` 上下文在「完全权限」下多一段说明（`tools.bot_message.fullAccessGuidance`）：回答队友、发消息、插话和委派都直接送达，那条通用说明和此前的拒绝不适用，队友提问用 `action=reply` 回答。文本由 `src/host/messaging/guidance.ts` 的 `teammatesGuidance()` 生成。
 - **验证：** `tests/messaging-service.spec.ts` 新增 1 项：完全权限下私密回答和 `sharePrivate` 发送直接送达，不调用 `approval.request`；外部目标仍请求确认并被拒；切回 `ask` 后同一发送请求确认。新文件 `tests/full-access-collaboration.spec.ts` 4 项：完全权限下委派直接开始；`never` 加工作区沙箱仍说明、不委派；完全访问沙箱加 `ask` 仍确认；插话在完全权限下不确认，在 `ask` 下确认。让 `fullAccess` 恒为 false 后，三项完全权限测试失败（已实测）。另有 1 项：只有「完全权限」时 `teammatesGuidance()` 才带这段说明。
+
+### 派活时用户的回答没送到、第二次交换被期限中止（2026-12-09，#92）
+
+- **桌面实测（19:02–19:05）：** 用户让总管请深度调研写 loop transformer 报告。深度调研先回了拆题和问题，总管用原生问题卡片问用户，用户选了四项，总管再把确认口径发给深度调研。三处出错：
+  - 发出去的不是总管写的口径。不在协作子任务里的发送方，消息由一个「起草」子会话按用户原话重写（主对话的私有草稿不作为正文，原设计不变）。起草只拿到用户那句「写个 loop transformer 的报告」和上一轮问答，看不到卡片里的回答，于是写成「用户没回答六项，建议按默认开工、读者为研究者」。
+  - 同一条用户消息下的所有交换共用一个协作任务（`peer:` 开头），期限从第一次发送算起 5 分钟（`supergroup.timeoutMs`）。中途问用户用掉了大部分时间，第二次交换在深度调研作答时被中止，总管收到 `Error: deadline`。
+  - 之后总管重发两次，分别得到 `conflict`（引用了已取消的那次交换）和 `approval-denied`（协作任务已取消）。两者都和审批无关，但总管据此判断「确认被自动拒了」，建议用户把审批改回「会询问」。
+  - 总管还把重写后的回执副本当成「另一条通道里有人改了口径」：副本只写着「队友交换记录」，没说是代它发出的版本。
+- **原生问题卡片的记录格式：** 来源是桌面会话记录（只读）。DSH 原生工具名是 `ask_user_question`（插件已列在 `data-flow/native-tools.ts`），会话里记作：
+  - 公开会话事件 `tool/call`：`name` 为该工具名，`arguments` 为 `{"questions":[{"id","header","question","options":[{"label","description"}]}]}`；
+  - 对应的 `tool/result`：`message.content[0].text` 为 `{"answers":[{"id","selected":[选项文字],"custom"?:自填文字}]}`。没有得到回答时是 `isError: true` 的错误结果（桌面记录里有 2 次）。
+  - 锁定 rc.2 的已安装包里只有客户端把这个工具名归到「questions」显示，宿主实现不在其中。参考源码目录本机已不存在，所以格式以桌面记录为准，尚未对照源码。
+- **改动：**
+  - 起草带上回答：`src/host/supergroup/human-answers.ts` 的 `humanAnswers()` 读取用户最新消息之后、同一会话里该工具的成功结果，配上问题文字，得到 `{question, answer}` 列表。错误、压缩后无法解析或非该工具的结果都跳过，总量受 `messageMaxBytes` 限制，超出时保留最近的回答。有回答时起草输入为 `{"request": 原话, "userAnswers": [...]}`，追问时在原有的 `followUp`、上一轮问答之外加 `userAnswers`。起草指令（中英 `tools.bot_supergroup.messageDraftInstructions`）补充：如实转达这些回答，已回答的项不另提默认值，不说用户没回答。用户读过问题并亲自作答，所以按本轮的用户输入对待，和用户原话同等；主对话的其余内容仍不进入起草。
+  - 期限按交换顺延：`authorizeCollaboration()` 为同一条用户消息新增一次交换时，若协作任务仍在运行或已正常结束，期限改为「现在 + `timeoutMs`」，并重新设定计时器（`armDeadline()`）。总次数仍受 `maxRequests`（默认 24）限制。已取消（用户停止、超时、模式变更、重启）的任务不重开。
+  - 准确的错误：新增操作码 `dsh-bot/exchange-closed`，用于 `peer:` 任务已取消、已失效或过期，以及追问引用的交换已结束、失败或找不到。`bot_message` 把它和超时（中止原因 `deadline`）转成中英文说明：`tools.bot_message.exchangeClosed`、`tools.bot_message.exchangeTimedOut`，HarnessError 码分别为 `automation/exchange-closed`、`automation/exchange-timeout`。说明里写明这不是审批拒绝、改审批没用、不要重试，并请用户发新消息继续。非 `peer:` 的群协作任务仍报 `approval-denied`，不变。
+  - 回执写清：插件起草的请求在发送方主对话里的副本，改用 `scopedSentNote`：Host 按用户原话起草并原样送达，你写的正文没有原样发出，答复会作为工具结果返回，不要重发。收件方的副本和答复副本仍用原来的「Record only」说明。卡片仍从最后一行读取正文，显示不变。
+- **验证：**
+  - `tests/supergroup-service.spec.ts` 新增 3 项：
+    - 起草输入带上本轮卡片回答，不带更早的回答、错误结果和其他工具的结果，也不带主对话草稿；没有回答时仍是原话；
+    - 4 分钟后的第二次交换得到从自己开始的完整期限，越过第一次的期限仍在运行；已正常结束且过期的任务还能开始新交换；交换超出自己的期限后被取消，此后再发报 `exchange-closed`；
+    - 追问引用已结束的交换报 `exchange-closed`。
+  - `tests/scoped-message-projection.spec.ts` 新增 1 项：起草请求的发送方副本用新说明，收件方仍是记录说明，卡片正文不变。
+  - `tests/full-access-collaboration.spec.ts` 新增 1 项：交换结束和超时都返回说明文字，不含 `approval-denied`。
+  - 把 `supergroup/service.ts` 退回改动前，上面 3 项服务层测试都失败（已实测）。
+  - 桌面实测（review24）：用户的四项卡片回答写进了实际发出的消息，发送副本用新说明，交换一次完成。期限顺延和新错误说明没有在桌面触发。见 `docs/verification/review-2026-12-02-desktop-install.md`。

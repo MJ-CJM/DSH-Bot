@@ -298,7 +298,8 @@ export class ScopedCollaboration {
     const sender = await this.registry.get(from.botId), recipient = await this.registry.get(target.botId);
     const identities = { sender: { id: sender.id, name: sender.name }, recipient: { id: recipient.id, name: recipient.name } };
     let actualRequest = prepared.promptText; let labelSessionId: string = agent.session.id;
-    if (!getScopedCollaborationBinding(agent)) {
+    const drafted = !getScopedCollaborationBinding(agent);
+    if (drafted) {
       // A clean sender creates the actual outbound question. The main chat's private proposal is not a payload.
       const draftPrompt = JSON.stringify({ kind: 'dsh-bot-message-draft', mode: prepared.mode,
         instruction: en.tools['bot_supergroup.messageDraftInstructions'], ...identities,
@@ -316,7 +317,7 @@ export class ScopedCollaboration {
     await check();
     const request = await messaging.projectScoped({ workId: scope.workId, operationId: scope.operationId,
       origin: { bot: scope.owner, sessionId: scope.origin.session.id, userMessageId: scope.messageId },
-      from, to: target, content: actualRequest, kind: 'request', mode: prepared.mode, labelSessionId,
+      from, to: target, content: actualRequest, kind: 'request', mode: prepared.mode, labelSessionId, drafted,
       readers: scope.readers, check, signal: workSignal });
     prepared.requestMessageId = request.messageId;
     if (prepared.mode === 'notify') {

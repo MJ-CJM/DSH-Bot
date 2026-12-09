@@ -8,6 +8,7 @@ export const OPERATION_CODES = {
   unsupported: 'dsh-bot/unsupported',
   'approval-denied': 'dsh-bot/approval-denied',
   'budget-exhausted': 'dsh-bot/budget-exhausted',
+  'exchange-closed': 'dsh-bot/exchange-closed',
   'route-loop': 'dsh-bot/route-loop',
   'member-limit': 'dsh-bot/member-limit',
   'mention-not-member': 'dsh-bot/mention-not-member',

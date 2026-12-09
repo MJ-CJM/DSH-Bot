@@ -109,3 +109,25 @@ test('the teammate guidance tells only a Full access Bot that replies go through
   for (const [policy, mode] of [['ask', 'danger-full-access'], ['never', 'workspace-write']] as const)
     expect(teammatesGuidance(agent(policy, mode), registry, 'alpha')).not.toContain(en.tools['bot_message.fullAccessGuidance']);
 });
+
+test('an ended or timed-out teammate exchange is not reported as an approval rejection', async () => {
+  for (const [failure, key, code] of [
+    [Object.assign(new Error('DSH-Bot: exchange-closed'), { code: 'dsh-bot/exchange-closed' }), 'bot_message.exchangeClosed', 'automation/exchange-closed'],
+    ['deadline', 'bot_message.exchangeTimedOut', 'automation/exchange-timeout'],
+  ] as const) {
+    const f = await setup('never', 'danger-full-access');
+    f.ctx.provide('dshBotMessaging', { exact: async () => ({ botId: 'alpha', botCreatedAt: 1 }), send: vi.fn(),
+      provenance: () => ({ userMessageId: 'human' }), store: { get: () => undefined } } as unknown as Context['dshBotMessaging']);
+    f.ctx.provide('dshBotCollaboration', { preparePeer: async () => ({ scope: {} }),
+      execute: async () => { throw failure; } } as unknown as Context['dshBotCollaboration']);
+    registerMessageTool(f.owner, new MessagingSafety());
+    const result = await f.ctx.tools.execute({ agent: f.owner, name: 'bot_message',
+      arguments: { action: 'send', to: 'beta', mode: 'ask', content: 'Use the confirmed scope' },
+      callId: ToolCallId(`ended-${code}`), signal: new AbortController().signal });
+    expect(result.isError).toBe(true);
+    const text = JSON.stringify(result);
+    expect(text).toContain(JSON.stringify(en.tools[key].replace('{to}', 'beta').replace('{minutes}', '5')).slice(1, 80));
+    expect(text).toContain('not an approval rejection');
+    expect(text).not.toContain('approval-denied');
+  }
+});

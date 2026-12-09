@@ -1,0 +1,47 @@
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import { z } from 'zod';
+
+/** The native question tool. Its answers come from the person through the native question card. */
+export const NATIVE_ASK_TOOL = 'ask_user_question';
+const callSchema = z.object({ questions: z.array(z.object({ id: z.string(), question: z.string().optional(),
+  header: z.string().optional() })) });
+const resultSchema = z.object({ answers: z.array(z.object({ id: z.string(), selected: z.array(z.string()).default([]),
+  custom: z.string().optional() })) });
+export interface HumanAnswer { question: string; answer: string }
+
+/**
+ * The person's own answers to native questions asked after their latest message (live run 2026-12-09: a confirmed
+ * report scope was dropped because the clean draft saw only "写个 loop transformer 的报告"). The person read each
+ * question and chose or typed the answer, so it is their input for this turn, like the message itself. Errors,
+ * compacted or malformed results are skipped. The most recent answers are kept within `maxBytes`.
+ */
+export function humanAnswers(agent: Agent, messageId: string, maxBytes: number): HumanAnswer[] {
+  const events = agent.session.snapshotEvents();
+  const start = events.findLastIndex(event => event.type === 'user/message' && event.data.id === messageId);
+  if (start < 0) return [];
+  const calls = new Map<string, z.output<typeof callSchema>['questions']>(), answers: HumanAnswer[] = [];
+  for (const event of events.slice(start + 1)) {
+    if (event.type === 'tool/call' && event.data.name === NATIVE_ASK_TOOL) {
+      const parsed = parseJson(callSchema, event.data.arguments);
+      if (parsed) calls.set(event.data.callId, parsed.questions);
+      continue;
+    }
+    if (event.type !== 'tool/result' || event.data.message.isError) continue;
+    const questions = calls.get(event.data.message.toolCallId);
+    calls.delete(event.data.message.toolCallId);
+    const content = event.data.message.content;
+    if (!questions || content.length !== 1 || content[0]?.type !== 'text') continue;
+    for (const row of parseJson(resultSchema, content[0].text)?.answers ?? []) {
+      const asked = questions.find(question => question.id === row.id);
+      const answer = [...row.selected, ...(row.custom?.trim() ? [row.custom.trim()] : [])].join('; ');
+      const question = asked?.question?.trim() || asked?.header?.trim();
+      if (question && answer) answers.push({ question, answer });
+    }
+  }
+  while (answers.length && Buffer.byteLength(JSON.stringify(answers)) > maxBytes) answers.shift();
+  return answers;
+}
+function parseJson<S extends z.ZodType>(schema: S, text: string): z.output<S> | undefined {
+  try { const parsed = schema.safeParse(JSON.parse(text)); return parsed.success ? parsed.data : undefined; }
+  catch { return undefined; }
+}

@@ -1101,3 +1101,70 @@ test('real Supergroup + ScopedCollaboration preserves delegate and shared-work b
     } finally { await f.service.close(); }
   }
 });
+
+// Live run 2026-12-09 (#92): the clean draft dropped the person's answers, and the shared window cancelled a later exchange.
+test('the clean draft carries the answers the person gave to native questions in this turn', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const ask = (callId: string, questions: unknown) => ({ type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions }) } });
+  const answer = (callId: string, value: unknown, isError = false) => ({ type: 'tool/result', seq: 0, data: { turn: 1, step: 1,
+    message: { role: 'tool', toolCallId: callId, isError, content: [{ type: 'text', text: typeof value === 'string' ? value : JSON.stringify(value) }] } } });
+  try {
+    f.events([
+      ask('old', [{ id: 'old', question: 'An earlier question' }]), answer('old', { answers: [{ id: 'old', selected: ['OLD_ANSWER_CANARY'] }] }),
+      { type: 'user/message', seq: 2, data: { id: 'peer-input', source: { kind: 'user' }, content: [{ type: 'text', text: '问 beta：「写个报告」' }] } },
+      ask('scope', [{ id: 'audience', header: '读者', question: '报告给谁看？' }, { id: 'length', header: '篇幅' }]),
+      answer('scope', { answers: [{ id: 'audience', selected: ['技术人员（推荐）'] }, { id: 'length', selected: [], custom: '约 3 千字' }] }),
+      ask('failed', [{ id: 'x', question: 'Unanswered' }]), answer('failed', 'dismissed', true),
+      { type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId: 'other', name: 'other_tool', arguments: '{}' } },
+      answer('other', { answers: [{ id: 'x', selected: ['NOT_A_NATIVE_QUESTION'] }] }),
+    ]);
+    const prepared = need(await channel.preparePeer(f.agent, 'beta', 'scoped', { action: 'send', mode: 'ask', content: 'PRIVATE_MAIN_DRAFT' }, signal()));
+    expect(JSON.parse(prepared.scope.text)).toEqual({ request: '写个报告', userAnswers: [
+      { question: '报告给谁看？', answer: '技术人员（推荐）' }, { question: '篇幅', answer: '约 3 千字' }] });
+    expect(prepared.scope.text).not.toMatch(/OLD_ANSWER_CANARY|NOT_A_NATIVE_QUESTION|PRIVATE_MAIN_DRAFT/);
+    // Without answers the task stays the person's exact words.
+    f.human('next-input', '问 beta：「检查构建」');
+    expect(need(await channel.preparePeer(f.agent, 'beta', 'plain', { content: 'x' }, signal())).scope.text).toBe('检查构建');
+  } finally { await f.service.close(); }
+});
+
+test('each exchange for the same human message gets a full window, and an ended work says so', async () => {
+  vi.useFakeTimers({ now: 1_000_000, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const hooks = collaborationHooks(f.service);
+  try {
+    f.human('peer-input', '问 beta：「检查构建」');
+    const first = need(await channel.preparePeer(f.agent, 'beta', 'first', { content: 'one' }, signal()));
+    await vi.advanceTimersByTimeAsync(240_000);
+    // Asking the person in between must not use up the second exchange's time.
+    const second = need(await channel.preparePeer(f.agent, 'beta', 'second', { content: 'two' }, signal()));
+    expect(second.scope.workId).toBe(first.scope.workId);
+    expect(second.scope.expiresAt).toBe(1_000_000 + 240_000 + 300_000);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(need(f.table.get(first.scope.workId)).state).toBe('running');
+    await hooks.finishCollaboration(first.scope, completedCollaboration(first.scope));
+    await hooks.finishCollaboration(second.scope, completedCollaboration(second.scope));
+    expect(need(f.table.get(first.scope.workId)).state).toBe('completed');
+    // A settled work whose window passed still admits a new exchange for the same message.
+    await vi.advanceTimersByTimeAsync(600_000);
+    const third = need(await channel.preparePeer(f.agent, 'beta', 'third', { content: 'three' }, signal()));
+    expect(third.scope.expiresAt).toBe(Date.now() + 300_000);
+    expect(need(f.table.get(first.scope.workId))).toMatchObject({ state: 'running' });
+    // An exchange that outlives its own window is cancelled, and the work then reports that it ended.
+    await vi.advanceTimersByTimeAsync(300_001);
+    expect(need(f.table.get(first.scope.workId))).toMatchObject({ state: 'cancelled', reason: 'deadline' });
+    await expect(channel.preparePeer(f.agent, 'beta', 'fourth', { content: 'four' }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/exchange-closed' });
+  } finally { await f.service.close(); vi.useRealTimers(); }
+});
+
+test('a follow-up that references a stopped exchange says the exchange ended', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  try {
+    Object.assign(need(f.ctx.get('dshBotMessaging')), { peerResult: async () => ({ status: 'closed', requestId: 'scoped:old' }) });
+    f.human('peer-input', '问 beta：「按确认的口径开工」');
+    await expect(channel.preparePeer(f.agent, 'beta', 'follow-up', { content: 'x', inReplyToContext: 'scoped:old' }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/exchange-closed' });
+    expect(f.table.size).toBe(0);
+  } finally { await f.service.close(); }
+});

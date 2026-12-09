@@ -20,6 +20,8 @@ export const DSH_BOT_ERROR_CODES = [
 /** Codes this plugin raises with the native `HarnessError` (tools and the model route checks). */
 const PLUGIN_RUN_CODES = [
   'automation/approval-off', 'automation/conflict', 'automation/depth', 'automation/invalid', 'automation/unavailable',
+  // A teammate exchange that ended or timed out, see host/messaging/tool.ts.
+  'automation/exchange-closed', 'automation/exchange-timeout',
   // Sidekick model route check, see host/messaging/peer-failure.ts.
   'DSH_BOT_SIDEKICK_MODEL',
 ] as const;
