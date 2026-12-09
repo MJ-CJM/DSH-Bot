@@ -37,6 +37,7 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
     if (hasOperationCode(error, 'exchange-closed')) return new HarnessError(tools['bot_message.exchangeClosed'], 'automation/exchange-closed');
     if (hasOperationCode(error, 'dispatch-scope')) return new HarnessError(tools['bot_message.dispatchScope']
       .replace(/\{to\}/g, () => registry.botSnapshot?.(to)?.name ?? to), 'automation/dispatch-scope');
+    if (hasOperationCode(error, 'answers-not-sent')) return new HarnessError(tools['bot_message.answersNotSent'], 'automation/answers-not-sent');
     if (hasOperationCode(error, 'message-too-large')) return new HarnessError(tools['bot_message.tooLarge']
       .replace('{limit}', () => String(registry.config.messageMaxBytes)), 'automation/message-too-large');
     if (error !== 'deadline') return error;

@@ -144,6 +144,24 @@ test('a checked child cannot write a prepared operation for an ancestor route', 
   await f.service.close();
 });
 
+test('a checked child refuses answerIds instead of ignoring them (#92 review)', async () => {
+  const f = fixture();
+  const initial = f.startActivation.getMockImplementation();
+  if (!initial) throw new Error('No activation');
+  let refused: unknown;
+  f.startActivation.mockImplementation(async spec => {
+    const activation = await initial(spec);
+    if (getScopedCollaborationBinding(f.child())?.phase === 'draft') return activation;
+    refused = await f.service.preparePeer(f.child(), 'gamma', 'nested-answers',
+      { action: 'send', to: 'gamma', mode: 'ask', content: 'Check this', answerIds: ['audience'] }, f.controller.signal).catch(error => error);
+    return activation;
+  });
+  const prepared = await f.service.prepare(f.owner, 'beta', 'root', {}, f.controller.signal);
+  expect(await f.service.execute(prepared, {}, f.controller.signal)).toMatchObject({ status: 'completed' });
+  expect(refused).toMatchObject({ code: 'dsh-bot/answers-not-sent' });
+  await f.service.close();
+});
+
 test('task member budget limits expert chain depth without changing the ordinary group depth setting', async () => {
   const f = fixture();
   f.registry.config.supergroup.maxMembers = 2;

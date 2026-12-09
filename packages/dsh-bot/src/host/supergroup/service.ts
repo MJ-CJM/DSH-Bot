@@ -139,6 +139,11 @@ export class Supergroup {
         const work = messageId && this.domain.table('works').get(`supergroup:${hash([agent.id, messageId])}`);
         return !!work && !!this.active.get(work.id) && work.readers.some(reader => reader.botId === targetId);
       },
+      sharedAnswers: (agent, args) => {
+        const messageId = this.ctx.get('dshBotMessaging')?.provenance(agent).userMessageId;
+        const ids = (args as { answerIds?: readonly string[] }).answerIds ?? [];
+        return messageId && ids.length ? humanAnswers(agent, messageId, this.registry.config.messageMaxBytes, ids) : [];
+      },
       authorize: (...args) => this.authorizeCollaboration(...args),
       reserve: scope => this.reserveCollaborationRequest(scope),
       finish: (scope, result) => this.finishCollaboration(scope, result),

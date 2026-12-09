@@ -11,6 +11,7 @@ export const OPERATION_CODES = {
   'exchange-closed': 'dsh-bot/exchange-closed',
   'message-too-large': 'dsh-bot/message-too-large',
   'dispatch-scope': 'dsh-bot/dispatch-scope',
+  'answers-not-sent': 'dsh-bot/answers-not-sent',
   'route-loop': 'dsh-bot/route-loop',
   'member-limit': 'dsh-bot/member-limit',
   'mention-not-member': 'dsh-bot/mention-not-member',

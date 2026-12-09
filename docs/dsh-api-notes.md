@@ -2216,3 +2216,10 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 - **跳转记录的归属：** 自动跳转的失败回调只更新自己发起时写入的记录对象。同一空白会话里，上一次跳转迟到的失败不会把仍在进行的下一次跳转显示为失败。测试：`tests/client/bot-main-guard-jump.spec.tsx`。
 
 上面两项新测试（跨卡重名、迟到的失败）在上一提交的实现上失败（已实测）。
+
+### #92 第四轮复核修复（2026-12-10）
+
+- **关闭的卡也计入重名：** 问题 id 是否在多张卡间重名，现在按这一轮所有 `ask_user_question` 调用里出现过的题目判断，不论用户是否作答。一张已答、一张关闭且都用了 `time` 时，`answerIds: ['time']` 不附带已答那张的回答。测试：`tests/supergroup-service.spec.ts`。
+- **共享工作里的选中回答：** 同一条用户消息已有运行中的 Supergroup 工作时，未点名的 `bot_message send` 复用那份工作（`hasSharedWork`），起草用的是工作本身的任务。此前 `answerIds` 在这里被忽略，交换照常完成。现在共享工作的起草输入 `userTask` 改为 `{"request": 工作任务, "userAnswers": [...]}`，回答按与点名派活相同的范围、重名和大小规则核对（新 hook `sharedAnswers`）；没有 `answerIds` 时不变。隔离执行中的成员没有自己的卡片回答，带 `answerIds` 时报 `dsh-bot/answers-not-sent`（工具错误 `automation/answers-not-sent`）。测试：`tests/supergroup-service.spec.ts`（真实的 Supergroup + ScopedCollaboration 夹具）、`tests/scoped-collaboration.spec.ts`。
+
+上面两项的新测试在 `88a294d` 上失败（已实测）。

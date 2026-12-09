@@ -929,6 +929,37 @@ async function realCollaborationFixture(options: { peerMessaging?: boolean } = {
   };
 }
 
+// Review on #92: an exchange of a running shared Supergroup work dropped the answers the Bot named in answerIds,
+// although the exchange completed. The draft must get them with the shared task, and only those.
+test('an exchange of a running shared work carries the card answers the Bot names into the draft (#92 review)', async () => {
+  const f = await realCollaborationFixture();
+  const outer = new AbortController();
+  const ask = (callId: string, questions: unknown) => ({ type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions }) } });
+  const answer = (callId: string, value: unknown) => ({ type: 'tool/result', seq: 0, data: { turn: 1, step: 1,
+    message: { role: 'tool', toolCallId: callId, isError: false, content: [{ type: 'text', text: JSON.stringify(value) }] } } });
+  try {
+    const delegateArgs = { targetBotId: 'beta', task: 'Prepare a release report' };
+    const prepared = await f.channel.prepare(f.agent, 'beta', 'delegate-call', delegateArgs, outer.signal);
+    f.events([
+      { type: 'user/message', seq: 1, data: { id: 'human-one', source: { kind: 'user' }, content: [{ type: 'text', text: 'Exact human task' }] } },
+      ask('report', [{ id: 'audience', question: '报告给谁看？' }]), answer('report', { answers: [{ id: 'audience', selected: ['工程师'] }] }),
+      ask('private', [{ id: 'reminder', question: '提醒你复诊的时间？' }]), answer('private', { answers: [{ id: 'reminder', selected: ['PRIVATE_REMINDER_CANARY'] }] }),
+    ]);
+    const msgArgs = { action: 'send', to: 'beta', mode: 'ask', priority: 'normal', content: 'Follow up', answerIds: ['audience'] };
+    const shared = need(await f.channel.preparePeer(f.agent, 'beta', 'shared-msg', msgArgs, outer.signal));
+    expect(shared.scope.workId).toBe(prepared.scope.workId);
+    await f.channel.execute(prepared, delegateArgs, outer.signal);
+    expect((await f.channel.execute(shared, msgArgs, outer.signal)).status).toBe('completed');
+    const drafts = f.startActivation.mock.calls.map(([spec]) => JSON.parse(need(spec.request.prompt[0]).text) as { kind: string; userTask?: string })
+      .filter(packet => packet.kind === 'dsh-bot-message-draft');
+    const userTask = need(drafts.at(-1)?.userTask);
+    expect(JSON.parse(userTask)).toEqual({ request: 'Exact human task', userAnswers: [{ question: '报告给谁看？', answer: '工程师' }] });
+    expect(userTask).not.toMatch(/PRIVATE_REMINDER|复诊/);
+    // Without answerIds the shared draft keeps the task as it was.
+    expect(drafts[0]?.userTask).toBe('Exact human task');
+  } finally { await f.service.close(); }
+});
+
 test('real Supergroup + ScopedCollaboration preserves idempotent same-callId receipt read after peer completion while cleaning runtime resources (#57)', async () => {
   const f = await realCollaborationFixture({ peerMessaging: true });
   const hooks = collaborationHooks(f.service);
@@ -1143,6 +1174,16 @@ test('the clean draft carries the answers the Bot names for the task, and no oth
       answerIds: ['time', 'room'] }, signal()));
     expect(JSON.parse(shared.scope.text)).toEqual({ request: '排评审', userAnswers: [{ question: '评审用哪个会议室？', answer: '301' }] });
     expect(shared.scope.text).not.toMatch(/PRIVATE_TIME_CANARY|吃药|周三下午/);
+    // One card answered, the other closed: the closed card still used `time`, so the private answer stays out.
+    f.events([
+      { type: 'user/message', seq: 2, data: { id: 'one-closed', source: { kind: 'user' }, content: [{ type: 'text', text: '问 beta：「排评审」' }] } },
+      ask('reminder', [{ id: 'time', question: '什么时候提醒你吃药？' }]),
+      answer('reminder', { answers: [{ id: 'time', selected: ['19:00'] }] }),
+      ask('review', [{ id: 'time', question: '团队评审定在什么时候？' }]), answer('review', 'closed by the person', true),
+    ]);
+    const closed = need(await channel.preparePeer(f.agent, 'beta', 'one-closed', { action: 'send', mode: 'ask', content: 'x',
+      answerIds: ['time'] }, signal()));
+    expect(closed.scope.text).toBe('排评审');
     // Without answers the task stays the person's exact words.
     f.human('next-input', '问 beta：「检查构建」');
     expect(need(await channel.preparePeer(f.agent, 'beta', 'plain', { content: 'x' }, signal())).scope.text).toBe('检查构建');
