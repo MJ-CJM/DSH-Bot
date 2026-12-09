@@ -47,7 +47,8 @@ export const messagingConfigFields = {
   messageInterruptTargetWindowMs: integer(1000, 86400000, 600000),
   messagePendingLimit: integer(2, 10000, 200),
   messageTargetPendingLimit: integer(1, 1000, 50),
-  messageMaxBytes: integer(1024, 32768, 8192),
+  // A deliverable such as a 3,000-character Chinese report in Markdown is about 10 KB (live run 2026-12-09).
+  messageMaxBytes: integer(1024, 32768, 32768),
   messageTtlMs: integer(1000, 604800000, 86400000),
   messageAskTimeoutMs: integer(1000, 604800000, 86400000),
   messageInterruptTtlMs: integer(1000, 60000, 60000),

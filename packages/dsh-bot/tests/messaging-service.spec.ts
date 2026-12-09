@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { Session, SessionId } from '@deepseek-ai/dsh-session';
@@ -293,6 +293,37 @@ describe('B03 Host transport fault boundaries with JSON and native Session logs'
           content: 'PRIVATE_NOTE', sharePrivate: true }, 'share-asked');
         expect(approve).toHaveBeenCalledTimes(1);
       } finally { await s.close(); await x.close(); }
+    }));
+  it('lets a teammate turn write back to the teammate once the person answered a question card (#92)', () =>
+    withIntegrations(async f => {
+      const s = await setup(f);
+      try {
+        const ask = await s.send('Which audience should the outline use?');
+        await s.messaging.settled();
+        const row = need(s.store.get(ask.messageId));
+        s.beta.session.append('turn/start', { turn: 1 });
+        s.beta.session.append('user/message', row.nativeInput as unknown as ReturnType<typeof createUserMessage>, { surfaceOp: 'append' });
+        const back = { action: 'send', to: 'alpha', mode: 'ask', priority: 'normal', content: 'The user chose engineers.' } as const;
+        // Woken by alpha, beta cannot message alpha again on its own: that is the automatic loop rule.
+        await expect(s.messaging.send(s.beta, back, 'loop')).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+        const card = (callId: string, text: string, isError = false) => {
+          s.beta.session.append('tool/call', { turn: 1, step: 1, callId: ToolCallId(callId), name: 'ask_user_question',
+            arguments: JSON.stringify({ questions: [{ id: 'audience', question: 'Who reads it?' }] }) });
+          s.beta.session.append('tool/result', { turn: 1, step: 1, message: { id: `result-${callId}`, role: 'tool', source: { kind: 'tool', callId: ToolCallId(callId) },
+            toolCallId: ToolCallId(callId), isError, content: [{ type: 'text', text }] } as never }, { surfaceOp: 'append' });
+        };
+        // A card that was not answered is not the person's decision.
+        card('dismissed', 'dismissed', true);
+        await expect(s.messaging.send(s.beta, back, 'dismissed')).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+        card('answered', JSON.stringify({ answers: [{ id: 'audience', selected: ['Engineers'] }] }));
+        const sent = await s.messaging.send(s.beta, back, 'answered');
+        const envelope = need(s.store.get(sent.messageId)).envelope;
+        // A fresh exchange from beta, carried by the person's answer rather than by alpha's message.
+        expect(envelope).toMatchObject({ hop: 1, depth: 1, threadId: sent.messageId, correlationId: sent.messageId,
+          path: [{ botId: 'beta', botCreatedAt: 1 }, { botId: 'alpha', botCreatedAt: 1 }],
+          origin: { bot: { botId: 'beta', botCreatedAt: 1 }, sessionId: s.beta.session.id, userMessageId: 'result-answered' } });
+        expect(envelope.parentMessageId).toBeUndefined();
+      } finally { await s.close(); }
     }));
   it('under Full access lets the Bot share a private answer and a private send without asking (#92)', () =>
     withIntegrations(async f => {

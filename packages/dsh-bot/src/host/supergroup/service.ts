@@ -27,7 +27,7 @@ import { availableRoutes } from '../common/model-routes.js';
 import { Config, type SupergroupConfig } from './config.js';
 import { ScopedCollaboration, getScopedCollaborationBinding, type CollaborationScope, type CollaborationResult, type PeerTask } from './collaboration.js';
 import { addressedPeerTask } from './peer-task.js';
-import { humanAnswers } from './human-answers.js';
+import { humanAnswers } from '../common/human-answers.js';
 import { precedingPeerAsk } from '../messaging/result-recall.js';
 
 export const supergroupDomain = defineDomain({ name: 'dsh_bot_supergroup', version: 1,
@@ -283,10 +283,16 @@ export class Supergroup {
     const task = { target, messageId: human.messageId, inputDigest: hash(human.text),
       text: answers.length ? JSON.stringify({ request: text, ...userAnswers }) : text };
     const continuation = neutral || /^(?:其中|刚才|该|这个|那(?:个|条)|上(?:个|一条)|基于|再|why\b|can you elaborate)/iu.test(text);
-    const requestId = explicit ?? (samePeer && continuation ? prior.id : undefined);
+    // A reference back anywhere in the task, such as "把上述内容写到 md 文件里" (live run 2026-12-09), means the last
+    // answer from this same teammate: without it the clean recipient had no idea what "上述内容" was.
+    const refersBack = samePeer && !continuation &&
+      /上述|上面|前面|刚刚|刚才|上一?轮|这份|那份|\bthe above\b|\bprevious(?:ly)?\b|\bearlier\b/iu.test(text);
+    const requestId = explicit ?? (samePeer && (continuation || refersBack) ? prior.id : undefined);
     if (!requestId) return task;
     const read = (snapshot = false) => messaging.peerResult(agent, targetId, requestId, true, snapshot);
     const result = await read();
+    // An inferred reference only adds context when that answer is usable; it never blocks the request itself.
+    if (refersBack && !explicit && (result.status !== 'completed' || !result.scoped)) return task;
     // A stopped, failed or unknown reference has no answer to build on. Say so instead of a race-like conflict.
     if (['closed', 'failed', 'missing'].includes(result.status)) throw new OperationError('exchange-closed');
     if (result.status !== 'completed' || !result.scoped) throw new OperationError('conflict');

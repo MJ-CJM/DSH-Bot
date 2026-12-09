@@ -80,6 +80,9 @@ test('the sender sees a drafted request as sent for it, and the recipient still 
     // The sender's card reads the body from the last line (client/messaging.tsx), so it still shows exactly what was delivered.
     const text = need(row.outgoingInput).content.map(block => block.type === 'text' ? block.text : '').join('');
     expect(JSON.parse(text.slice(text.lastIndexOf('\n') + 1))).toBe(s.input.content);
+    // A deliverable over the message limit fails as too long, never as an approval rejection.
+    await expect(s.messaging.projectScoped({ ...s.input, operationId: 'too-long', content: 'x'.repeat(32769) }))
+      .rejects.toMatchObject({ code: 'dsh-bot/message-too-large' });
   } finally { await s.close(); }
 }));
 

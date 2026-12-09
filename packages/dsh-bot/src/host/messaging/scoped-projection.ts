@@ -77,9 +77,10 @@ export class MessagingProjection extends MessagingRouting {
     if (relay && (input.content !== groupRelayMarker(input.kind) || input.mode === 'notify')) throw new OperationError('invalid');
     const directPair = (input.workId.startsWith('peer:') || relay) && input.readers.length === 2 &&
       input.readers.some(reader => sameBot(reader, input.from)) && input.readers.some(reader => sameBot(reader, input.to));
+    // Too long is its own failure, never an approval rejection the model would report as one.
+    if (Buffer.byteLength(input.content) > this.store.config.messageMaxBytes) throw new OperationError('message-too-large');
     if (this.stopped || !this.store.config.messagingEnabled || (!directPair && !this.registry.config.supergroup.enabled) ||
-      !input.workId || !input.operationId || !input.content.trim() ||
-      Buffer.byteLength(input.content) > this.store.config.messageMaxBytes || hasCredential(input.content) ||
+      !input.workId || !input.operationId || !input.content.trim() || hasCredential(input.content) ||
       sameBot(input.from, input.to) || !input.readers.some(key => sameBot(key, input.from)) ||
       !input.readers.some(key => sameBot(key, input.to))) throw new OperationError('approval-denied');
     return this.admission.run(async () => {

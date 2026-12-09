@@ -3,6 +3,7 @@ import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { outlets } from '../data-flow/tool-guard.js';
 import { confirmationsOff, fullAccess } from '../common/confirmations.js';
+import { latestAnswerId } from '../common/human-answers.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-session-persistence';
@@ -57,13 +58,16 @@ export class MessagingRouting extends MessagingDelivery {
       const from = await this.exact(agent);
       const old = this.store.byInvocation(invocation, invocationDigest);
       if (old && !query) return old;
-      if (
-        Buffer.byteLength(input.content) > this.store.config.messageMaxBytes ||
-        hasCredential(input.content)
-      )
-        throw new OperationError('invalid');
+      if (Buffer.byteLength(input.content) > this.store.config.messageMaxBytes) throw new OperationError('message-too-large');
+      if (hasCredential(input.content)) throw new OperationError('invalid');
       const provenance = this.provenance(agent),
         parent = provenance.parent;
+      // The person answered a native question card in this teammate turn (live run 2026-12-09). A send now
+      // carries their decision: it starts a fresh exchange from this Bot instead of continuing the automatic
+      // chain, so the loop rule below no longer blocks writing back to the teammate. Without an answer the rule
+      // is unchanged.
+      const answerId = input.action === 'send' && parent?.nativeInput?.id ? latestAnswerId(agent, parent.nativeInput.id) : undefined;
+      const chain = answerId ? undefined : parent;
       if (query && (!provenance.userMessageId || parent)) throw new OperationError('approval-denied');
       if (parent) {
         const evidence = messageEvidence(parent, await this.logs(agent));
@@ -102,7 +106,7 @@ export class MessagingRouting extends MessagingDelivery {
         : await this.registry.get(input.action === 'send' ? input.to : '');
       const to = { botId: targetBot.id, botCreatedAt: targetBot.createdAt };
       if (sameBot(from, to)) throw new OperationError('invalid');
-      if (input.action === 'send' && parent?.envelope.path.some((visited) => sameBot(visited, to)))
+      if (input.action === 'send' && chain?.envelope.path.some((visited) => sameBot(visited, to)))
         throw new OperationError('invalid');
       const queryKey = query ? digest(['peer-query', from, to, agent.session.id, provenance.userMessageId, topic]) : invocation;
       if (query) {
@@ -125,8 +129,8 @@ export class MessagingRouting extends MessagingDelivery {
         ...(b.avatarVariant ? { avatarVariant: b.avatarVariant } : {}),
         ...(b.avatarColor ? { avatarColor: b.avatarColor } : {}),
       });
-      const forwardPath = parent
-        ? parent.envelope.path.slice(0, parent.envelope.path.findIndex((key) => sameBot(key, from)) + 1)
+      const forwardPath = chain
+        ? chain.envelope.path.slice(0, chain.envelope.path.findIndex((key) => sameBot(key, from)) + 1)
         : [from];
       if (!forwardPath.length) throw new OperationError('invalid');
       const flow = outlets(this.registry);
@@ -151,16 +155,16 @@ export class MessagingRouting extends MessagingDelivery {
         to,
         fromSessionId: agent.session.id,
         toSessionId,
-        threadId: parent?.envelope.threadId ?? id,
-        correlationId: parent?.envelope.correlationId ?? id,
-        ...(parent ? { parentMessageId: parent.envelope.id } : {}),
+        threadId: chain?.envelope.threadId ?? id,
+        correlationId: chain?.envelope.correlationId ?? id,
+        ...(chain ? { parentMessageId: chain.envelope.id } : {}),
         ...(ask ? { replyTo: ask.envelope.id } : {}),
-        origin: parent?.envelope.origin ?? {
+        origin: chain?.envelope.origin ?? {
           bot: from,
           sessionId: agent.session.id,
-          userMessageId: provenance.userMessageId ?? '',
+          userMessageId: provenance.userMessageId ?? answerId ?? '',
         },
-        hop: (parent?.envelope.hop ?? 0) + 1,
+        hop: (chain?.envelope.hop ?? 0) + 1,
         depth: ask ? ask.envelope.depth : forwardPath.length,
         mode,
         priority,

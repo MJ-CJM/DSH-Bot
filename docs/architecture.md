@@ -34,7 +34,7 @@ flowchart LR
 | Agent 绑定 | [`bot-context.ts`](../packages/dsh-bot/src/host/bot-context.ts) | 每个 Agent 的身份、工具限制、记忆提示、模型路由、群 worker 能力 | — |
 | 记忆与数据流 | [`memory/`](../packages/dsh-bot/src/host/memory/service.ts)、[`data-flow/`](../packages/dsh-bot/src/host/data-flow/egress.ts) | 私有/共享记忆、修订谱系、遗忘与恢复；读过私有来源的输出在外发前按受众审查 | `dsh_bot_memory` |
 | 群聊 | [`groups/`](../packages/dsh-bot/src/host/groups/service.ts) | 群根会话、成员 worker、路由（@、回复、轮流、本地按需选人）、回传审查与直发授权 | `dsh_bot_groups`、`dsh_bot_group_export_reviews` |
-| Bot 互发消息 | [`messaging/`](../packages/dsh-bot/src/host/messaging/service.ts) | Bot 间问答与回执，私有内容分享前确认；「完全权限」下由 Bot 自己决定、直接分享；只关闭审批而不是完全权限时，不提出确认，改由插件告知提问方原因；起草发出的问题带上用户本轮在原生问题卡片里的回答，同一条用户消息下每次交换各有完整时限 | `dsh_bot_messaging` |
+| Bot 互发消息 | [`messaging/`](../packages/dsh-bot/src/host/messaging/service.ts) | Bot 间问答与回执，私有内容分享前确认；「完全权限」下由 Bot 自己决定、直接分享；只关闭审批而不是完全权限时，不提出确认，改由插件告知提问方原因；起草发出的问题带上用户本轮在原生问题卡片里的回答，同一条用户消息下每次交换各有完整时限；队友轮可用原生选项卡问用户，作答后可把回答发回队友；队友只交回文本，文件由发起方保存 | `dsh_bot_messaging` |
 | Supergroup | [`supergroup/`](../packages/dsh-bot/src/host/supergroup/service.ts) | 按任务自动组队、途中请专家、原对话交付 | `dsh_bot_supergroup` |
 | 主动跟进 | [`proactive/`](../packages/dsh-bot/src/host/proactive/service.ts) | 非定时的条件跟进、待处理事项、任务资料与续办 | `dsh_bot_proactive` |
 | 小镇 | [`town/`](../packages/dsh-bot/src/host/town/service.ts)、[`town-catalog.ts`](../packages/dsh-bot/src/shared/town-catalog.ts) | 126 张离线模板、填表入驻、缺谁补谁组队、我的小镇导入导出 | `dsh_bot_town` |

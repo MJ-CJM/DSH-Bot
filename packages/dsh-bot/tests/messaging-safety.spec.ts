@@ -46,6 +46,20 @@ describe('B04 native runtime safety (Agent/log fixtures)', () => {
     expect(teammateTurn(agent)).toBe(false); expect((await execute()).isError).toBe(false);
     off(); scope.dispose();
   }));
+  it('lets a teammate turn ask the person with the native question card, and nothing more (#92)', () => withIntegrations(async (f) => {
+    const { agent, scope } = f.createAgent(), safety = new MessagingSafety(); safety.protect(agent);
+    const offAsk = agent.ctx.tools.register(tool('ask_user_question')), offOther = agent.ctx.tools.register(tool('write_file_like'));
+    agent.session.append('user/message', createUserMessage({ source, content: [{ type: 'text', text: 'peer needs a decision' }] }), { surfaceOp: 'append' });
+    expect(teammateTurn(agent)).toBe(true);
+    const run = (name: string) => f.ctx.tools.execute({ agent, name, arguments: {}, callId: ToolCallId(crypto.randomUUID()), signal: new AbortController().signal });
+    body.mockClear();
+    expect((await run('ask_user_question')).isError).toBe(false);
+    expect(body).toHaveBeenCalledTimes(1);
+    const denied = await run('write_file_like');
+    expect(denied.isError).toBe(true); expect(body).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(denied)).toContain('question card');
+    offAsk(); offOther(); scope.dispose();
+  }));
   it('keeps a person\'s turn when this chat\'s own sent receipt arrives (desktop 2026-12-03)', () => withIntegrations(async (f) => {
     const { agent, scope } = f.createAgent();
     const sent = (fromSessionId: string) => createUserMessage({ source: messageSourceSchema.parse({ ...source, kind: 'dsh-bot-message-sent', form: 'notice', fromSessionId }),

@@ -31,6 +31,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
     const text = said?.type === 'user/message' ? said.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
     const tools = (/\p{Script=Han}/u.test(text) ? zh : en).tools;
     if (hasOperationCode(error, 'exchange-closed')) return new HarnessError(tools['bot_message.exchangeClosed'], 'automation/exchange-closed');
+    if (hasOperationCode(error, 'message-too-large')) return new HarnessError(tools['bot_message.tooLarge']
+      .replace('{limit}', () => String(registry.config.messageMaxBytes)), 'automation/message-too-large');
     if (error !== 'deadline') return error;
     const minutes = String(Math.max(1, Math.round(SupergroupSettings(registry.config.supergroup).timeoutMs / 60000)));
     return new HarnessError(tools['bot_message.exchangeTimedOut'].replace('{to}', () => to).replace('{minutes}', () => minutes),
@@ -134,6 +136,7 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
           digest([agent.session.id, invocation(agent, exec)]), proposals.get(exec)?.targets ?? [], exec.signal,
           () => active && (!humanId || current().provenance(agent).userMessageId === humanId));
         try { return await current().send(agent, input, invocation(agent, exec), exec.signal); }
+        catch (error) { throw exchangeEnded(error, target.botId); }
         finally { safety.revoke(digest([agent.session.id, invocation(agent, exec)])); }
       },
     }));

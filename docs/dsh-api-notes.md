@@ -2154,7 +2154,7 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
   - 对应的 `tool/result`：`message.content[0].text` 为 `{"answers":[{"id","selected":[选项文字],"custom"?:自填文字}]}`。没有得到回答时是 `isError: true` 的错误结果（桌面记录里有 2 次）。
   - 锁定 rc.2 的已安装包里只有客户端把这个工具名归到「questions」显示，宿主实现不在其中。参考源码目录本机已不存在，所以格式以桌面记录为准，尚未对照源码。
 - **改动：**
-  - 起草带上回答：`src/host/supergroup/human-answers.ts` 的 `humanAnswers()` 读取用户最新消息之后、同一会话里该工具的成功结果，配上问题文字，得到 `{question, answer}` 列表。错误、压缩后无法解析或非该工具的结果都跳过，总量受 `messageMaxBytes` 限制，超出时保留最近的回答。有回答时起草输入为 `{"request": 原话, "userAnswers": [...]}`，追问时在原有的 `followUp`、上一轮问答之外加 `userAnswers`。起草指令（中英 `tools.bot_supergroup.messageDraftInstructions`）补充：如实转达这些回答，已回答的项不另提默认值，不说用户没回答。用户读过问题并亲自作答，所以按本轮的用户输入对待，和用户原话同等；主对话的其余内容仍不进入起草。
+  - 起草带上回答：`src/host/common/human-answers.ts` 的 `humanAnswers()` 读取用户最新消息之后、同一会话里该工具的成功结果，配上问题文字，得到 `{question, answer}` 列表。错误、压缩后无法解析或非该工具的结果都跳过，总量受 `messageMaxBytes` 限制，超出时保留最近的回答。有回答时起草输入为 `{"request": 原话, "userAnswers": [...]}`，追问时在原有的 `followUp`、上一轮问答之外加 `userAnswers`。起草指令（中英 `tools.bot_supergroup.messageDraftInstructions`）补充：如实转达这些回答，已回答的项不另提默认值，不说用户没回答。用户读过问题并亲自作答，所以按本轮的用户输入对待，和用户原话同等；主对话的其余内容仍不进入起草。
   - 期限按交换顺延：`authorizeCollaboration()` 为同一条用户消息新增一次交换时，若协作任务仍在运行或已正常结束，期限改为「现在 + `timeoutMs`」，并重新设定计时器（`armDeadline()`）。总次数仍受 `maxRequests`（默认 24）限制。已取消（用户停止、超时、模式变更、重启）的任务不重开。
   - 准确的错误：新增操作码 `dsh-bot/exchange-closed`，用于 `peer:` 任务已取消、已失效或过期，以及追问引用的交换已结束、失败或找不到。`bot_message` 把它和超时（中止原因 `deadline`）转成中英文说明：`tools.bot_message.exchangeClosed`、`tools.bot_message.exchangeTimedOut`，HarnessError 码分别为 `automation/exchange-closed`、`automation/exchange-timeout`。说明里写明这不是审批拒绝、改审批没用、不要重试，并请用户发新消息继续。非 `peer:` 的群协作任务仍报 `approval-denied`，不变。
   - 回执写清：插件起草的请求在发送方主对话里的副本，改用 `scopedSentNote`：Host 按用户原话起草并原样送达，你写的正文没有原样发出，答复会作为工具结果返回，不要重发。收件方的副本和答复副本仍用原来的「Record only」说明。卡片仍从最后一行读取正文，显示不变。
@@ -2167,3 +2167,24 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
   - `tests/full-access-collaboration.spec.ts` 新增 1 项：交换结束和超时都返回说明文字，不含 `approval-denied`。
   - 把 `supergroup/service.ts` 退回改动前，上面 3 项服务层测试都失败（已实测）。
   - 桌面实测（review24）：用户的四项卡片回答写进了实际发出的消息，发送副本用新说明，交换一次完成。期限顺延和新错误说明没有在桌面触发。见 `docs/verification/review-2026-12-02-desktop-install.md`。
+
+### 队友轮里的选项卡，以及让队友「写成文件」（2026-12-09，#92）
+
+- **选项卡（桌面 19:26）：** 总管用普通异步方式问深度调研（消息不以「让／问／请 + Bot 名」开头时走这条路）。深度调研的回复唤起总管的队友轮；总管想用原生选项卡问用户，被队友轮的工具边界拒绝，只能列清单请用户回文字。
+  - 改动：`MessagingSafety.protect()` 在队友轮放行原生 `ask_user_question`（插件仍在隔离协作执行里禁用它）。选项卡只是向用户提问，由用户读题作答，不替队友执行任何操作；其他工具照旧只放行通信和私有记忆查询。拒绝文案相应写为「communication, question card and private memory lookup tools」。
+  - 答完之后：原有的防循环规则不允许被某个 Bot 唤起的一轮再给同一路径上的 Bot 发新消息，所以用户答完也转不回去。现在，若这一轮在队友消息之后有用户答过的选项卡结果，`send` 按用户推动的新一轮交换处理：从本 Bot 开始新线程（`hop` 1，路径 `[本 Bot, 收件人]`，无 `parentMessageId`），`origin.userMessageId` 用那条答复结果的原生消息 id（`latestAnswerId()`，`src/host/common/human-answers.ts`）。没有作答（错误结果）时规则不变，Bot 之间无人参与的来回仍被拦下。
+  - 模型说明：`tools.bot_message.peerGuidance` 补一句：被队友唤起且需要用户决定时，用原生选项卡问；用户答完后可以用 `action=send` 把回答发给这位队友。
+- **写成 md 文件（桌面 19:38）：** 用户说「让他把上述内容写到 md 文件里，把 md 文件发我就行」。深度调研回复说做不到：没有文件工具，也不知道「上述内容」是什么。总管最后自己把大纲写成文件交付。两个原因：
+  - 起草只拿到「把上述内容写到 md 文件里」。承接上一轮的判断只认句首的「刚才／这个／上一条…」，句中的「上述」不算。现在同一位队友有上一轮问答时，任务里出现「上述、上面、前面、刚刚、刚才、上一轮、这份、那份、the above、previous、earlier」也带上上一轮问答（`previousQuestion`、`previousAnswer`）。这是推断出的引用：上一轮答复不可用时不带，也不阻止发送；显式 `inReplyToContext` 的规则不变。上一轮问答本来就在这两个 Bot 之间交换过，不扩大可见范围。起草指令补充：任务指向之前的内容时，把它完整写进消息。
+  - 隔离协作执行只开放 `bot_message` 和 `bot_delegate`（「P0 文字协作」，附件和文件另列为 P1，见 `tasks/supergroup/AUTHORIZATION.md`）。这个边界不变。收件方指令说明：本次只返回文本，被要求写文件时把完整内容和建议文件名作为答复交回，由发件方保存并交付。起草指令说明：用户要文件时请收件 Bot 交回完整内容。发件方的 `peerGuidance` 说明：队友无法替你创建文件，拿到完整内容后用原生 `write` 保存、`present` 交付，并注明内容出自该队友。
+- **消息长度：** 一份 3000 字的中文 Markdown 约 10 KB，超过原默认上限 8192 字节，会在投递时失败，而且报的是 `approval-denied`。现在：
+  - `messageMaxBytes` 默认值改为允许的最大值 32768；
+  - 超长单独报 `dsh-bot/message-too-large`（隔离协作的投递和普通发送都是），不再混在 `approval-denied` / `invalid` 里；
+  - `bot_message` 把它转成中英说明 `tools.bot_message.tooLarge`（工具错误码 `automation/message-too-large`）：这不是审批拒绝，请队友缩短或分段，上限在插件设置 `messageMaxBytes`。
+- **验证：**
+  - `tests/messaging-safety.spec.ts` 新增 1 项：队友轮能用选项卡，其他工具仍被拦，拒绝文案提到选项卡。
+  - `tests/messaging-service.spec.ts` 新增 1 项：被 alpha 唤起的 beta 不能主动再发给 alpha；选项卡未作答仍不行；作答后可发，且是 beta 开始的新线程。把 `safety.ts`、`reply-routing.ts` 退回改动前，这 2 项都失败（已实测）。
+  - `tests/supergroup-service.spec.ts` 新增 1 项：「把上述内容写到 md 文件里」带上上一轮问答；上一轮不可用时只用原话，不报错。
+  - `tests/scoped-collaboration.spec.ts`：收件方和起草指令带有文件说明。
+  - `tests/scoped-message-projection.spec.ts`：超长报 `message-too-large`。
+  - `tests/full-access-collaboration.spec.ts`：超长返回说明，不含 `approval-denied`。

@@ -1168,3 +1168,34 @@ test('a follow-up that references a stopped exchange says the exchange ended', a
     expect(f.table.size).toBe(0);
   } finally { await f.service.close(); }
 });
+
+test('a reference back to the teammate\'s last answer brings that answer into the draft (#92)', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const messaging = need(f.ctx.get('dshBotMessaging'));
+  const turn = (earlier: string, current: string) => {
+    f.events([
+      { type: 'user/message', seq: 1, data: { id: earlier, source: { kind: 'user' }, content: [{ type: 'text', text: '让 beta 写个大纲' }] } },
+      { type: 'user/message', seq: 2, data: { id: current, source: { kind: 'user' }, content: [{ type: 'text', text: '让 beta 把上述内容写到 md 文件里' }] } },
+    ]);
+    Object.assign(f.agent.session, { surface: { nodes: [1, 2] } });
+    const ask = { envelope: { id: `scoped:${earlier}`, fromSessionId: f.agent.id, mode: 'ask', to: { botId: 'beta', botCreatedAt: 1 },
+      origin: { sessionId: f.agent.id, userMessageId: earlier } } };
+    Object.assign(messaging, { store: { rows: () => [ask] } });
+  };
+  try {
+    // Live run 2026-12-09: "上述内容" reached the clean recipient without the outline it meant.
+    turn('earlier', 'peer-input');
+    const peerResult = vi.fn(async () => ({ status: 'completed', requestId: 'scoped:earlier', question: 'Write an outline',
+      content: 'OUTLINE_BODY', scoped: true }));
+    Object.assign(messaging, { peerResult });
+    const prepared = need(await channel.preparePeer(f.agent, 'beta', 'md', { content: 'x' }, signal()));
+    expect(JSON.parse(prepared.scope.text)).toEqual({ followUp: '把上述内容写到 md 文件里',
+      previousQuestion: 'Write an outline', previousAnswer: 'OUTLINE_BODY' });
+    expect(peerResult).toHaveBeenCalledWith(f.agent, 'beta', 'scoped:earlier', true, false);
+    // An earlier answer that cannot be used adds nothing, and does not block the request.
+    turn('earlier-2', 'next-input');
+    Object.assign(messaging, { peerResult: async () => ({ status: 'pending', requestId: 'scoped:earlier-2' }) });
+    expect(need(await channel.preparePeer(f.agent, 'beta', 'md-2', { content: 'x' }, signal())).scope.text)
+      .toBe('把上述内容写到 md 文件里');
+  } finally { await f.service.close(); }
+});
