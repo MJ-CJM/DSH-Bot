@@ -8,6 +8,7 @@ import { flowEnvelopeSchema, flowRecordSchema, type FlowEnvelope, type FlowRecor
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { envelopeSchema } from '../../shared/messaging.js';
 import { ExportAuthorizationRequired, type EgressChecker } from './egress.js';
+import { fullAccess } from '../common/confirmations.js';
 import type { OnceGrant } from './grants.js';
 import { MemoryLineage } from './lineage.js';
 import { mergeLabels } from './labels.js';
@@ -104,6 +105,12 @@ export class ManagedOutlets {
     if (!this.confirmationNeeded(envelope, signal, requireConfirmation)) return;
     const approval = agent.ctx.get('approval');
     if (!approval || agent.session.id !== envelope.binding.invocation.split('/')[0]) throw new Error('No export approval context');
+    // Desktop 「完全权限」: the Bot decides what it shares with another Bot. The once grant still
+    // binds this exact content and target; external targets keep their confirmation.
+    if (envelope.binding.target.kind === 'bot' && fullAccess(agent)) {
+      const grant = this.checker.grants.issue(envelope.binding, envelope.content);
+      this.checker.check(envelope, grant, undefined, signal); return grant;
+    }
     const describe = (dictionary: typeof en) => {
       const target = envelope.binding.target;
       if (envelope.outlet === 'message' && target.kind === 'bot') {

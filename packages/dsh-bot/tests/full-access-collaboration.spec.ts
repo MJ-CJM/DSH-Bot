@@ -1,0 +1,96 @@
+import { afterEach, expect, test, vi } from 'vitest';
+import { Context } from '@deepseek-ai/cordis';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { SubagentActivationSpec } from '@deepseek-ai/dsh-subagent';
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createScope } from '@deepseek-ai/dsh-scope';
+import { Session, SessionId } from '@deepseek-ai/dsh-session';
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
+import ToolRuntime from '@deepseek-ai/dsh-tools';
+import ApprovalService from '@deepseek-ai/dsh-user-approval';
+import { bindings } from '../src/host/data-flow/agent-binding.js';
+import { registerDelegateTool } from '../src/host/delegate/tool.js';
+import { fullAccess } from '../src/host/common/confirmations.js';
+import { registerMessageTool } from '../src/host/messaging/tool.js';
+import { MessagingSafety } from '../src/host/messaging/safety.js';
+import en from '../locale/en.json' with { type: 'json' };
+
+// Desktop 「完全权限」 = approval never + sandbox danger-full-access (#92): the Bot decides its own delegation.
+const contexts: Context[] = [];
+afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())); });
+
+async function setup(policy: 'ask' | 'never', mode: 'danger-full-access' | 'workspace-write') {
+  const ctx = new Context(); contexts.push(ctx);
+  await ctx.plugin(SystemPrompt, {}).await();
+  await ctx.plugin(ToolRuntime, { mode: 'native' }).await();
+  await ctx.plugin(ApprovalService, { policy }).await();
+  ctx.provide('dshBots', { config: { supergroup: { enabled: false } },
+    get: async (id: string) => ({ id, name: id, createdAt: id === 'beta' ? 2 : 1, updatedAt: 3 }),
+    status: async () => [{ id: 'beta', presetId: 'bot-beta', preset: { state: 'ok' } }] } as unknown as Context['dshBots']);
+  ctx.provide('sandboxPolicy', { resolve: () => ({ mode, workspaceRoot: '/' }) } as never);
+  ctx.provide('dshBotAutomationStores', { runs: {} } as Context['dshBotAutomationStores']);
+  const startActivation = vi.fn(async (spec: SubagentActivationSpec) => ({
+    childId: spec.childId ?? 'child-beta', result: new Promise<never>(() => {}), dispose: async () => {} }));
+  const provider = { inheritsParentContext: false, prepareContinuable() {}, capabilities: { agentPreset: true, depthLimit: true } };
+  ctx.provide('subagents', { getProvider: () => provider, startActivation } as unknown as Context['subagents']);
+  let host!: Context;
+  await ctx.plugin({ inject: ['tools', 'approval', 'subagents', 'dshBots', 'dshBotAutomationStores'], apply(value: Context) { host = value; } }).await();
+  const id = SessionId('main-alpha');
+  const session = Session.create(id, undefined, { version: 4, id, createdAt: Date.now(), isSeeded: false });
+  const value = { id, session, ctx: host }, owner = value as unknown as Agent;
+  value.ctx = createScope(host, owner).ctx;
+  bindings.set(owner, { botId: 'alpha', botCreatedAt: 1 });
+  session.append('turn/start', { turn: 0 }); session.append('step/start', { turn: 0, step: 0 });
+  session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Ask beta to translate this' }] }), { surfaceOp: 'append' });
+  const approvals = vi.fn(async () => 'allowed-once' as const);
+  ctx.on('approval/request', approvals);
+  registerDelegateTool(owner);
+  const run = () => ctx.tools.execute({ agent: owner, name: 'bot_delegate', arguments: { targetBotId: 'beta', task: 'Translate 明天见' },
+    callId: ToolCallId('call'), signal: new AbortController().signal });
+  return { ctx, owner, run, approvals, startActivation };
+}
+
+test('Full access delegates without a confirmation', async () => {
+  const f = await setup('never', 'danger-full-access');
+  expect(fullAccess(f.owner)).toBe(true);
+  const result = await f.run();
+  expect(result.isError).toBe(false);
+  expect(JSON.stringify(result)).toContain('accepted');
+  expect(f.approvals).not.toHaveBeenCalled();
+  expect(f.startActivation).toHaveBeenCalledOnce();
+  expect(f.startActivation.mock.calls[0]?.[0].request.agentPreset).toBe('bot-beta');
+});
+
+test('approval never without the full sandbox still explains instead of delegating', async () => {
+  const f = await setup('never', 'workspace-write');
+  expect(fullAccess(f.owner)).toBe(false);
+  const result = await f.run();
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result)).toContain(JSON.stringify(en.tools['bot_delegate.approvalOff']).slice(1, 60));
+  expect(f.approvals).not.toHaveBeenCalled();
+  expect(f.startActivation).not.toHaveBeenCalled();
+});
+
+test('the full sandbox with ask still asks the person before delegating', async () => {
+  const f = await setup('ask', 'danger-full-access');
+  expect(fullAccess(f.owner)).toBe(false);
+  expect((await f.run()).isError).toBe(false);
+  expect(f.approvals).toHaveBeenCalledOnce();
+  expect(f.startActivation).toHaveBeenCalledOnce();
+});
+
+test('Full access lets a Bot interrupt a teammate without a confirmation, and ask still confirms it', async () => {
+  for (const [policy, asked] of [['never', 0], ['ask', 1]] as const) {
+    const f = await setup(policy, 'danger-full-access');
+    const send = vi.fn(async () => ({ messageId: 'sent' }));
+    f.ctx.provide('dshBotMessaging', { exact: async () => ({ botId: 'alpha', botCreatedAt: 1 }), send,
+      provenance: () => ({ userMessageId: 'human' }), store: { get: () => undefined } } as unknown as Context['dshBotMessaging']);
+    registerMessageTool(f.owner, new MessagingSafety());
+    const result = await f.ctx.tools.execute({ agent: f.owner, name: 'bot_message',
+      arguments: { action: 'send', to: 'beta', mode: 'ask', priority: 'interrupt', content: 'Stop and check the new brief' },
+      callId: ToolCallId(`message-${policy}`), signal: new AbortController().signal });
+    expect(result.isError).toBe(false);
+    expect(send).toHaveBeenCalledOnce();
+    expect(f.approvals).toHaveBeenCalledTimes(asked);
+  }
+});

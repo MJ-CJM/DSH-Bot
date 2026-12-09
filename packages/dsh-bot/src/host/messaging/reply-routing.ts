@@ -2,7 +2,7 @@
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { outlets } from '../data-flow/tool-guard.js';
-import { confirmationsOff } from '../common/confirmations.js';
+import { confirmationsOff, fullAccess } from '../common/confirmations.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-session-persistence';
@@ -32,8 +32,8 @@ const receipt = (r: MessageRecord): MessageReceipt => ({
 const fill = (text: string, values: Record<string, string>) =>
   text.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match);
 /** Fixed Host text for an asker whose teammate could not ask the user to confirm sharing its answer. */
-export function fullAccessNotice(from: string): string {
-  return `${fill(zh.tools['bot_message.fullAccessNotice'], { from })}\n\n${fill(en.tools['bot_message.fullAccessNotice'], { from })}`;
+export function approvalOffNotice(from: string): string {
+  return `${fill(zh.tools['bot_message.approvalOffNotice'], { from })}\n\n${fill(en.tools['bot_message.approvalOffNotice'], { from })}`;
 }
 export class MessagingRouting extends MessagingDelivery {
   async send(agent: Agent, value: unknown, invocationKey: string, signal?: AbortSignal): Promise<MessageReceipt> {
@@ -131,16 +131,17 @@ export class MessagingRouting extends MessagingDelivery {
       if (!forwardPath.length) throw new OperationError('invalid');
       const flow = outlets(this.registry);
       const confirm = input.action === 'send' && input.sharePrivate === true || Boolean(ask?.envelope.queryTopic);
-      // Desktop "Full access" (native policy never) rejects every confirmation before showing it.
-      // Do not ask a confirmation that can only fail. An asker still waiting gets a fixed Host notice
-      // with the reason and none of this conversation's content, so it can tell the user at once.
-      if (flow && !query && confirmationsOff(agent) && flow.confirmationNeeded(
+      // Desktop 「完全权限」 lets the Bot decide and shares without asking (ManagedOutlets.request).
+      // Approval never without it rejects every confirmation before showing it: do not ask one that
+      // can only fail. An asker still waiting gets a fixed Host notice with the reason and none of
+      // this conversation's content, so it can tell the user at once.
+      if (flow && !query && confirmationsOff(agent) && !fullAccess(agent) && flow.confirmationNeeded(
         flow.draft('message', from, agent.session.id, invocationKey, { kind: 'bot', bot: to }, ''),
         signal ?? new AbortController().signal, confirm)) {
-        if (!ask) throw new HarnessError(fill(en.tools['bot_message.fullAccessSend'], { to: targetBot.name }), 'automation/approval-off');
+        if (!ask) throw new HarnessError(fill(en.tools['bot_message.approvalOffSend'], { to: targetBot.name }), 'automation/approval-off');
         withheld = targetBot.name;
       }
-      const content = withheld ? fullAccessNotice(sourceBot.name) : input.content;
+      const content = withheld ? approvalOffNotice(sourceBot.name) : input.content;
       const mode: MessageEnvelope['mode'] = input.action === 'reply' ? 'reply' : input.mode,
         priority = input.action === 'reply' ? 'normal' : input.priority;
       const envelope = envelopeSchema.parse({
@@ -270,7 +271,7 @@ export class MessagingRouting extends MessagingDelivery {
     });
     // Start after persistent acceptance; never await the peer model/whenIdle here.
     this.kick(r.envelope.id);
-    if (withheld) throw new HarnessError(fill(en.tools['bot_message.fullAccessReply'], { to: withheld }), 'automation/approval-off');
+    if (withheld) throw new HarnessError(fill(en.tools['bot_message.approvalOffReply'], { to: withheld }), 'automation/approval-off');
     return receipt(r);
   }
 

@@ -7,6 +7,7 @@ import { digest, OperationError } from '../common/operations.js';
 import { getBotBinding } from '../bot-context.js';
 import { invocation } from './safety.js';
 import { outlets } from '../data-flow/tool-guard.js';
+import { fullAccess } from '../common/confirmations.js';
 import type { MessagingSafety } from './safety.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -56,6 +57,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
         reviewTeamDispatch = !addressedPeerTask(text, target.botId, await registry.list());
       }
       if (ordinary && !reviewTeamDispatch && (getScopedCollaborationBinding(agent) || outlets(registry))) return decision;
+      // Desktop 「完全权限」: the Bot decides how it talks to its teammates (interrupts, unprompted dispatch).
+      if (decision.kind !== 'ask' && fullAccess(agent)) return decision;
       const from = getBotBinding(agent);
       const values = { from: from?.botId ?? '', to: typeof target === 'string' ? target : target.botId,
         mode: input.action === 'reply' ? 'reply' : input.mode, content: input.content,

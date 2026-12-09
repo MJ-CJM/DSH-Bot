@@ -10,6 +10,7 @@ import zh from '../../../locale/zh.json' with { type: 'json' };
 import { botIdSchema } from '../../shared/ids.js';
 import { getBotBinding } from '../bot-context.js';
 import { assertInteractiveOrigin } from './guard.js';
+import { confirmationsOff, fullAccess } from '../common/confirmations.js';
 import type {} from '../automation/coordinator.js';
 import { getScopedCollaborationBinding, type CollaborationPrepared } from '../supergroup/collaboration.js';
 
@@ -69,16 +70,23 @@ export function registerDelegateTool(owner: Agent): () => void {
           automatic.set(exec, await collaboration.prepare(owner, args.targetBotId, callId, args, exec.signal));
           return decision;
         }
-        // Under a native never policy (desktop "Full access") DSH rejects this approval before
-        // dispatch and words it as a user rejection. Say why instead, and point to the
-        // explicit peer route that needs no confirmation. Nothing is approved here.
-        if (ctx.get('approval')?.overrideOf(owner.session) === 'never') {
-          const human = owner.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
-          const said = human?.type === 'user/message' ? human.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
-          throw new HarnessError((/\p{Script=Han}/u.test(said) ? zh : en).tools['bot_delegate.fullAccess'], 'automation/approval-off');
-        }
         const registry = ctx.get('dshBots');
         if (!registry) throw new HarnessError('Bot registry is unavailable', 'automation/unavailable');
+        // Desktop 「完全权限」: the Bot decides whom it delegates to. Keep the exact target identity
+        // check at execution and the native decision; only the extra confirmation is skipped.
+        if (decision.kind !== 'ask' && fullAccess(owner)) {
+          const target = await registry.get(args.targetBotId);
+          approved.set(exec, { id: target.id, createdAt: target.createdAt, updatedAt: target.updatedAt });
+          return decision;
+        }
+        // Approval never without Full access makes DSH reject this approval before dispatch and
+        // word it as a user rejection. Say why instead, and point to the explicit peer route
+        // that needs no confirmation. Nothing is approved here.
+        if (confirmationsOff(owner)) {
+          const human = owner.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
+          const said = human?.type === 'user/message' ? human.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
+          throw new HarnessError((/\p{Script=Han}/u.test(said) ? zh : en).tools['bot_delegate.approvalOff'], 'automation/approval-off');
+        }
         const target = await registry.get(args.targetBotId);
         approved.set(exec, { id: target.id, createdAt: target.createdAt, updatedAt: target.updatedAt });
         const describe = (dictionary: typeof en, locale: 'en' | 'zh') => {

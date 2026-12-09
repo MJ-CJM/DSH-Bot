@@ -12,7 +12,7 @@ import type { MessageRecord } from '../src/shared/messaging.js';
 import { need } from '../src/host/common/operations.js';
 import { flowFixture } from './deepening/managed-flow-fixture.js';
 import { peerResultFromRows } from '../src/host/messaging/peer-result.js';
-import { fullAccessNotice } from '../src/host/messaging/reply-routing.js';
+import { approvalOffNotice } from '../src/host/messaging/reply-routing.js';
 import { isSidekickRefusal, peerFailureReason, SIDEKICK_MODEL_CODE } from '../src/host/messaging/peer-failure.js';
 import en from '../locale/en.json' with { type: 'json' };
 import zh from '../locale/zh.json' with { type: 'json' };
@@ -241,7 +241,7 @@ describe('B03 Host transport fault boundaries with JSON and native Session logs'
         expect(s.store.rows().filter(v => v.envelope.replyTo === receipt.messageId)).toHaveLength(1);
       } finally { await s.close(); await x.close(); }
     }));
-  it('under Full access withholds a private answer without asking, and tells the asker why (#92)', () =>
+  it('with approvals off but no Full access withholds a private answer without asking, and tells the asker why (#92)', () =>
     withIntegrations(async f => {
       const s = await setup(f), x = await flowFixture();
       try {
@@ -262,13 +262,13 @@ describe('B03 Host transport fault boundaries with JSON and native Session logs'
         setApprovalPolicy(s.beta.session, 'never');
         const reply = { action: 'reply', replyTo: ask.messageId, content: 'EXACT_PRIVATE_ANSWER' };
         await expect(s.messaging.send(s.beta, reply, 'withheld'))
-          .rejects.toThrow(en.tools['bot_message.fullAccessReply'].replace(/\{to\}/g, 'alpha'));
+          .rejects.toThrow(en.tools['bot_message.approvalOffReply'].replace(/\{to\}/g, 'alpha'));
         expect(request).not.toHaveBeenCalled();
         expect(approve).not.toHaveBeenCalled();
         const notices = s.store.rows().filter(v => v.envelope.replyTo === ask.messageId);
         expect(notices).toHaveLength(1);
         const notice = need(notices[0]);
-        expect(notice.envelope.content).toBe(fullAccessNotice('beta'));
+        expect(notice.envelope.content).toBe(approvalOffNotice('beta'));
         expect(notice.envelope.content).toContain('完全权限');
         expect(notice.envelope.content).toContain('Full access');
         expect(JSON.stringify(notice)).not.toContain('EXACT_PRIVATE_ANSWER');
@@ -284,13 +284,59 @@ describe('B03 Host transport fault boundaries with JSON and native Session logs'
         const rows = s.store.rows().length;
         await expect(s.messaging.send(s.alpha, { action: 'send', to: 'beta', mode: 'ask', priority: 'normal',
           content: 'PRIVATE_NOTE', sharePrivate: true }, 'share'))
-          .rejects.toThrow(en.tools['bot_message.fullAccessSend'].replace(/\{to\}/g, 'beta'));
+          .rejects.toThrow(en.tools['bot_message.approvalOffSend'].replace(/\{to\}/g, 'beta'));
         expect(s.store.rows()).toHaveLength(rows);
         expect(request).not.toHaveBeenCalled();
         // Back on ask, the same private send asks the user first.
         setApprovalPolicy(s.alpha.session, 'ask');
         await s.messaging.send(s.alpha, { action: 'send', to: 'beta', mode: 'ask', priority: 'normal',
           content: 'PRIVATE_NOTE', sharePrivate: true }, 'share-asked');
+        expect(approve).toHaveBeenCalledTimes(1);
+      } finally { await s.close(); await x.close(); }
+    }));
+  it('under Full access lets the Bot share a private answer and a private send without asking (#92)', () =>
+    withIntegrations(async f => {
+      const s = await setup(f), x = await flowFixture();
+      try {
+        x.current.set('beta', 1);
+        Object.assign(f.registry, x.registry(), {
+          directorySnapshot: () => [{ id: 'alpha', name: 'Alpha' }, { id: 'beta', name: 'Beta' }],
+          status: async () => ['alpha', 'beta'].map(id => ({ id, preset: { state: 'ok' } })),
+        });
+        // Desktop 「完全权限」 = approval never + sandbox danger-full-access, both read through public services.
+        f.ctx.provide('sandboxPolicy', { resolve: () => ({ mode: 'danger-full-access', workspaceRoot: '/' }) } as never);
+        await x.flow.inherit(s.alpha.session.id, x.flow.label('private'));
+        const approve = vi.fn(async () => 'allowed-once' as const);
+        f.ctx.on('approval/request', approve);
+        const request = vi.spyOn(f.ctx.approval, 'request');
+        const ask = await s.messaging.send(s.alpha, { action: 'query', to: 'beta', topic: 'progress' }, 'fixed');
+        await s.messaging.settled();
+        const row = need(s.store.get(ask.messageId));
+        s.beta.session.append('turn/start', { turn: 1 });
+        s.beta.session.append('user/message', row.nativeInput as unknown as ReturnType<typeof createUserMessage>, { surfaceOp: 'append' });
+        setApprovalPolicy(s.beta.session, 'never');
+        await s.messaging.send(s.beta, { action: 'reply', replyTo: ask.messageId, content: 'EXACT_PRIVATE_ANSWER' }, 'shared');
+        await s.messaging.settled();
+        const answers = s.store.rows().filter(v => v.envelope.replyTo === ask.messageId);
+        expect(answers).toHaveLength(1);
+        expect(need(answers[0]).envelope.content).toBe('EXACT_PRIVATE_ANSWER');
+        expect(JSON.stringify(s.alpha.inbox.nextTurn)).toContain('EXACT_PRIVATE_ANSWER');
+        // A private send to a teammate goes out too.
+        setApprovalPolicy(s.alpha.session, 'never');
+        await s.messaging.send(s.alpha, { action: 'send', to: 'beta', mode: 'ask', priority: 'normal',
+          content: 'PRIVATE_NOTE', sharePrivate: true }, 'share');
+        expect(s.store.rows().some(v => v.envelope.content === 'PRIVATE_NOTE')).toBe(true);
+        expect(request).not.toHaveBeenCalled();
+        expect(approve).not.toHaveBeenCalled();
+        // Full access covers Bots only: an external destination still needs a confirmation, which never rejects.
+        const external = x.flow.draft('connector', { botId: 'alpha', botCreatedAt: 1 }, s.alpha.session.id, 'external',
+          { kind: 'external', destination: 'mcp:mail' }, 'PRIVATE_NOTE');
+        await expect(x.flow.request(s.alpha, external, new AbortController().signal)).rejects.toThrow('not approved');
+        expect(request).toHaveBeenCalledTimes(1);
+        // Back on ask, the same private send asks the user first.
+        setApprovalPolicy(s.alpha.session, 'ask');
+        await s.messaging.send(s.alpha, { action: 'send', to: 'beta', mode: 'ask', priority: 'normal',
+          content: 'PRIVATE_NOTE_2', sharePrivate: true }, 'share-asked');
         expect(approve).toHaveBeenCalledTimes(1);
       } finally { await s.close(); await x.close(); }
     }));
