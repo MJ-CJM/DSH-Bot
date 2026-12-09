@@ -2188,3 +2188,9 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
   - `tests/scoped-collaboration.spec.ts`：收件方和起草指令带有文件说明。
   - `tests/scoped-message-projection.spec.ts`：超长报 `message-too-large`。
   - `tests/full-access-collaboration.spec.ts`：超长返回说明，不含 `approval-denied`。
+  - 桌面 review25（22:22–22:35，记录见 `docs/verification/review-2026-12-02-desktop-install.md`）：
+    - 选项卡：用 19:26 的句式「先问深度调研 bot：……」复现。总管异步发送；深度调研的回复唤起队友轮，选项卡正常弹出（3 问）。答完后，总管用 `action=send` 把回答发回深度调研，没有报错。存下的消息是新线程：`hop` 1，`depth` 1，路径 `[chief, deep-researcher]`，无 `parentMessageId`，`origin.userMessageId` 等于那条答复结果的消息 id。深度调研随后在下一个队友轮交回大纲。
+    - 写成文件，分两种情况：
+      - 上一轮已拿到完整回答：总管不再问队友，直接用 `write` 按原文保存并 `present` 交付，注明内容出自深度调研。
+      - 要求改写上一轮内容（「让他把上述内容扩写到 300 字左右，再写到 md 文件里发我」）：起草输入带有 `followUp`、`previousQuestion`、`previousAnswer`。发出的消息完整引用了上一轮的正文和来源链接，而总管自己的调用文本里没有这些链接。深度调研交回完整稿，总管保存、交付并注明出处。
+    - 超长消息说明：没有在桌面触发。
