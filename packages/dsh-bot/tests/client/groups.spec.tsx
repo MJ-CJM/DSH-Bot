@@ -260,9 +260,10 @@ describe('exclusive native group message projection', () => {
     [{ code: 'ACCOUNT_QUOTA', message: 'quota' }, en.ui['groups.failure.quota'], 'ACCOUNT_QUOTA'],
     [{ code: 'AUTH', status: 401, message: 'bad key' }, en.ui['groups.failure.auth'], 'AUTH · 401'],
     [{ code: 'APPROVAL_REJECTED', message: 'the user rejected tool "bot_delegate"' }, en.ui['groups.failure.approvalRejected'], 'APPROVAL_REJECTED'],
-    [{ code: 'UPSTREAM', status: 503, message: 'Service temporarily unavailable' }, 'Service temporarily unavailable', 'UPSTREAM · 503'],
+    // An adapter's own code shows locally; only known public codes reach the issue draft (#92 review).
+    [{ code: 'UPSTREAM', status: 503, message: 'Service temporarily unavailable' }, 'Service temporarily unavailable', 'UPSTREAM · 503', '503'],
     [undefined, en.ui['groups.stop.error'], ''],
-  ] as const)('names the native failure cause on a partial reply: %o', async (failure, text, code) => {
+  ] as const)('names the native failure cause on a partial reply: %o', async (failure, text, code, reported: string = code) => {
     const element = document.createElement('div'), root = createRoot(element);
     try {
       await act(async () => root.render(<GroupMessageCard message={{ ...(view().messages[0] ?? {}), id: 'message', seq: 1, at: 1, text: 'reply', turnId: 'turn',
@@ -273,7 +274,7 @@ describe('exclusive native group message projection', () => {
       expect(status?.textContent).toBe(`${en.ui['groups.partial']} · ${text}${code}`);
       // Report entry beside the failure: the code reaches the draft, the provider's message does not.
       const draft = new URL(element.querySelector<HTMLAnchorElement>('[data-report-issue] a')?.href ?? '').searchParams.get('body') ?? '';
-      expect(draft).toContain(`Error code: ${code || '未知 / unknown'}`);
+      expect(draft).toContain(`Error code: ${reported || '未知 / unknown'}`);
       if (failure) expect(draft).not.toContain(failure.message);
     } finally { await act(async () => root.unmount()); }
   });

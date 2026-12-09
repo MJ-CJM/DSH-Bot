@@ -2110,3 +2110,15 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
   - 主动发送（如 `sharePrivate`）：直接拒绝，返回 `fullAccessSend`，不留下消息记录。
   - 插件不批准任何请求，也不改审批策略。切回「工作区内修改」（`ask`）后，同样的分享照常在回答方的对话里请求确认。
 - **验证：** `tests/messaging-service.spec.ts` 新增 1 项：`never` 下回复固定询问不调用 `approval.request`，提问方收到说明且不含原答案，再次回复冲突；`never` 下 `sharePrivate` 发送被拒且不留记录；切回 `ask` 后同一发送请求确认。去掉策略判断后，该测试以 `Data export not approved` 失败。
+
+### #92 复核修复（2026-12-09）
+
+按 PR #92 的行内复核修复，每项都有回归测试；去掉修复后，两个 `prepare` 竞态测试失败（已实测）。
+
+- **同批的用户插话与后台消息：** 公开 `agent/pre-step` 合同允许返回 `{ kind: 'enter', messages }` 替换本步消息。非主对话里，若本步只有用户输入，仍在 `agent/request` 拒绝（显示双语提示、不发模型请求）；若同时领取了队友消息、定时或巡检消息，只从本步去掉用户输入，其余消息照常进入。被去掉的输入不提交，DSH 也不记录（`commits neither`）；对话里的指路卡说明原因。`tests/main-entry.spec.ts`。
+- **主对话的判定细分为四种：** `boundSessionId` 等于当前会话为主对话；否则调用 `mainSessions.find()`：找到当前会话即领用，找到别的会话为「其他对话」；没找到时，有保存的绑定即「主对话打不开」，没有绑定即「没有可领用的会话」（例如会话早于 Bot 创建）。后者先用 `openConversationExact` 建好主对话，再拒绝这条输入，避免首条消息留在旧窗口。主对话打不开时，Host 和客户端都改为指向恢复入口（刷新，或在 Bot 详情里开启新的主对话），不再引导打开它；Host 文案 `ui.chat.mainUnavailableRefusal`，卡片文案 `ui.chat.mainUnavailable`。`find()` 本身出错时仍放行。
+- **委派子会话：** 客户端会话行的 `parentId` 或 `origin: 'subagent'` 表示子会话（公开 `SessionSummary` 字段），保留原生输入框，委派运行中仍可补充要求。Host 本就只对顶层会话注册。
+- **空白会话复用：** 自动打开按「会话 + Bot」去重，会话不再匹配（切回其他模式）时清除记录；同一空白 id 再选 B、再选 A 都会跳转。跳转失败时退出「正在打开」，显示按钮以便重试。
+- **`prepare` 的两个竞态：** 每次离开 Bot 模式，该 Agent 的进入计数加一。模型列表返回后、写入模型前，以及每个等待之后，都核对仍是同一次进入；离开时丢弃进行中的共享初始化，再次进入会重新初始化。旧清理只释放自己的连接器（连接器按每次 attach 释放）。
+- **反馈草稿的错误码：** 由格式判断改为白名单 `src/shared/public-error-codes.ts`：DSH 公开的模型错误码（`@deepseek-ai/dsh-llm` 常量与提供方使用的类别、`UNKNOWN`、`gateway/definition-unavailable`）、本项目的 `DshBotError` 与 `OperationError` 码，插件抛出的 `automation/*` 与杂活哥模型码，以及群聊界面已解释的结构化码（`APPROVAL_REJECTED`、`ACCOUNT_SIGNED_OUT` 等）。其他值一律记为「未知」，有效 HTTP 状态保留；界面本地仍显示原码。`DshBotErrorCode` 类型改由同一列表推导。
+- **群聊根的判定：** Host 与客户端一致：真正的群聊根是 header 为群聊预设，且 id 以 `group-root-` 开头或是已知群的根（`Groups.isRoot`，覆盖引入前缀前创建的群）。普通 id 的会话即使创建时就用了群聊预设，也走 `agent/request` 的双语用途提示，不再在 `pre-step` 被当成群聊根拒绝；真正的群聊根仍不请求模型。

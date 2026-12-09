@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
 import { act } from 'react';
+import { PUBLIC_ERROR_CODES } from '../../src/shared/public-error-codes.js';
+import { SIDEKICK_MODEL_CODE } from '../../src/host/messaging/peer-failure.js';
+import { RESTART_REQUIRED_CODE } from '../../src/client/restart-required.js';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -54,6 +57,20 @@ describe('issue report', () => {
       }
       expect(body).toContain('Error code: 未知 / unknown');
     }
+  });
+
+  it('passes only known public codes and keeps a valid status for anything else (#92 review)', () => {
+    // A group member failure code comes from the adapter; a code-shaped relative path must not reach GitHub.
+    for (const code of ['notes/draft.txt', 'customer/acme', 'secret_project', 'Internal']) {
+      const report = issueReport({ feature: 'groups', code, status: 502 }), { title, body } = draft(report.url);
+      for (const text of [title, body, report.text, report.url]) expect(text).not.toContain(code);
+      expect(title).toBe('Bug: 502');
+      expect(body).toContain('Error code: 502');
+    }
+    for (const code of ['QUOTA', 'RATE_LIMIT', 'dsh-bot/unavailable', 'bot/unavailable', 'automation/approval-off', 'DSH_BOT_SIDEKICK_MODEL'])
+      expect(issueReport({ code }).title).toBe(`Bug: ${code}`);
+    expect(PUBLIC_ERROR_CODES.has(SIDEKICK_MODEL_CODE)).toBe(true);
+    expect(PUBLIC_ERROR_CODES.has(RESTART_REQUIRED_CODE)).toBe(true);
   });
 });
 

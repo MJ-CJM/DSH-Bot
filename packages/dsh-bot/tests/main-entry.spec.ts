@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm';
 import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope';
 import { SessionId } from '@deepseek-ai/dsh-session';
-import { notMainRefusal, protectMainEntry } from '../src/host/main-entry.js';
+import { mainUnavailableRefusal, notMainRefusal, protectMainEntry } from '../src/host/main-entry.js';
 import en from '../locale/en.json' with { type: 'json' };
 import zh from '../locale/zh.json' with { type: 'json' };
 
@@ -16,7 +16,8 @@ const from = (kind: string) => createUserMessage({ source: { kind } as UserMessa
 describe('Bot main conversation as the only entry', () => {
   async function fixture(mains: { boundSessionId(botId: string, createdAt: number): string | undefined; find(botId: string): Promise<{ sessionId: string } | undefined> } | undefined) {
     const ctx = new Context();
-    ctx.provide('dshBots', { mainSessions: mains, botSnapshot: () => ({ name: '总管 Bot' }) } as unknown as Context['dshBots']);
+    const openConversationExact = vi.fn(async () => ({ sessionId: 'created' }));
+    ctx.provide('dshBots', { mainSessions: mains, botSnapshot: () => ({ name: '总管 Bot' }), openConversationExact } as unknown as Context['dshBots']);
     let owner!: Context;
     await ctx.plugin({ inject: ['dshBots'], apply(injected: Context) { owner = injected; } }).await();
     const agent = (id: string) => {
@@ -25,14 +26,16 @@ describe('Bot main conversation as the only entry', () => {
       payload.ctx = createScope(owner, subject).ctx;
       return subject;
     };
+    let entered: UserMessage[] | undefined;
     const send = async (subject: Agent, messages: UserMessage[], turn = 1) => {
       const signal = new AbortController().signal;
-      await ctx.waterfall(scopeTarget(subject, subject), 'agent/pre-step', { agent: subject, messages, turn, step: 1, signal },
+      const decision = await ctx.waterfall(scopeTarget(subject, subject), 'agent/pre-step', { agent: subject, messages, turn, step: 1, signal },
         async () => ({ kind: 'enter' as const, messages }));
+      entered = decision.kind === 'enter' ? decision.messages : undefined;
       return ctx.waterfall(scopeTarget(subject, subject), 'agent/request', { agent: subject, turn, step: 1, signal },
         async () => ({ provider: 'seed', model: 'seed' }));
     };
-    return { ctx, agent, send };
+    return { ctx, agent, send, openConversationExact, entered: () => entered };
   }
 
   it('lets the main conversation through and refuses typed input elsewhere with a bilingual pointer', async () => {
@@ -50,7 +53,8 @@ describe('Bot main conversation as the only entry', () => {
       await expect(f.send(side, [from('dsh-bot-proactive-ci')], 3)).resolves.toBeTruthy();
       // A later step without typed input in the same conversation is not refused either.
       await expect(f.send(side, [], 4)).resolves.toBeTruthy();
-      expect(find).not.toHaveBeenCalled();
+      // Only the typed step outside the main conversation asked where the main conversation is.
+      expect(find).toHaveBeenCalledTimes(1);
       release();
       await expect(f.send(side, [typed()], 5)).resolves.toBeTruthy();
     } finally { await f.ctx.fiber.dispose(); }
@@ -69,15 +73,46 @@ describe('Bot main conversation as the only entry', () => {
     } finally { await f.ctx.fiber.dispose(); }
   });
 
-  it('does not lock a person out when no main conversation can be established', async () => {
-    const none = await fixture({ boundSessionId: () => undefined, find: async () => undefined });
+  it('does not lock a person out when the main conversation cannot be read', async () => {
     const failing = await fixture({ boundSessionId: () => undefined, find: async () => { throw new Error('offline'); } });
     const missing = await fixture(undefined);
     try {
-      for (const f of [none, failing, missing]) {
+      for (const f of [failing, missing]) {
         const side = f.agent('side'); protectMainEntry(f.ctx, side, binding);
         await expect(f.send(side, [typed()])).resolves.toBeTruthy();
       }
-    } finally { for (const f of [none, failing, missing]) await f.ctx.fiber.dispose(); }
+    } finally { for (const f of [failing, missing]) await f.ctx.fiber.dispose(); }
+  });
+
+  it('opens the main first when this conversation cannot become it, and keeps the message out (#92 review)', async () => {
+    // A blank conversation older than the Bot is not a candidate, so find() returns none. Accepting its
+    // first message would leave it there while the Bots page creates another main conversation.
+    const f = await fixture({ boundSessionId: () => undefined, find: async () => undefined });
+    try {
+      const older = f.agent('older'); protectMainEntry(f.ctx, older, binding);
+      await expect(f.send(older, [typed()])).rejects.toThrow(notMainRefusal('总管 Bot'));
+      expect(f.openConversationExact).toHaveBeenCalledExactlyOnceWith({ botId: 'chief', botCreatedAt: 1 });
+    } finally { await f.ctx.fiber.dispose(); }
+  });
+
+  it('points to recovery, not to a main conversation that no longer opens (#92 review)', async () => {
+    const f = await fixture({ boundSessionId: () => 'deleted', find: async () => undefined });
+    try {
+      const side = f.agent('side'); protectMainEntry(f.ctx, side, binding);
+      await expect(f.send(side, [typed()])).rejects.toThrow(mainUnavailableRefusal('总管 Bot'));
+      expect(mainUnavailableRefusal('总管 Bot')).toContain(zh.ui['chat.mainUnavailableRefusal'].replace(/\{name\}/g, '总管 Bot'));
+      expect(mainUnavailableRefusal('总管 Bot')).toContain(en.ui['chat.mainUnavailableRefusal'].replace(/\{name\}/g, '总管 Bot'));
+      expect(f.openConversationExact).not.toHaveBeenCalled();
+    } finally { await f.ctx.fiber.dispose(); }
+  });
+
+  it('drops only the typed input from a step that also claimed queued work (#92 review)', async () => {
+    const f = await fixture({ boundSessionId: () => 'main', find: async () => ({ sessionId: 'main' }) });
+    try {
+      const side = f.agent('side'); protectMainEntry(f.ctx, side, binding);
+      const input = typed(), teammate = from('dsh-bot-message'), proactive = from('dsh-bot-proactive-ci');
+      await expect(f.send(side, [input, teammate, proactive])).resolves.toEqual({ provider: 'seed', model: 'seed' });
+      expect(f.entered()).toEqual([teammate, proactive]);
+    } finally { await f.ctx.fiber.dispose(); }
   });
 });

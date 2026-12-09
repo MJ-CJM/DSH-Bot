@@ -1,4 +1,5 @@
 import { VERSION } from '../shared/version.js';
+import { PUBLIC_ERROR_CODES } from '../shared/public-error-codes.js';
 
 /**
  * Prefilled GitHub issue drafts for this repository (issue #88). The native
@@ -32,11 +33,11 @@ export interface IssueReport {
   readonly url: string;
 }
 
-/** Codes are short word identifiers; anything with digits, spaces or a leading slash (tokens, paths, prose) is dropped. */
-const CODE = /^[A-Za-z]{1,24}(?:[_./-][A-Za-z]{1,24}){0,5}$/;
 const PLATFORM = /^[A-Za-z][A-Za-z0-9 _.-]{0,31}$/;
 
-const safeCode = (code: string | undefined) => code !== undefined && code.length <= 64 && CODE.test(code) ? code : undefined;
+// Only codes known to be public identifiers pass. A code-shaped value from an adapter (for example a
+// relative path such as `notes/draft.txt`) would otherwise reach GitHub as soon as the draft opens.
+const safeCode = (code: string | undefined) => code !== undefined && PUBLIC_ERROR_CODES.has(code) ? code : undefined;
 const safeStatus = (status: number | undefined) => status !== undefined && Number.isInteger(status) && status >= 100 && status <= 599 ? status : undefined;
 
 export function issueReport({ feature, code, status, platform }: ReportInput): IssueReport {

@@ -1,21 +1,9 @@
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import type { z } from 'zod';
 import type {} from '../shared/remote-contract.js';
+import type { DSH_BOT_ERROR_CODES } from '../shared/public-error-codes.js';
 
-export type DshBotErrorCode =
-  | 'bot/not-found'
-  | 'bot/conflict'
-  | 'bot/invalid'
-  | 'memory/not-found'
-  | 'memory/too-large'
-  | 'memory/rejected'
-  | 'memory/consolidation-limit'
-  | 'store/unavailable'
-  | 'activity/not-found'
-  | 'bot/preset-failed'
-  | 'bot/rollback-failed'
-  | 'bot/unavailable'
-  | 'bot/home-cleanup-failed';
+export type DshBotErrorCode = (typeof DSH_BOT_ERROR_CODES)[number];
 
 /** Preserve the Store's error vocabulary while using DSH's actual wire error. */
 export class DshBotError extends RemoteError<DshBotErrorCode> {

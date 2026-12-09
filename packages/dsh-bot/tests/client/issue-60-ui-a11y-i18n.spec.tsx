@@ -302,13 +302,16 @@ describe('Issue #60: UI & visual bug fixes', () => {
     expect(element.querySelector('section')?.className).toContain('fallbackComposer');
 
     // registerBotMainGuard fallback composer
-    type GuardProps = { matched: { botId: string; sessionId?: string; blank?: boolean }; t: PropsLocale<'dsh-bot'>['t'] };
-    const registered: Array<{ component: (props: GuardProps) => JSX.Element }> = [];
+    type GuardProps = { matched: { botId: string; sessionId?: string; blank?: boolean; unavailable?: boolean }; t: PropsLocale<'dsh-bot'>['t'] };
+    type GuardSelect = (owner: { sessionId?: string }) => unknown;
+    const registered: Array<{ select: GuardSelect; component: (props: GuardProps) => JSX.Element }> = [];
     const guardCtx = new Context();
+    const rows: Record<string, { blank: boolean; projectionValues: { agentPreset: string } }> = {};
+    guardCtx.provide('sessions', { list: { getSnapshot: () => ({ byId: rows }) } } as never);
     guardCtx.provide('slots', {
       inject: (_name: string, fn: () => () => void) => fn(),
-      register: (_opts: unknown, component: (props: GuardProps) => JSX.Element) => {
-        registered.push({ component });
+      register: (opts: { select: GuardSelect }, component: (props: GuardProps) => JSX.Element) => {
+        registered.push({ select: opts.select, component });
         return () => {};
       },
     } as never);
@@ -348,6 +351,41 @@ describe('Issue #60: UI & visual bug fixes', () => {
       root.render(OtherComponent ? <OtherComponent matched={{ botId: 'alpha', sessionId: 'fresh', blank: true }} t={t} /> : null);
     });
     expect(openMain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'alpha' }));
+    // The native workspace reuses one blank id for later new conversations (#92 review): choosing beta on it
+    // opens beta, and after the conversation goes back to another mode, choosing alpha opens alpha again.
+    openMain.mockClear();
+    await act(async () => {
+      root.render(OtherComponent ? <OtherComponent matched={{ botId: 'beta', sessionId: 'fresh', blank: true }} t={t} /> : null);
+    });
+    expect(openMain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'beta' }));
+    rows.fresh = { blank: true, projectionValues: { agentPreset: 'standard' } };
+    expect(registered[1]?.select({ sessionId: 'fresh' })).toBeNull();
+    rows.fresh = { blank: true, projectionValues: { agentPreset: 'bot-alpha' } };
+    expect(registered[1]?.select({ sessionId: 'fresh' })).toBeNull(); // alpha has no main yet in this catalog
+    openMain.mockClear();
+    await act(async () => {
+      root.render(OtherComponent ? <OtherComponent matched={{ botId: 'alpha', sessionId: 'fresh', blank: true }} t={t} /> : null);
+    });
+    expect(openMain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'alpha' }));
+    // A failed jump leaves the opening state, so the card offers the button to try again.
+    openMain.mockClear();
+    openMain.mockRejectedValueOnce(new Error('offline'));
+    await act(async () => {
+      root.render(OtherComponent ? <OtherComponent matched={{ botId: 'alpha', sessionId: 'retry', blank: true }} t={t} /> : null);
+    });
+    expect(openMain).toHaveBeenCalledTimes(1);
+    expect(element.querySelector('[data-bot-other-conversation="alpha"] [role="status"]')?.textContent).toBe(t('chat.notMain', { name: alphaName }));
+    await act(async () => element.querySelector<HTMLButtonElement>('[data-bot-other-conversation="alpha"] button')?.click());
+    expect(openMain).toHaveBeenCalledTimes(2);
+    // A main that no longer opens: recovery (refresh, profile) instead of opening it, even when blank.
+    openMain.mockClear();
+    await act(async () => {
+      root.render(OtherComponent ? <OtherComponent matched={{ botId: 'alpha', sessionId: 'gone', blank: true, unavailable: true }} t={t} /> : null);
+    });
+    const recovery = element.querySelector('[data-bot-main-unavailable="alpha"]');
+    expect(recovery?.querySelector('[role="status"]')?.textContent).toBe(t('chat.mainUnavailable', { name: alphaName }));
+    expect([...recovery?.querySelectorAll('button') ?? []].map(button => button.textContent)).toEqual([t('bots.refresh'), t('chat.profile')]);
+    expect(openMain).not.toHaveBeenCalled();
     await guardCtx.fiber.dispose();
 
     // GroupSessionHover inline theme tokens

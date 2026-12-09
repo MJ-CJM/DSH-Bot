@@ -8,7 +8,7 @@ import * as rootGuard from '../src/host/groups/root-guard.js';
 import { ROOT_MODE_UNAVAILABLE, executeRootSetup } from '../src/host/groups/root-guard.js';
 import { groupRootPresetDescription } from '../src/host/groups/roots.js';
 import { OperationError } from '../src/host/common/operations.js';
-import { GROUP_ROOT_PRESET } from '../src/shared/groups.js';
+import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX } from '../src/shared/groups.js';
 import { withIntegrations } from './integration-support.js';
 import en from '../locale/en.json' with { type: 'json' };
 import zh from '../locale/zh.json' with { type: 'json' };
@@ -50,8 +50,8 @@ describe('group root mode chosen from the native mode picker', () => {
     const root = preset(GROUP_ROOT_PRESET), standard = preset('standard');
     await root.scope.ctx.plugin(rootGuard).await();
     let sequence = 0;
-    const agent = (headerPreset: string, parent: object) => {
-      const payload = { id: `guard-${++sequence}`, ctx, session: { id: SessionId(`guard-session-${sequence}`), header: { agentPreset: headerPreset } } };
+    const agent = (headerPreset: string, parent: object, sessionId = `guard-session-${sequence + 1}`) => {
+      const payload = { id: `guard-${++sequence}`, ctx, session: { id: SessionId(sessionId), header: { agentPreset: headerPreset } } };
       const subject = payload as unknown as Agent;
       const binding = bindScopeParent(subject, parent);
       payload.ctx = createScope(owner, subject).ctx;
@@ -60,7 +60,11 @@ describe('group root mode chosen from the native mode picker', () => {
     const request = (subject: Agent) => ctx.waterfall(scopeTarget(subject, subject), 'agent/request', {
       agent: subject, turn: 1, step: 1, signal: new AbortController().signal,
     }, async () => ({ provider: 'seed', model: 'seed' }));
-    return { ctx, root, standard, agent, request };
+    const preStep = (subject: Agent) => ctx.waterfall(scopeTarget(subject, subject), 'agent/pre-step', {
+      agent: subject, messages: [createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hi' }] })],
+      turn: 1, step: 1, signal: new AbortController().signal,
+    }, async () => ({ kind: 'enter' as const, messages: [] }));
+    return { ctx, root, standard, agent, request, preStep };
   }
 
   it('refuses a regular conversation switched to the group root with a bilingual reason', async () => {
@@ -79,10 +83,28 @@ describe('group root mode chosen from the native mode picker', () => {
   it('keeps the genuine group root on its no-model refusal', async () => {
     const f = await fixture();
     try {
-      const genuine = f.agent(GROUP_ROOT_PRESET, f.root.key);
+      const genuine = f.agent(GROUP_ROOT_PRESET, f.root.key, `${GROUP_ROOT_SESSION_PREFIX}one`);
+      expect(await f.preStep(genuine.subject)).toEqual({ kind: 'reject' });
       const failure = await f.request(genuine.subject).then(() => undefined, (error: unknown) => error);
       expect(failure).toBeInstanceOf(OperationError);
       expect((failure as Error).message).toBe('DSH-Bot: unavailable');
+      // A root from before the `group-root-` ids is genuine because its group knows it.
+      const isRoot = vi.fn((id: string) => id === 'legacy-root');
+      f.ctx.provide('dshBotGroups', { isRoot } as unknown as Context['dshBotGroups']);
+      const legacy = f.agent(GROUP_ROOT_PRESET, f.root.key, 'legacy-root');
+      expect(await f.preStep(legacy.subject)).toEqual({ kind: 'reject' });
+      await expect(f.request(legacy.subject)).rejects.toThrow('DSH-Bot: unavailable');
+    } finally { await f.ctx.fiber.dispose(); }
+  });
+
+  it('gives a regular conversation created in the group root mode the same guidance as the client (#92 review)', async () => {
+    const f = await fixture();
+    try {
+      // The native create API can record this preset in the header of a regular-id conversation. The client
+      // keeps its native composer; the Host must not reject it as a root before the guidance can appear.
+      const created = f.agent(GROUP_ROOT_PRESET, f.root.key, 'session-regular');
+      expect(await f.preStep(created.subject)).toEqual({ kind: 'enter', messages: [] });
+      await expect(f.request(created.subject)).rejects.toThrow(ROOT_MODE_UNAVAILABLE);
     } finally { await f.ctx.fiber.dispose(); }
   });
 

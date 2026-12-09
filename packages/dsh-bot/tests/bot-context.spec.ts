@@ -438,6 +438,63 @@ describe('Bot preset context using the published scope and tool services', () =>
     expect(ensureHome).toHaveBeenCalledTimes(1);
   }));
 
+  it('leaves the model alone when the conversation leaves the Bot while its model list loads (#92 review)', async () => withFixture(async ({
+    records, preset, plainPreset, agent, listModels,
+  }) => {
+    const record = records.get('alpha');
+    if (!record) throw new Error('Missing fixture');
+    record.model = { provider: 'bot-provider', model: 'bot-model' };
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const blank = agent(standard.key);
+    await blank.announce();
+    const select = vi.fn();
+    Object.assign(blank.subject, { model: { select } });
+    let release!: () => void;
+    let entered!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    listModels.mockImplementationOnce(async () => {
+      entered(); await pending;
+      return [{ id: 'bot-model', name: 'Bot', provider: 'bot-provider' }];
+    });
+    const entering = blank.select(alpha.key);
+    await started;
+    await blank.select(standard.key);
+    release();
+    await entering;
+    expect(select).not.toHaveBeenCalled();
+    expect(botContext.getBotBinding(blank.subject)).toBeUndefined();
+  }));
+
+  it('prepares a conversation that returns to the same Bot afresh, untouched by the earlier cleanup (#92 review)', async () => withFixture(async ({
+    ctx, preset, plainPreset, agent,
+  }) => {
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => { release = resolve; });
+    const firstOff = vi.fn(async () => {}), secondOff = vi.fn(async () => {});
+    const attach = vi.fn(async () => {
+      if (attach.mock.calls.length === 1) { await pending; return firstOff; }
+      return secondOff;
+    });
+    ctx.provide('dshBotConnectors', { attach } as unknown as Context['dshBotConnectors']);
+    const standard = plainPreset('standard');
+    const alpha = await preset('alpha');
+    const blank = agent(standard.key);
+    await blank.announce();
+    const first = blank.select(alpha.key);
+    await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(1));
+    // Leave while the connectors still start, then come back to the same Bot.
+    await blank.select(standard.key);
+    const second = blank.select(alpha.key);
+    await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(2));
+    release();
+    await Promise.all([first, second]);
+    await vi.waitFor(() => expect(firstOff).toHaveBeenCalledTimes(1));
+    expect(botContext.getBotBinding(blank.subject)).toEqual({ botId: 'alpha', botCreatedAt: 1 });
+    expect(secondOff).not.toHaveBeenCalled();
+  }));
+
   it('lets a person talk to a Bot only in its main conversation and leaves group members alone (#92)', async () => withFixture(async ({
     ctx, preset, plainPreset, agent,
   }) => {

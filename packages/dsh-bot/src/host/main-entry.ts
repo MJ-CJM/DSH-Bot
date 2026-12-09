@@ -4,45 +4,77 @@ import en from '../../locale/en.json' with { type: 'json' };
 import zh from '../../locale/zh.json' with { type: 'json' };
 import type { BotBinding } from './data-flow/agent-binding.js';
 
-/** Host errors carry no reader locale, so the refusal states both languages. */
-export function notMainRefusal(name: string): string {
+type RefusalKey = 'chat.notMainRefusal' | 'chat.mainUnavailableRefusal';
+/** Host errors carry no reader locale, so a refusal states both languages. */
+const refusal = (key: RefusalKey, name: string) => {
   const fill = (text: string) => text.replace(/\{name\}/g, () => name);
-  return `${fill(zh.ui['chat.notMainRefusal'])}\n${fill(en.ui['chat.notMainRefusal'])}`;
-}
+  return `${fill(zh.ui[key])}\n${fill(en.ui[key])}`;
+};
+export const notMainRefusal = (name: string) => refusal('chat.notMainRefusal', name);
+export const mainUnavailableRefusal = (name: string) => refusal('chat.mainUnavailableRefusal', name);
+
+/** Where typed input in this conversation belongs. */
+export type MainEntry =
+  /** This is the main conversation, or it can become it (the existing main-session migration adopts it). */
+  | 'entry'
+  /** Another conversation is the main one. */
+  | 'other'
+  /** No main yet, and this conversation cannot become it (for example it predates the Bot). */
+  | 'none'
+  /** The saved main no longer opens; it is kept for explicit recovery from the Bot profile. */
+  | 'unavailable';
 
 /** One entry per Bot (#92). A person talks to a Bot only in its main conversation; the native mode
  * picker can still put another conversation in the Bot's mode. Only typed input (source `user`) is
- * refused there. Teammate messages, schedules and proactive runs use their own sources. A Bot
- * without a main conversation adopts the current one through the existing main-session migration. */
+ * refused there. Teammate messages, schedules and proactive runs use their own sources. */
 export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding): () => void {
-  let refused: { turn: number; step: number } | undefined;
-  const isEntry = async () => {
+  let refused: { turn: number; step: number; text: string } | undefined;
+  const classify = async (): Promise<MainEntry> => {
     const mains = ctx.dshBots.mainSessions;
-    if (!mains) return true;
+    if (!mains) return 'entry';
     const bound = mains.boundSessionId(binding.botId, binding.botCreatedAt);
-    if (bound) return bound === agent.session.id;
+    if (bound === agent.session.id) return 'entry';
+    let found: { sessionId: string } | undefined;
     try {
-      const found = await mains.find(binding.botId);
-      return !found || found.sessionId === agent.session.id;
+      found = await mains.find(binding.botId);
     } catch {
-      // No main can be established now, so there is no other entry to send the person to.
+      // The main conversation cannot be read now, so there is no other entry to send the person to.
       ctx.logger.warn(`[dsh-bot] main conversation unavailable bot=${binding.botId}`);
-      return true;
+      return 'entry';
     }
+    if (found) return found.sessionId === agent.session.id ? 'entry' : 'other';
+    return bound ? 'unavailable' : 'none';
   };
-  // The request waterfall has no messages; the step's input decides here and the request refuses,
-  // so the refusal reaches the person before any model call (verified for the group root mode).
+  // A Bot with no main and no conversation that can become it gets its main now, so the refusal can
+  // point to it and the first message is not left in a conversation that never becomes the main one.
+  const openMain = async () => {
+    try { await ctx.dshBots.openConversationExact({ botId: binding.botId, botCreatedAt: binding.botCreatedAt }); }
+    catch { ctx.logger.warn(`[dsh-bot] main conversation could not be created bot=${binding.botId}`); }
+  };
   const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
     if (payload.agent !== agent) return next();
-    refused = payload.messages.some(message => message.source.kind === 'user') && !(await isEntry())
-      ? { turn: payload.turn, step: payload.step } : undefined;
-    return next();
+    refused = undefined;
+    const typed = new Set(payload.messages.filter(message => message.source.kind === 'user').map(message => message.id));
+    if (!typed.size) return next();
+    const entry = await classify();
+    if (entry === 'entry') return next();
+    if (entry === 'none') await openMain();
+    const name = ctx.dshBots.botSnapshot(binding.botId, binding.botCreatedAt)?.name ?? binding.botId;
+    if (typed.size === payload.messages.length) {
+      // The request waterfall has no messages; the step's input decides here and the request refuses,
+      // so the refusal reaches the person before any model call (verified for the group root mode).
+      refused = { turn: payload.turn, step: payload.step,
+        text: entry === 'unavailable' ? mainUnavailableRefusal(name) : notMainRefusal(name) };
+      return next();
+    }
+    // The loop can claim typed input together with queued teammate, schedule or proactive messages.
+    // Drop only the typed input; the rest still run in this step (#92 review).
+    ctx.logger.warn(`[dsh-bot] typed input outside the main conversation was not admitted bot=${binding.botId}`);
+    const decision = await next();
+    return decision.kind === 'reject' ? decision : { ...decision, messages: decision.messages.filter(message => !typed.has(message.id)) };
   }, { prepend: true });
   const offRequest = agent.ctx.on('agent/request', async (payload, next) => {
-    if (payload.agent === agent && refused?.turn === payload.turn && refused.step === payload.step) {
-      const name = ctx.dshBots.botSnapshot(binding.botId, binding.botCreatedAt)?.name ?? binding.botId;
-      throw new Error(notMainRefusal(name));
-    }
+    if (payload.agent === agent && refused?.turn === payload.turn && refused.step === payload.step) throw new Error(refused.text);
     return next();
   }, { prepend: true });
   return () => { offStep(); offRequest(); };
