@@ -274,6 +274,11 @@ describe('B03 Host transport fault boundaries with JSON and native Session logs'
         expect(JSON.stringify(notice)).not.toContain('EXACT_PRIVATE_ANSWER');
         expect(x.flow.get(need(notice.flowId)).envelope?.label).toMatchObject({ sourceVersions: [],
           readers: [{ botId: 'beta', botCreatedAt: 1 }, { botId: 'alpha', botCreatedAt: 1 }] });
+        expect(notice.withheld).toBe(true);
+        // The same call again reports the same outcome, not a queued answer (review on #92).
+        await expect(s.messaging.send(s.beta, reply, 'withheld')).rejects.toMatchObject({ code: 'automation/approval-off',
+          message: en.tools['bot_message.approvalOffReply'].replace(/\{to\}/g, 'alpha') });
+        expect(s.store.rows().filter(v => v.envelope.replyTo === ask.messageId)).toHaveLength(1);
         // One reply owns the ask: retrying cannot reach the asker another way.
         await expect(s.messaging.send(s.beta, { ...reply, content: 'AGAIN' }, 'retry')).rejects.toThrow('conflict');
         await s.messaging.settled();

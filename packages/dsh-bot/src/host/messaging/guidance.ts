@@ -4,13 +4,19 @@ import type { DshBotRegistry } from '../registry.js';
 import { fullAccess } from '../common/confirmations.js';
 
 /** The per-request `dsh-bot:teammates` context: how to reach teammates, and who they are. */
-export function teammatesGuidance(agent: Agent, registry: Pick<DshBotRegistry, 'directorySnapshot' | 'config'>, botId: string): string {
+export function teammatesGuidance(agent: Agent, registry: Pick<DshBotRegistry, 'directorySnapshot' | 'config'>
+  & Partial<Pick<DshBotRegistry, 'botSnapshot'>>, botId: string): string {
   const rows = registry.directorySnapshot().filter((b) => b.id !== botId)
     .map((b) => ({ ...b, description: [...b.description].slice(0, 160).join('') }));
   let text = `${en.tools['bot_message.peerGuidance']}\n`;
   // DSH's never-policy sentence says approvals are rejected; under Full access the plugin asks
   // nothing for teammates, so the model must not give up on replying (desktop 2026-12-09).
   if (fullAccess(agent)) text += `${en.tools['bot_message.fullAccessGuidance']}\n`;
+  // One exception stays (review on #92): Chief handing Sidekick a request of several clauses still needs the person
+  // to confirm the forwarded text, which cannot be shown here. Say so, with the quoted form that needs no confirmation.
+  if (fullAccess(agent) && !registry.config.supergroup.enabled && registry.botSnapshot?.(botId)?.builtinRole === 'chief'
+    && rows.some(row => registry.botSnapshot?.(row.id)?.builtinRole === 'sidekick'))
+    text += `${en.tools['bot_message.fullAccessDispatchGuidance']}\n`;
   if (registry.config.supergroup.enabled) text += `${en.tools['bot_supergroup.collaborationGuidance']}\n`;
   let incomplete = false;
   for (const row of rows) {

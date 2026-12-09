@@ -28,6 +28,7 @@ import { Config, type SupergroupConfig } from './config.js';
 import { ScopedCollaboration, getScopedCollaborationBinding, type CollaborationScope, type CollaborationResult, type PeerTask } from './collaboration.js';
 import { addressedPeerTask } from './peer-task.js';
 import { humanAnswers } from '../common/human-answers.js';
+import { confirmationsOff } from '../common/confirmations.js';
 import { precedingPeerAsk } from '../messaging/result-recall.js';
 
 export const supergroupDomain = defineDomain({ name: 'dsh_bot_supergroup', version: 1,
@@ -259,6 +260,9 @@ export class Supergroup {
       const material = addressedPeerTask(human.text, targetId, aliases, true);
       if (!material) throw new OperationError('approval-denied');
       if (material !== addressed) {
+        // The forwarded range still needs the person's confirmation. With approvals off it can only be rejected:
+        // say that, and how to quote the exact text, instead of a bare approval rejection (review on #92).
+        if (confirmationsOff(agent)) throw new OperationError('dispatch-scope');
         const preview = (dict: typeof en) => dict.ui['builtin.reviewDispatch'].replace('{target}', () => bot.name + ' (' + bot.id + ')')
           .replace('{route}', () => bot.model!.provider + '/' + bot.model!.model).replace('{text}', () => material);
         const displayReason = { en: preview(en), zh: preview(zh) };
@@ -277,8 +281,10 @@ export class Supergroup {
     const target = { botId: bot.id, botCreatedAt: bot.createdAt };
     const text = addressed ?? (samePeer && neutral ? human.text.trim() : undefined);
     if (!text) return;
-    // The person's answers to native questions in this turn are their input too: the clean draft must carry them.
-    const answers = humanAnswers(agent, human.messageId, this.registry.config.messageMaxBytes);
+    // The person's answers to native questions in this turn are their input too, but only the ones the Bot names for
+    // this task go with it: the same message may hold a private matter for this Bot alone (review on #92).
+    const answerIds = (args as { answerIds?: readonly string[] }).answerIds ?? [];
+    const answers = answerIds.length ? humanAnswers(agent, human.messageId, this.registry.config.messageMaxBytes, answerIds) : [];
     const userAnswers = answers.length ? { userAnswers: answers } : {};
     const task = { target, messageId: human.messageId, inputDigest: hash(human.text),
       text: answers.length ? JSON.stringify({ request: text, ...userAnswers }) : text };

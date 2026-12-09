@@ -2,9 +2,10 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import en from '../../locale/en.json' with { type: 'json' };
 import zh from '../../locale/zh.json' with { type: 'json' };
+import { isNativeAmbientSource } from './common/native-ambient-source.js';
 import type { BotBinding } from './data-flow/agent-binding.js';
 
-type RefusalKey = 'chat.notMainRefusal' | 'chat.mainUnavailableRefusal';
+type RefusalKey = 'chat.notMainRefusal' | 'chat.mainUnavailableRefusal' | 'chat.mainRetryRefusal';
 /** Host errors carry no reader locale, so a refusal states both languages. */
 const refusal = (key: RefusalKey, name: string) => {
   const fill = (text: string) => text.replace(/\{name\}/g, () => name);
@@ -12,6 +13,7 @@ const refusal = (key: RefusalKey, name: string) => {
 };
 export const notMainRefusal = (name: string) => refusal('chat.notMainRefusal', name);
 export const mainUnavailableRefusal = (name: string) => refusal('chat.mainUnavailableRefusal', name);
+export const mainRetryRefusal = (name: string) => refusal('chat.mainRetryRefusal', name);
 
 /** Where typed input in this conversation belongs. */
 export type MainEntry =
@@ -22,7 +24,9 @@ export type MainEntry =
   /** No main yet, and this conversation cannot become it (for example it predates the Bot). */
   | 'none'
   /** The saved main no longer opens; it is kept for explicit recovery from the Bot profile. */
-  | 'unavailable';
+  | 'unavailable'
+  /** The main conversation could not be checked or created just now; the person can try again. */
+  | 'retry';
 
 /** One entry per Bot (#92). A person talks to a Bot only in its main conversation; the native mode
  * picker can still put another conversation in the Bot's mode. Only typed input (source `user`) is
@@ -38,33 +42,37 @@ export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding
     try {
       found = await mains.find(binding.botId);
     } catch {
-      // The main conversation cannot be read now, so there is no other entry to send the person to.
       ctx.logger.warn(`[dsh-bot] main conversation unavailable bot=${binding.botId}`);
-      return 'entry';
+      // A main bound to another conversation still exists: a passing read failure must not admit input here
+      // (review on #92). Only with no main at all is there no other entry to send the person to.
+      return bound ? 'retry' : 'entry';
     }
     if (found) return found.sessionId === agent.session.id ? 'entry' : 'other';
     return bound ? 'unavailable' : 'none';
   };
   // A Bot with no main and no conversation that can become it gets its main now, so the refusal can
   // point to it and the first message is not left in a conversation that never becomes the main one.
+  // When that fails, the refusal asks to try again instead of pointing to a main that does not exist.
   const openMain = async () => {
-    try { await ctx.dshBots.openConversationExact({ botId: binding.botId, botCreatedAt: binding.botCreatedAt }); }
-    catch { ctx.logger.warn(`[dsh-bot] main conversation could not be created bot=${binding.botId}`); }
+    try { await ctx.dshBots.openConversationExact({ botId: binding.botId, botCreatedAt: binding.botCreatedAt }); return true; }
+    catch { ctx.logger.warn(`[dsh-bot] main conversation could not be created bot=${binding.botId}`); return false; }
   };
   const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
     if (payload.agent !== agent) return next();
     refused = undefined;
     const typed = new Set(payload.messages.filter(message => message.source.kind === 'user').map(message => message.id));
     if (!typed.size) return next();
-    const entry = await classify();
+    let entry = await classify();
     if (entry === 'entry') return next();
-    if (entry === 'none') await openMain();
+    if (entry === 'none' && !await openMain()) entry = 'retry';
     const name = ctx.dshBots.botSnapshot(binding.botId, binding.botCreatedAt)?.name ?? binding.botId;
-    if (typed.size === payload.messages.length) {
+    // Native context (an approval policy notice, time or runtime context) can come with the typed input. It is
+    // not work of its own: with nothing else, the step is refused as a whole (review on #92).
+    if (payload.messages.every(message => typed.has(message.id) || isNativeAmbientSource(message.source.kind))) {
       // The request waterfall has no messages; the step's input decides here and the request refuses,
       // so the refusal reaches the person before any model call (verified for the group root mode).
-      refused = { turn: payload.turn, step: payload.step,
-        text: entry === 'unavailable' ? mainUnavailableRefusal(name) : notMainRefusal(name) };
+      refused = { turn: payload.turn, step: payload.step, text: entry === 'unavailable' ? mainUnavailableRefusal(name)
+        : entry === 'retry' ? mainRetryRefusal(name) : notMainRefusal(name) };
       return next();
     }
     // The loop can claim typed input together with queued teammate, schedule or proactive messages.

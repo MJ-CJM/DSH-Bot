@@ -1103,7 +1103,7 @@ test('real Supergroup + ScopedCollaboration preserves delegate and shared-work b
 });
 
 // Live run 2026-12-09 (#92): the clean draft dropped the person's answers, and the shared window cancelled a later exchange.
-test('the clean draft carries the answers the person gave to native questions in this turn', async () => {
+test('the clean draft carries the answers the Bot names for the task, and no other card answer (#92)', async () => {
   const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
   const ask = (callId: string, questions: unknown) => ({ type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId, name: 'ask_user_question', arguments: JSON.stringify({ questions }) } });
   const answer = (callId: string, value: unknown, isError = false) => ({ type: 'tool/result', seq: 0, data: { turn: 1, step: 1,
@@ -1114,17 +1114,50 @@ test('the clean draft carries the answers the person gave to native questions in
       { type: 'user/message', seq: 2, data: { id: 'peer-input', source: { kind: 'user' }, content: [{ type: 'text', text: '问 beta：「写个报告」' }] } },
       ask('scope', [{ id: 'audience', header: '读者', question: '报告给谁看？' }, { id: 'length', header: '篇幅' }]),
       answer('scope', { answers: [{ id: 'audience', selected: ['技术人员（推荐）'] }, { id: 'length', selected: [], custom: '约 3 千字' }] }),
+      // A private matter for the main Bot alone, settled with a card in the same turn (review on #92).
+      ask('private', [{ id: 'reminder', question: '提醒你复诊的时间？' }]),
+      answer('private', { answers: [{ id: 'reminder', selected: ['PRIVATE_REMINDER_CANARY'] }] }),
       ask('failed', [{ id: 'x', question: 'Unanswered' }]), answer('failed', 'dismissed', true),
       { type: 'tool/call', seq: 0, data: { turn: 1, step: 1, callId: 'other', name: 'other_tool', arguments: '{}' } },
       answer('other', { answers: [{ id: 'x', selected: ['NOT_A_NATIVE_QUESTION'] }] }),
     ]);
-    const prepared = need(await channel.preparePeer(f.agent, 'beta', 'scoped', { action: 'send', mode: 'ask', content: 'PRIVATE_MAIN_DRAFT' }, signal()));
+    // Only the answers the Bot names for this task go with it; the private one and unknown ids stay out.
+    const prepared = need(await channel.preparePeer(f.agent, 'beta', 'scoped', { action: 'send', mode: 'ask', content: 'PRIVATE_MAIN_DRAFT',
+      answerIds: ['audience', 'length', 'x', 'old', 'missing'] }, signal()));
     expect(JSON.parse(prepared.scope.text)).toEqual({ request: '写个报告', userAnswers: [
       { question: '报告给谁看？', answer: '技术人员（推荐）' }, { question: '篇幅', answer: '约 3 千字' }] });
-    expect(prepared.scope.text).not.toMatch(/OLD_ANSWER_CANARY|NOT_A_NATIVE_QUESTION|PRIVATE_MAIN_DRAFT/);
+    expect(prepared.scope.text).not.toMatch(/OLD_ANSWER_CANARY|NOT_A_NATIVE_QUESTION|PRIVATE_MAIN_DRAFT|PRIVATE_REMINDER|复诊/);
+    // Without named answers no card answer leaves the conversation.
+    const unnamed = need(await channel.preparePeer(f.agent, 'beta', 'unnamed', { action: 'send', mode: 'ask', content: 'x' }, signal()));
+    expect(unnamed.scope.text).toBe('写个报告');
     // Without answers the task stays the person's exact words.
     f.human('next-input', '问 beta：「检查构建」');
     expect(need(await channel.preparePeer(f.agent, 'beta', 'plain', { content: 'x' }, signal())).scope.text).toBe('检查构建');
+  } finally { await f.service.close(); }
+});
+
+// Review on #92: with approvals off (Full access), Chief handing Sidekick a request of several clauses cannot get the
+// forwarded text confirmed. It must say so and how to quote it, not fail as a bare approval rejection.
+test('a multi-clause dispatch to the helper Bot with approvals off asks for quoted text, not an approval (#92)', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const bots = await f.registry.list() as unknown as Array<{ id: string; builtinRole?: string; model?: unknown }>;
+  Object.assign(need(bots.find(bot => bot.id === 'alpha')), { builtinRole: 'chief' });
+  Object.assign(need(bots.find(bot => bot.id === 'beta')), { builtinRole: 'sidekick', model: { provider: 'p', model: 'm' } });
+  let policy = 'never';
+  const request = vi.fn(async () => 'rejected');
+  Object.assign(f.agent, { ctx: { get: (name: string) => name === 'approval' ? { overrideOf: () => undefined, config: { get policy() { return policy; } }, request } : undefined } });
+  try {
+    f.human('peer-input', '让beta检查构建，随后按模块汇总');
+    await expect(channel.preparePeer(f.agent, 'beta', 'clauses', { content: 'x' }, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-scope' });
+    expect(request).not.toHaveBeenCalled();
+    // The quoted form names the exact text, so nothing needs confirming.
+    f.human('quoted-input', '让beta：「检查构建，随后按模块汇总」');
+    expect(need(await channel.preparePeer(f.agent, 'beta', 'quoted', { content: 'x' }, signal())).scope.text).toBe('检查构建，随后按模块汇总');
+    // With approvals on, the person still confirms the range; declining stays an approval rejection.
+    policy = 'on-request';
+    f.human('asked-input', '让beta检查构建，随后按模块汇总');
+    await expect(channel.preparePeer(f.agent, 'beta', 'asked', { content: 'x' }, signal())).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    expect(request).toHaveBeenCalledOnce();
   } finally { await f.service.close(); }
 });
 

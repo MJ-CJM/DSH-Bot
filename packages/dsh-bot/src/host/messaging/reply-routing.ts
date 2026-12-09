@@ -57,7 +57,11 @@ export class MessagingRouting extends MessagingDelivery {
       signal?.throwIfAborted();
       const from = await this.exact(agent);
       const old = this.store.byInvocation(invocation, invocationDigest);
-      if (old && !query) return old;
+      if (old && !query) {
+        // The same call again gets the same outcome: a withheld answer stays withheld, never reported as queued.
+        if (old.withheld) withheld = old.envelope.toDisplay.name;
+        return old;
+      }
       if (Buffer.byteLength(input.content) > this.store.config.messageMaxBytes) throw new OperationError('message-too-large');
       if (hasCredential(input.content)) throw new OperationError('invalid');
       const provenance = this.provenance(agent),
@@ -259,6 +263,7 @@ export class MessagingRouting extends MessagingDelivery {
           invocationDigest,
           revision: 1,
           retryCount: 0,
+          ...(withheld ? { withheld: true as const } : {}),
           delivery: 'queued',
           processing: 'pending',
           response: mode === 'ask' ? 'waiting' : 'not-required',

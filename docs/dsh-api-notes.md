@@ -2194,3 +2194,15 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
       - 上一轮已拿到完整回答：总管不再问队友，直接用 `write` 按原文保存并 `present` 交付，注明内容出自深度调研。
       - 要求改写上一轮内容（「让他把上述内容扩写到 300 字左右，再写到 md 文件里发我」）：起草输入带有 `followUp`、`previousQuestion`、`previousAnswer`。发出的消息完整引用了上一轮的正文和来源链接，而总管自己的调用文本里没有这些链接。深度调研交回完整稿，总管保存、交付并注明出处。
     - 超长消息说明：没有在桌面触发。
+
+### #92 第二轮复核修复（2026-12-09 晚）
+
+按 PR #92 第二轮行内复核修复，每项都有回归测试。
+
+- **卡片回答只随所属任务发出（P1）：** 同一条消息里，用户可能既让总管派活给队友，又交代一件只给总管的私事，并都用选项卡确认。此前起草会收进这一轮全部卡片回答。现在 `bot_message send` 新增可选参数 `answerIds`：Bot 列出与这项任务有关的问题 id（即它在 `ask_user_question` 里写的 `questions[].id`），起草只带这些回答；没列出的留在本对话，不传 `answerIds` 时不带任何回答。`peerGuidance` 补一句说明。测试：`tests/supergroup-service.spec.ts`，覆盖正常的需求澄清和同一轮的私事。
+- **非主对话里只带原生上下文的输入：** 切换原生审批策略后提问，DSH 会把 `user-approval` 上下文和用户输入一起交给 `agent/pre-step`。此前这算作「同批还有其他消息」，删掉用户输入后只凭审批通知调用模型。现在剩余消息全是原生上下文（`NATIVE_AMBIENT_SOURCE_KINDS`）时，照旧整步拒绝并显示双语提示；有真正的队友、定时或巡检消息时，只去掉用户输入。
+- **读取主对话出错：** 主对话已绑定到别的会话时，`mainSessions.find()` 出错不再放行当前会话，改为提示稍后重试（`ui.chat.mainRetryRefusal`）。只有确实没有绑定时才放行。
+- **主对话创建失败：** 会话不能成为主对话、而 `openConversationExact` 又失败时，提示重试或恢复（同一文案），不再引导「打开主对话」。
+- **未送达的回复重试：** 关闭审批、但不是「完全权限」时，回复只发出固定说明并返回 `automation/approval-off`。记录里现在存 `withheld: true`；用同一调用重试时返回相同的错误，不再报告 `queued`。
+- **跳转失败后重挂：** 「空白会话自动打开主对话」的去重记录同时保存失败状态。目录变化导致卡片重挂时，显示「不是主对话」和按钮，不会停在「正在打开」。测试：`tests/client/bot-main-guard-jump.spec.tsx`，去掉修复后失败（已实测）。
+- **「完全权限」下给杂活哥的多分句派活：** 转发范围仍要核对。审批关闭时，这种确认只会被拒，所以改为直接报 `dsh-bot/dispatch-scope`，再转成工具错误 `automation/dispatch-scope`，说明需要用引号写明正文（例如 `让杂活哥：「检查构建，随后按模块汇总」`），不再显示成审批拒绝。审批开启时仍弹出确认，用户拒绝仍为 `approval-denied`。「完全权限」的总管在有杂活哥时会多收到一句提示（`tools.bot_message.fullAccessDispatchGuidance`）。测试：`tests/supergroup-service.spec.ts`、`tests/full-access-collaboration.spec.ts`。

@@ -8,6 +8,7 @@ const callSchema = z.object({ questions: z.array(z.object({ id: z.string(), ques
 const resultSchema = z.object({ answers: z.array(z.object({ id: z.string(), selected: z.array(z.string()).default([]),
   custom: z.string().optional() })) });
 export interface HumanAnswer { question: string; answer: string }
+type Answered = HumanAnswer & { id: string; resultId?: string };
 
 /**
  * The person's own answers to native questions asked after one message of this session (live run 2026-12-09: a
@@ -15,11 +16,11 @@ export interface HumanAnswer { question: string; answer: string }
  * read each question and chose or typed the answer, so it is their input for this turn, like a message they sent.
  * Errors, compacted or malformed results are skipped.
  */
-function answered(agent: Agent, messageId: string): Array<HumanAnswer & { resultId?: string }> {
+function answered(agent: Agent, messageId: string): Answered[] {
   const events = agent.session.snapshotEvents();
   const start = events.findLastIndex(event => event.type === 'user/message' && event.data.id === messageId);
   if (start < 0) return [];
-  const calls = new Map<string, z.output<typeof callSchema>['questions']>(), answers: Array<HumanAnswer & { resultId?: string }> = [];
+  const calls = new Map<string, z.output<typeof callSchema>['questions']>(), answers: Answered[] = [];
   for (const event of events.slice(start + 1)) {
     if (event.type === 'tool/call' && event.data.name === NATIVE_ASK_TOOL) {
       const parsed = parseJson(callSchema, event.data.arguments);
@@ -35,14 +36,19 @@ function answered(agent: Agent, messageId: string): Array<HumanAnswer & { result
       const asked = questions.find(question => question.id === row.id);
       const answer = [...row.selected, ...(row.custom?.trim() ? [row.custom.trim()] : [])].join('; ');
       const question = asked?.question?.trim() || asked?.header?.trim();
-      if (question && answer) answers.push({ question, answer, resultId: event.data.message.id });
+      if (question && answer) answers.push({ id: row.id, question, answer, resultId: event.data.message.id });
     }
   }
   return answers;
 }
-/** The answers as draft material, most recent kept within `maxBytes`. */
-export function humanAnswers(agent: Agent, messageId: string, maxBytes: number): HumanAnswer[] {
-  const answers = answered(agent, messageId).map(({ question, answer }) => ({ question, answer }));
+/**
+ * The answers to the questions `ids` names, as draft material, most recent kept within `maxBytes`. One message can
+ * carry a task for a teammate and a private matter for this Bot alone (review on #92): only the answers the Bot
+ * ties to this task by question id leave the conversation; any other answer stays here.
+ */
+export function humanAnswers(agent: Agent, messageId: string, maxBytes: number, ids: readonly string[]): HumanAnswer[] {
+  const wanted = new Set(ids);
+  const answers = answered(agent, messageId).filter(row => wanted.has(row.id)).map(({ question, answer }) => ({ question, answer }));
   while (answers.length && Buffer.byteLength(JSON.stringify(answers)) > maxBytes) answers.shift();
   return answers;
 }

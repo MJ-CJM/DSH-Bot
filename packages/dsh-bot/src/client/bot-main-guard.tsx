@@ -67,8 +67,10 @@ export function registerBotMainGuard(ctx: Context, catalog: BotCatalog, onDetail
   )), 'dsh-bot: scoped unavailable Bot composer');
   // A blank conversation opens the main one once per selection, even if this registration is replaced
   // meanwhile. DSH reuses the same blank id for later new conversations, so the record is per Bot and
-  // cleared when the conversation stops matching (back to another mode).
-  const autoOpened = new Map<string, string>();
+  // cleared when the conversation stops matching (back to another mode). It also keeps a failed jump: a card
+  // remounted by a catalog change shows the retry state, not "opening" without a jump (review on #92).
+  const autoOpened = new Map<string, { botId: string; failed: boolean }>();
+  const jumpChanged = new Set<() => void>();
   const registerOther = () => ctx.slots.inject('conversation.composer', () => ctx.slots.register({
     name: 'conversation.composer', locale: 'dsh-bot', priority: -15, select: owner => {
       const sessions = ctx.get('sessions') as unknown as ISessions | undefined;
@@ -81,16 +83,27 @@ export function registerBotMainGuard(ctx: Context, catalog: BotCatalog, onDetail
   }, ({ matched, t }: { matched: NonNullable<ReturnType<typeof otherBotConversation>> } & PropsLocale<'dsh-bot'>) => {
     useStyleSheet('groups', css);
     const bot = catalog.getSnapshot().entries.find(entry => entry.bot.id === matched.botId)?.bot;
-    const selection = `${matched.sessionId}\u0000${matched.botId}`;
-    const [failed, setFailed] = useState<string>();
-    const opening = matched.blank && !matched.unavailable && failed !== selection;
+    const [, rerender] = useState(0);
+    useEffect(() => {
+      const changed = () => rerender(count => count + 1);
+      jumpChanged.add(changed);
+      return () => { jumpChanged.delete(changed); };
+    }, []);
+    const record = autoOpened.get(matched.sessionId);
+    const failed = record?.botId === matched.botId && record.failed;
+    const opening = matched.blank && !matched.unavailable && !failed;
     useEffect(() => {
       // Picking a Bot in a new conversation goes straight to that Bot's one conversation.
-      if (!opening || !bot || autoOpened.get(matched.sessionId) === bot.id) return;
-      autoOpened.set(matched.sessionId, bot.id);
-      // A failed jump leaves the opening state; the button below retries.
-      void onOpenMain(bot).catch(() => setFailed(selection));
-    }, [bot, opening, matched.sessionId, selection]);
+      if (!opening || !bot || autoOpened.get(matched.sessionId)?.botId === bot.id) return;
+      const sessionId = matched.sessionId;
+      autoOpened.set(sessionId, { botId: bot.id, failed: false });
+      // A failed jump leaves the opening state, in whichever card shows this selection; the button below retries.
+      void onOpenMain(bot).catch(() => {
+        if (autoOpened.get(sessionId)?.botId !== bot.id) return;
+        autoOpened.set(sessionId, { botId: bot.id, failed: true });
+        for (const changed of [...jumpChanged]) changed();
+      });
+    }, [bot, opening, matched.sessionId]);
     if (!bot) return null;
     if (matched.unavailable) return <section className={`${styles.panel} ${styles.workspace} ${styles.fallbackComposer}`} data-bot-other-conversation={bot.id} data-bot-main-unavailable={bot.id}>
       <div className={styles.fallbackCard}>

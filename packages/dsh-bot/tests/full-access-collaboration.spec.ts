@@ -97,6 +97,23 @@ test('Full access lets a Bot interrupt a teammate without a confirmation, and as
   }
 });
 
+test('a multi-clause dispatch that cannot be confirmed says how to quote the text, not "approval denied" (#92 review)', async () => {
+  const f = await setup('never', 'danger-full-access');
+  f.ctx.provide('dshBotMessaging', { exact: async () => ({ botId: 'alpha', botCreatedAt: 1 }), send: vi.fn(),
+    provenance: () => ({ userMessageId: 'human' }), store: { get: () => undefined } } as unknown as Context['dshBotMessaging']);
+  f.ctx.provide('dshBotCollaboration', { preparePeer: async () => { throw Object.assign(new Error('DSH-Bot: dispatch-scope'), { code: 'dsh-bot/dispatch-scope' }); },
+    execute: vi.fn() } as unknown as Context['dshBotCollaboration']);
+  registerMessageTool(f.owner, new MessagingSafety());
+  const result = await f.ctx.tools.execute({ agent: f.owner, name: 'bot_message',
+    arguments: { action: 'send', to: 'beta', mode: 'ask', content: 'Check the build' },
+    callId: ToolCallId('dispatch-scope'), signal: new AbortController().signal });
+  expect(result.isError).toBe(true);
+  const text = JSON.stringify(result);
+  expect(text).toContain(JSON.stringify(en.tools['bot_message.dispatchScope'].replace(/\{to\}/g, 'beta')).slice(1, -1));
+  expect(text).toContain('automation/dispatch-scope');
+  expect(text).not.toContain('approval-denied');
+});
+
 test('the teammate guidance tells only a Full access Bot that replies go through directly', () => {
   const registry = { config: RegistryConfig({}), directorySnapshot: () => [
     { id: 'alpha', name: 'Alpha', description: 'Owner' }, { id: 'beta', name: 'Beta', description: 'Teammate' }] } as unknown as Parameters<typeof teammatesGuidance>[1];
@@ -108,6 +125,13 @@ test('the teammate guidance tells only a Full access Bot that replies go through
   expect(full).not.toContain('"id":"alpha"');
   for (const [policy, mode] of [['ask', 'danger-full-access'], ['never', 'workspace-write']] as const)
     expect(teammatesGuidance(agent(policy, mode), registry, 'alpha')).not.toContain(en.tools['bot_message.fullAccessGuidance']);
+  // Review on #92: Chief with Sidekick hears the one exception, a multi-clause dispatch, and how to quote it.
+  expect(full).not.toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
+  const roles = new Map([['alpha', 'chief'], ['beta', 'sidekick']]);
+  const team = { ...registry, botSnapshot: (id: string) => ({ builtinRole: roles.get(id) }) } as unknown as Parameters<typeof teammatesGuidance>[1];
+  expect(teammatesGuidance(agent('never', 'danger-full-access'), team, 'alpha')).toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
+  expect(teammatesGuidance(agent('never', 'danger-full-access'), team, 'beta')).not.toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
+  expect(teammatesGuidance(agent('ask', 'danger-full-access'), team, 'alpha')).not.toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
 });
 
 test('an ended, timed-out or too long teammate exchange is not reported as an approval rejection', async () => {

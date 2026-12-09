@@ -31,6 +31,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
     const text = said?.type === 'user/message' ? said.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
     const tools = (/\p{Script=Han}/u.test(text) ? zh : en).tools;
     if (hasOperationCode(error, 'exchange-closed')) return new HarnessError(tools['bot_message.exchangeClosed'], 'automation/exchange-closed');
+    if (hasOperationCode(error, 'dispatch-scope')) return new HarnessError(tools['bot_message.dispatchScope']
+      .replace(/\{to\}/g, () => registry.botSnapshot?.(to)?.name ?? to), 'automation/dispatch-scope');
     if (hasOperationCode(error, 'message-too-large')) return new HarnessError(tools['bot_message.tooLarge']
       .replace('{limit}', () => String(registry.config.messageMaxBytes)), 'automation/message-too-large');
     if (error !== 'deadline') return error;
@@ -101,7 +103,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
         topic: { type: 'string', enum: ['capabilities', 'progress', 'previous-result'] },
         to: { type: 'string' }, content: { type: 'string' }, mode: { type: 'string', enum: ['ask', 'notify'] },
         priority: { type: 'string', enum: ['normal', 'interrupt'] }, replyTo: { type: 'string' }, requestId: { type: 'string' },
-        sharePrivate: { type: 'boolean' }, inReplyToContext: { type: 'string' }, cursor: { type: 'string' }, limit: { type: 'integer' },
+        sharePrivate: { type: 'boolean' }, inReplyToContext: { type: 'string' }, answerIds: { type: 'array', items: { type: 'string' } },
+        cursor: { type: 'string' }, limit: { type: 'integer' },
       },
       output: { schema: { type: 'object', additionalProperties: true },
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },

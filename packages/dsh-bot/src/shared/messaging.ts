@@ -19,6 +19,8 @@ export const messageInputSchema = z.discriminatedUnion('action', [
     mode: z.enum(['notify', 'ask']),
     priority: z.enum(['normal', 'interrupt']).default('normal'),
     inReplyToContext: id.optional(),
+    // Ids of the native questions (ask_user_question) whose answers belong to this task; no other answer goes with it.
+    answerIds: z.array(id).max(64).optional(),
     sharePrivate: z.boolean().optional(),
   }),
   z.strictObject({
@@ -156,6 +158,9 @@ export const messageRecordSchema = z
     retryCount: time.default(0),
     interruptTurn: time.optional(),
     interruptDeadlineAt: time.optional(),
+    // The caller's answer was not sent: this record holds only the Host's fixed approval-off notice. A retry of
+    // the same call reads it and reports the same outcome (review on #92).
+    withheld: z.literal(true).optional(),
   })
   .superRefine((r, ctx) => {
     const e = r.envelope;

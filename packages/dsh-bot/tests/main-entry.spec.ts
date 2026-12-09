@@ -4,7 +4,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm';
 import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope';
 import { SessionId } from '@deepseek-ai/dsh-session';
-import { mainUnavailableRefusal, notMainRefusal, protectMainEntry } from '../src/host/main-entry.js';
+import { mainRetryRefusal, mainUnavailableRefusal, notMainRefusal, protectMainEntry } from '../src/host/main-entry.js';
 import en from '../locale/en.json' with { type: 'json' };
 import zh from '../locale/zh.json' with { type: 'json' };
 
@@ -14,9 +14,10 @@ const from = (kind: string) => createUserMessage({ source: { kind } as UserMessa
 
 // One entry per Bot (#92): typed input reaches a Bot only in its main conversation.
 describe('Bot main conversation as the only entry', () => {
-  async function fixture(mains: { boundSessionId(botId: string, createdAt: number): string | undefined; find(botId: string): Promise<{ sessionId: string } | undefined> } | undefined) {
+  async function fixture(mains: { boundSessionId(botId: string, createdAt: number): string | undefined; find(botId: string): Promise<{ sessionId: string } | undefined> } | undefined,
+    create: () => Promise<{ sessionId: string }> = async () => ({ sessionId: 'created' })) {
     const ctx = new Context();
-    const openConversationExact = vi.fn(async () => ({ sessionId: 'created' }));
+    const openConversationExact = vi.fn(create);
     ctx.provide('dshBots', { mainSessions: mains, botSnapshot: () => ({ name: '总管 Bot' }), openConversationExact } as unknown as Context['dshBots']);
     let owner!: Context;
     await ctx.plugin({ inject: ['dshBots'], apply(injected: Context) { owner = injected; } }).await();
@@ -113,6 +114,38 @@ describe('Bot main conversation as the only entry', () => {
       const input = typed(), teammate = from('dsh-bot-message'), proactive = from('dsh-bot-proactive-ci');
       await expect(f.send(side, [input, teammate, proactive])).resolves.toEqual({ provider: 'seed', model: 'seed' });
       expect(f.entered()).toEqual([teammate, proactive]);
+    } finally { await f.ctx.fiber.dispose(); }
+  });
+
+  it('refuses typed input that came only with native context, such as an approval policy notice (#92 review)', async () => {
+    const f = await fixture({ boundSessionId: () => 'main', find: async () => ({ sessionId: 'main' }) });
+    try {
+      const side = f.agent('side'); protectMainEntry(f.ctx, side, binding);
+      await expect(f.send(side, [from('user-approval'), typed(), from('time-context')])).rejects.toThrow(notMainRefusal('总管 Bot'));
+      // Real work in the same step still runs without the typed input; the context goes with it.
+      const approval = from('user-approval'), teammate = from('dsh-bot-message');
+      await expect(f.send(side, [approval, typed(), teammate], 2)).resolves.toBeTruthy();
+      expect(f.entered()).toEqual([approval, teammate]);
+    } finally { await f.ctx.fiber.dispose(); }
+  });
+
+  it('asks to retry, not to proceed, when a main bound elsewhere cannot be read just now (#92 review)', async () => {
+    const f = await fixture({ boundSessionId: () => 'main', find: async () => { throw new Error('storage busy'); } });
+    try {
+      const side = f.agent('side'); protectMainEntry(f.ctx, side, binding);
+      await expect(f.send(side, [typed()])).rejects.toThrow(mainRetryRefusal('总管 Bot'));
+      expect(mainRetryRefusal('总管 Bot')).toContain(zh.ui['chat.mainRetryRefusal'].replace(/\{name\}/g, '总管 Bot'));
+      expect(mainRetryRefusal('总管 Bot')).toContain(en.ui['chat.mainRetryRefusal'].replace(/\{name\}/g, '总管 Bot'));
+      expect(f.entered()).toBeDefined();
+    } finally { await f.ctx.fiber.dispose(); }
+  });
+
+  it('asks to retry when the main could not be created, instead of pointing to it (#92 review)', async () => {
+    const f = await fixture({ boundSessionId: () => undefined, find: async () => undefined }, async () => { throw new Error('create failed'); });
+    try {
+      const older = f.agent('older'); protectMainEntry(f.ctx, older, binding);
+      await expect(f.send(older, [typed()])).rejects.toThrow(mainRetryRefusal('总管 Bot'));
+      expect(f.openConversationExact).toHaveBeenCalledOnce();
     } finally { await f.ctx.fiber.dispose(); }
   });
 });
