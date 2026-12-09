@@ -13,8 +13,9 @@ export function teammatesGuidance(agent: Agent, registry: Pick<DshBotRegistry, '
   // nothing for teammates, so the model must not give up on replying (desktop 2026-12-09).
   if (fullAccess(agent)) text += `${en.tools['bot_message.fullAccessGuidance']}\n`;
   // One exception stays (review on #92): Chief handing Sidekick a request of several clauses still needs the person
-  // to confirm the forwarded text, which cannot be shown here. Say so, with the quoted form that needs no confirmation.
-  if (fullAccess(agent) && !registry.config.supergroup.enabled && registry.botSnapshot?.(botId)?.builtinRole === 'chief'
+  // to confirm the forwarded text, which cannot be shown here, whether Supergroup is on or off. Say so, with the
+  // quoted form that needs no confirmation.
+  if (fullAccess(agent) && registry.botSnapshot?.(botId)?.builtinRole === 'chief'
     && rows.some(row => registry.botSnapshot?.(row.id)?.builtinRole === 'sidekick'))
     text += `${en.tools['bot_message.fullAccessDispatchGuidance']}\n`;
   if (registry.config.supergroup.enabled) text += `${en.tools['bot_supergroup.collaborationGuidance']}\n`;

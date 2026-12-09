@@ -2206,3 +2206,13 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 - **未送达的回复重试：** 关闭审批、但不是「完全权限」时，回复只发出固定说明并返回 `automation/approval-off`。记录里现在存 `withheld: true`；用同一调用重试时返回相同的错误，不再报告 `queued`。
 - **跳转失败后重挂：** 「空白会话自动打开主对话」的去重记录同时保存失败状态。目录变化导致卡片重挂时，显示「不是主对话」和按钮，不会停在「正在打开」。测试：`tests/client/bot-main-guard-jump.spec.tsx`，去掉修复后失败（已实测）。
 - **「完全权限」下给杂活哥的多分句派活：** 转发范围仍要核对。审批关闭时，这种确认只会被拒，所以改为直接报 `dsh-bot/dispatch-scope`，再转成工具错误 `automation/dispatch-scope`，说明需要用引号写明正文（例如 `让杂活哥：「检查构建，随后按模块汇总」`），不再显示成审批拒绝。审批开启时仍弹出确认，用户拒绝仍为 `approval-denied`。「完全权限」的总管在有杂活哥时会多收到一句提示（`tools.bot_message.fullAccessDispatchGuidance`）。测试：`tests/supergroup-service.spec.ts`、`tests/full-access-collaboration.spec.ts`。
+
+### #92 第三轮复核修复（2026-12-09 晚）
+
+- **跨卡重名的问题 id：** 两张卡都用了同一个问题 id（例如团队评审和私人提醒都叫 `time`）时，单凭 id 分不清指哪张卡，`answerIds` 列出它也不附带任何一方的回答；id 唯一时照常附带。实现按卡片的调用 id 区分（`src/host/common/human-answers.ts`）。测试：`tests/supergroup-service.spec.ts`。
+- **普通发送不接受 `answerIds`：** `answerIds` 只作用于宿主根据用户原话起草的任务。没有走起草的发送（例如被队友唤起后回派）原样发送 `content`，带 `answerIds` 时现在直接拒绝，报 `automation/answers-not-sent`（中英说明 `tools.bot_message.answersNotSent`：把回答写进 `content`，去掉 `answerIds` 重发），不再返回 `queued`。`peerGuidance` 相应说明。测试：`tests/full-access-collaboration.spec.ts`。
+- **读取出错后重读绑定：** `find()` 可能先写入首次主绑定、再因保存标题失败抛错。出错后现在重新读取该 Bot 代际的绑定：绑定到当前会话即放行，绑定到别的会话即提示重试，确实没有绑定才放行。测试：`tests/main-entry.spec.ts`。
+- **派活提示与 Supergroup 无关：** 多分句转发范围的核对在 Supergroup 开关两种状态下都生效，「完全权限」总管的提示不再只在关闭时出现。
+- **跳转记录的归属：** 自动跳转的失败回调只更新自己发起时写入的记录对象。同一空白会话里，上一次跳转迟到的失败不会把仍在进行的下一次跳转显示为失败。测试：`tests/client/bot-main-guard-jump.spec.tsx`。
+
+上面两项新测试（跨卡重名、迟到的失败）在上一提交的实现上失败（已实测）。

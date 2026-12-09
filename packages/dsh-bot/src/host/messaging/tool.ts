@@ -26,10 +26,14 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
   let active = true;
   /** A teammate exchange that ended must not read as an approval rejection (live run 2026-12-09: the model blamed
    * approval and told the user to change the permission mode). */
-  const exchangeEnded = (error: unknown, to: string) => {
+  /** Tool texts in the language of the person's latest message. */
+  const localTools = () => {
     const said = agent.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
     const text = said?.type === 'user/message' ? said.data.content.map(block => block.type === 'text' ? block.text : '').join('') : '';
-    const tools = (/\p{Script=Han}/u.test(text) ? zh : en).tools;
+    return (/\p{Script=Han}/u.test(text) ? zh : en).tools;
+  };
+  const exchangeEnded = (error: unknown, to: string) => {
+    const tools = localTools();
     if (hasOperationCode(error, 'exchange-closed')) return new HarnessError(tools['bot_message.exchangeClosed'], 'automation/exchange-closed');
     if (hasOperationCode(error, 'dispatch-scope')) return new HarnessError(tools['bot_message.dispatchScope']
       .replace(/\{to\}/g, () => registry.botSnapshot?.(to)?.name ?? to), 'automation/dispatch-scope');
@@ -132,6 +136,10 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
             return { ...await collaboration.execute(prepared, input, exec.signal) };
           }
         } catch (error) { throw exchangeEnded(error, input.action === 'send' ? input.to : ''); }
+        // answerIds only shapes a task the Host drafts from the person's words. This send carries content as written,
+        // so refuse rather than report a queued message without the chosen answers (review on #92).
+        if (input.action === 'send' && input.answerIds?.length)
+          throw new HarnessError(localTools()['bot_message.answersNotSent'], 'automation/answers-not-sent');
         if (getScopedCollaborationBinding(agent)) throw new OperationError('approval-denied');
         if (typeof target === 'string') throw new OperationError('invalid');
         exec.signal.throwIfAborted();

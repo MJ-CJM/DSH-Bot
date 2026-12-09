@@ -114,6 +114,23 @@ test('a multi-clause dispatch that cannot be confirmed says how to quote the tex
   expect(text).not.toContain('approval-denied');
 });
 
+test('a plain send refuses answerIds instead of reporting a queued message without the answers (#92 review)', async () => {
+  const f = await setup('never', 'danger-full-access');
+  const send = vi.fn();
+  f.ctx.provide('dshBotMessaging', { exact: async () => ({ botId: 'alpha', botCreatedAt: 1 }), send,
+    provenance: () => ({ userMessageId: 'human' }), store: { get: () => undefined } } as unknown as Context['dshBotMessaging']);
+  f.ctx.provide('dshBotCollaboration', { preparePeer: async () => undefined, execute: vi.fn() } as unknown as Context['dshBotCollaboration']);
+  registerMessageTool(f.owner, new MessagingSafety());
+  const result = await f.ctx.tools.execute({ agent: f.owner, name: 'bot_message',
+    arguments: { action: 'send', to: 'beta', mode: 'ask', content: 'Write the outline', answerIds: ['audience'] },
+    callId: ToolCallId('answers-not-sent'), signal: new AbortController().signal });
+  expect(result.isError).toBe(true);
+  const text = JSON.stringify(result);
+  expect(text).toContain(JSON.stringify(en.tools['bot_message.answersNotSent']).slice(1, -1));
+  expect(text).toContain('automation/answers-not-sent');
+  expect(send).not.toHaveBeenCalled();
+});
+
 test('the teammate guidance tells only a Full access Bot that replies go through directly', () => {
   const registry = { config: RegistryConfig({}), directorySnapshot: () => [
     { id: 'alpha', name: 'Alpha', description: 'Owner' }, { id: 'beta', name: 'Beta', description: 'Teammate' }] } as unknown as Parameters<typeof teammatesGuidance>[1];
@@ -132,6 +149,9 @@ test('the teammate guidance tells only a Full access Bot that replies go through
   expect(teammatesGuidance(agent('never', 'danger-full-access'), team, 'alpha')).toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
   expect(teammatesGuidance(agent('never', 'danger-full-access'), team, 'beta')).not.toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
   expect(teammatesGuidance(agent('ask', 'danger-full-access'), team, 'alpha')).not.toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
+  // The review applies with Supergroup on as well, so the guidance does too (review on #92).
+  const withSupergroup = { ...team, config: { ...registry.config, supergroup: { ...registry.config.supergroup, enabled: true } } } as unknown as Parameters<typeof teammatesGuidance>[1];
+  expect(teammatesGuidance(agent('never', 'danger-full-access'), withSupergroup, 'alpha')).toContain(en.tools['bot_message.fullAccessDispatchGuidance']);
 });
 
 test('an ended, timed-out or too long teammate exchange is not reported as an approval rejection', async () => {

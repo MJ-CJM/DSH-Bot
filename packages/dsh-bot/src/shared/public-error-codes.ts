@@ -22,7 +22,7 @@ const PLUGIN_RUN_CODES = [
   'automation/approval-off', 'automation/conflict', 'automation/depth', 'automation/invalid', 'automation/unavailable',
   // A teammate exchange that ended or timed out, see host/messaging/tool.ts.
   'automation/exchange-closed', 'automation/exchange-timeout', 'automation/message-too-large',
-  'automation/dispatch-scope',
+  'automation/dispatch-scope', 'automation/answers-not-sent',
   // Sidekick model route check, see host/messaging/peer-failure.ts.
   'DSH_BOT_SIDEKICK_MODEL',
 ] as const;

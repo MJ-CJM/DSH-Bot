@@ -140,6 +140,20 @@ describe('Bot main conversation as the only entry', () => {
     } finally { await f.ctx.fiber.dispose(); }
   });
 
+  it('reads the binding again when find() bound a first main and then failed (#92 review)', async () => {
+    // First binding: nothing was bound before the call, find() binds B, then saving its title fails.
+    let bound: string | undefined;
+    const f = await fixture({ boundSessionId: () => bound, find: async () => { bound = 'b'; throw new Error('title save failed'); } });
+    try {
+      const a = f.agent('a'); protectMainEntry(f.ctx, a, binding);
+      await expect(f.send(a, [typed()])).rejects.toThrow(mainRetryRefusal('总管 Bot'));
+      // When the failed call bound this very conversation, it is the main one.
+      bound = undefined;
+      const b = f.agent('b'); protectMainEntry(f.ctx, b, binding);
+      await expect(f.send(b, [typed()], 2)).resolves.toBeTruthy();
+    } finally { await f.ctx.fiber.dispose(); }
+  });
+
   it('asks to retry when the main could not be created, instead of pointing to it (#92 review)', async () => {
     const f = await fixture({ boundSessionId: () => undefined, find: async () => undefined }, async () => { throw new Error('create failed'); });
     try {

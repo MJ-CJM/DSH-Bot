@@ -43,9 +43,12 @@ export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding
       found = await mains.find(binding.botId);
     } catch {
       ctx.logger.warn(`[dsh-bot] main conversation unavailable bot=${binding.botId}`);
-      // A main bound to another conversation still exists: a passing read failure must not admit input here
-      // (review on #92). Only with no main at all is there no other entry to send the person to.
-      return bound ? 'retry' : 'entry';
+      // find() can bind a first main and then fail to save its title, so read this generation's binding again
+      // (review on #92). A main bound to another conversation must not admit input here; only with no main at
+      // all is there no other entry to send the person to.
+      const now = mains.boundSessionId(binding.botId, binding.botCreatedAt);
+      if (now === agent.session.id) return 'entry';
+      return now ? 'retry' : 'entry';
     }
     if (found) return found.sessionId === agent.session.id ? 'entry' : 'other';
     return bound ? 'unavailable' : 'none';

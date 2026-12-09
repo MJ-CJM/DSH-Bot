@@ -1130,6 +1130,19 @@ test('the clean draft carries the answers the Bot names for the task, and no oth
     // Without named answers no card answer leaves the conversation.
     const unnamed = need(await channel.preparePeer(f.agent, 'beta', 'unnamed', { action: 'send', mode: 'ask', content: 'x' }, signal()));
     expect(unnamed.scope.text).toBe('写个报告');
+    // Two cards that both used the id `time` (a team review and a private reminder): the id cannot say which card
+    // it means, so neither answer goes; a unique id still does (review on #92).
+    f.events([
+      { type: 'user/message', seq: 2, data: { id: 'two-cards', source: { kind: 'user' }, content: [{ type: 'text', text: '问 beta：「排评审」' }] } },
+      ask('review', [{ id: 'time', question: '团队评审定在什么时候？' }, { id: 'room', question: '评审用哪个会议室？' }]),
+      answer('review', { answers: [{ id: 'time', selected: ['周三下午'] }, { id: 'room', selected: ['301'] }] }),
+      ask('reminder', [{ id: 'time', question: '什么时候提醒你吃药？' }]),
+      answer('reminder', { answers: [{ id: 'time', selected: ['PRIVATE_TIME_CANARY'] }] }),
+    ]);
+    const shared = need(await channel.preparePeer(f.agent, 'beta', 'two-cards', { action: 'send', mode: 'ask', content: 'x',
+      answerIds: ['time', 'room'] }, signal()));
+    expect(JSON.parse(shared.scope.text)).toEqual({ request: '排评审', userAnswers: [{ question: '评审用哪个会议室？', answer: '301' }] });
+    expect(shared.scope.text).not.toMatch(/PRIVATE_TIME_CANARY|吃药|周三下午/);
     // Without answers the task stays the person's exact words.
     f.human('next-input', '问 beta：「检查构建」');
     expect(need(await channel.preparePeer(f.agent, 'beta', 'plain', { content: 'x' }, signal())).scope.text).toBe('检查构建');

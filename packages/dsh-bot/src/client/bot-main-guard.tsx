@@ -95,12 +95,14 @@ export function registerBotMainGuard(ctx: Context, catalog: BotCatalog, onDetail
     useEffect(() => {
       // Picking a Bot in a new conversation goes straight to that Bot's one conversation.
       if (!opening || !bot || autoOpened.get(matched.sessionId)?.botId === bot.id) return;
-      const sessionId = matched.sessionId;
-      autoOpened.set(sessionId, { botId: bot.id, failed: false });
+      const sessionId = matched.sessionId, mine = { botId: bot.id, failed: false };
+      autoOpened.set(sessionId, mine);
       // A failed jump leaves the opening state, in whichever card shows this selection; the button below retries.
+      // Only this jump's own record changes: a late failure of an earlier jump to the same Bot must not mark a
+      // later one, still running, as failed (review on #92).
       void onOpenMain(bot).catch(() => {
-        if (autoOpened.get(sessionId)?.botId !== bot.id) return;
-        autoOpened.set(sessionId, { botId: bot.id, failed: true });
+        if (autoOpened.get(sessionId) !== mine) return;
+        autoOpened.set(sessionId, { ...mine, failed: true });
         for (const changed of [...jumpChanged]) changed();
       });
     }, [bot, opening, matched.sessionId]);
