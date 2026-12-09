@@ -87,15 +87,21 @@ export class ManagedOutlets {
       epoch: this.kernel.epoch, policyRevision: this.kernel.policyRevision,
     } });
   }
-  /** Data export approval is distinct from generic native tool execution approval. */
-  async request(agent: Agent, envelope: FlowEnvelope, signal: AbortSignal, requireConfirmation = false): Promise<OnceGrant | undefined> {
+  /** Whether sharing this envelope needs the user's exact-content confirmation. Other refusals still throw. */
+  confirmationNeeded(envelope: FlowEnvelope, signal: AbortSignal, requireConfirmation = false): boolean {
     signal = this.signal(signal); signal.throwIfAborted();
     try {
       this.checker.check(envelope, undefined, undefined, signal);
-      if (!requireConfirmation) return;
+      return requireConfirmation;
     } catch (error) {
       if (!/authorization|Shared is not public/.test(String(error))) throw error;
+      return true;
     }
+  }
+  /** Data export approval is distinct from generic native tool execution approval. */
+  async request(agent: Agent, envelope: FlowEnvelope, signal: AbortSignal, requireConfirmation = false): Promise<OnceGrant | undefined> {
+    signal = this.signal(signal); signal.throwIfAborted();
+    if (!this.confirmationNeeded(envelope, signal, requireConfirmation)) return;
     const approval = agent.ctx.get('approval');
     if (!approval || agent.session.id !== envelope.binding.invocation.split('/')[0]) throw new Error('No export approval context');
     const describe = (dictionary: typeof en) => {

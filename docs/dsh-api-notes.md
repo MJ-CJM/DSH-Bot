@@ -14,7 +14,7 @@
 - **工作区归属是一份名单**：侧栏按每个工作区记录里的 `sessionIds` 归类，不按会话目录推断；不在任何名单里的会话显示在「未分组」。按目录补登只在工作区存储第一次初始化时做一次。来源：锁定 rc.2 的 `@deepseek-ai/dsh-workspace` 源码，与桌面版 0.2.2-rc.5 包内同名实现一致。
 - **`sessionController.create({ workspaceId })` 先建会话、后加入工作区**：Agent 准备阶段抛错时，会话日志已写入磁盘，但不会再调用 `attachSession()`。在与桌面版同一运行时的隔离宿主上实测：Bot 模型不可用时打开主聊天被拒，仍留下一个不在任何名单里的会话。插件因此在调用 `create` 前先按同一规则检查 Bot 模型（`assertBotRoute`）。
 - **`Workspace.attachSession(sessionId)`**：公开方法。它会核对会话 header 的 `cwd` 经 realpath 后等于工作区路径，已在名单里时为空操作。插件只在打开主聊天时调用它，并且只对满足以下条件的主聊天调用：不在任何工作区名单里、`cwd` 等于「Bots」工作区路径、创建时间不早于该工作区的 `createdAt`（ISO 字符串）。比工作区更早的主聊天可能是随被删除的工作区离开的，保持原样。读取用 `workspaceRegistry.list()` / `get(id)`，实体的 `sessionIds` 已按 header 索引过滤。桌面版包内没有调用 `detachSession()` 的界面入口。
-- **「完全权限」下的审批**：桌面版选「完全权限」后，会话记录 `approval/policy: never`。需要审批的工具调用随即记为 `approval/decided: rejected`，不是放行；`bot_message` 每次发送都要审批，所以在这个模式下一定被拒。来源：桌面版会话记录（只读）。
+- **「完全权限」下的审批**：桌面版选「完全权限」后，会话记录 `approval/policy: never`。需要审批的工具调用随即记为 `approval/decided: rejected`，不是放行；当时这次 `bot_message` 要审批，所以在这个模式下一定被拒。来源：桌面版会话记录（只读）。2026-12-09 起，需要分享确认的 `bot_message` 在这个模式下不再提出确认，改为说明原因，见文末「「完全权限」下回答队友的提问」。
 
 ## 2026-12-03 桌面版复验问题修复
 
@@ -2100,3 +2100,13 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 - **客户端：** `bot-main-guard.tsx` 在同一 `conversation.composer` 槽再注册一项：会话当前模式（公开 session list 的 `projectionValues.agentPreset`）等于某个 Bot 的 `presetId`，且该 Bot 已有主对话（`boundMainSessionId ?? mainSessionId`）而不是当前会话时，若会话仍是空白（公开 session list 行的 `blank`，即还没有消息，常见于新会话在原生「模式」里选了 Bot），直接打开该 Bot 的主对话（复用 `startExact`，每个会话只自动打开一次）；有历史的会话保留可读，输入框换成「这不是 {name} 的主对话」卡片和「打开 {name} 的对话」按钮（失败时打开 Bot 页）。选择只在 Conversation 渲染时执行，启动时 Bot 目录常在首次渲染之后才到（桌面 review18 实测：当时打开的多余对话仍是原生输入框），所以 Bot→主对话映射变化时（`catalog.watch`，被动通知，不发起读取、不占轮询租约）替换这项注册，让已打开的对话重新选择。原生审批仍优先；新会话草稿页（尚无 sessionId）不受影响，DSH 在输入第一个字时才建会话，此后才跳转，已输入的字留在那个空白会话的草稿里（`ComposerChainProps` 不提供草稿，无法带走）。被留下的空白会话不会困住之后的新会话：原生复用空白会话时会替换其记录的模式（`SessionCreateRequest.agentPreset` 文档；桌面 review19 实测：再点「新会话」回到「标准模式」并停留，草稿保留）。
 - **保留：** #91 的补做初始化仍需要（无主对话时当前会话会成为主对话）。已有的多余对话不删除、不移动，只是不能再发消息。
 - **验证：** `tests/main-entry.spec.ts`（主对话放行、非主对话拒绝并带双语文案、队友/巡检来源放行、无主对话时领用当前会话、无法确立主对话时放行）、`tests/bot-context.spec.ts`（顶层 Bot 会话拒绝、主对话与群聊成员放行；去掉注册后失败）、`tests/client/bot-main-guard.spec.ts` 与 `issue-60-ui-a11y-i18n.spec.tsx`（卡片选择规则、文案与按钮）。
+
+### 「完全权限」下回答队友的提问（2026-12-09，#92）
+
+- **现象：** 桌面版里，深度调研 Bot 向总管 Bot 发了固定的进度询问（`bot_message` `action=query`、`topic=progress`）。总管的主对话设为「完全权限」（会话记录 `approval/policy: never`，`sandboxMode: danger-full-access`，12-03 由桌面窗口切换）。总管回复时，插件请求分享确认（`dsh_bot_export_message`），DSH 在 1 毫秒内记为 `approval/decided: rejected`，工具报 `Data export not approved`。总管随后改用其他通道仍失败；深度调研只能看到问题「待回复」，直到过期。来源：桌面版会话记录（只读，只读取事件类型和工具名）。
+- **为什么要确认：** 0.7.2 起，回答队友的固定询问（`queryTopic`）一律要用户确认：答案来自回答方和用户的私聊，发给另一个 Bot 前要看准确正文。普通提问、普通回复不需要确认，所以上文「`bot_message` 每次发送都要审批」只对需要确认的这几种成立。这条规则不变，用户已确认保留（2026-12-09）。
+- **改动：** `ManagedOutlets.confirmationNeeded()` 从 `request()` 拆出，只判断是否需要确认，不提出确认。`src/host/common/confirmations.ts` 用公开 `ApprovalService.overrideOf(session) ?? config.policy` 读会话实际策略。`bot_message` 在 `never` 下遇到需要确认的分享时，不再提出注定被拒的确认：
+  - 回复：不发回答方写的正文，改由插件发一条固定说明给提问方（中英双语，`tools.bot_message.fullAccessNotice`），只含原因和改法。它和固定询问一样用独立来源 `peer-status-<id>`，读者只有这两个 Bot，没有私有来源版本，所以不需要确认。这条说明占用该询问唯一的回复位，回答方再试会得到 `conflict`。回答方的工具结果是 `fullAccessReply`，说明已告知对方、不要重试或换通道。
+  - 主动发送（如 `sharePrivate`）：直接拒绝，返回 `fullAccessSend`，不留下消息记录。
+  - 插件不批准任何请求，也不改审批策略。切回「工作区内修改」（`ask`）后，同样的分享照常在回答方的对话里请求确认。
+- **验证：** `tests/messaging-service.spec.ts` 新增 1 项：`never` 下回复固定询问不调用 `approval.request`，提问方收到说明且不含原答案，再次回复冲突；`never` 下 `sharePrivate` 发送被拒且不留记录；切回 `ask` 后同一发送请求确认。去掉策略判断后，该测试以 `Data export not approved` 失败。

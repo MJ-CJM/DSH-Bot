@@ -1,5 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
+import { setApprovalPolicy } from '@deepseek-ai/dsh-user-approval';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { Session, SessionId } from '@deepseek-ai/dsh-session';
 import { withIntegrations } from './integration-support.js';
@@ -11,6 +12,7 @@ import type { MessageRecord } from '../src/shared/messaging.js';
 import { need } from '../src/host/common/operations.js';
 import { flowFixture } from './deepening/managed-flow-fixture.js';
 import { peerResultFromRows } from '../src/host/messaging/peer-result.js';
+import { fullAccessNotice } from '../src/host/messaging/reply-routing.js';
 import { isSidekickRefusal, peerFailureReason, SIDEKICK_MODEL_CODE } from '../src/host/messaging/peer-failure.js';
 import en from '../locale/en.json' with { type: 'json' };
 import zh from '../locale/zh.json' with { type: 'json' };
@@ -237,6 +239,59 @@ describe('B03 Host transport fault boundaries with JSON and native Session logs'
         await s.messaging.send(s.beta, reply, 'accepted'); await s.messaging.settled();
         expect(approve).toHaveBeenCalledTimes(2);
         expect(s.store.rows().filter(v => v.envelope.replyTo === receipt.messageId)).toHaveLength(1);
+      } finally { await s.close(); await x.close(); }
+    }));
+  it('under Full access withholds a private answer without asking, and tells the asker why (#92)', () =>
+    withIntegrations(async f => {
+      const s = await setup(f), x = await flowFixture();
+      try {
+        x.current.set('beta', 1);
+        Object.assign(f.registry, x.registry(), {
+          directorySnapshot: () => [{ id: 'alpha', name: 'Alpha' }, { id: 'beta', name: 'Beta' }],
+          status: async () => ['alpha', 'beta'].map(id => ({ id, preset: { state: 'ok' } })),
+        });
+        await x.flow.inherit(s.alpha.session.id, x.flow.label('private'));
+        const approve = vi.fn(async () => 'allowed-once' as const);
+        f.ctx.on('approval/request', approve);
+        const request = vi.spyOn(f.ctx.approval, 'request');
+        const ask = await s.messaging.send(s.alpha, { action: 'query', to: 'beta', topic: 'progress' }, 'fixed');
+        await s.messaging.settled();
+        const row = need(s.store.get(ask.messageId));
+        s.beta.session.append('turn/start', { turn: 1 });
+        s.beta.session.append('user/message', row.nativeInput as unknown as ReturnType<typeof createUserMessage>, { surfaceOp: 'append' });
+        setApprovalPolicy(s.beta.session, 'never');
+        const reply = { action: 'reply', replyTo: ask.messageId, content: 'EXACT_PRIVATE_ANSWER' };
+        await expect(s.messaging.send(s.beta, reply, 'withheld'))
+          .rejects.toThrow(en.tools['bot_message.fullAccessReply'].replace(/\{to\}/g, 'alpha'));
+        expect(request).not.toHaveBeenCalled();
+        expect(approve).not.toHaveBeenCalled();
+        const notices = s.store.rows().filter(v => v.envelope.replyTo === ask.messageId);
+        expect(notices).toHaveLength(1);
+        const notice = need(notices[0]);
+        expect(notice.envelope.content).toBe(fullAccessNotice('beta'));
+        expect(notice.envelope.content).toContain('完全权限');
+        expect(notice.envelope.content).toContain('Full access');
+        expect(JSON.stringify(notice)).not.toContain('EXACT_PRIVATE_ANSWER');
+        expect(x.flow.get(need(notice.flowId)).envelope?.label).toMatchObject({ sourceVersions: [],
+          readers: [{ botId: 'beta', botCreatedAt: 1 }, { botId: 'alpha', botCreatedAt: 1 }] });
+        // One reply owns the ask: retrying cannot reach the asker another way.
+        await expect(s.messaging.send(s.beta, { ...reply, content: 'AGAIN' }, 'retry')).rejects.toThrow('conflict');
+        await s.messaging.settled();
+        expect(JSON.stringify(s.alpha.inbox.nextTurn)).toContain('完全权限');
+        expect(JSON.stringify(s.alpha.inbox.nextTurn)).not.toContain('EXACT_PRIVATE_ANSWER');
+        // A send that needs confirmation is refused up front and leaves nothing behind.
+        setApprovalPolicy(s.alpha.session, 'never');
+        const rows = s.store.rows().length;
+        await expect(s.messaging.send(s.alpha, { action: 'send', to: 'beta', mode: 'ask', priority: 'normal',
+          content: 'PRIVATE_NOTE', sharePrivate: true }, 'share'))
+          .rejects.toThrow(en.tools['bot_message.fullAccessSend'].replace(/\{to\}/g, 'beta'));
+        expect(s.store.rows()).toHaveLength(rows);
+        expect(request).not.toHaveBeenCalled();
+        // Back on ask, the same private send asks the user first.
+        setApprovalPolicy(s.alpha.session, 'ask');
+        await s.messaging.send(s.alpha, { action: 'send', to: 'beta', mode: 'ask', priority: 'normal',
+          content: 'PRIVATE_NOTE', sharePrivate: true }, 'share-asked');
+        expect(approve).toHaveBeenCalledTimes(1);
       } finally { await s.close(); await x.close(); }
     }));
   it('expires its own durable pending input on recovery without waking or restoring it', () =>
