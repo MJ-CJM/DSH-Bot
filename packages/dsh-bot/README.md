@@ -10,7 +10,7 @@
 
 **下载与安装：** [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub 发布](https://github.com/MJ-CJM/DSH-Bot/releases) · [安装指南](#安装与兼容性)
 
-**GitHub 预发布版 0.7.9-rc.1。** 请从[本次预发布页面](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1)下载候选包。[发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9-rc.1/docs/releases/v0.7.9-rc.1.md) · [更新记录](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9-rc.1/CHANGELOG.md)
+**DSH-Bot 0.7.9** 已在 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9) 发布。[发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9/docs/releases/v0.7.9.md) · [更新记录](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9/CHANGELOG.md)
 
 ## 认识总管、杂活哥和额度管家
 
@@ -55,7 +55,7 @@
 
 ## 常用功能在哪里
 
-0.7.9-rc.1 修复了新建工作区会话时空白 Bot 主会话的身份被覆盖的问题，并支持在报错处反馈问题、在侧栏直接编辑角色说明。[发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9-rc.1/docs/releases/v0.7.9-rc.1.md)
+0.7.9 修复了新建工作区会话时空白 Bot 主会话的身份被覆盖的问题，并支持在报错处反馈问题、在侧栏直接编辑角色说明。[发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9/docs/releases/v0.7.9.md)
 
 | 想做什么 | 入口与行为 |
 | --- | --- |
@@ -120,8 +120,8 @@ Supergroup 复用 DSH 原生子任务、模型、工具和审批能力。已有 
 
 | 范围 | 当前说明 |
 | --- | --- |
-| 本版本 | [GitHub 预发布版 0.7.9-rc.1](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1) |
-| 插件安装包 | `dsh-botgroup-0.7.9-rc.1.tgz`；同一 Release 内的固定名 `dsh-bot.tgz` 为同字节别名。 |
+| 本版本 | [GitHub 正式版 0.7.9](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9) |
+| 插件安装包 | `dsh-botgroup-0.7.9.tgz` 与同一 Release 中的固定名 `dsh-bot.tgz` 内容相同。 |
 | 推荐目标 | 官方 macOS arm64 DSH **0.2.2-rc.5 + 官方 web-app + 一个 dsh-botgroup 产品包**。 |
 | 其他宿主 | 声明范围为 `>=0.2.1-rc.2 <0.3.0`，开发依赖锁定 `0.2.1-rc.2`；范围不代表所有版本或平台实测。 |
 
@@ -129,15 +129,15 @@ Supergroup 复用 DSH 原生子任务、模型、工具和审批能力。已有 
 
 ### 下载版本
 
-验证本次候选版请打开 [GitHub 预发布页面](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1)。社区下载入口和 npm latest 对应稳定发布渠道。
+从 [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9) 下载 0.7.9 正式包。npm 包将在另行验收后发布。
 
-插件包名为 `dsh-botgroup`，请从同一标签下载 `dsh-botgroup-0.7.9-rc.1.tgz` 和 `SHA256SUMS`。
+插件包名为 `dsh-botgroup`，请从同一标签下载 `dsh-botgroup-0.7.9.tgz` 和 `SHA256SUMS`。
 
-在 macOS 的空目录内运行以下命令可下载并校验候选包。
+在 macOS 的空目录内运行以下命令可下载并校验正式包。
 
 ```sh
-base=https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.9-rc.1
-curl -fLO "$base/dsh-botgroup-0.7.9-rc.1.tgz"
+base=https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.9
+curl -fLO "$base/dsh-botgroup-0.7.9.tgz"
 curl -fLO "$base/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS
 ```
@@ -146,7 +146,7 @@ shasum -a 256 -c SHA256SUMS
 
 ### 升级与迁移
 
-本版安装和迁移条件见 [0.7.9-rc.1 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9-rc.1/docs/releases/v0.7.9-rc.1.md)。请用对应包的校验和验证下载，再在已验证的宿主组合中安装。
+本版安装和迁移条件见 [0.7.9 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9/docs/releases/v0.7.9.md)。请用对应包的校验和验证下载，再在已验证的宿主组合中安装。
 
 从旧 `dsh-bot` 包迁移时，先停止 Host 并备份完整 profile 和数据，通过原生插件管理移除旧包，再安装 `dsh-botgroup`。启动前检查 profile 的 `cordis.patch.yml`：原 `id: dsh-bot` 覆盖行若带 `name: dsh-bot`，仅改成 `name: dsh-botgroup`，保留 id、config 与 dataDir；没有 name 的行无需新增。不要同时保留两个包依赖或 bundle；自定义包含层／模板中的旧包引用需另行核对。[迁移说明](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7)。
 
@@ -154,7 +154,7 @@ shasum -a 256 -c SHA256SUMS
 
 ## 验证与边界
 
-[预发布包下载与验证说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9-rc.1/docs/releases/v0.7.9-rc.1.md)
+[正式包下载与验证说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.9/docs/releases/v0.7.9.md)
 
 真实付费模型的专业质量、外部账号认证、外部 IM 收发及未来宿主自动适配未由这些检查证明。任务依赖本地 Host 运行；当前不提供云端常驻、系统退出后的持续执行或系统／手机推送。不确定的执行结果不会自动重放。
 

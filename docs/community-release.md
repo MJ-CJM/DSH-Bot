@@ -1,6 +1,6 @@
 # 社区发布与候选准备
 
-本次 GitHub 预发布的下载地址固定在 [v0.7.9-rc.1](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1)；社区目录的 `latest/download/dsh-bot.tgz` 与 npm latest 继续用于稳定版本。候选包和校验文件见[预发布说明](releases/v0.7.9-rc.1.md)。
+0.7.9 正式包先在 GitHub 发布。固定下载名为 `dsh-bot.tgz`，版本包和校验文件见[正式版发布说明](releases/v0.7.9.md)。npm 发布等待单独验收。
 
 ## 本地检查与唯一候选
 

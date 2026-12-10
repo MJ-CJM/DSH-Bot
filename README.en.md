@@ -10,7 +10,7 @@ English · [中文](README.md)
 
 **Download and install:** [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [Installation guide](#installation-and-compatibility)
 
-**GitHub prerelease 0.7.9-rc.1.** Download the candidate from its [tagged Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1). [Release notes](docs/releases/v0.7.9-rc.1.md) · [Changelog](CHANGELOG.md)
+**DSH-Bot 0.7.9** is available from [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9). [Release notes](docs/releases/v0.7.9.md) · [Changelog](CHANGELOG.md)
 
 ## Meet Chief, Sidekick and Tally
 
@@ -55,7 +55,7 @@ Chat requires an available DSH model, and model services may charge for usage. F
 
 ## Find everyday features
 
-0.7.9-rc.1 preserves a Bot’s identity when you open a new workspace session, adds issue feedback at the error, and lets you edit a role in the sidebar. [Release notes](docs/releases/v0.7.9-rc.1.md)
+0.7.9 preserves a Bot’s identity when you open a new workspace session, adds issue feedback at the error, and lets you edit a role in the sidebar. [Release notes](docs/releases/v0.7.9.md)
 
 | What you want to do | Where and what happens |
 | --- | --- |
@@ -120,8 +120,8 @@ Native background tasks, result review, ordinary schedules, Bot messages, and op
 
 | Scope | Current status |
 | --- | --- |
-| This version | [GitHub prerelease 0.7.9-rc.1](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1) |
-| Plugin archive | `dsh-botgroup-0.7.9-rc.1.tgz`; `dsh-bot.tgz` within the same Release is a byte-identical alias. |
+| This version | [GitHub Release 0.7.9](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9) |
+| Plugin archive | `dsh-botgroup-0.7.9.tgz` and the fixed-name `dsh-bot.tgz` contain identical bytes. |
 | Recommended target | Official macOS arm64 **DSH 0.2.2-rc.5 + official web-app + one dsh-botgroup product package**. |
 | Other hosts | Declared range: `>=0.2.1-rc.2 <0.3.0`; development dependencies remain pinned to `0.2.1-rc.2`. This does not establish testing on every version or platform. |
 
@@ -129,15 +129,15 @@ The native design needs no replacement web-app, three-Client adapter package or 
 
 ### Download versions
 
-For this candidate, open the [GitHub prerelease](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1). The community download and npm latest follow the stable release channel.
+Download the official 0.7.9 archive from its [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9). The npm release is pending separate acceptance.
 
-The plugin package is `dsh-botgroup`. Get `dsh-botgroup-0.7.9-rc.1.tgz` and `SHA256SUMS` from the same tag.
+The plugin package is `dsh-botgroup`. Get `dsh-botgroup-0.7.9.tgz` and `SHA256SUMS` from the same tag.
 
-To download and verify the candidate on macOS, run the following in an empty directory.
+To download and verify the archive on macOS, run the following in an empty directory.
 
 ```sh
-base=https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.9-rc.1
-curl -fLO "$base/dsh-botgroup-0.7.9-rc.1.tgz"
+base=https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.9
+curl -fLO "$base/dsh-botgroup-0.7.9.tgz"
 curl -fLO "$base/SHA256SUMS"
 shasum -a 256 -c SHA256SUMS
 ```
@@ -146,7 +146,7 @@ In DSH, use **Plugins → Add plugin → Install third-party plugin**, select th
 
 ### Upgrade and migration
 
-See the [0.7.9-rc.1 release notes](docs/releases/v0.7.9-rc.1.md) for installation and migration requirements. Verify the download using the matching checksum and install in the validated host configuration.
+See the [0.7.9 release notes](docs/releases/v0.7.9.md) for installation and migration requirements. Verify the download using the matching checksum and install in the validated host configuration.
 
 To migrate from the old `dsh-bot` package, stop the Host and back up the complete profile and data. Remove the old package through native plugin management, then install `dsh-botgroup`. Before restarting, inspect the profile's `cordis.patch.yml`: if the original `id: dsh-bot` override has `name: dsh-bot`, change only that name to `dsh-botgroup`. Keep its ID, config and dataDir; do not add a name where none exists. Keep only one package dependency/bundle selected, and review old references in custom includes/templates separately. See the [migration notes](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7).
 
@@ -154,7 +154,7 @@ Before upgrading, back up the original profile and complete data and keep the st
 
 ## Validation and limits
 
-[Candidate download and validation notes](docs/releases/v0.7.9-rc.1.md)
+[Release download and verification notes](docs/releases/v0.7.9.md)
 
 These checks do not establish real paid-model quality, external account authentication, external IM messaging or automatic compatibility with future hosts. Tasks need a running local Host. Cloud hosting, execution after system exit, and system/mobile push are not provided. Uncertain execution outcomes are not automatically replayed.
 
