@@ -7,12 +7,14 @@ import { z } from "zod";
 import {
 	digestSchema,
 	protocolVersion,
+	windowsDirectoryCheckTimeoutMs,
 	replySchema,
 	type Reply,
 	type RequestBody,
 } from "../../shared/proactive/protocol.js";
 import { frame, frames } from "./wire.js";
 import { readQuery } from "./read-query.js";
+import { coordinatorEnvironment } from "./coordinator-environment.js";
 
 const bundle = new URL("../../proactive-coordinator/", import.meta.url);
 const provenanceSchema = z.strictObject({
@@ -74,13 +76,10 @@ export class CoordinatorClient {
 			AbortSignal.timeout(timeoutMs),
 		);
 		const channel = randomBytes(32).toString("hex");
-		const unset = Object.fromEntries(
-			Object.keys(process.env).map((key) => [key, undefined]),
-		);
 		const handle = runtime.spawn({
 			argv: [executable, fileURLToPath(new URL("main.mjs", bundle)), stateDir],
 			cwd,
-			env: { ...unset, LANG: "C", DSH_BOT_IPC_KEY: channel },
+			env: coordinatorEnvironment(channel),
 			stdio: { stdin: "pipe", stdout: "pipe", stderr: { maxBytes: 2048 } },
 			graceMs: 500,
 		});
@@ -143,7 +142,9 @@ export class CoordinatorClient {
 			channel: this.channel,
 		});
 		return new Promise((resolve, reject) => {
-			const timer = setTimeout(this.#onPipeError, this.timeoutMs);
+			const startupAllowance = process.platform === "win32" && body.kind === "hello"
+				? windowsDirectoryCheckTimeoutMs : 0;
+			const timer = setTimeout(this.#onPipeError, this.timeoutMs + startupAllowance);
 			this.#pending.set(correlationId, { resolve, reject, timer });
 			try {
 				this.process.stdin?.write(data, (error) => {

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { coordinatorEnvironment } from "../src/host/proactive/coordinator-environment.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -35,7 +36,7 @@ async function fixture(dailyRequests = 8) {
 	let child = spawn(
 		process.execPath,
 		[resolve("lib/proactive-coordinator/main.mjs"), join(dir, "store")],
-		{ env: { LANG: "C", DSH_BOT_IPC_KEY: channel }, stdio: ["pipe", "pipe", "ignore"] },
+		{ env: coordinatorEnvironment(channel), stdio: ["pipe", "pipe", "ignore"] },
 	);
 	let output = frames(child.stdout);
 	let exited = once(child, "exit");
@@ -82,7 +83,7 @@ async function fixture(dailyRequests = 8) {
 		submit, send, storeId, suggestions, input, work,
 		async restart() {
 			child.kill("SIGKILL"); await exited; await output.return(undefined);
-			child = spawn(process.execPath, [resolve("lib/proactive-coordinator/main.mjs"), join(dir, "store")], { env: { LANG: "C", DSH_BOT_IPC_KEY: channel }, stdio: ["pipe", "pipe", "ignore"] });
+			child = spawn(process.execPath, [resolve("lib/proactive-coordinator/main.mjs"), join(dir, "store")], { env: coordinatorEnvironment(channel), stdio: ["pipe", "pipe", "ignore"] });
 			output = frames(child.stdout); exited = once(child, "exit");
 			expect(await send({ kind: "hello", installationId, expectedStoreId: storeId, budget: 20 })).toMatchObject({ kind: "hello", storeId });
 		},
