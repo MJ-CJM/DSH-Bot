@@ -112,7 +112,7 @@ test('Tarball verification accepts complete bytes and rejects corrupt payloads o
   const metadata = JSON.parse(files['package.json']);
   await writeFile(`${directory}/stage/package/package.json`, `${JSON.stringify(Object.fromEntries(Object.entries(metadata).reverse()), null, 2)}\n`);
   const archive = `${directory}/fixture.tgz`;
-  const pack = () => execFileSync('tar', ['-czf', archive, '-C', `${directory}/stage`, 'package']);
+  const pack = () => execFileSync('tar', ['-czf', '../fixture.tgz', 'package'], { cwd: `${directory}/stage` });
   const verify = () => spawnSync(process.execPath, [`${directory}/scripts/verify-package.mjs`, archive], { encoding: 'utf8' });
   pack();
   const complete = verify();
