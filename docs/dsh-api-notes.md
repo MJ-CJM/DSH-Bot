@@ -307,6 +307,8 @@ rc.2 `sessionController.inspect(id).events` 与 rc.3 `sessionController.events({
 
 Host 使用锁定 rc.2 的公开 `ctx.subprocess.resolveExecutable`、`spawn`、`waitForExit` 和 `terminate`。协调进程由 `ctx.effect` 托管。Host 通过原生 `storageDomain` 记录安装与核心数据库的绑定关系。包内的协调核心沿用 PB00 固定源码和 SQLite Store。仅类型引用 `@deepseek-ai/dsh-subprocess`，使用原有 Host 服务实例。
 
+`spawn` 的 `env` 会覆盖继承环境，值为 `undefined` 时删除对应变量。Windows 的 Node 在运行协调器代码前需要 `SystemRoot` 初始化加密组件。可执行文件已由 Host 解析，协调器只继承这个系统变量。协调器使用系统自带的 Windows PowerShell 5.1，为新 SQLite 状态目录设置私有 DACL，并检查已有目录的访问权限。回归测试使用锁定的 `@deepseek-ai/dsh-subprocess-local` 开发依赖启动实际打包进程，完成握手并读取跟进状态。[Windows 启动问题 #71](https://github.com/MJ-CJM/DSH-Bot/issues/71)
+
 `dshBot.proactive/status` 和 `dshBot.proactive/listSuggestions` 为本包新增的只读 Remote。命令 IPC 保持在 Host 和协调进程之间。CI 来源的结论来自固定观察页，投影沿用原型 Decision。正式派工、接受和撤销仍需后续授权流程。 [实施与验证](verification/proactive-pb01-pb02.md)
 
 ## PB00：主动协作核心与 rc.2 Host 验证（2026-11-07）

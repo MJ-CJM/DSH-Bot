@@ -8,6 +8,8 @@ import test from 'node:test';
 import { moduleManifestKey } from '../packages/dsh-bot/build/manifest-path.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
+// These fixtures execute POSIX scripts directly from Node.
+const posixTest = process.platform === 'win32' ? test.skip : test;
 await mkdir(new URL('../.dsh-dev/', import.meta.url), { recursive: true });
 async function fixture(run) {
   const directory = await mkdtemp(`${root}.dsh-dev/community-中文 空格-%-`);
@@ -19,7 +21,7 @@ test('Windows paths become the same URL-relative manifest keys as POSIX builds',
   assert.equal(moduleManifestKey('/项目 空格/lib', '/项目 空格/lib/host/registry.js'), 'host/registry.js');
 });
 
-test('pnpm wrapper contains version-manager data, state and temp files within its checkout', async () => fixture(async (directory) => {
+posixTest('pnpm wrapper contains version-manager data, state and temp files within its checkout', async () => fixture(async (directory) => {
   await mkdir(`${directory}/scripts`);
   await mkdir(`${directory}/bin`);
   await copyFile(`${root}scripts/pnpm`, `${directory}/scripts/pnpm`);
@@ -44,7 +46,7 @@ test('Host stamping works in a checkout containing Chinese, spaces and percent s
   assert.match(await readFile(`${directory}/lib/shared/version.js`, 'utf8'), /DSH_BOT_MODULE_VERSION = '1\.2\.3'/);
 }));
 
-test('DSH override wins over PATH, and a broken explicit override fails clearly', async () => fixture(async (directory) => {
+posixTest('DSH override wins over PATH, and a broken explicit override fails clearly', async () => fixture(async (directory) => {
   const mock = `${directory}/chosen dsh`;
   await writeFile(mock, '#!/bin/sh\nprintf "override:%s\\n" "$1"\n', { mode: 0o755 });
   await writeFile(`${directory}/dsh`, '#!/bin/sh\nprintf "path:%s\\n" "$1"\n', { mode: 0o755 });
@@ -59,7 +61,7 @@ test('DSH override wins over PATH, and a broken explicit override fails clearly'
   assert.match(self.stderr, /points to scripts\/dsh itself/);
 }));
 
-test('Dev profile separates exact rc.2 from explicit rc.3 compatibility evidence and isolates state', async () => fixture(async (directory) => {
+posixTest('Dev profile separates exact rc.2 from explicit rc.3 compatibility evidence and isolates state', async () => fixture(async (directory) => {
   await mkdir(`${directory}/scripts`);
   await mkdir(`${directory}/packages/dsh-bot/lib`, { recursive: true });
   for (const script of ['dsh', 'dev-profile.sh']) await copyFile(`${root}scripts/${script}`, `${directory}/scripts/${script}`);
@@ -119,7 +121,7 @@ test('Tarball verification accepts complete bytes and rejects corrupt payloads o
   pack();
   const missingLogo = verify();
   assert.equal(missingLogo.status, 1);
-  assert.match(missingLogo.stderr, /ENOENT.*assets\/logo-1024\.png/);
+  assert.match(missingLogo.stderr, /ENOENT.*assets[\\/]logo-1024\.png/);
   await writeFile(`${directory}/stage/package/assets/logo-1024.png`, files['assets/logo-1024.png']);
   await writeFile(`${directory}/stage/package/README.en.md`, 'Stale English documentation');
   pack();

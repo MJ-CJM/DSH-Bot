@@ -9,6 +9,10 @@ export const VERSION = '0.7.8';
 export const name = 'dsh-bot';
 const restart = 'DSH-Bot 模块版本不一致或加载失败。请完全退出并重新打开 DSH。 '
   + 'DSH-Bot modules are stale or could not load. Fully quit and reopen DSH.';
+class ModuleHashMismatch extends Error {}
+function restartMessage(error: unknown): string {
+  return error instanceof ModuleHashMismatch ? `${restart}\n${error.message}` : restart;
+}
 function verifyInstallation() {
   const manifest = JSON.parse(readFileSync(new URL('./module-manifest.json', import.meta.url), 'utf8')) as {
     version: string; files: Record<string, string>;
@@ -17,12 +21,15 @@ function verifyInstallation() {
   for (const [path, hash] of Object.entries(manifest.files)) {
     if (!/^(?:host|shared)\/[\w./-]+\.js$|^typert[\w.-]*\.js$/.test(path) || path.split('/').includes('..'))
       throw new Error('Invalid module manifest');
+    if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) throw new Error('Invalid module digest');
     const bytes = readFileSync(new URL(`./${path}`, import.meta.url));
-    if (createHash('sha256').update(bytes).digest('hex') !== hash) throw new Error('Incomplete installation');
+    const actual = createHash('sha256').update(bytes).digest('hex');
+    if (actual !== hash) throw new ModuleHashMismatch(`lib/${path} SHA-256 (expected ${hash}, actual ${actual})`);
   }
   return manifest;
 }
 let runtime: typeof import('./host/index.js') | undefined;
+let loadFailure = restart;
 try {
   const manifest = verifyInstallation();
   // Old releases load this exact URL. A retained namespace is the cache witness.
@@ -37,18 +44,19 @@ try {
   }
   const runtimeUrl = new URL('./host/index.js', import.meta.url).href;
   runtime = await import(/* @vite-ignore */ runtimeUrl);
-} catch {
+} catch (error) {
   // No registry apply, storage open or migrations have run. Never expose raw linker diagnostics.
+  loadFailure = restartMessage(error);
 }
 export const inject = runtime?.inject ?? [];
 export type Config = HostConfig;
 export const Config: typeof import('./host/index.js').Config = runtime?.Config
-  ?? Schema.transform(Schema.any(), () => { throw new Error(restart); }).default({}).volatile();
+  ?? Schema.transform(Schema.any(), () => { throw new Error(loadFailure); }).default({}).volatile();
 export type DshBotRegistry = import('./host/index.js').DshBotRegistry;
 export const DshBotRegistry = runtime?.DshBotRegistry;
 export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   // Even an already cached bootstrap must refuse a subsequently replaced installation.
-  try { verifyInstallation(); } catch { throw new Error(restart); }
+  try { verifyInstallation(); } catch (error) { throw new Error(restartMessage(error)); }
   if (!runtime) throw new Error(restart);
   runtime.apply(ctx, config);
 }

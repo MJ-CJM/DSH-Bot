@@ -9,7 +9,10 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const source = resolve(root, 'packages/dsh-bot');
 assert.ok(process.argv[2], 'Usage: node scripts/verify-package.mjs <tarball>');
 const tarball = resolve(process.argv[2]);
-const entries = execFileSync('tar', ['-tzf', tarball], { encoding: 'utf8' }).trim().split('\n');
+// Git Bash can put MSYS tar ahead of Windows tar on PATH. Use the native
+// reader for the drive-letter paths supplied by this Node process.
+const tar = process.platform === 'win32' ? resolve(process.env.SystemRoot, 'System32', 'tar.exe') : 'tar';
+const entries = execFileSync(tar, ['-tzf', tarball], { encoding: 'utf8' }).trimEnd().split(/\r?\n/);
 for (const entry of entries) {
   assert.ok(entry.startsWith('package/') && !entry.split('/').includes('..') && !entry.includes('\\'),
     `Unsafe archive path: ${entry}`);
@@ -20,7 +23,7 @@ for (const entry of entries) {
 await mkdir(resolve(root, '.dsh-dev'), { recursive: true });
 const temporary = await mkdtemp(resolve(root, '.dsh-dev/package-check-'));
 try {
-  execFileSync('tar', ['-xzf', tarball, '-C', temporary]);
+  execFileSync(tar, ['-xzf', tarball, '-C', temporary]);
   const packed = resolve(temporary, 'package');
   const json = async (file) => JSON.parse(await readFile(file, 'utf8'));
   const manifest = await json(resolve(packed, 'package.json'));

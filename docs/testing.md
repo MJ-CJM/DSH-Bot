@@ -11,6 +11,8 @@ scripts/pnpm check
 
 The default suite includes real Node subprocesses, local loopback fixtures, property sequences, and DOM doubles. A passing default check does not prove complete DSH CLI Host activation, desktop/browser interaction, or real-model behavior. Existing `it.fails` cases retain their explicit expected-failure semantics.
 
+Linux and macOS CI run the full default suite and the POSIX tooling fixtures. Windows Server 2025 CI builds the plugin with native Node and runs the client, Host main-session and dependency-notice tests. It checks access to the coordinator's SQLite directory and launches the packaged worker through DSH on Node 24.18.0 and 26.1.0 to read a Bot's follow-up state. All three jobs typecheck, lint, check manifest paths and module stamping, and verify the packed plugin before uploading it. Windows desktop installation and UI are separate runtime checks.
+
 The default worker limit is two because many suites fsync real JSON files or launch subprocesses. Running one worker per available CPU can overload local storage and expire workflow polling deadlines. This bound preserves test assertions and timeouts; do not run full Host/browser suites concurrently with the unit suite.
 
 ## Current packed installation and cache guards

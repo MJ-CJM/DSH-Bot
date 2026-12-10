@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
 import { expect, test } from "vitest";
+import { coordinatorEnvironment } from "../src/host/proactive/coordinator-environment.js";
 import type {
 	ThreadRef,
 	Ticket,
@@ -54,7 +55,7 @@ const reworkFeedback = {
 function worker(path: string) {
 	const channel = randomBytes(32).toString("hex");
 	const child = spawn(process.execPath, [executable, path], {
-		env: { LANG: "C", DSH_BOT_IPC_KEY: channel },
+		env: coordinatorEnvironment(channel),
 		stdio: ["pipe", "pipe", "ignore"],
 	});
 	const out = frames(child.stdout);

@@ -14,6 +14,9 @@ allowBuilds:
   esbuild@0.25.12: false
   esbuild@0.28.2: false
   koffi@3.1.1: false
+  # The coordinator regression uses pipes. Both install hooks are for PTY support.
+  '@deepseek-ai/dsh-subprocess-local@0.2.1-rc.2': false
+  node-pty@1.2.0-beta.15: false
 
 # Match the locked DSH source's Zod ABI across Typert and spike schemas.
 overrides:
