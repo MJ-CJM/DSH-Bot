@@ -10,7 +10,7 @@
 
 **下载与安装：** [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub 发布](https://github.com/MJ-CJM/DSH-Bot/releases) · [安装指南](#安装与兼容性)
 
-**版本：0.7.8（npm 包名 `dsh-botgroup`）。** 功能与验收范围见 [0.7.8 发布说明](docs/releases/v0.7.8.md)。[更新记录](CHANGELOG.md)。公开发布状态和下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 与 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准。
+**GitHub 预发布版 0.7.9-rc.1。** 请从[本次预发布页面](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1)下载候选包。[发布说明](docs/releases/v0.7.9-rc.1.md) · [更新记录](CHANGELOG.md)
 
 ## 认识总管、杂活哥和额度管家
 
@@ -72,7 +72,7 @@
 
 ## 常用功能在哪里
 
-0.7.8 修复了新 Bot 切换模型后，正式任务可能沿用欢迎语的 256 token 输出上限而提前中断的问题。0.7.7 新增离线 Bot & Group 小镇、手动建群成员岗位与协作章程、以及统一四标签群详情；0.7.6 新增默认三人组（完整变化见 [0.7.6 发布说明](docs/releases/v0.7.6.md)）。
+0.7.9-rc.1 修复了新建工作区会话时空白 Bot 主会话的身份被覆盖的问题，并支持在报错处反馈问题、在侧栏直接编辑角色说明。[发布说明](docs/releases/v0.7.9-rc.1.md)
 
 | 想做什么 | 入口与行为 |
 | --- | --- |
@@ -137,30 +137,33 @@ Supergroup 复用 DSH 原生子任务、模型、工具和审批能力。已有 
 
 | 范围 | 当前说明 |
 | --- | --- |
-| 本版本 | `0.7.8`；公开状态与可下载附件以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm](https://www.npmjs.com/package/dsh-botgroup) 为准。 |
-| 插件安装包 | `dsh-botgroup-0.7.8.tgz`；同一 Release 内的固定名 `dsh-bot.tgz` 为同字节别名。 |
-| 推荐目标 | 官方 macOS arm64 DSH **0.2.2-rc.5 + 官方 web-app + 一个 dsh-botgroup 产品包**。本版同包验证与升级结果见发布说明。 |
+| 本版本 | [GitHub 预发布版 0.7.9-rc.1](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1) |
+| 插件安装包 | `dsh-botgroup-0.7.9-rc.1.tgz`；同一 Release 内的固定名 `dsh-bot.tgz` 为同字节别名。 |
+| 推荐目标 | 官方 macOS arm64 DSH **0.2.2-rc.5 + 官方 web-app + 一个 dsh-botgroup 产品包**。 |
 | 其他宿主 | 声明范围为 `>=0.2.1-rc.2 <0.3.0`，开发依赖锁定 `0.2.1-rc.2`；范围不代表所有版本或平台实测。 |
 
 新原生方案不要求替换官方 web-app、安装三项 Client 适配或选择 Bot 模式。此前精确绑定 rc.3 的 `dsh-bot-web-app` 属于旧交付：已启用旧适配的安装须先在副本中迁移为官方组合，保留最新设置和数据。不能同时选择官方与替代 web-app，也不能直接给旧适配添加新版豁免。
 
 ### 下载版本
 
-打开 [DSH 插件社区中的 DSH-Bot](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/)，查看插件介绍、下载入口与 npm 安装信息。安装前核对页面所示版本，并阅读对应 GitHub Release 的兼容说明。
+验证本次候选版请打开 [GitHub 预发布页面](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1)。社区下载入口和 npm latest 对应稳定发布渠道。
 
-公开 npm 包名为 **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**；产品品牌、插件 ID 与数据目录仍为 DSH-Bot／`dsh-bot`。本版本对应的版本包为 `dsh-botgroup-0.7.8.tgz`。固定下载名 `dsh-bot.tgz` 指向实际 latest 发布的原包，下载后请核对版本。
+插件包名为 `dsh-botgroup`，请从同一标签下载 `dsh-botgroup-0.7.9-rc.1.tgz` 和 `SHA256SUMS`。
 
-打开对应 [Release](https://github.com/MJ-CJM/DSH-Bot/releases)，阅读它自己的兼容说明，下载插件 tgz 和同一 Release 的校验文件。macOS 校验示例：
+在 macOS 的空目录内运行以下命令可下载并校验候选包。
 
 ```sh
-shasum -a 256 -c dsh-bot.tgz.sha256
+base=https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.9-rc.1
+curl -fLO "$base/dsh-botgroup-0.7.9-rc.1.tgz"
+curl -fLO "$base/SHA256SUMS"
+shasum -a 256 -c SHA256SUMS
 ```
 
 在 DSH 中通过 **插件 → 添加插件 → 安装第三方插件** 选择 tgz，按宿主提示启用并完全退出重开。源码压缩包不是预构建插件。社区条目可能晚于发布更新，请核对页面显示的版本，使用相应安装包与校验文件。
 
 ### 升级与迁移
 
-本版安装和迁移条件见 [0.7.8 发布说明](docs/releases/v0.7.8.md)。请用对应包的校验和验证下载，再在已验证的宿主组合中安装。
+本版安装和迁移条件见 [0.7.9-rc.1 发布说明](docs/releases/v0.7.9-rc.1.md)。请用对应包的校验和验证下载，再在已验证的宿主组合中安装。
 
 从旧 `dsh-bot` 包迁移时，先停止 Host 并备份完整 profile 和数据，通过原生插件管理移除旧包，再安装 `dsh-botgroup`。启动前检查 profile 的 `cordis.patch.yml`：原 `id: dsh-bot` 覆盖行若带 `name: dsh-bot`，仅改成 `name: dsh-botgroup`，保留 id、config 与 dataDir；没有 name 的行无需新增。不要同时保留两个包依赖或 bundle；自定义包含层／模板中的旧包引用需另行核对。[迁移说明](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7)。
 
@@ -168,7 +171,7 @@ shasum -a 256 -c dsh-bot.tgz.sha256
 
 ## 验证与边界
 
-安装包校验方法和欢迎语输出上限修复的验证范围以 [0.7.8 发布说明](docs/releases/v0.7.8.md) 为准。
+[预发布包下载与验证说明](docs/releases/v0.7.9-rc.1.md)
 
 真实付费模型的专业质量、外部账号认证、外部 IM 收发及未来宿主自动适配未由这些检查证明。任务依赖本地 Host 运行；当前不提供云端常驻、系统退出后的持续执行或系统／手机推送。不确定的执行结果不会自动重放。
 

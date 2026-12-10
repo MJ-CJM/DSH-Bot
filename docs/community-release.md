@@ -1,6 +1,6 @@
 # 社区发布与候选准备
 
-公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。0.7.8 修复了切换模型后欢迎语的输出上限延续到正式任务的问题。下载和兼容条件见 [0.7.8 发布说明](releases/v0.7.8.md)。
+本次 GitHub 预发布的下载地址固定在 [v0.7.9-rc.1](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.9-rc.1)；社区目录的 `latest/download/dsh-bot.tgz` 与 npm latest 继续用于稳定版本。候选包和校验文件见[预发布说明](releases/v0.7.9-rc.1.md)。
 
 ## 本地检查与唯一候选
 

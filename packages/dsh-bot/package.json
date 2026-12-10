@@ -1,6 +1,6 @@
 {
   "name": "dsh-botgroup",
-  "version": "0.7.8",
+  "version": "0.7.9-rc.1",
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
     "access": "public"
