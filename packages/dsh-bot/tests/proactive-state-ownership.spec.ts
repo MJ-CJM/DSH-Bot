@@ -29,7 +29,7 @@ it("creates and reopens a private coordinator directory", () => {
 	const root = join(parent, "跟进 ' [$] workspace");
 	ownState(root).close();
 	ownState(root).close();
-}, 20_000);
+}, 40_000);
 
 it("rejects a directory accessible to other users before creating a database", async () => {
 	const root = join(parent, "shared");
@@ -38,7 +38,7 @@ it("rejects a directory accessible to other users before creating a database", a
 	else await chmod(root, 0o755);
 	expect(() => ownState(root)).toThrow(/state directory/);
 	await expect(access(join(root, "ownership.sqlite"))).rejects.toMatchObject({ code: "ENOENT" });
-}, 10_000);
+}, 20_000);
 
 it("rejects a directory junction or symlink without opening the target", async () => {
 	const target = join(parent, "target");
@@ -47,4 +47,4 @@ it("rejects a directory junction or symlink without opening the target", async (
 	await symlink(target, alias, process.platform === "win32" ? "junction" : "dir");
 	expect(() => ownState(alias)).toThrow(/state directory/);
 	await expect(access(join(target, "ownership.sqlite"))).rejects.toMatchObject({ code: "ENOENT" });
-}, 10_000);
+}, 20_000);

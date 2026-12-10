@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { isAbsolute, join } from "node:path";
+import { windowsDirectoryCheckTimeoutMs } from "../src/shared/proactive/protocol.js";
 
 // Windows PowerShell 5.1 exposes the .NET Framework Create(DirectorySecurity)
 // overload. Apply the DACL during creation, before any SQLite files can exist.
@@ -45,11 +46,13 @@ export function ensureWindowsStateDirectory(root: string) {
 		], {
 			// Keep paths with Unicode or shell metacharacters out of PowerShell code.
 			input: Buffer.from(root, "utf8").toString("base64"),
-			timeout: 5000,
+			timeout: windowsDirectoryCheckTimeoutMs,
 			windowsHide: true,
 			stdio: ["pipe", "ignore", "pipe"],
 		});
-	} catch {
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code === "ETIMEDOUT")
+			throw new Error("Windows directory permission check timed out");
 		throw new Error("Unsafe or inaccessible proactive state directory");
 	}
 }

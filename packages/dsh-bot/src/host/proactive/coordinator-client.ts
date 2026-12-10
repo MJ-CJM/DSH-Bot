@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
 	digestSchema,
 	protocolVersion,
+	windowsDirectoryCheckTimeoutMs,
 	replySchema,
 	type Reply,
 	type RequestBody,
@@ -141,7 +142,9 @@ export class CoordinatorClient {
 			channel: this.channel,
 		});
 		return new Promise((resolve, reject) => {
-			const timer = setTimeout(this.#onPipeError, this.timeoutMs);
+			const startupAllowance = process.platform === "win32" && body.kind === "hello"
+				? windowsDirectoryCheckTimeoutMs : 0;
+			const timer = setTimeout(this.#onPipeError, this.timeoutMs + startupAllowance);
 			this.#pending.set(correlationId, { resolve, reject, timer });
 			try {
 				this.process.stdin?.write(data, (error) => {
