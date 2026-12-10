@@ -19,7 +19,7 @@ import { Remote } from '@deepseek-ai/dsh-typert-protocol';
 import { botIdSchema } from '../shared/ids.js';
 import { botKeySchema, type BotKey } from '../shared/identity.js';
 import {
-  botChangeSchema, botsWorkspaceSchema,
+  botChangeSchema, botsWorkspaceSchema, workspaceBlankSchema, type WorkspaceBlank,
   type CatalogInfo, type BotStatus, type BotChange, type BotHome, type BotsWorkspace, type DshBotMethods,
 } from '../shared/remote-contract.js';
 import {
@@ -376,6 +376,15 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   async openConversationExact(bot: BotKey) {
     const key = parseInput(botKeySchema, bot);
     return this.openMainConversation(key.botId, key.botCreatedAt);
+  }
+
+  @Remote
+  async resolveWorkspaceBlank(input: WorkspaceBlank) {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
+    const target = parseInput(workspaceBlankSchema, input);
+    await this.waitUntilReady();
+    if (!this.mainSessions) throw new DshBotError('bot/unavailable', 'Main sessions are starting');
+    return this.mainSessions.resolveWorkspaceBlank(target);
   }
 
   private async openMainConversation(botId: string, expectedBotCreatedAt?: number) {

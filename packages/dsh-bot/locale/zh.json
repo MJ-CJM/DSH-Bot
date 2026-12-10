@@ -1273,6 +1273,7 @@
     "chat.createAndChat": "创建并聊天",
     "chat.savedOpenFailed": "Bot 已保存，打开对话失败。重试只打开已有对话。",
     "chat.identityUnavailable": "暂时无法确认这个会话的 Bot 身份，已暂停发送。仍可查看历史或打开 Bot 详情。",
+    "chat.checkingWorkspaceBlank": "正在确认要打开的会话…",
     "chat.notMain": "这不是「{name}」的主对话。{name} 只在它自己的主对话里使用，这里不能继续发消息。",
     "chat.notMainRefusal": "这不是「{name}」的主对话，{name} 只在它自己的主对话里使用。请在 Bots 页或左下角「Bot 会话」里打开 {name} 的对话。",
     "chat.mainUnavailable": "「{name}」的主对话现在打不开，这里也不能继续发消息。可以刷新，或在 Bot 详情里开启新的主对话。",

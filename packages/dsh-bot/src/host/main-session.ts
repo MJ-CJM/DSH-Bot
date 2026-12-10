@@ -8,6 +8,7 @@ import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace';
 import { z } from 'zod';
 import type { BotRecord } from '../shared/schema.js';
+import type { WorkspaceBlank } from '../shared/remote-contract.js';
 import type { DshBotRegistry } from './registry.js';
 import { DshBotError } from './errors.js';
 import { blankBotPreparation, getBotBinding } from './bot-context.js';
@@ -36,6 +37,7 @@ export class MainSessions {
   private readonly repairs = new Set<string>();
   private readonly joinChecked = new Set<string>();
   private readonly recoveryGuards = new WeakMap<Agent, () => void>();
+  private readonly workspaceBlanks = new Map<string, Promise<MainSession>>();
   /** Host-only immutable IDs, including retired Bot generations. No resolve or title writes during forget CAS. */
   boundSessionIds(): string[] {
     return this.domain ? [...this.domain.table('bindings').entries()].map(([, row]) => row.sessionId) : [];
@@ -179,7 +181,7 @@ export class MainSessions {
     }
     return true;
   }
-  private async restoreBlankDefault(id: string, bot: BotRecord): Promise<boolean> {
+  private async restoreBlankDefault(id: string, bot: BotRecord, afterRestore?: () => Promise<void>): Promise<boolean> {
     const presets = this.ctx.agentPresets;
     const defaultPreset = presets.defaultId;
     const prefix = this.bots.config.presetIdPrefix;
@@ -232,6 +234,11 @@ export class MainSessions {
           !(await this.ctx.sessions.flush(agent.session)) || signal.aborted || pending() ||
           projectedPreset() !== botPreset || blankBotPreparation(agent) !== prepare)
           throw new Error('Bot preset context changed during recovery');
+        if (afterRestore) {
+          await afterRestore();
+          if (signal.aborted || pending() || projectedPreset() !== botPreset || blankBotPreparation(agent) !== prepare)
+            throw new Error('Bot preset context changed during workspace creation');
+        }
         ready();
         return true;
       } catch {
@@ -363,6 +370,54 @@ export class MainSessions {
   }
   find(botId: string) {
     return this.serialize(() => this.resolve(botId, false));
+  }
+  /** Native New can select the default preset on a blank Bot main. Keep that ID for its Bot
+   * and give the ordinary conversation its own ID in the workspace that actually lists it. */
+  resolveWorkspaceBlank(target: WorkspaceBlank): Promise<MainSession> {
+    const { botId, botCreatedAt, sessionId } = target;
+    const key = JSON.stringify([botId, botCreatedAt, sessionId]);
+    const pending = this.workspaceBlanks.get(key);
+    if (pending) return pending;
+    const resolve = this.serialize(async () => {
+      const requireBinding = async () => {
+        const bot = await this.bots.get(botId);
+        if (bot.createdAt !== botCreatedAt || this.boundSessionId(botId, botCreatedAt) !== sessionId)
+          throw new DshBotError('bot/conflict', 'Bot main binding changed');
+        return bot;
+      };
+      const bot = await requireBinding();
+      if (await this.eligible(sessionId, bot, true)) {
+        await requireBinding();
+        return { sessionId };
+      }
+      const registry = this.ctx.workspaceRegistry;
+      const id = SessionId(sessionId);
+      const workspace = () => {
+        const matches = registry.list().filter(row => row.sessionIds.includes(id));
+        return matches.length === 1 && !registry.archivedSessionIds.includes(id) ? matches[0] : undefined;
+      };
+      const original = workspace();
+      if (!original) throw new DshBotError('bot/unavailable', 'Blank main has no active workspace');
+      let ordinaryId: SessionId | undefined;
+      const defaultPreset = this.ctx.agentPresets.defaultId;
+      const restored = await this.restoreBlankDefault(sessionId, bot, async () => {
+        await requireBinding();
+        if (workspace()?.id !== original.id || this.ctx.agentPresets.defaultId !== defaultPreset)
+          throw new DshBotError('bot/conflict', 'The workspace or default preset changed');
+        // Passing no sessionId tells the native controller to mint a new ordinary session.
+        const created = await this.ctx.sessionController.create({ workspaceId: original.id });
+        if (created.sessionId === id || created.agentPreset !== defaultPreset)
+          throw new DshBotError('bot/conflict', 'Native workspace conversation identity changed');
+        await requireBinding();
+        if (workspace()?.id !== original.id) throw new DshBotError('bot/conflict', 'Main workspace changed');
+        ordinaryId = created.sessionId;
+      });
+      if (!restored || !ordinaryId) throw new DshBotError('bot/unavailable', 'Could not confirm the blank Bot main');
+      this.bots.invalidate();
+      return { sessionId: ordinaryId };
+    }).finally(() => { this.workspaceBlanks.delete(key); });
+    this.workspaceBlanks.set(key, resolve);
+    return resolve;
   }
   async open(botId: string, expectedBotCreatedAt?: number): Promise<MainSession> {
     return this.serialize(async () => {

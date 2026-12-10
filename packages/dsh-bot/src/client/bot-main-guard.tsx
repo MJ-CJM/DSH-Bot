@@ -1,25 +1,40 @@
 import { useEffect, useState } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
+import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { ComposerChainProps } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { BotCatalog } from './state.js';
 import type { BotRecord } from '../shared/schema.js';
+import type { WorkspaceBlank } from '../shared/remote-contract.js';
 import { useStyleSheet } from './use-style-sheet.js';
 import styles from './styles/groups.module.css';
 import css from './styles/groups.module.css?inline';
+
+type SelectedBlank = WorkspaceBlank & { sessionId: SessionId };
+type UnavailableMain = { botId: string; blank?: SelectedBlank };
+interface BlankResolution {
+  blank: SelectedBlank;
+  navigation: AbortSignal;
+  target?: SessionId;
+  done?: Promise<void>;
+}
 
 export function unavailableBotMain(
   owner: Pick<ComposerChainProps, 'sessionId' | 'pendingInteraction'>,
   entries: ReturnType<BotCatalog['getSnapshot']>['entries'],
   preset?: string | null,
-) {
+  activeBlank = false,
+): UnavailableMain | null {
   if (!owner.sessionId || owner.pendingInteraction) return null;
   const entry = entries.find(({ status }) => status?.boundMainSessionId === owner.sessionId || status?.mainSessionId === owner.sessionId);
   const status = entry?.status;
-  if (!status) return null;
-  return status.mainSessionState === 'unavailable' || (preset && preset !== status.presetId) ? { botId: entry.bot.id } : null;
+  if (!status || (status.mainSessionState !== 'unavailable' && (!preset || preset === status.presetId))) return null;
+  const botId = entry.bot.id;
+  return activeBlank && status.boundMainSessionId === owner.sessionId
+    ? { botId, blank: { botId, botCreatedAt: entry.bot.createdAt, sessionId: owner.sessionId } }
+    : { botId };
 }
 
 /** One entry per Bot (#92): another conversation in a Bot's mode points to that Bot's main conversation.
@@ -46,19 +61,73 @@ export function otherBotConversation(
  * pointer composer instead of the native one. Native approvals keep their own seat. */
 export function registerBotMainGuard(ctx: Context, catalog: BotCatalog, onDetails: (botId: string) => void,
   onOpenMain: (bot: Pick<BotRecord, 'id' | 'createdAt'>) => Promise<void>) {
+  // Native New can select an untouched Bot main as the workspace's reusable blank (#90).
+  // Keep that composer covered while the Host checks its binding and chooses the destination.
+  let pending: BlankResolution | undefined;
+  const lifetime = new AbortController();
+  ctx.effect(() => () => lifetime.abort(), 'dsh-bot: workspace blank resolution');
+  const resolveBlank = (blank: SelectedBlank): Promise<void> => {
+    const { botId, botCreatedAt, sessionId } = blank;
+    const sessions = ctx.sessions as unknown as ISessions;
+    const selected = () => !lifetime.signal.aborted && !ctx.layout.panelInfo.getSnapshot().activePanelId &&
+      (sessions.list.getSnapshot().byId[sessionId]?.retainedBy?.mainView ?? 0) > 0;
+    if (!selected()) return Promise.resolve();
+    if (!pending || pending.navigation.aborted || pending.blank.sessionId !== sessionId ||
+        pending.blank.botId !== botId || pending.blank.botCreatedAt !== botCreatedAt)
+      pending = { blank, navigation: ctx.layout.beginNavigation() };
+    const mine = pending;
+    if (mine.done) return mine.done;
+    const resolve = async () => {
+      if (!mine.target) {
+        const result = await ctx.get('remote.dshBot')?.resolveWorkspaceBlank(blank);
+        if (!result?.ok) throw new Error('Workspace session identity unavailable');
+        mine.target = result.value.sessionId as SessionId;
+      }
+      if (mine.navigation.aborted || !selected()) return;
+      if (mine.target !== sessionId) {
+        // rc.2 can only open a listed ID. If this read fails, Refresh retries the same
+        // destination: the Host may already have restored the source's Bot identity.
+        if (!sessions.list.getSnapshot().byId[mine.target]) await sessions.refresh();
+        if (mine.navigation.aborted || !selected()) return;
+        ctx.uiWorkspace.openSession(mine.target);
+      }
+      // Re-elect the original main's composer from its confirmed preset and directory state.
+      if (pending === mine) pending = undefined;
+      await Promise.all([sessions.refreshProjections(sessionId), catalog.refresh()]);
+    };
+    mine.done = resolve().finally(() => {
+      delete mine.done;
+      if (pending === mine && (!mine.target || mine.navigation.aborted || !selected())) pending = undefined;
+    });
+    return mine.done;
+  };
   ctx.effect(() => ctx.slots.inject('conversation.composer', () => ctx.slots.register({
     name: 'conversation.composer', locale: 'dsh-bot', priority: -15, select: owner => {
       const sessions = ctx.get('sessions') as unknown as ISessions | undefined;
-      const preset = owner.sessionId && sessions?.list.getSnapshot().byId[owner.sessionId]?.projectionValues?.agentPreset;
-      return unavailableBotMain(owner, catalog.getSnapshot().entries, preset ?? undefined);
+      if (pending && !pending.navigation.aborted && pending.blank.sessionId === owner.sessionId && !owner.pendingInteraction)
+        return { botId: pending.blank.botId, blank: pending.blank };
+      const row = owner.sessionId ? sessions?.list.getSnapshot().byId[owner.sessionId] : undefined;
+      return unavailableBotMain(owner, catalog.getSnapshot().entries, row?.projectionValues?.agentPreset,
+        row?.blank && !row.parentId && row.origin !== 'subagent' && (row.retainedBy?.mainView ?? 0) > 0);
     },
-  }, ({ matched, t }: { matched: { botId: string } } & PropsLocale<'dsh-bot'>) => {
+  }, ({ matched, t }: { matched: UnavailableMain } & PropsLocale<'dsh-bot'>) => {
     useStyleSheet('groups', css);
+    const [checked, setChecked] = useState<string>();
+    const { botId, botCreatedAt, sessionId } = matched.blank ?? {};
+    const key = sessionId && JSON.stringify([botId, botCreatedAt, sessionId]);
+    const checking = key !== undefined && checked !== key;
+    useEffect(() => {
+      if (!checking || !botId || botCreatedAt === undefined || !sessionId) return;
+      let mounted = true;
+      const settled = () => { if (mounted) setChecked(key); };
+      void resolveBlank({ botId, botCreatedAt, sessionId }).then(settled, settled);
+      return () => { mounted = false; };
+    }, [botId, botCreatedAt, sessionId, checking, key]);
     return <section className={`${styles.panel} ${styles.workspace} ${styles.fallbackComposer}`} data-bot-main-unavailable={matched.botId}>
       <div className={styles.fallbackCard}>
-        <p role="status" className={styles.fallbackMessage}>{t('chat.identityUnavailable')}</p>
+        <p role="status" className={styles.fallbackMessage}>{t(checking ? 'chat.checkingWorkspaceBlank' : 'chat.identityUnavailable')}</p>
         <div className={styles.bar}>
-          <Button variant="outline" size="sm" onClick={() => { void catalog.refresh(); }}>{t('bots.refresh')}</Button>
+          <Button variant="outline" size="sm" disabled={checking} onClick={() => { if (matched.blank) setChecked(undefined); else void catalog.refresh(); }}>{t('bots.refresh')}</Button>
           <Button variant="ghost" size="sm" onClick={() => onDetails(matched.botId)}>{t('chat.profile')}</Button>
         </div>
       </div>

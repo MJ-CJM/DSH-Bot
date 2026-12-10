@@ -1273,6 +1273,7 @@
     "chat.createAndChat": "Create and chat",
     "chat.savedOpenFailed": "Bot saved. Could not open the conversation. Retry opens the existing conversation.",
     "chat.identityUnavailable": "This conversation’s Bot identity could not be confirmed. Sending is paused. You can still read the history and open the Bot profile.",
+    "chat.checkingWorkspaceBlank": "Checking which conversation to open…",
     "chat.notMain": "This isn’t {name}’s main conversation. {name} only works in its own main conversation, so you can’t send messages here.",
     "chat.notMainRefusal": "This isn’t {name}’s main conversation; {name} only works there. Open {name}’s conversation from the Bots page or from Bot chats at the bottom left.",
     "chat.mainUnavailable": "{name}’s main conversation can’t be opened right now, so you can’t send messages here either. Refresh, or start a new main conversation from the Bot profile.",

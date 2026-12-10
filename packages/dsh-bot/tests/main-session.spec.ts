@@ -214,6 +214,9 @@ describe('single main mapping with real JSON store and native title service', ()
       vi.spyOn(f.ctx.sessionProjections, 'snapshot').mockReturnValue({ values: { agentPreset: preset } } as ReturnType<Context['sessionProjections']['snapshot']>);
 
       await expect(f.mains.open('alpha', 10)).rejects.toMatchObject({ code: 'bot/unavailable' });
+      botsWorkspace(f, { listed: [main.sessionId] });
+      await expect(f.mains.resolveWorkspaceBlank({ botId: 'alpha', botCreatedAt: 10, sessionId: main.sessionId }))
+        .rejects.toMatchObject({ code: 'bot/unavailable' });
       expect(select).not.toHaveBeenCalled();
       expect(f.create).toHaveBeenCalledOnce();
       expect(f.mains.boundSessionIds()).toEqual([main.sessionId]);
@@ -311,7 +314,7 @@ type Fixture = Awaited<ReturnType<typeof setup>>;
 function botsWorkspace(f: Fixture, { createdAt = 15, listed = [] as readonly string[] } = {}) {
   const workspace = { id: 'bots', path: '/bots', createdAt: new Date(createdAt).toISOString(), sessionIds: [...listed],
     attachSession: vi.fn(async (id: string) => { workspace.sessionIds.push(id); }) };
-  f.ctx.provide('workspaceRegistry', { list: () => [workspace], get: (id: string) => id === 'bots' ? workspace : undefined } as unknown as Context['workspaceRegistry']);
+  f.ctx.provide('workspaceRegistry', { list: () => [workspace], archivedSessionIds: [], get: (id: string) => id === 'bots' ? workspace : undefined } as unknown as Context['workspaceRegistry']);
   return workspace;
 }
 describe('Bot main placement in the shared Bots workspace', () => {
@@ -351,5 +354,69 @@ describe('Bot main placement in the shared Bots workspace', () => {
     const workspace = botsWorkspace(f, options), main = f.add('main', 5, { cwd });
     expect(await f.mains.open('alpha')).toEqual({ sessionId: main.id });
     expect(workspace.attachSession).not.toHaveBeenCalled();
+  }));
+});
+
+describe('ordinary workspace New reused a blank Bot main (#90)', () => {
+  async function reusedMain(f: Fixture) {
+    const session = f.add('bound-main', 20, { cwd: '/workspace' });
+    const target = { botId: 'alpha', botCreatedAt: 10, sessionId: session.id };
+    await f.table.put(JSON.stringify(['alpha', 10]), target);
+    const workspace = botsWorkspace(f, { listed: [session.id] });
+    workspace.id = 'selected-workspace';
+    let preset = 'standard';
+    const agent = { session, ctx: f.ctx, status: 'idle', inbox: { nextTurn: [], nextStep: [] },
+      runMaintenance: (task: (signal: AbortSignal) => Promise<boolean>) => task(new AbortController().signal) } as unknown as Agent;
+    vi.spyOn(f.ctx.agents, 'get').mockImplementation(id => id === session.id ? agent : undefined);
+    vi.spyOn(f.ctx.sessionProjections, 'snapshot').mockImplementation(() =>
+      ({ values: { agentPreset: preset } }) as ReturnType<Context['sessionProjections']['snapshot']>);
+    const select = vi.fn(async (_agent: Agent, value: string) => { preset = value; return value; });
+    Object.assign(f.ctx.agentPresets, { defaultId: preset, select });
+    const prepare = vi.spyOn(botContext, 'blankBotPreparation').mockReturnValue(async (restored, owner) => {
+      bindings.set(restored, owner);
+    });
+    f.create.mockImplementation(async () => ({ sessionId: f.add('ordinary', 30, { agentPreset: 'standard' }).id, agentPreset: 'standard' }));
+    return { target, workspace, select, prepare };
+  }
+
+  it('restores the Bot identity and gives concurrent New requests one separate ordinary conversation in the selected workspace', async () => fixture(async f => {
+    const { target, select, prepare } = await reusedMain(f);
+    try {
+      const result = await Promise.all([f.mains.resolveWorkspaceBlank(target), f.mains.resolveWorkspaceBlank(target)]);
+      expect(result).toEqual([{ sessionId: 'ordinary' }, { sessionId: 'ordinary' }]);
+      expect(f.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'selected-workspace' });
+      expect(select.mock.calls.map(([, id]) => id)).toEqual(['bot-alpha']);
+      expect(f.mains.boundSessionIds()).toEqual([target.sessionId]);
+      expect(f.ctx.sessions.get(SessionId('ordinary'))?.header?.agentPreset).toBe('standard');
+      // A stale unavailable projection may have triggered the guard on an already healthy main.
+      expect(await f.mains.resolveWorkspaceBlank(target)).toEqual({ sessionId: target.sessionId });
+      expect(f.create).toHaveBeenCalledOnce();
+    } finally { prepare.mockRestore(); }
+  }));
+
+  it('keeps a failed ordinary creation retryable on the same original binding', async () => fixture(async f => {
+    const { target, select, prepare } = await reusedMain(f);
+    try {
+      f.create.mockRejectedValueOnce(new Error('Native creation failed'));
+      await expect(f.mains.resolveWorkspaceBlank(target)).rejects.toMatchObject({ code: 'bot/unavailable' });
+      expect(select.mock.calls.map(([, id]) => id)).toEqual(['bot-alpha', 'standard']);
+      expect(await f.mains.resolveWorkspaceBlank(target)).toEqual({ sessionId: 'ordinary' });
+      expect(f.mains.boundSessionIds()).toEqual([target.sessionId]);
+    } finally { prepare.mockRestore(); }
+  }));
+
+  it('rejects a stale Bot, a different binding, an archived main or a missing workspace membership before changing the preset', async () => fixture(async f => {
+    const { target, workspace, select, prepare } = await reusedMain(f);
+    try {
+      for (const stale of [{ ...target, botCreatedAt: 9 }, { ...target, sessionId: 'different' }])
+        await expect(f.mains.resolveWorkspaceBlank(stale)).rejects.toMatchObject({ code: 'bot/conflict' });
+      Object.assign(f.ctx.workspaceRegistry, { archivedSessionIds: [target.sessionId] });
+      await expect(f.mains.resolveWorkspaceBlank(target)).rejects.toMatchObject({ code: 'bot/unavailable' });
+      Object.assign(f.ctx.workspaceRegistry, { archivedSessionIds: [] });
+      workspace.sessionIds.length = 0;
+      await expect(f.mains.resolveWorkspaceBlank(target)).rejects.toMatchObject({ code: 'bot/unavailable' });
+      expect(select).not.toHaveBeenCalled();
+      expect(f.create).not.toHaveBeenCalled();
+    } finally { prepare.mockRestore(); }
   }));
 });

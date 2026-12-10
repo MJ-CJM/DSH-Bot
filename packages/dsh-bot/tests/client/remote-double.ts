@@ -143,6 +143,8 @@ export function remoteDouble(initial: BotRecord[] = []) {
       if (!record) return { ok: false, error: new RemoteError('bot/conflict', 'Bot incarnation changed', {}) };
       return { ok: true, value: { sessionId: 'test-created-session' } };
     }),
+    resolveWorkspaceBlank: vi.fn<DshBotRemoteMethods['resolveWorkspaceBlank']>(async ({ sessionId }) =>
+      ({ ok: true, value: { sessionId } })),
 		ensureHome: vi.fn<DshBotRemoteMethods["ensureHome"]>(async (id) => ({ ok: true, value: { path: `/test/dsh-bot/bots/${id}/home` } })),
 		ensureBotsWorkspace: vi.fn<DshBotRemoteMethods["ensureBotsWorkspace"]>(async () => ({
 			ok: true,

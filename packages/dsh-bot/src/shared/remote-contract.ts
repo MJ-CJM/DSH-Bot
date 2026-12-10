@@ -43,6 +43,8 @@ export const botHomeSchema = z.strictObject({ path: absoluteDirectorySchema });
 export type BotHome = z.output<typeof botHomeSchema>;
 export const botsWorkspaceSchema = z.strictObject({ workspaceId: z.string().min(1), path: absoluteDirectorySchema });
 export type BotsWorkspace = z.output<typeof botsWorkspaceSchema>;
+export const workspaceBlankSchema = botKeySchema.extend({ sessionId: activitySessionIdSchema });
+export type WorkspaceBlank = z.output<typeof workspaceBlankSchema>;
 // Process-local invalidation only: consumers always re-read authoritative data.
 // No persisted revision, user text, paths or credential-shaped payloads travel here.
 export const botChangeSchema = z.strictObject({
@@ -222,6 +224,11 @@ export const dshBotRemoteSpec = {
       ...owner,
       parameters: [parameter('bot', 'BotKey', botKeySchema)],
       result: activityResultCodec('MainSession', z.strictObject({ sessionId: z.string().min(1) })),
+    },
+    'dshBot/resolveWorkspaceBlank': {
+      ...owner,
+      parameters: [parameter('input', 'WorkspaceBlank', workspaceBlankSchema)],
+      result: activityResultCodec('WorkspaceConversation', z.strictObject({ sessionId: activitySessionIdSchema })),
     },
     'dshBot/ensureHome': { ...owner, parameters: [botId], result: activityResultCodec('BotHome', botHomeSchema) },
     'dshBot/ensureBotsWorkspace': {
