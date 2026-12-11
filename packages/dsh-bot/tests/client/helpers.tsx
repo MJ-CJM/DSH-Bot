@@ -83,6 +83,7 @@ export async function mountClient(
       'shell.overlay': { kind: 'list', scope: 'root' },
       'conversation.composer': { kind: 'chain', scope: 'session' },
       'conversation.view': { kind: 'list', scope: 'session' },
+      'conversation.input.left': { kind: 'list', scope: 'session' },
       'conversation.input.dock': { kind: 'list', scope: 'session' },
       'conversation.composer.dock': { kind: 'list', scope: 'session' },
       'sidebar.panellist': { kind: 'list', scope: 'root' },

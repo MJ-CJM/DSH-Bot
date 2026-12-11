@@ -7,6 +7,7 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { BotsWorkspace } from '../../shared/remote-contract.js';
 import type { BotRecord, BotCreateInput } from '../../shared/schema.js';
 import { DshBotError } from '../errors.js';
+import { BotFiles } from '../bot-files.js';
 import { BotHomes } from '../home.js';
 import { composeBotPreset, ensureBotSkillsDirectory } from '../composer.js';
 import { openBotStores } from '../store.js';
@@ -69,6 +70,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
   protected changeRevision = 0;
   protected readonly changeListeners = new Set<() => void>();
   protected readonly watchOwner: Context;
+  protected readonly files: BotFiles;
   protected readonly homes: BotHomes;
   protected readonly memoryOwnerDir: string;
   protected releaseResources?: () => Promise<void>;
@@ -88,6 +90,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
     // Skill dataDir changes must not create a second writer for the same native storage.
     this.memoryOwnerDir = resolve(home, 'dsh-bot');
     this.homes = new BotHomes(home);
+    this.files = new BotFiles(home);
     this.config = { ...parsed, dataDir: resolve(parsed.dataDir.replace(/^\$DSH_HOME(?=\/|$)/, home)) };
     this.ready = (async () => {
       await start();

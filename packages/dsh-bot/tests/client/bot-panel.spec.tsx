@@ -7,10 +7,11 @@ import zh from '../../locale/zh.json';
 import { BOT_PANEL_ID, BOT_PANEL_KIND, BotRightPanel, panelEntry, type BotRightPanelProps } from '../../src/client/components/BotRightPanel.js';
 import type { SessionBotBadgeProps } from '../../src/client/components/SessionBotBadge.js';
 import type { BotCatalogEntry } from '../../src/client/state.js';
+import { capabilityRequest } from '../../src/shared/capabilities-contract.js';
 import { botKeySchema } from '../../src/shared/identity.js';
 import { capabilities, type ProactiveStatus, type Suggestion } from '../../src/shared/proactive/protocol.js';
 import { workSchema, type ProactiveWork } from '../../src/shared/proactive/work.js';
-import { bot, button, click, mountClient } from './helpers.js';
+import { bot, button, click, field, fill, mountClient } from './helpers.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 const statuses = [
@@ -192,6 +193,116 @@ describe('Bot details in the native right sidebar', () => {
     expect(root.querySelector('[data-bot-panel-current]')?.textContent).toBe(dictionary['botPanel.current']);
     expect(() => button(root, dictionary['chat.openChat'])).toThrow();
     await panel.unmount();
+  });
+
+  it('discards a late file tree after changing Bot and defers private memory until opened', async () => {
+    const app = await mount();
+    const service = app.ctx.get('remote.dshBot.capabilities');
+    if (!service) throw new Error('Missing capabilities remote');
+    let release!: () => void;
+    const read = vi.spyOn(service, 'request').mockImplementation(async raw => {
+      const input = capabilityRequest.parse(raw);
+      if (input.action !== 'files') return { ok: true, value: { kind: 'models', providers: [] } };
+      if (input.bot.botId === 'alpha-bot') await new Promise<void>(resolve => { release = resolve; });
+      const filename = input.bot.botId + '.md';
+      return { ok: true, value: { kind: 'files', root: '/private/' + input.bot.botId,
+        paths: ['MEMORY.md', 'memory/notes/' + filename, 'memory/archive/' + filename],
+        unavailable: [{ folder: 'memory', name: filename, reason: 'location' }],
+        ...(input.operation.op === 'read' ? { file: { path: 'MEMORY.md', content: 'Index', hash: 'one', revision: 1, generated: false } } : {}) } };
+    });
+    const runtime = (botId: string, revision: number) => ({ sessionId: botId === 'alpha-bot' ? 'alpha-main' : 'beta-main',
+      useTabInfo: navigation({ botId, botCreatedAt, section: 'materials' }, revision) });
+    const pane = await app.mountEntry('sidebar.right.pane.tab', isPanel, runtime('alpha-bot', 1));
+    cleanups.push(pane.unmount);
+    await pane.rerender(runtime('beta-bot', 2));
+    await act(async () => release());
+    await click(button(pane.container, 'memory'));
+    const topic = (path: string) => pane.container.querySelector(`[data-path="${path}"]`);
+    expect(topic('memory/beta-bot.md')).toBeNull();
+    expect(pane.container.querySelector('[data-unavailable="beta-bot.md"]')?.textContent).toContain(en.ui['files.finder.location']);
+    expect(topic('memory/notes/beta-bot.md')).toBeNull();
+    expect(topic('memory/archive/beta-bot.md')).toBeNull();
+    await click(button(pane.container, 'notes'));
+    expect(topic('memory/notes/beta-bot.md')?.getAttribute('aria-level')).toBe('3');
+    await click(button(pane.container, 'archive'));
+    expect(topic('memory/archive/beta-bot.md')?.getAttribute('aria-level')).toBe('3');
+    expect(button(pane.container, en.ui['profile.memory'])).toBeDefined();
+    expect(pane.container.textContent).not.toContain('alpha-bot.md');
+    expect(read.mock.calls.map(([input]) => capabilityRequest.parse(input)).some(input => input.action === 'files' && input.operation.op === 'read')).toBe(false);
+    await click(button(pane.container, 'MEMORY.md'));
+    await click(button(pane.container, en.ui['files.manageFacts']));
+    await app.remountPage();
+    expect(app.remote.methods.memory.list).toHaveBeenCalledWith('beta-bot', expect.any(Object));
+  });
+
+  it('edits only the custom AGENTS.md section, protects stale drafts, and reads legacy hosts', async () => {
+    const app = await mount();
+    const service = app.ctx.get('remote.dshBot.capabilities');
+    if (!service) throw new Error('Missing capabilities remote');
+    const instructionsOverview = '# Alpha Bot\nGenerated from the Bot configuration.';
+    let workInstructions = 'Use primary sources.';
+    let revision = 1;
+    let legacy = false;
+    let drifted = false;
+    const writes: string[] = [];
+    vi.spyOn(service, 'request').mockImplementation(async raw => {
+      const input = capabilityRequest.parse(raw);
+      if (input.action !== 'files') return { ok: true, value: { kind: 'models', providers: [] } };
+      const op = input.operation;
+      if (op.op === 'restore') drifted = false;
+      if (op.op === 'write') {
+        expect(op.revision).toBe(revision);
+        writes.push(op.content);
+        workInstructions = op.content;
+        revision++;
+      }
+      const content = instructionsOverview + '\n\n' + workInstructions;
+      return { ok: true, value: { kind: 'files', root: '/private/alpha-bot', paths: ['AGENTS.md'],
+        ...(op.op === 'list' ? {} : { file: { path: 'AGENTS.md', generated: true, revision,
+          content: drifted ? 'Finder edit' : content, hash: drifted ? 'external' : content,
+          ...(drifted ? { canonical: content } : {}), ...(legacy ? {} : { workInstructions, instructionsOverview }) } }) } };
+    });
+    const pane = await app.mountEntry('sidebar.right.pane.tab', isPanel,
+      { sessionId: 'alpha-main', useTabInfo: navigation({ botId: 'alpha-bot', botCreatedAt, section: 'materials' }) });
+    cleanups.push(pane.unmount);
+    const root = pane.container;
+    await click(button(root, 'AGENTS.md'));
+    const input = () => field(root, en.ui['files.workInstructions']);
+    const save = () => button(root, en.ui['files.save']);
+    const refresh = () => act(async () => { window.dispatchEvent(new Event('focus')); });
+    const shortcut = () => act(async () => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true })); });
+    expect(root.querySelector('pre')?.textContent).toBe(instructionsOverview);
+    expect(input().value).toBe(workInstructions);
+    expect(root.textContent).toContain(en.ui['files.workInstructionsHelp']);
+    await fill(input(), '研'.repeat(6000));
+    expect(save().disabled).toBe(true);
+    await shortcut();
+    expect(writes).toEqual([]);
+
+    await fill(input(), 'List references.');
+    revision++;
+    await refresh();
+    expect(save().disabled).toBe(true);
+    expect(input().value).toBe('List references.');
+    await click(button(root, en.ui['files.rebase']));
+    drifted = true;
+    await refresh();
+    expect(root.textContent).toContain('Finder edit');
+    expect(save().disabled).toBe(true);
+    await click(button(root, en.ui['files.restore']));
+    expect(input().value).toBe('List references.');
+    await shortcut();
+    expect(writes).toEqual(['List references.']);
+    expect(save().disabled).toBe(true);
+    await fill(input(), '');
+    await click(save());
+    expect(writes).toEqual(['List references.', '']);
+
+    legacy = true;
+    await refresh();
+    expect(root.querySelector('textarea')).toBeNull();
+    expect(root.textContent).toContain(en.ui['files.generated']);
+    expect(root.querySelector('pre')?.textContent).toContain(instructionsOverview);
   });
 
   it.each([1360, 390])('shares live work, focuses the exact item, and releases hidden views at %s px', async width => {

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { dataLabelSchema, flowBindingSchema } from './data-flow.js';
 
 export const outletSchema = z.enum(['message', 'group-input', 'group-result', 'delegate-input', 'delegate-result',
-  'notify-record', 'notify-send', 'mcp-copy', 'connector', 'auto-share']);
+  'notify-record', 'notify-send', 'mcp-copy', 'connector', 'auto-share', 'external-dispatch']);
 export type Outlet = z.output<typeof outletSchema>;
 export const flowEnvelopeSchema = z.strictObject({
   binding: flowBindingSchema, label: dataLabelSchema, content: z.string(), outlet: outletSchema,

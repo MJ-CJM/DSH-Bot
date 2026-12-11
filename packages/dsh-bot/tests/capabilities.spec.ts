@@ -23,6 +23,33 @@ async function setup() {
   const service = new Capabilities(ctx, registry); return { root, ctx, bot, registry, llm, agents, service, skillsPath: join(root, 'bots/alpha/skills') };
 }
 describe('public capability bridge and own skill management', () => {
+  it('reads workspace metadata without loading skills, memory bodies or starting a session', async () => fixture(async f => {
+    const expected = { provider: 'fixture', model: 'default' };
+    const pending = { ...expected, model: 'selected' };
+    const logged = { ...expected, model: 'last' };
+    const bound = vi.fn<() => { sessionId: string } | undefined>(() => ({ sessionId: 'main' }));
+    Object.assign(f.registry.mainSessions ?? {}, { boundMainSnapshot: bound });
+    f.ctx.provide('agentDefaultModel', { currentSelection: () => expected } as never);
+    const stateOf = vi.fn<() => { pending: typeof pending | null }>(() => ({ pending }));
+    f.ctx.provide('sessionProjections', { stateOf } as never);
+    const get = vi.fn(() => ({ header: { cwd: '/project' }, requestHeader: () => ({ config: logged }) }));
+    f.ctx.provide('sessions', { get } as never);
+    const read = () => f.service.request({ action: 'workspace', bot: key });
+    expect(await read()).toMatchObject({ kind: 'workspace', defaultModel: expected, mainSessionId: 'main', sessionCwd: '/project',
+      sessionModel: { ...pending, source: 'pending' }, roots: { files: expect.arrayContaining([
+        { path: expect.stringMatching(/AGENTS[.]md$/), state: expect.stringMatching(/present|absent|unknown/) },
+      ]) }, homeLocation: expect.stringMatching(/alpha[/]home$/) });
+    stateOf.mockReturnValue({ pending: null });
+    expect(await read()).toMatchObject({ sessionModel: { ...logged, source: 'lastUsed' } });
+    bound.mockReturnValue(undefined);
+    expect(await read()).toMatchObject({ sessionModel: undefined });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(f.agents.get).not.toHaveBeenCalled();
+    expect(f.llm.generate).not.toHaveBeenCalled();
+    await expect(readFile(f.skillsPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    vi.spyOn(f.registry, 'get').mockResolvedValueOnce(f.bot as never).mockResolvedValueOnce({ ...f.bot, createdAt: 2 } as never);
+    await expect(read()).rejects.toThrow();
+  }));
   it('lists only registered adapters and advertised models without discovery or generation', async () => fixture(async f => {
     expect(await f.service.request({ action: 'models' })).toMatchObject({ kind: 'models', providers: [{ id: 'mock', available: true, models: [{ id: 'small' }] }] });
     expect(await f.service.request({ action: 'modelInfo', provider: 'mock', model: 'small' })).toMatchObject({ kind: 'modelInfo', model: { reasoning: { efforts: [{ id: 'high' }] } } });

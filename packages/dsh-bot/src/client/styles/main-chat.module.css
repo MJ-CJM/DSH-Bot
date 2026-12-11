@@ -1,0 +1,15 @@
+.composer { margin: 0 auto 0.65rem; width: min(calc(100% - 1.5rem), 48rem); box-sizing: border-box; padding: .55rem .7rem; border: 1px solid var(--dsw-alias-border-l2); border-radius: .9rem; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); }
+.composer textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 3rem; max-height: 12rem; border: 0; outline: 0; background: transparent; color: inherit; padding: .2rem; font: inherit; }
+.composer:focus-within { border-color: var(--dsw-alias-state-business-primary); }
+.toolbar, .project { display: flex; align-items: center; gap: .5rem; flex-wrap: wrap; }
+.toolbar > :last-child { margin-left: auto; }
+.hint { margin: 0; color: var(--dsw-alias-label-secondary); font-size: .83rem; overflow-wrap: anywhere; }
+.settings { display: grid; gap: .7rem; }
+.settings p { margin: 0; }
+.settings label:not(.choice) { display: grid; gap: .3rem; }
+.project { align-items: end; }
+.project label { flex: 1 1 14rem; min-width: 0; }
+.settings input:not([type=checkbox]), .settings select { width: 100%; padding: .4rem; box-sizing: border-box; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l2); border-radius: .4rem; font: inherit; }
+.choice { display: flex; align-items: center; gap: .45rem; }
+.excerpt { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 9rem; overflow-y: auto; }
+.connection { display: grid; gap: .25rem; overflow-wrap: anywhere; }

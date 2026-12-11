@@ -331,11 +331,11 @@ describe('built bundle contract', () => {
       const fork = ctx.plugin(plugin);
       await fork.await();
       expect(fork.state).toBe(2);
-      expect(assembly?.events.entries().map(d => d.kind).sort() ?? []).toEqual(mode === 'native' ? ['dsh-bot-group', 'dsh-bot-message', 'dsh-bot-onboarding-notice', 'supergroup-work'] : []);
+      expect(assembly?.events.entries().map(d => d.kind).sort() ?? []).toEqual(mode === 'native' ? ['bot-codex-dispatch', 'dsh-bot-group', 'dsh-bot-main-turn', 'dsh-bot-message', 'dsh-bot-onboarding-notice', 'supergroup-work'] : []);
       const resources = [...(mode === 'native' ?
-        ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
+        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         // The group composer's '/' menu drops its cached native command catalog on change.
-        []), 'commands.change', 'conversation.composer', 'conversation.input.dock', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
+        []), 'commands.change', 'conversation.composer', 'conversation.input.dock', 'conversation.input.left', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
         'plugins.bundle.config:dsh-botgroup',
         'remote.automation', 'remote.capabilities', 'remote.collaboration', 'remote.dshBot', 'remote.groups', 'remote.messaging', 'remote.p34', 'remote.permission', 'remote.proactive', 'remote.schedule', 'remote.subagents', 'remote.supergroup',
         'remote.town', 'remote.workspace', 'schedule.changed', 'shell.overlay',
@@ -388,13 +388,13 @@ describe('built bundle contract', () => {
       expect(assembly?.events.entries() ?? []).toEqual([]);
       // Failed optional renderer registration must also roll back its slot.
       const rolledBack = mode === 'registration-failure' ?
-        ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
-        mode === 'missing-registry' ? ['conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
+        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
+        mode === 'missing-registry' ? ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
       expect(releases.sort()).toEqual([...resources, ...rolledBack,
-        // Execution, unavailable Bot mains and other Bot conversations (#92 one entry) have separate scoped composers.
-        'conversation.composer', 'conversation.composer', 'conversation.composer',
-        // Bot badge, first-chat guidance and group badge each own a header slot.
-        'conversation.session.header.utilities', 'conversation.session.header.utilities',
+        // The unified engine adds a scoped input alongside execution, unavailable mains and existing Bot composers.
+        'conversation.composer', 'conversation.composer', 'conversation.composer', 'conversation.composer',
+        // Bot badge, first-chat guidance, engine controls, previous Codex history and group badge own header slots.
+        'conversation.session.header.utilities', 'conversation.session.header.utilities', 'conversation.session.header.utilities', 'conversation.session.header.utilities',
         'sidebar.session.row.leading', 'sidebar.session.row.hover'].sort());
     } finally {
       await ctx.fiber.dispose();

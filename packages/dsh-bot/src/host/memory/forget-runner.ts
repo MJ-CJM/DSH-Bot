@@ -9,7 +9,7 @@ export interface ForgetIO {
   drain(): Promise<void>;
   captureHeads?(preview: ForgetPreview): Promise<string[]>;
   history(sessionId: string, job: ForgetJob): Promise<CleanupReason[]>;
-  copies(): Promise<void>;
+  copies(targets: string[]): Promise<void>;
   verifyInventory(job: ForgetJob): Promise<CleanupReason[]>;
 }
 export class ForgetRunner {
@@ -98,7 +98,7 @@ export class ForgetRunner {
         });
       }
       try {
-        await this.io.copies();
+        await this.io.copies(this.job(id).targets);
         await this.kernel.serial(() => this.save({ ...this.job(id), copiesVerified: true }));
       } catch { reasons.push('copies'); }
       reasons.push(...await this.io.verifyInventory(this.job(id)));

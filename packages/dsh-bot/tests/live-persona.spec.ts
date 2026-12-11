@@ -1,7 +1,7 @@
 import { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { bindScopeParent, createScope } from '@deepseek-ai/dsh-scope';
-import SystemPrompt, { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION } from '@deepseek-ai/dsh-system-prompt';
+import SystemPrompt, { PERSONA_PREFIX_SECTION, PERSONA_SUFFIX_SECTION, renderPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { describe, expect, it } from 'vitest';
 import { installLivePersona } from '../src/host/live-persona.js';
 import type { BotRecord } from '../src/shared/schema.js';
@@ -23,11 +23,11 @@ describe('live Bot persona through public native prompt scopes', () => {
     Object.assign(agent, { ctx: scope.ctx });
     const listeners = new Set<() => void>();
     let persona: BotRecord['persona'] = { prefix: 'FIRST_ROLE', suffix: 'FIRST_SUFFIX' };
+    let workInstructions = '';
     const release = installLivePersona(agent, () => persona, listener => {
       listeners.add(listener); return () => { listeners.delete(listener); };
-    });
-    const text = async (target: object) => (await ctx.systemPrompt.assemble({ scope: target }))
-      .sections.map(section => section.text).join('\n');
+    }, () => workInstructions);
+    const text = async (target: object) => renderPrompt(await ctx.systemPrompt.assemble({ scope: target }));
     try {
       expect(await text(agent)).toContain('FIRST_ROLE');
       expect(await text(agent)).not.toContain('ORIGINAL_PERSONA');
@@ -35,12 +35,20 @@ describe('live Bot persona through public native prompt scopes', () => {
       for (const listener of listeners) listener();
       expect(await text(agent)).toBe('NEW_ROLE');
       expect(await text(presetKey)).toContain('ORIGINAL_PERSONA');
+      workInstructions = 'Refer to {{ticket_id}} literally.';
+      expect(await text(agent)).toContain(workInstructions);
+      const child = {};
+      bindScopeParent(child, agent);
+      expect(await text(child)).not.toContain(workInstructions);
       persona = { prefix: 'NEXT_ROLE', suffix: 'NEXT_SUFFIX', complete: false };
       for (const listener of listeners) listener();
       expect(await text(agent)).toContain('NEXT_ROLE');
       expect(await text(agent)).toContain('NEXT_SUFFIX');
       expect(await text(agent)).toContain('ORDINARY_GUIDANCE');
       expect(await text(agent)).not.toContain('FIRST_ROLE');
+      expect(await text(agent)).toContain(workInstructions);
+      workInstructions = '';
+      expect(await text(agent)).not.toContain('Bot work instructions');
       release(); release();
       expect(listeners.size).toBe(0);
       expect(await text(agent)).toContain('ORIGINAL_PERSONA');

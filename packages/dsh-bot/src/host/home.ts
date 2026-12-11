@@ -178,6 +178,12 @@ export class BotHomes {
     }
   }
 
+  async existingDirectory(botId: string): Promise<string | undefined> {
+    const paths = await this.paths(botId, false);
+    if (!paths || !(await this.directory(paths.home, paths.root, false))) return undefined;
+    return (await this.owned(paths, botId)).path;
+  }
+
   /** Validate before deleting a Bot. Recheck after its successful store commit;
    * an absent home is a no-op, and unowned paths are never adopted or deleted. */
   async prepareRemoval(botId: string): Promise<() => Promise<void>> {

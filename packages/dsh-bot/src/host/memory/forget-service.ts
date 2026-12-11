@@ -4,21 +4,19 @@ import { isDeepStrictEqual } from 'node:util';
 import { Session } from '@deepseek-ai/dsh-session';
 import { contaminatedHeads } from './history-proof.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import { join } from 'node:path';
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import { sameBot } from '../../shared/identity.js';
 import type { ForgetSelection, ForgetChoice, ForgetJob, CleanupReason } from '../../shared/memory-forget.js';
 import type { DshBotRegistry } from '../registry.js';
 import { ForgetPreviews } from './forget-preview.js';
 import { ForgetRunner } from './forget-runner.js';
 import { cleanHistory } from './history.js';
-import { detectRootInstructions } from './root-instructions.js';
+import { detectRootInstructions, sharedBotsRoot } from './root-instructions.js';
 
 /** Host-owned conservative closure. No user/model-supplied session IDs or verified flags. */
 export class MemoryForgetting {
   readonly previews: ForgetPreviews;
   readonly runner: ForgetRunner;
-  readonly root = join(resolveDshHome(), 'dsh-bot', 'bots');
+  readonly root = sharedBotsRoot();
   constructor(private readonly ctx: Context, private readonly registry: DshBotRegistry) {
     const kernel = registry.memoryKernel;
     if (!kernel) throw new Error('Memory kernel unavailable');
@@ -49,7 +47,8 @@ export class MemoryForgetting {
           headBlocked: job.blockedHeads?.includes(id) ?? true,
         });
       },
-      copies: async () => {
+      copies: async targets => {
+        await registry.cleanBotFileReferences(targets);
         const graph = ctx.get('dshBotReferenceMemory');
         if (!graph) throw new Error('Reference memory unavailable; cleanup pending');
         await graph.forgetCleanup();

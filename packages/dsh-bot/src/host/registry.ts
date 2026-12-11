@@ -452,6 +452,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
 
   @Remote
   async create(input: BotCreateInput): Promise<BotRecord> {
+    if (input.allowedExecutors !== undefined && this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
     return this.enqueue(() => this.createRecord(input, 'create'), true);
   }
 
@@ -520,26 +521,69 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     return this.onboarding.dispatch(input, true);
   }
 
+  async cleanBotFileReferences(ids: string[]) {
+    return this.enqueue(async () => {
+      const targets = new Set(ids);
+      for (const bot of this.stores.bots.list()) await this.files.cleanReferences(bot, targets);
+    });
+  }
+
+  async botFileLocations(owner: BotKey) {
+    return this.enqueue(async () => {
+      const bot = this.stores.bots.get(owner.botId);
+      if (bot.createdAt !== owner.botCreatedAt) throw new DshBotError('bot/conflict', 'Bot identity changed');
+      const [home, files] = await Promise.all([this.homes.existingDirectory(bot.id), this.files.existingDirectory(bot)]);
+      return { kind: 'fileLocations' as const, home: home ?? null, files: files ?? null };
+    });
+  }
+
+  async botFiles(owner: BotKey, operation: import('../shared/bot-files.js').FileOperation) {
+    return this.enqueue(async () => {
+      const bot = this.stores.bots.get(owner.botId);
+      if (bot.createdAt !== owner.botCreatedAt) throw new DshBotError('bot/conflict', 'Bot changed');
+      const memory = this.memoryKernel && new MemoryManagement(this.memoryKernel, this.stores.bots, this.config.journalDays);
+      const result = await this.files.run(bot, operation, (text, file) => this.updateRecord(bot.id, {
+        ...(file === 'AGENTS.md' ? { workInstructions: text || undefined } : { persona: { ...bot.persona, prefix: text } }),
+        expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt,
+      }), memory);
+      if (operation.op === 'write' && operation.path === 'SOUL.md' && operation.seenProposal !== undefined &&
+        this.unsavedRoles.get(bot.id)?.at === operation.seenProposal) {
+        this.unsavedRoles.delete(bot.id);
+        this.invalidate();
+      }
+      if (['remember', 'revise', 'promote'].includes(operation.op)) this.invalidate();
+      return result;
+    }, true);
+  }
+
+  private async updateRecord(id: string, patch: BotPatch) {
+    const reviewed = parseInput(botPatchSchema, patch);
+    const fields = normalizeBotPatch(reviewed);
+    if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
+    const previous = this.stores.bots.get(id);
+    if ((reviewed.expectedCreatedAt !== undefined && reviewed.expectedCreatedAt !== previous.createdAt)
+      || (reviewed.expectedUpdatedAt !== undefined && reviewed.expectedUpdatedAt !== previous.updatedAt)) {
+      throw new DshBotError('bot/conflict', 'Bot changed; get its current details and review the update again');
+    }
+    const candidate = parseInput(botSchema, { ...previous, ...fields });
+    await validateDefaultCwd(candidate.defaultCwd);
+    const record = await this.transition(id, candidate, () =>
+      this.stores.bots.update(id, fields, previous.updatedAt),
+    );
+    // Saving the proposed text resolves an unsaved chat draft. A different text leaves it for the
+    // user: it may have arrived while they edited; the panel dismisses the draft it showed them.
+    if (fields.persona && this.unsavedRoles.get(id)?.prefix === fields.persona.prefix) this.unsavedRoles.delete(id);
+    this.changed(id, 'update');
+    return record;
+  }
+
   @Remote
   async update(id: string, patch: BotPatch): Promise<BotRecord> {
+    if (patch.allowedExecutors !== undefined && (this.ctx.invocation?.peer.principal.kind !== 'owner' ||
+      patch.expectedCreatedAt === undefined || patch.expectedUpdatedAt === undefined)) throw new Error('A versioned owner update is required');
     const updated = await this.enqueue(async () => {
-      const reviewed = parseInput(botPatchSchema, patch);
-      const fields = normalizeBotPatch(reviewed);
-      if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
-      const previous = this.stores.bots.get(id);
-      if ((reviewed.expectedCreatedAt !== undefined && reviewed.expectedCreatedAt !== previous.createdAt)
-        || (reviewed.expectedUpdatedAt !== undefined && reviewed.expectedUpdatedAt !== previous.updatedAt)) {
-        throw new DshBotError('bot/conflict', 'Bot changed; get its current details and review the update again');
-      }
-      const candidate = parseInput(botSchema, { ...previous, ...fields });
-      await validateDefaultCwd(candidate.defaultCwd);
-      const record = await this.transition(id, candidate, () =>
-        this.stores.bots.update(id, fields, previous.updatedAt),
-      );
-      // Saving the proposed text resolves an unsaved chat draft. A different text leaves it for the
-      // user: it may have arrived while they edited; the panel dismisses the draft it showed them.
-      if (fields.persona && this.unsavedRoles.get(id)?.prefix === fields.persona.prefix) this.unsavedRoles.delete(id);
-      this.changed(id, 'update');
+      const record = await this.updateRecord(id, patch);
+      await this.syncBotFiles(record);
       return record;
     }, true);
     try {
@@ -564,6 +608,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
         builtinRole: _builtinRole,
         onboarding: _onboarding,
         townCardId: _townCardId,
+        allowedExecutors: _allowedExecutors,
         ...fields
       } = original;
       const duplicate = await this.createRecord({ ...fields, id: newId }, 'duplicate');
@@ -601,6 +646,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       this.changed(key, 'remove');
       try {
         await removeHome?.();
+        if (fields.deleteHome) await this.files.remove(removedBot);
       } catch (error) {
         throw new DshBotError(
           'bot/home-cleanup-failed',

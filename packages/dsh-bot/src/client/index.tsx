@@ -1,7 +1,10 @@
+import { registerCodexMainChat } from './codex-main-chat.js';
+import { registerMainChatTimeline } from './main-chat-timeline.js';
+import { registerDispatchChatCard } from './dispatch-chat.js';
 import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
 import { CAPABILITIES_REMOTE } from '../shared/capabilities-contract.js';
-import { createModelCatalog } from './model-catalog-state.js';
+import { createModelCatalog, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles } from './model-catalog-state.js';
 import { sharedPollingScheduler } from './polling-scheduler.js';
 import { createBackgroundActions } from './background-work-state.js';
 import NATIVE_SUBAGENTS_REMOTE from '@deepseek-ai/dsh-subagent/remote';
@@ -153,6 +156,12 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     async saveToTown(group: GroupKey) {
       await town.captureGroup({ group });
     },
+    async readMemberProfile(bot: BotRecord) {
+      const current = unwrap(await remote().get(bot.id));
+      if (!active || current.id !== bot.id || current.createdAt !== bot.createdAt)
+        throw new Error(t('errors.detailMissing'));
+      return current;
+    },
     canAddBot(bot: BotRecord) {
       return catalog.getSnapshot().entries.some(entry => entry.bot.id === bot.id && entry.bot.createdAt === bot.createdAt && entry.status?.preset.state === 'ok');
     },
@@ -226,7 +235,10 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     }
   };
   const executionBridge = registerWorkspaceGroups(ctx, groups, catalog, openSession, models,
-    bot => openBot(bot.id), (bot, prompt, signal) => askBot(bot, prompt, signal));
+    bot => {
+      const current = catalog.getSnapshot().entries.find(entry => entry.bot.id === bot.id);
+      if (current?.bot.createdAt === bot.createdAt) openBot(bot.id);
+    }, (bot, prompt, signal) => askBot(bot, prompt, signal));
   registerOnboardingNotice(ctx);
   const openExactMain = async (id: string, createdAt: number) => {
     const main = unwrap(await remote().openConversationExact({ botId: id, botCreatedAt: createdAt }));
@@ -414,6 +426,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     onUpdate: (id, patch) => mutate(() => remote().update(id, patch)),
     onDuplicate: (id, newId) => mutate(() => remote().duplicate(id, newId)),
+    onReadFileLocations: owner => readBotFileLocations(ctx, owner),
     onDelete: (id, deleteMemories, deleteHome, expected) => mutate(() => remote().delete(id, { deleteMemories, deleteHome,
       expectedCreatedAt: expected.createdAt, expectedUpdatedAt: expected.updatedAt })),
     onEnsureHome: async (id) => unwrap(await remote().ensureHome(id)).path,
@@ -478,17 +491,23 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       await openSession(originSessionId);
     },
   });
-  const botPanel = registerBotPanel(ctx, {
-    hooks: { catalog },
-    proactiveWork,
-    followUp,
-    workMaterials,
-    messages: page.messages,
-    onOpenSession: (id) => openSession(id),
-    onStart: ({ botId, botCreatedAt }) => startExact({ id: botId, createdAt: botCreatedAt }),
-    onOpenMemory: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'memory' }),
-    onOpenSettings: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt }),
-    onOpenWork: (owner, target) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target }),
+  const materialsWorkspace: NonNullable<BotsPageInjected['materialsWorkspace']> = {
+    dispatch: {
+      request: (owner, op) => requestDispatch(ctx, owner, op),
+      allow: async (bot, allowedExecutors) => { await mutate(() => remote().update(bot.id, {
+        expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt, allowedExecutors,
+      })); },
+      pickDirectory: page.onPickDirectory,
+      watch: refresh => ctx.effect(() => sharedPollingScheduler(ctx, config).register({
+        polling: true, refresh: async () => { await refresh(); return undefined; },
+      }), 'dsh-bot: external dispatch receipts'),
+    },
+    read: owner => readBotWorkspace(ctx, owner),
+    files: (owner, operation) => requestBotFiles(ctx, owner, operation),
+    watchFiles: refresh => ctx.effect(() => sharedPollingScheduler(ctx, config).register({
+      polling: true, refresh: async () => { await refresh(); return undefined; },
+    }), 'dsh-bot: authorized memory file view'),
+    work: workMaterials,
     // Only persona.prefix changes; the version check refuses to overwrite a newer edit.
     onSaveRole: async (bot, prefix, seenUnsavedAt) => {
       try {
@@ -509,9 +528,34 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       }
     },
     onDismissUnsavedRole: ({ botId }, at) => mutate(() => remote().dismissUnsavedRole(botId, at)),
+  };
+  page.materialsWorkspace = materialsWorkspace;
+  if (materialsWorkspace.dispatch) {
+    registerDispatchChatCard(ctx, catalog, materialsWorkspace.dispatch);
+    registerCodexMainChat(ctx, catalog, materialsWorkspace.dispatch);
+    registerMainChatTimeline(ctx, catalog, materialsWorkspace.dispatch);
+  }
+  const botPanel = registerBotPanel(ctx, {
+    hooks: { catalog },
+    proactiveWork,
+    followUp,
+    workMaterials,
+    materialsWorkspace,
+    onOpenSkills: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'capabilities' }),
+    messages: page.messages,
+    onOpenSession: (id) => openSession(id),
+    onStart: ({ botId, botCreatedAt }) => startExact({ id: botId, createdAt: botCreatedAt }),
+    onOpenMemory: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'memory' }),
+    onOpenSettings: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt }),
+    onOpenWork: (owner, target) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target }),
+    onSaveRole: materialsWorkspace.onSaveRole,
+    onDismissUnsavedRole: materialsWorkspace.onDismissUnsavedRole,
   });
   const openBot = (id: string, section?: BotPanelSection) => {
-    if (active && !botPanel.open(id, section)) showBotPage(id);
+    if (active && !botPanel.open(id, section)) {
+      const bot = catalog.getSnapshot().entries.find(entry => entry.bot.id === id)?.bot;
+      showBotPage(id, { botCreatedAt: bot?.createdAt, ...(section === 'materials' ? { section } : {}) });
+    }
   };
   registerBotMainGuard(ctx, catalog, showBotPage, bot => startExact(bot));
   const askBot = async (bot: Pick<BotRecord, 'id' | 'createdAt'>, prompt: string, signal?: AbortSignal) => {

@@ -7,6 +7,10 @@ import type { BotChanged } from './types.js';
 
 export abstract class RegistryMutations extends RegistryPresets {
   protected abstract changed(id: string, action: BotChanged['action']): void;
+  protected async syncBotFiles(bot: BotRecord) {
+    try { await this.files.initialize(bot); }
+    catch { this.ctx.logger.warn('[dsh-bot] Bot files will retry on next access', { botId: bot.id }); }
+  }
   protected async createRecord(input: BotCreateInput, action: 'create' | 'duplicate', onboarding?: BotRecord['onboarding'], builtinRole?: BotRecord['builtinRole']): Promise<BotRecord> {
     const fields = parseInput(botCreateSchema, input);
     fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
@@ -22,6 +26,7 @@ export abstract class RegistryMutations extends RegistryPresets {
     const record = await this.transition(fields.id, candidate, () =>
       this.stores.bots.create(fields, candidate.createdAt, onboarding, builtinRole),
     );
+    await this.syncBotFiles(record);
     this.changed(record.id, action);
     return record;
   }

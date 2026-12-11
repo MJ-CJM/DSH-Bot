@@ -7,12 +7,35 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import { createPollingCatalog, type BotCatalogOptions } from './state.js';
 type Result = z.output<typeof capabilityResult>;
 export type ModelCatalogData = Extract<Result, { kind: 'models' }>;
+async function requestCapability(ctx: Context, input: Parameters<CapabilitiesMethods['request']>[0]) {
+  const remote = ctx.get('remote.dshBot.capabilities') as CapabilitiesMethods | undefined;
+  if (!remote) throw new Error('Capabilities unavailable');
+  const result = await remote.request(input);
+  if (!result.ok) throw result.error;
+  return capabilityResult.parse(result.value);
+}
+export async function readBotFileLocations(ctx: Context, bot: import('../shared/identity.js').BotKey) {
+  const result = await requestCapability(ctx, { action: 'fileLocations', bot });
+  if (result.kind !== 'fileLocations') throw new Error('Unexpected Bot file locations');
+  return result;
+}
+export async function requestBotFiles(ctx: Context, bot: import('../shared/identity.js').BotKey, operation: import('../shared/bot-files.js').FileOperation) {
+  const result = await requestCapability(ctx, { action: 'files', bot, operation });
+  if (result.kind !== 'files') throw new Error('Unexpected Bot files');
+  return result;
+}
+export async function requestDispatch(ctx: Context, bot: import('../shared/identity.js').BotKey, operation: import('../shared/external-dispatch.js').DispatchOperation) {
+  const result = await requestCapability(ctx, { action: 'dispatch', bot, operation });
+  if (result.kind !== 'dispatch') throw new Error('Unexpected dispatch receipt');
+  return result;
+}
+export async function readBotWorkspace(ctx: Context, bot: import('../shared/identity.js').BotKey) {
+  const result = await requestCapability(ctx, { action: 'workspace', bot });
+  if (result.kind !== 'workspace') throw new Error('Unexpected Bot workspace');
+  return result;
+}
 export function createModelCatalog(ctx: Context, options: BotCatalogOptions = {}) {
-  const request = async (input: Parameters<CapabilitiesMethods['request']>[0]) => {
-    const remote = ctx.get('remote.dshBot.capabilities') as CapabilitiesMethods | undefined;
-    if (!remote) throw new Error('Capabilities unavailable');
-    const result = await remote.request(input); if (!result.ok) throw result.error; return capabilityResult.parse(result.value);
-  };
+  const request = (input: Parameters<CapabilitiesMethods['request']>[0]) => requestCapability(ctx, input);
   const catalog = createPollingCatalog(ctx, { providers: [] as ModelCatalogData['providers'] }, async () => {
     const result = await request({ action: 'models' }); if (result.kind !== 'models') throw new Error('Unexpected model catalog'); return { providers: result.providers };
   }, options);

@@ -1,3 +1,5 @@
+import { detectRootInstructions, sharedBotsRoot } from '../memory/root-instructions.js';
+import { ExternalDispatch } from '../external-dispatch/service.js';
 import { canReadLabel } from '../data-flow/labels.js';
 import { platformCapabilities } from './platform.js';
 import { readdir, writeFile, unlink, rename } from 'node:fs/promises';
@@ -17,11 +19,13 @@ import { digest, OperationError, parse, Serial } from '../common/operations.js';
 interface NativeSkills { list(options: { scope: Agent; cwd?: string }): Promise<{ name: string; description: string; provider: string }[]> }
 /** Thin native read bridge and bounded own-directory editor; never starts an Agent or model turn. */
 export class Capabilities {
+  private dispatch: ExternalDispatch;
   private queue = new Serial();
-  constructor(private ctx: Context, private registry: DshBotRegistry) {}
-  close() { return this.queue.close(); }
+  constructor(private ctx: Context, private registry: DshBotRegistry) { this.dispatch = new ExternalDispatch(ctx, registry); }
+  async close() { await this.queue.close(); await this.dispatch.close(); }
   async request(input: z.input<typeof capabilityRequest>) {
     const r = parse(capabilityRequest, input);
+    if (r.action === 'dispatch') return this.dispatch.request(r.bot, r.operation);
     return this.queue.run(async () => {
       const llm = this.ctx.get('llm');
       if (r.action === 'models') {
@@ -40,6 +44,22 @@ export class Capabilities {
       }
       const bot = await this.registry.get(r.bot.botId);
       if (bot.createdAt !== r.bot.botCreatedAt) throw new OperationError('conflict');
+      if (r.action === 'files') return capabilityResult.parse(await this.registry.botFiles(r.bot, r.operation));
+      if (r.action === 'fileLocations') return capabilityResult.parse(await this.registry.botFileLocations(r.bot));
+      if (r.action === 'workspace') {
+        const roots = await detectRootInstructions(sharedBotsRoot());
+        if ((await this.registry.get(bot.id)).createdAt !== bot.createdAt) throw new OperationError('conflict');
+        const mainSessionId = this.registry.mainSessions?.boundMainSnapshot(bot.id, bot.createdAt)?.sessionId;
+        const session = mainSessionId ? this.ctx.get('sessions')?.get(SessionId(mainSessionId)) : undefined;
+        const pending = session && this.ctx.get('sessionProjections')?.stateOf(session, 'modelSelection')?.pending;
+        const logged = session?.requestHeader()?.config;
+        let defaultModel: { provider: string; model: string } | undefined;
+        try { defaultModel = this.ctx.get('agentDefaultModel')?.currentSelection(); }
+        catch { /* A Host can have no configured default. */ }
+        return capabilityResult.parse({ kind: 'workspace', roots, homeLocation: join(roots.root, bot.id, 'home'),
+          mainSessionId, sessionCwd: session?.header.cwd, defaultModel, sessionModel: pending ? { ...pending, source: 'pending' }
+            : logged ? { ...logged, source: 'lastUsed' } : undefined });
+      }
       if (r.action === 'freshConversation') {
         const mains = this.registry.mainSessions; if (!mains) throw new OperationError('unavailable');
         const result = await mains.fresh(bot.id, bot.createdAt, r.expectedSessionId);

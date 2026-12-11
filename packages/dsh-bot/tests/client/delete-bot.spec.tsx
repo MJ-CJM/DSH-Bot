@@ -1,8 +1,9 @@
 import { refreshBots } from './bot-ui-helpers.js';
 // @vitest-environment jsdom
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client';
+import { capabilityRequest } from '../../src/shared/capabilities-contract.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 import additions from '../../../../docs/implementation/workspace-delete-locales.json';
@@ -39,6 +40,34 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', { deleteMemories: false, deleteHome: true, expectedCreatedAt: 13, expectedUpdatedAt: 29 });
     expect(app.container.querySelector('li > [data-bot-id="beta-bot"]')).not.toBeNull();
     expect(app.createSession).not.toHaveBeenCalled();
+  });
+  it.each(['en', 'zh'] as const)('shows the two verified locations and the selected cleanup scope (%s)', async language => {
+    const t = language === 'en' ? en.ui : zh.ui;
+    const app = await mount([{ ...bot(), createdAt: 13, updatedAt: 29, defaultCwd: '/custom/workspace' }], language);
+    const service = app.ctx.get('remote.dshBot.capabilities');
+    if (!service) throw new Error('Missing capabilities remote');
+    const home = '/host/storage/dsh-bot/bots/alpha-bot/home';
+    const files = '/host/storage/dsh-bot/bot-files/alpha-bot/13-1';
+    const read = vi.spyOn(service, 'request').mockImplementation(async raw => {
+      const input = capabilityRequest.parse(raw);
+      return input.action === 'fileLocations' ? { ok: true, value: { kind: 'fileLocations', home, files } }
+        : { ok: true, value: { kind: 'models', providers: [] } };
+    });
+    await click(button(app.container, t['card.more'] + ' Alpha Bot'));
+    await click(button(app.container, t['actions.delete']));
+    const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    expect(read).toHaveBeenCalledWith({ action: 'fileLocations', bot: { botId: 'alpha-bot', botCreatedAt: 13 } });
+    const locations = Array.from(dialog.querySelectorAll('dl dt'), node => [node.textContent, node.nextElementSibling?.textContent]);
+    expect(locations).toEqual([[t['delete.workLocation'], home], [t['delete.filesLocation'], files]]);
+    expect(dialog.textContent).not.toContain('/custom/workspace');
+    expect(dialog.textContent).toContain(t['delete.keepHome']);
+    expect(dialog.textContent).not.toContain(t['delete.homeWarning']);
+    await click(field(dialog, t['delete.home']));
+    expect(dialog.textContent).toContain(t['delete.homeWarning']);
+    expect(dialog.textContent).not.toContain(t['delete.keepHome']);
+    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(true);
+    await click(button(dialog, t['actions.cancel']));
+    expect(app.remote.methods.delete).not.toHaveBeenCalled();
   });
   it('retains confirmation and chosen options on a Host conflict, displays the failure inside the dialog, and retries', async () => {
     const app = await mount([bot()]); await click(button(app.container, `${en.ui['card.more']} Alpha Bot`)); await click(button(app.container, en.ui['actions.delete']));

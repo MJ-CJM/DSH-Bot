@@ -159,9 +159,9 @@ export class MemoryManagement {
       rows: page.map(r => ({ ...structuredClone(r), deletedBot: !this.bots.list().some(b =>
         sameBot({ botId: b.id, botCreatedAt: b.createdAt }, r.version.provenance.bot)) })) };
   }
-  async create(input: MemoryCreate) {
+  async create(input: MemoryCreate, id = randomUUID()) {
     const f = memoryCreateSchema.parse(input); rejectMemorySecrets(f); this.check(f.expectedRevision);
-    const { bot, key } = this.bot(f.botId), id = randomUUID();
+    const { bot, key } = this.bot(f.botId);
     const { botId: _botId, scope: _scope, kind: _kind, expectedRevision: _revision, ...body } = f;
     const payload = payloadSchema.parse({ ...body, botSnapshot: { name: bot.name, avatar: bot.avatar,
       avatarColor: bot.avatarColor, avatarVariant: bot.avatarVariant }, ...(f.scope === 'private' ? { legacy: {

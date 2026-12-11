@@ -1,0 +1,27 @@
+.browser { color: var(--dsw-alias-label-primary); min-width: 0; }
+.browser header, .tools, .browser nav { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.browser header { justify-content: space-between; padding: 4px 0 10px; }
+.browser button, .browser input, .browser textarea { color: inherit; font: inherit; }
+.browser button { cursor: pointer; background: transparent; border: 0; padding: 5px 7px; border-radius: 5px; }
+.browser button:hover, .browser button[aria-selected="true"], .browser button[aria-current="page"] { background: var(--dsw-alias-bg-layer-1); }
+.browser button:disabled { cursor: default; color: var(--dsw-alias-label-secondary); }
+.browser :focus-visible { outline: 2px solid var(--dsw-alias-label-primary); outline-offset: -2px; }
+.tree, .tree > fieldset { display: grid; }
+.tree > fieldset { min-width: 0; padding: 0; margin: 0; border: 0; }
+.tree button { display: flex; align-items: center; gap: 7px; text-align: start; min-width: 0; overflow-wrap: anywhere; min-height: 30px; }
+.tree fieldset > button:not([role="treeitem"]) { color: var(--dsw-alias-label-secondary); padding-inline-start: 24px; }
+.finderItem { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding-block: 4px; overflow-wrap: anywhere; }
+.finderItem small { display: block; color: var(--dsw-alias-label-secondary); }
+.finderItem button { font-size: smaller; text-decoration: underline; }
+.editor, .docked { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); padding: 12px; box-sizing: border-box; overflow: auto; }
+.docked { position: fixed; z-index: 8; border: 1px solid var(--dsw-alias-border-l2); }
+.browser pre, .browser textarea { white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.65 ui-monospace, monospace; }
+.browser textarea, .browser input { background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l2); border-radius: 5px; padding: 6px; box-sizing: border-box; max-width: 100%; }
+.browser textarea { width: 100%; min-height: 180px; resize: vertical; }
+.docked textarea { min-height: 48vh; }
+.browser h3 { margin: 12px 0 8px; font-size: 15px; }
+.browser p { color: var(--dsw-alias-label-secondary); }
+.form { display: grid; gap: 5px; margin: 6px 0; padding: 8px; background: var(--dsw-alias-bg-layer-1); overflow-wrap: anywhere; }
+.form label { display: grid; gap: 5px; }
+.link { display: block; text-decoration: underline; }
+.browser:has(.editor) .tree { display: none; }

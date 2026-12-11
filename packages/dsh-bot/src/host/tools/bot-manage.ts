@@ -56,7 +56,7 @@ function translate(
 // Model projection only: never return large inline avatar payloads. Prefix and
 // suffix share one preview budget, measured in Unicode code points.
 function modelView(bot: BotRecord, previewChars?: number) {
-  const { builtinRole: _builtinRole, onboarding: _onboarding, townCardId: _townCardId, starterPrompt: _starterPrompt, ...fields } = bot;
+  const { builtinRole: _builtinRole, onboarding: _onboarding, townCardId: _townCardId, starterPrompt: _starterPrompt, workInstructions: _workInstructions, ...fields } = bot;
   const persona: BotRecord['persona'] & { truncated?: boolean } = { ...bot.persona };
   if (previewChars !== undefined) {
     let remaining = previewChars;
@@ -147,8 +147,9 @@ const botViewSchema = {
 const argumentsSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('list') }),
   z.strictObject({ action: z.literal('get'), id: botIdSchema }),
-  z.strictObject({ action: z.literal('create'), input: botCreateSchema }),
-  z.strictObject({ action: z.literal('update'), id: botIdSchema, input: botPatchSchema.refine(
+  // Work instructions are edited from the owning Bot's file page.
+  z.strictObject({ action: z.literal('create'), input: botCreateSchema.omit({ workInstructions: true, allowedExecutors: true }) }),
+  z.strictObject({ action: z.literal('update'), id: botIdSchema, input: botPatchSchema.omit({ workInstructions: true, allowedExecutors: true }).refine(
     input => (input.expectedCreatedAt === undefined) === (input.expectedUpdatedAt === undefined),
     'Pass both expectedCreatedAt and expectedUpdatedAt from get, or omit both for legacy review',
   ) }),

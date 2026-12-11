@@ -1,4 +1,5 @@
 import { onlyProactiveChanged, ProactiveLifecycle } from './proactive/lifecycle.js';
+import { registerMainChatTimelineCommand } from './external-dispatch/timeline.js';
 import { mountFollowUpEvents } from './proactive/follow-up-events.js';
 import { Onboarding } from './onboarding/coordinator.js';
 import { Capabilities } from './capabilities/service.js';
@@ -113,6 +114,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       if (stopping) return;
       registry.shadow = await startShadow(ctx, registry.config);
       const capabilities = new Capabilities(ctx, registry);
+      registerMainChatTimelineCommand(ctx);
       ctx.effect(() => () => capabilities.close(), 'dsh-bot: capabilities');
       await proactive.start(capabilities);
       const sidecars = await openIntegrationStores(ctx);

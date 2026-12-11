@@ -41,11 +41,13 @@ export interface BotsPageInjected extends ChatLauncherActions {
   pendingWork?: PendingWorkSource;
   followUp?: FollowUpSource;
   onOpenFollowUpWork?(owner: BotKey, id: string): void;
+  onReadFileLocations?(owner: BotKey): Promise<import('../../shared/capabilities-contract.js').BotFileLocations>;
   proactiveGovernance?:GovernanceActions;
   proactiveFeedback?:FeedbackWorkspaceActions;
   proactiveResponsibilities?:ResponsibilityActions;
   pageNavigation?: BotsPageNavigation;
   models?: ModelActions;
+  materialsWorkspace?: import('../components/BotMaterialsWorkspace.js').MaterialsWorkspaceActions;
   background?: BackgroundActions;
   messages?: MessageActions;
   management?: WorkspaceActions;

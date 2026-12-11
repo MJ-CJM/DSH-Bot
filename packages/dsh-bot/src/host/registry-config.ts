@@ -11,6 +11,7 @@ import { Config as SupergroupSettings, type SupergroupConfig } from './supergrou
 
 export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   memoryConsolidation: import('./memory/consolidation-config.js').Config;
+  externalDispatch: { chatTimeoutMs?: number; enabled: boolean; maxTaskChars: number; resultPreviewChars: number; codexModel?: string; claudeCodeModel?: string };
   supergroup: SupergroupConfig;
   onboardingEnabled: boolean;
   onboardingMaxOutputTokens: number;
@@ -74,6 +75,14 @@ const activityLimit = (name: string, fallback: number) =>
     return value;
   }).default(fallback);
 const baseConfig = Schema.object({
+  externalDispatch: Schema.object({
+    chatTimeoutMs: Schema.number().min(1000).max(3600000).step(1).default(180000),
+    enabled: Schema.boolean().default(false),
+    codexModel: Schema.string().max(160),
+    claudeCodeModel: Schema.string().max(160),
+    maxTaskChars: Schema.number().min(1).max(65536).step(1).default(8192),
+    resultPreviewChars: Schema.number().min(1).max(8192).step(1).default(512),
+  }).default({ enabled: false, maxTaskChars: 8192, resultPreviewChars: 512 }),
   memoryConsolidation: ConsolidationConfig,
   supergroup: SupergroupSettings,
   onboardingEnabled: Schema.boolean().default(true),

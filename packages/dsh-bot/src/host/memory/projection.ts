@@ -66,6 +66,11 @@ export async function persistProjection(domain: MemoryDomain, state: Projection)
   for (const [id, row] of domain.table('flows').entries()) if (row.envelope && row.envelope.binding.epoch < state.epoch) {
     await domain.table('flows').put(id, { id, state: row.state === 'dispatching' || row.state === 'unknown' ? 'unknown' : 'cancelled' });
   }
+  // External cards may quote the task. Retire their text with the corresponding outlet epoch.
+  for (const [id, row] of domain.table('external_dispatches').entries()) if ((row.output !== undefined || row.sentText !== undefined || row.userText !== undefined || row.receiptFingerprint !== undefined) && row.memoryEpoch < state.epoch) {
+    const { output: _output, sentText: _sentText, userText: _userText, receiptFingerprint: _selection, ...receipt } = row;
+    await domain.table('external_dispatches').put(id, receipt);
+  }
   for (const [id, run] of domain.table('consolidation_runs').entries()) if (run.epoch < state.epoch) {
     const { outputHash: _outputHash, ...receipt } = run;
     await domain.table('consolidation_runs').put(id, { ...receipt, sourceIds: [], state: 'revoked' });

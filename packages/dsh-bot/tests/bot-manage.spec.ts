@@ -10,6 +10,22 @@ import { BOT_MANAGE_TOOL_NAME, registerBotManageTool, } from '../lib/host/tools/
 import { withFixture, successful, failure, audit, mutation, isolatedHome } from './fixtures/bot-manage.js';
 
 describe('bot_manage through published ToolRuntime, approval audit and JSON-backed registry', () => {
+  it('keeps another Bot’s file-page work instructions out of model reads and writes', async () => withFixture(async ({ ctx, registry, create, execute }) => {
+    const owner = create();
+    ctx.on('approval/request', async () => 'allowed-once');
+    const workInstructions = 'Private file-page instructions for Alpha only.';
+    await registry.create({ id: 'alpha', name: 'Alpha', workInstructions });
+    for (const input of [{ action: 'get', id: 'alpha' }, { action: 'list' }]) {
+      const result = await execute(owner.agent, input);
+      expect(successful(result)).toMatchObject({ bots: expect.arrayContaining([expect.objectContaining({ id: 'alpha' })]) });
+      expect(JSON.stringify(result)).not.toContain(workInstructions);
+    }
+    for (const input of [
+      { action: 'update', id: 'alpha', input: { workInstructions: 'Unexpected edit' } },
+      { action: 'create', input: { id: 'forged', name: 'Forged', workInstructions } },
+    ]) expect((await execute(owner.agent, input)).isError).toBe(true);
+    expect((await registry.get('alpha')).workInstructions).toBe(workInstructions);
+  }));
   // Writes more than one page of records to real JSON storage, so allow extra I/O time.
   it('describes the target, changed fields and full deletion count in both approval languages', async () => withFixture(async ({ ctx, registry,
     create, execute, disk, presets }) => {

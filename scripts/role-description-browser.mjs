@@ -4,7 +4,7 @@
 // Scripted in-process model only (see packages/dsh-bot/tests/role-description-profile.mjs); no network, no credentials.
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { access, mkdir, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
@@ -78,7 +78,28 @@ try {
       await panel.waitFor();
     }
     if (width !== 1280) await page.setViewportSize({ width, height: 900 });
-    const role = panel.locator('[data-bot-role]');
+    const profileTab = panel.getByRole('tab', { name: t['detail.materials'], exact: true });
+    await profileTab.focus();
+    await profileTab.press('Enter');
+    const workspace = panel.locator('[data-bot-materials="rea"]');
+    await workspace.getByRole('treeitem', { name: 'SOUL.md', exact: true }).waitFor();
+    check(`${language}/${theme}/${width}: folder and five files belong to REA`,
+      await workspace.getByRole('treeitem').count() === 6
+      && await workspace.getByRole('treeitem', { name: 'memory', exact: true }).getAttribute('aria-expanded') === 'false');
+    check(`${language}/${theme}/${width}: tree fits its panel`,
+      await workspace.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await workspace.screenshot({ animations: 'disabled', path: resolve(dir, 'screens', `files-${language}-${theme}-${width}.png`) });
+    await workspace.getByRole('treeitem', { name: 'CLAUDE.md', exact: true }).click();
+    const editor = workspace.locator('[data-bot-file="CLAUDE.md"]');
+    await editor.getByText('@AGENTS.md', { exact: true }).waitFor();
+    if (language === 'zh' && theme === 'light') await page.screenshot({ animations: 'disabled',
+      path: resolve(dir, 'screens', `file-editor-zh-${width}.png`) });
+    await editor.getByRole('button', { name: 'AGENTS.md', exact: true }).click();
+    const agentsFile = workspace.locator('[data-bot-file="AGENTS.md"]');
+    await agentsFile.locator('pre').filter({ hasText: 'REA' }).waitFor();
+    await agentsFile.getByRole('textbox', { name: t['files.workInstructions'], exact: true }).waitFor();
+    await panel.getByRole('tab', { name: t['botPanel.overview'], exact: true }).click();
+    const role = panel.locator('[data-bot-role]:visible').first();
     return { t, context, panel, role, notice: role.locator('[data-bot-role-unsaved]'), text: role.locator('[data-bot-role-text]') };
   }
 
@@ -96,18 +117,20 @@ try {
   check('a chat proposal that was not approved says the role is not saved and shows the text',
     (await view.notice.innerText()).includes(t['botPanel.roleUnsaved']) && (await view.notice.innerText()).includes(PROPOSED));
   check('the role itself still reads as unset', (await view.text.innerText()).trim() === t['botPanel.roleEmpty']);
-  await view.notice.getByRole('button', { name: t['botPanel.roleUnsavedEdit'], exact: true }).click();
-  const textarea = view.role.locator('textarea');
-  check('Review and save opens the same field, focused, with the proposed text',
-    await textarea.inputValue() === PROPOSED && await textarea.evaluate(el => el === document.activeElement));
+  await view.panel.getByRole('tab', { name: t['detail.materials'], exact: true }).click();
+  const files = view.panel.locator('[data-bot-materials="rea"]');
+  await files.getByRole('treeitem', { name: 'SOUL.md', exact: true }).click();
+  const soul = files.locator('[data-bot-file="SOUL.md"]');
+  await soul.getByRole('button', { name: t['botPanel.roleUnsavedEdit'], exact: true }).click();
+  const textarea = soul.getByRole('textbox', { name: 'SOUL.md' });
+  check('SOUL.md accepts the role proposed in chat', await textarea.inputValue() === PROPOSED);
   await textarea.fill(`${PROPOSED}\n${ADDED}`);
-  const saveStarted = Date.now();
-  await view.role.getByRole('button', { name: t['botPanel.roleSave'], exact: true }).click();
+  await soul.getByRole('button', { name: t['files.save'], exact: true }).click();
+  await files.locator('[data-bot-file="SOUL.md"][aria-busy="false"]').waitFor();
+  await read('saved');
+  await view.panel.getByRole('tab', { name: t['botPanel.overview'], exact: true }).click();
   await view.text.filter({ hasText: ADDED }).waitFor({ timeout: SOON_MS });
-  const savedMs = Date.now() - saveStarted;
-  check(`the saved role shows in place within ${SOON_MS} ms (${savedMs} ms)`, savedMs <= SOON_MS);
-  check('the panel confirms when it takes effect', (await view.role.locator('[data-bot-role-saved]').innerText()) === t['botPanel.roleSaved']);
-  check('saving resolves the not-saved notice', await view.notice.count() === 0);
+  check('file save updates the overview and clears the accepted proposal', await view.notice.count() === 0);
   await read('saved');
   await page.screenshot({ animations: 'disabled', path: resolve(dir, 'screens', 'zh-light-1280-sidebar-saved.png') });
 
@@ -128,6 +151,143 @@ try {
   await persona.waitFor();
   check('Full settings shows the same text under the same name',
     (await persona.locator('h2').innerText()).trim() === t['botPanel.role'] && (await persona.innerText()).includes(ADDED));
+  const detailProfile = detail.getByRole('tab', { name: t['detail.materials'], exact: true });
+  await detailProfile.click();
+  const detailsFiles = detail.locator('[data-bot-materials]');
+  await detailsFiles.getByRole('treeitem', { name: 'SOUL.md', exact: true }).click();
+  check('Bot details opens the same saved file', (await detailsFiles.getByRole('textbox', { name: 'SOUL.md' }).inputValue()).includes(ADDED));
+  const inFiles = text => detailsFiles.getByRole('button', { name: text, exact: true });
+  await inFiles(t['files.back']).click();
+
+  phase = 'custom-instructions';
+  await detailsFiles.getByRole('treeitem', { name: 'AGENTS.md', exact: true }).click();
+  const instructions = detailsFiles.locator('[data-bot-file="AGENTS.md"]');
+  const custom = instructions.getByRole('textbox', { name: t['files.workInstructions'], exact: true });
+  const commitWork = async (text) => {
+    await custom.fill(text);
+    await instructions.getByRole('button', { name: t['files.save'], exact: true }).click();
+    await detailsFiles.locator('[data-bot-file="AGENTS.md"][aria-busy="false"]').waitFor();
+    assert.equal(await custom.inputValue(), text);
+  };
+  check('AGENTS.md shows generated Bot information beside an initially empty custom instructions field',
+    await custom.inputValue() === '' && (await instructions.locator('pre').innerText()).includes('REA'));
+  await commitWork(ready.workRule);
+  await signal('work-saved');
+  await read('work-active');
+  await inFiles(t['files.back']).click();
+  await detailsFiles.getByRole('treeitem', { name: 'AGENTS.md', exact: true }).click();
+  check('reopening AGENTS.md restores the owner instructions in their own editable field', await custom.inputValue() === ready.workRule);
+  await instructions.screenshot({ animations: 'disabled', path: resolve(dir, 'screens', 'agents-custom-zh.png') });
+  await commitWork('');
+  await signal('work-cleared');
+  await read('work-inactive');
+  await commitWork(ready.retainedRule);
+  await inFiles(t['files.back']).click();
+  phase = 'file-notes';
+  await detailsFiles.getByRole('treeitem', { name: 'memory', exact: true }).click();
+  check('memory exposes notes and archive before the first topic is created',
+    await detailsFiles.getByRole('treeitem', { name: 'notes', exact: true }).isVisible()
+    && await detailsFiles.getByRole('treeitem', { name: 'archive', exact: true }).isVisible());
+
+  // Simulate Finder adding files to this test Bot while its file page is open.
+  const notesDir = resolve(host.env.DSH_HOME, 'dsh-bot/bot-files/rea', String(ready.createdAt), 'memory/notes');
+  const finderName = '会议纪要（12月），v1.2.md', finderPath = 'memory/notes/' + finderName;
+  const finderBody = 'Finder fixture with a searchable decision 7035';
+  await Promise.all([
+    writeFile(resolve(notesDir, finderName), finderBody),
+    writeFile(resolve(notesDir, 'Quarterly.csv'), 'a,b'),
+    writeFile(resolve(notesDir, 'Bytes.md'), Buffer.from([0xff])),
+    mkdir(resolve(notesDir, '附件')),
+  ]);
+  await inFiles(t['bots.refresh']).click();
+  await detailsFiles.getByRole('treeitem', { name: 'notes', exact: true }).click();
+  const csv = detailsFiles.locator('[data-unavailable="Quarterly.csv"]');
+  await csv.getByText(t['files.finder.format'], { exact: true }).waitFor();
+  check('Finder additions show a reason and a file manager action without opening their contents',
+    await csv.getByRole('button', { name: t['files.finder.reveal'], exact: true }).isVisible()
+    && await detailsFiles.locator('[data-unavailable="附件"]').getByText(t['files.finder.directory'], { exact: true }).isVisible());
+  await detailsFiles.getByRole('treeitem', { name: 'Bytes.md', exact: true }).click();
+  await detailsFiles.locator('[data-unavailable="Bytes.md"]').getByText(t['files.finder.encoding'], { exact: true }).waitFor();
+  await detailsFiles.screenshot({ path: resolve(dir, 'screens', 'finder-notes-zh.png'), animations: 'disabled' });
+  await inFiles(t['files.search']).click();
+  await detailsFiles.getByRole('textbox', { name: t['files.search'], exact: true }).fill('searchable decision 7035');
+  await inFiles(t['files.searchContent']).click();
+  await detailsFiles.getByRole('treeitem', { name: finderName, exact: true }).waitFor();
+  check('content search finds a valid note alongside a non-UTF-8 file', await detailsFiles.getByRole('treeitem', { name: finderName, exact: true }).isVisible());
+  await inFiles(t['files.search']).click();
+  await detailsFiles.getByRole('treeitem', { name: 'MEMORY.md', exact: true }).click();
+  await detailsFiles.locator('[data-bot-file="MEMORY.md"]').getByRole('button', { name: finderPath, exact: true }).click();
+  const finderEditor = detailsFiles.getByRole('textbox', { name: finderPath, exact: true });
+  check('index opens the exact Chinese punctuation and dotted filename from disk', await finderEditor.inputValue() === finderBody);
+  await finderEditor.fill(finderBody + ' (revised)');
+  await inFiles(t['files.save']).click();
+  await detailsFiles.locator('[data-bot-file][aria-busy="false"]').waitFor();
+  assert.equal(await readFile(resolve(notesDir, finderName), 'utf8'), finderBody + ' (revised)');
+  await inFiles(t['files.back']).click();
+
+  await inFiles(t['files.create']).click();
+  await detailsFiles.getByLabel(t['files.create'], { exact: true }).fill('Review');
+  await inFiles(t['files.confirm']).click();
+  const note = detailsFiles.getByRole('textbox', { name: 'memory/notes/Review.md', exact: true });
+  await note.fill('Weekly smoke check');
+  await note.press('Control+s');
+  await detailsFiles.locator('[data-bot-file="memory/notes/Review.md"][aria-busy="false"]').waitFor();
+  await inFiles(t['files.rename']).click();
+  await detailsFiles.getByLabel(t['files.rename'], { exact: true }).fill('Weekly');
+  await inFiles(t['files.confirm']).click();
+  await detailsFiles.locator('[data-bot-file="memory/notes/Weekly.md"]').waitFor();
+  await inFiles(t['files.archive']).click();
+  await detailsFiles.locator('[data-bot-file="memory/archive/Weekly.md"]').waitFor();
+  await inFiles(t['files.unarchive']).click();
+  await detailsFiles.locator('[data-bot-file="memory/notes/Weekly.md"]').waitFor();
+  await inFiles(t['files.back']).click();
+  check('restoring a topic reveals it in the expanded notes directory',
+    await detailsFiles.getByRole('treeitem', { name: 'notes', exact: true }).getAttribute('aria-expanded') === 'true'
+    && await detailsFiles.locator('[data-path="memory/notes/Weekly.md"]').isVisible());
+  await detailsFiles.locator('[data-path="memory/notes/Weekly.md"]').click();
+  await inFiles(t['files.archive']).click();
+  await detailsFiles.locator('[data-bot-file="memory/archive/Weekly.md"]').waitFor();
+  await inFiles(t['files.back']).click();
+  await detailsFiles.getByRole('treeitem', { name: 'MEMORY.md', exact: true }).click();
+  const indexEditor = detailsFiles.locator('[data-bot-file="MEMORY.md"]');
+  await indexEditor.getByText(t['files.indexGuide'], { exact: true }).waitFor();
+  check('note index explains the scope and provides the memory management action',
+    await indexEditor.getByRole('button', { name: t['files.manageFacts'], exact: true }).isVisible());
+  await indexEditor.getByRole('button', { name: 'memory/archive/Weekly.md', exact: true }).click();
+  check('create, save shortcut, rename, archive and open via memory index', await detailsFiles.getByRole('textbox', { name: 'memory/archive/Weekly.md' }).inputValue() === 'Weekly smoke check');
+  await inFiles(t['files.promote']).click();
+  check('promotion explains the change to the on-disk file before confirmation',
+    await detailsFiles.getByText(t['files.promotionHelp'], { exact: true }).isVisible());
+  await inFiles(t['files.cancel']).click();
+  const firstPage = page;
+  const firstNote = detailsFiles.getByRole('textbox', { name: 'memory/archive/Weekly.md' });
+  await firstNote.fill('First window draft');
+  const otherView = await openPanel('zh', 'light', 1280, true);
+  await otherView.panel.getByRole('tab', { name: t['detail.materials'], exact: true }).click();
+  const otherFiles = otherView.panel.locator('[data-bot-materials="rea"]');
+  await otherFiles.getByRole('treeitem', { name: 'memory', exact: true }).click();
+  await otherFiles.getByRole('treeitem', { name: 'archive', exact: true }).click();
+  await otherFiles.getByRole('treeitem', { name: 'Weekly.md', exact: true }).click();
+  await otherFiles.getByRole('textbox', { name: 'memory/archive/Weekly.md' }).fill('Second window version');
+  await otherFiles.getByRole('button', { name: t['files.save'], exact: true }).click();
+  const topicDisk = resolve(host.env.DSH_HOME, 'dsh-bot/bot-files/rea', String(ready.createdAt), 'memory/archive/Weekly.md');
+  await otherFiles.locator('[data-bot-file][aria-busy="false"]').waitFor();
+  assert.equal(await readFile(topicDisk, 'utf8'), 'Second window version');
+  await otherView.context.close(); page = firstPage;
+  // A focused window may already show the newer base; a background window discovers it on save.
+  const firstSave = inFiles(t['files.save']);
+  if (await firstSave.isEnabled()) {
+    await firstSave.click();
+    await detailsFiles.getByRole('alert').waitFor();
+    await detailsFiles.getByRole('alert').getByRole('button', { name: t['bots.refresh'] }).click();
+  }
+  await detailsFiles.locator('pre').filter({ hasText: 'Second window version' }).waitFor();
+  check('two open editors keep both versions on conflict', await firstNote.inputValue() === 'First window draft');
+  await inFiles(t['files.rebase']).click();
+  await firstSave.click();
+  await detailsFiles.locator('[data-bot-file][aria-busy="false"]').waitFor();
+  assert.equal(await readFile(topicDisk, 'utf8'), 'First window draft');
+  await detail.getByRole('tab', { name: t['detail.overview'], exact: true }).click();
   await persona.getByRole('button', { name: t['card.edit'], exact: true }).click();
   const roleField = page.locator('label[data-bot-role-field]:visible');
   const editorRole = roleField.locator('textarea');
@@ -140,6 +300,11 @@ try {
     t['editor.description'] === '一句话介绍' && await introField.inputValue() === INTRO
     && (await introField.boundingBox()).y < (await editorRole.boundingBox()).y);
   await page.screenshot({ animations: 'disabled', path: resolve(dir, 'screens', 'zh-light-1280-editor.png') });
+  const reopen = detail.getByRole('button', { name: t['chat.openChat'], exact: true });
+  await reopen.focus();
+  await reopen.press('Enter');
+  await page.getByRole('button', { name: fill(t['badge.open'], { name: 'REA' }), exact: true }).waitFor();
+  check('keyboard activation returns to the Bot conversation', !await detail.isVisible());
   await view.context.close();
 
   phase = 'screenshots';
@@ -181,6 +346,15 @@ try {
   const result = await read('result', 30000);
   assert.equal(result.status, 'PASS', JSON.stringify(result));
   check('no page errors', errors.length === 0);
+  phase = 'cold-restart';
+  const legacyFolder = resolve(host.env.DSH_HOME, 'dsh-bot/bot-files/legacy-files', String(ready.legacyCreatedAt));
+  await host.stop(); host = undefined;
+  await rename(legacyFolder, resolve(dir, 'legacy-folder-before-backfill'));
+  await signal('cold-start');
+  host = await webHost(dir, 'role-description', undefined, resolve(root, 'packages/dsh-bot/tests/role-description-profile.mjs'), [], { preserveProfile: true });
+  const cold = await read('cold-result');
+  check('cold Host restores the same chat, saved files and role, omits forgotten facts, and backfills a legacy Bot', cold.status === 'PASS' && cold.sessionId === ready.sessionId);
+  check('the restored chat receives saved work instructions after a cold restart and Bot rename', cold.status === 'PASS' && cold.sessionId === ready.sessionId);
   await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'PASS', checks, hostChecks: result.checks, appearance, screenshots, consoleErrors }, null, 2));
   console.log(JSON.stringify({ status: 'PASS', dir, checks: checks.length, hostChecks: result.checks.length }, null, 2));
 } catch (error) {

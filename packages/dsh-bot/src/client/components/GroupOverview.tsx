@@ -52,6 +52,32 @@ function MemberEditAction({ view, onEdit, disabled, t }: { view: GroupView; onEd
   </div>;
 }
 
+function useMemberProfile(actions: GroupActions | undefined, onOpen: ((bot: BotRecord) => void) | undefined,
+  groupId: string, createdAt: number, active = true) {
+  const request = useRef<{ groupId: string; createdAt: number; attempt: number }>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+    if (!active) return;
+    request.current = { groupId, createdAt, attempt: 0 };
+    return () => { request.current = undefined; };
+  }, [groupId, createdAt, active]);
+  const open = async (bot: BotRecord) => {
+    const scope = request.current;
+    if (!onOpen || !scope || !active || scope.groupId !== groupId || scope.createdAt !== createdAt) return;
+    const attempt = ++scope.attempt;
+    const currentRequest = () => request.current === scope && attempt === scope.attempt;
+    setFailed(false);
+    try {
+      const current = actions?.readMemberProfile ? await actions.readMemberProfile(bot) : bot;
+      if (currentRequest()) onOpen(current);
+    } catch {
+      if (currentRequest()) setFailed(true);
+    }
+  };
+  return { open, failed };
+}
+
 /** Compact roster in the details sidebar. Opening this list never starts a member. */
 export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, openBotLabel, t }: {
   summary: GroupSummary;
@@ -66,6 +92,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
   const [memberMenu, setMemberMenu] = useState<string>();
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const { id, createdAt } = summary.group;
+  const profile = useMemberProfile(actions, onOpenBot, id, createdAt);
   const [owned, setOwned] = useState<{ id: string; createdAt: number; source: ReturnType<GroupActions['createView']> }>();
   useEffect(() => {
     const source = actions.createView({ groupId: id, groupCreatedAt: createdAt });
@@ -88,6 +115,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
     {onEdit && canEditMembers(view) && <MemberEditAction view={view} onEdit={onEdit} disabled={Boolean(snapshot?.error)} t={t} />}
     {(restart || snapshot?.error) && <p role="alert">{t(restart ? 'errors.restartRequired' : 'groups.disconnected')}{!restart && <> <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></>}</p>}
     {members.length === 0 && <p>{t('navigation.memberCount', { count: 0 })}</p>}
+    {profile.failed && <p role="alert">{t('errors.detailMissing')}</p>}
     {editingReason && <p role="status">{t(editingReason)}</p>}
     {members.map(member => {
       const bot = bots.find(row => row.id === member.bot.botId && row.createdAt === member.bot.botCreatedAt);
@@ -106,7 +134,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
         <BotAvatar size={32} bot={bot ?? { id: member.bot.botId, avatar: speaker?.avatar, avatarColor: speaker?.avatarColor, avatarVariant: speaker?.avatarVariant }} />
         <div className={styles.compactMemberBody}>
           <div className={styles.compactMemberHeading}>
-            {bot && onOpenBot ? <button type="button" className={styles.compactMemberLink} title={navigationLabel} aria-label={navigationLabel} onClick={() => onOpenBot(bot)}><strong className={styles.compactMemberLinkLabel}>{name}</strong><span className={styles.compactMemberArrow} aria-hidden="true">↗</span></button> : <strong className={styles.compactMemberName} title={name}>{name}</strong>}
+            {bot && onOpenBot ? <button type="button" className={styles.compactMemberLink} title={navigationLabel} aria-label={navigationLabel} onClick={() => { void profile.open(bot); }}><strong className={styles.compactMemberLinkLabel}>{name}</strong><span className={styles.compactMemberArrow} aria-hidden="true">↗</span></button> : <strong className={styles.compactMemberName} title={name}>{name}</strong>}
             <span className={styles.compactMemberState} title={state}>{state}</span>
           </div>
           {assignedRole && <p className={styles.compactMemberAssignedRole} data-group-member-role={member.id} title={`${t('groups.collaboration.memberRoleBadge')}: ${assignedRole}`}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
@@ -608,6 +636,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   const [menu, setMenu] = useState<string>();
   const [removing, setRemoving] = useState<GroupMember>();
+  const profile = useMemberProfile(actions, onOpenBot, view.group.id, view.group.createdAt, active);
   const memberMenuTrigger = useRef<HTMLButtonElement | null>(null);
   const [asking, setAsking] = useState<string>();
   const [askError, setAskError] = useState<string>();
@@ -647,6 +676,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
     }
   };
   return <section className={styles.memberOverview} aria-label={t('groups.members')}>
+    {profile.failed && <p role="alert">{t('errors.detailMissing')}</p>}
     {editingReason && <p role="status">{t(editingReason)}</p>}
     {removing && actions && <MemberRemovalDialog view={view} member={removing} bots={bots} actions={actions} onClose={() => setRemoving(undefined)} t={t} />}
     {members.map(member => {
@@ -690,7 +720,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
               setMenu(undefined);
               memberMenuTrigger.current?.focus({ preventScroll: true });
               if (id === 'remove') setRemoving(member);
-              else if (id === 'profile' && bot) onOpenBot?.(bot);
+              else if (id === 'profile' && bot) void profile.open(bot);
               else if (id === 'execution' && delivery?.childSessionId) executionBridge?.open(delivery.childSessionId as string);
               else if (id === 'ask' && bot) void ask(bot, member.id);
             }} />

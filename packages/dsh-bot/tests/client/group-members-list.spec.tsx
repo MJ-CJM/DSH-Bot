@@ -101,6 +101,20 @@ it.each(['en', 'zh'] as const)('%s compact members preserve real roles, state an
   } finally { await f.close(); }
 });
 
+it('checks the independent profile read before opening a cached group member', async () => {
+  const f = await fixture();
+  try {
+    f.actions.readMemberProfile = vi.fn().mockRejectedValue(new Error('unavailable'));
+    await f.render();
+    const link = f.element.querySelector<HTMLButtonElement>('[data-group-member="member:alpha"] button');
+    if (!link) throw new Error('Missing profile link');
+    await click(link);
+    expect(f.actions.readMemberProfile).toHaveBeenCalledWith(f.bots()[0]);
+    expect(f.onOpenBot).not.toHaveBeenCalled();
+    expect(f.element.querySelector('[role="alert"]')?.textContent).toBe(f.t('errors.detailMissing'));
+  } finally { await f.close(); }
+});
+
 it('a recreated Bot cannot supply a removed incarnation’s face, role, model or navigation', async () => {
   const f = await fixture();
   try {

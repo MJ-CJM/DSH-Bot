@@ -1,3 +1,4 @@
+import { registerDispatchChat } from './external-dispatch/chat.js';
 import { freeRouteRequired } from '../shared/usage-query.js';
 import { protectOnboarding } from './onboarding/guard.js';
 import { protectDelegateContinuation } from './delegate/continuation.js';
@@ -51,6 +52,25 @@ const RETIRED_ROUTINE_TOOL_NAMES: readonly string[] = [
   'routine_delete',
   'routine_run_now',
 ];
+
+const externalTools = ['subagent_claude_code', 'subagent_codex'];
+function hideExternalTools(agent: Agent) {
+  const masked = new Set<string>();
+  const releaseMasks: Array<() => void> = [];
+  const refresh = () => {
+    for (const name of externalTools) {
+      if (masked.has(name) || !agent.ctx.tools.get(name, agent)) continue;
+      // Installing a scoped restriction synchronously emits tools/change again.
+      masked.add(name);
+      try { releaseMasks.push(agent.ctx.tools.restrict({ deny: [name] })); }
+      catch (error) { masked.delete(name); throw error; }
+    }
+  };
+  const off = agent.ctx.on('tools/change', refresh);
+  const close = () => { off(); for (const release of releaseMasks.splice(0).reverse()) release(); };
+  try { refresh(); } catch (error) { close(); throw error; }
+  return close;
+}
 
 export const name = 'dsh-bot-context';
 export const inject = ['dshBots', 'tools', 'llm', 'systemPrompt', 'agents'];
@@ -218,7 +238,11 @@ export function apply(ctx: Context, config: Config): void {
         try {
           releases.push(installLivePersona(agent,
             () => ctx.dshBots.personaSnapshot(botId, bot.createdAt),
-            listener => ctx.dshBots.subscribePersonaChanges(listener)));
+            listener => ctx.dshBots.subscribePersonaChanges(listener),
+            child || groupChild || cleanTask ? undefined : () => {
+              if (!ctx.dshBots.mainSessions?.isBoundLiveMain(botId, bot.createdAt, agent)) return;
+              return ctx.dshBots.botSnapshot(botId, bot.createdAt)?.workInstructions;
+            }));
           releases.push(agent.ctx.systemPrompt.section({ name: 'dsh-bot:identity', order: memorySectionOrder,
             interpolate: false, text: () => {
               const current = ctx.dshBots.onboardingSnapshot?.(botId, bot.createdAt) ?? bot;
@@ -233,11 +257,12 @@ export function apply(ctx: Context, config: Config): void {
           releases.push(agent.ctx.systemPrompt.context({ name: 'dsh-bot:root-instructions', order: memorySectionOrder,
             required: true, interpolate: false, text: rootInstructionNotice }));
           // Do not silently ignore unknown, same-layer or reserved tool names.
-          const inheritedDeny = deny.filter(name => !name.startsWith('mcp__'));
+          releases.push(hideExternalTools(agent));
+          const inheritedDeny = deny.filter(name => !name.startsWith('mcp__') && !externalTools.includes(name));
           if (inheritedDeny.length) releases.push(agent.ctx.tools.restrict({ deny: inheritedDeny }));
           // Native restrict only masks inherited definitions; MCP tools occupy a child layer.
           // Apply the exact Bot deny policy to presentation and every dispatch layer as well.
-          const denied = new Set(deny);
+          const denied = new Set([...deny, ...externalTools]);
           releases.push(agent.ctx.tools.guard(exec => denied.has(exec.name) && agent.ctx.tools.get(exec.name, agent) !== undefined
             ? 'Tool denied by Bot settings' : undefined));
           releases.push(agent.ctx.on('tools/execute', async (exec, next) => {
@@ -294,6 +319,7 @@ export function apply(ctx: Context, config: Config): void {
             }
           }
           bindings.set(agent, binding);
+          if (!child && !groupChild && !scoped) releases.push(registerDispatchChat(agent, ctx.dshBots, binding));
           if (!child && !groupChild && !scoped) releases.push(protectMainEntry(ctx, agent, binding));
           if (!readOnlyGroupFollowUp && !bot.tools.deny.includes('bot_supergroup') && !agent.session.header.parentSession) {
             releases.push(registerSupergroupTool(agent));
