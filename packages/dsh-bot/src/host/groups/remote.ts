@@ -68,6 +68,10 @@ export class GroupsRemote extends TypertRemoteService {
     if (invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
     return this.groups.recall(botKeySchema.parse(bot), groupRecallInputSchema.parse(input), invocation.signal);
   }
+  @Remote async setWorkingDirectory(group: GroupKey, expectedCwd: string, path: string) {
+    this.owner();
+    return this.groups.setWorkingDirectory(group, expectedCwd, path, this.ctx.invocation?.signal);
+  }
   @Remote async open(group: GroupKey) { return this.groups.open(group); }
   @Remote async openAttachment(group: GroupKey, messageId: string, attachmentId: string) {
     return this.groups.openAttachment(group, messageId, attachmentId);

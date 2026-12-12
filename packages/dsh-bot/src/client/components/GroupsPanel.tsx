@@ -662,6 +662,7 @@ export function GroupRosterEditor(props: {
 
 export function GroupConversation({
   workspace = false,
+  directoryControl,
   executionBridge,
   models,
   permissionState,
@@ -675,6 +676,7 @@ export function GroupConversation({
   t,
 }: {
   workspace?: boolean;
+  directoryControl?: ReactNode;
   executionBridge?: ExecutionBridge;
   models?: ModelActions;
   permissionState?: GroupPermissionState;
@@ -1338,8 +1340,9 @@ export function GroupConversation({
           <Button variant="ghost" size="sm" className={styles.attachAction} aria-label={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} title={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} aria-haspopup="listbox" aria-expanded={commandMenuOpen}
             data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineRegular size={18} /></Button>
           {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}
+          {directoryControl}
           {permissionState && permissionState.rootSessionId === rootId && <GroupPermissionControl state={permissionState} cwd={view.group.cwd} disabled={busy || view.group.archived || view.group.state !== 'ready'} openRequest={permissionOpen || undefined} t={t} />}
-          <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>
+          {!directoryControl && <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>}
           <div className={styles.sendActions}>
           <Button variant="primary" size="sm" className={styles.sendAction} aria-label={t('groups.send')} title={t('groups.send')}
             type="submit"

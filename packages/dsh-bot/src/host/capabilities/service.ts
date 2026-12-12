@@ -20,7 +20,7 @@ export class Capabilities {
   private queue = new Serial();
   constructor(private ctx: Context, private registry: DshBotRegistry) {}
   close() { return this.queue.close(); }
-  async request(input: z.input<typeof capabilityRequest>) {
+  async request(input: z.input<typeof capabilityRequest>, signal?: AbortSignal) {
     const r = parse(capabilityRequest, input);
     return this.queue.run(async () => {
       const llm = this.ctx.get('llm');
@@ -40,6 +40,31 @@ export class Capabilities {
       }
       const bot = await this.registry.get(r.bot.botId);
       if (bot.createdAt !== r.bot.botCreatedAt) throw new OperationError('conflict');
+      if (r.action === 'setWorkingDirectory') {
+        const mains = this.registry.mainSessions, id = SessionId(r.sessionId);
+        if (!mains || mains.boundSessionId(bot.id, bot.createdAt) !== id) throw new OperationError('conflict');
+        const live = this.ctx.agents.get(id);
+        const resolved = live ? { agent: live } : await this.ctx.sessionController.resolveAgent(id);
+        if (!('agent' in resolved)) throw new OperationError('unavailable');
+        const { agent } = resolved;
+        const working = agent.ctx.get('workingDirectory');
+        if (!working) throw new OperationError('unavailable');
+        const current = () => {
+          const binding = getBotBinding(agent);
+          return agent.session.id === id && binding?.botId === bot.id && binding.botCreatedAt === bot.createdAt &&
+            this.registry.botSnapshot(bot.id, bot.createdAt) && mains.isBoundLiveMain(bot.id, bot.createdAt, agent) &&
+            !this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(id);
+        };
+        return agent.runMaintenance(async maintenance => {
+          const control = signal ? AbortSignal.any([signal, maintenance]) : maintenance;
+          control.throwIfAborted();
+          if (!current() || working.get(agent.session) !== r.expectedCwd) throw new OperationError('conflict');
+          const cwd = await working.set(agent, r.path, control);
+          if (!await this.ctx.sessions.flush(agent.session)) throw new OperationError('unavailable');
+          if (!current() || working.get(agent.session) !== cwd) throw new OperationError('conflict');
+          return capabilityResult.parse({ kind: 'workingDirectory', sessionId: id, cwd });
+        });
+      }
       if (r.action === 'freshConversation') {
         const mains = this.registry.mainSessions; if (!mains) throw new OperationError('unavailable');
         const result = await mains.fresh(bot.id, bot.createdAt, r.expectedSessionId);

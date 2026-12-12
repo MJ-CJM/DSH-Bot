@@ -1,6 +1,6 @@
 import { recoverRelayDecisions } from './relay-recovery.js';
 import { recoverGroupRelay } from './relay-receipts.js';
-import { runRootSetup } from './root-guard.js';
+import { runRootSetup, discardRootDirectoryNotices } from './root-guard.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -305,6 +305,24 @@ export class GroupRoots {
     }
     if (this.state.reasons.get(g.id) === 'recovery-needed') this.state.reasons.delete(g.id);
     return current;
+  }
+  setWorkingDirectory(key: GroupKey, expectedCwd: string, path: string, signal?: AbortSignal) {
+    return this.state.queue.run(async () => {
+      const group = this.state.record(key);
+      if (group.archived || group.supergroup || group.state !== 'ready') throw new OperationError('conflict');
+      const root = need(this.state.roots.get(group.id)), agent = root.agent;
+      const working = need(agent.ctx.get('workingDirectory'));
+      if (this.state.ctx.agents.get(agent.id) !== agent || !this.valid(group, agent)) throw new OperationError('conflict');
+      return agent.runMaintenance(async maintenance => {
+        const control = signal ? AbortSignal.any([signal, maintenance]) : maintenance;
+        control.throwIfAborted();
+        if (working.get(agent.session) !== expectedCwd) throw new OperationError('conflict');
+        const cwd = await working.set(agent, path, control);
+        discardRootDirectoryNotices(agent);
+        await this.flush(root);
+        return { sessionId: agent.id, cwd };
+      });
+    });
   }
   async open(key: GroupKey) {
     return this.state.queue.run(async () => {

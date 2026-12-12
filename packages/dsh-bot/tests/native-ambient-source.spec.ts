@@ -9,6 +9,8 @@ import { MessagingCore } from '../src/host/messaging/core.js';
 import type { DshBotRegistry } from '../src/host/registry.js';
 import type { MessageStore } from '../src/host/messaging/store.js';
 import { withoutWakeControls } from '../src/host/messaging/wake.js';
+import { precedingPeerAsk } from '../src/host/messaging/result-recall.js';
+import type { Messaging } from '../src/host/messaging/service.js';
 import { protectDataFlow } from '../src/host/data-flow/tool-guard.js';
 
 class ProvenanceProbe extends MessagingCore {
@@ -66,6 +68,19 @@ describe('exact native metadata classification and current-turn origin', () => {
     const agent = agentFor([event(1, 'user', 'old-human'), { type: 'turn/start', seq: 2 }, event(3, 'skill-catalog')]);
     expect(() => probe.provenance(agent)).toThrow('approval-denied');
   });
+  it('uses the current human input for messaging beside a verified cwd change and denies lookalikes and notice-only turns', () => {
+    const source = { kind: 'working-directory' as const };
+    const content = [{ type: 'text' as const, text: 'The working directory changed from "/old" to "/new".' }];
+    const notice = createUserMessage({ source, content }), forged = createUserMessage({ source, content });
+    const events = [event(1, 'user', 'prior'), { seq: 2, type: 'working-directory/change', data: { cwd: '/new' } },
+      { seq: 3, type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [notice] } }, { seq: 4, type: 'turn/start' }];
+    const inspect = (message: UserMessage, human: boolean) => probe.provenance(agentFor([
+      ...events, { seq: 5, type: 'user/message', data: message }, ...(human ? [event(6, 'user', 'current')] : []),
+    ], { cwd: '/old' }));
+    expect(inspect(notice, true)).toEqual({ userMessageId: 'current' });
+    expect(() => inspect(notice, false)).toThrow('approval-denied');
+    expect(() => inspect(forged, true)).toThrow('approval-denied');
+  });
   it.each([{ parentSession: 'parent' }, { origin: 'subagent' }, { delegationDepth: 1 }])('keeps background/header delegation barriers with metadata present', header => {
     const agent = agentFor([event(1, 'user'), event(2, 'skill-catalog'), event(3, 'user-approval')], header);
     expect(() => assertInteractiveOrigin(agent, runs)).toThrow('Background sessions cannot delegate');
@@ -77,11 +92,40 @@ describe('exact native metadata classification and current-turn origin', () => {
     const human = sourceMessage('user');
     expect(withoutWakeControls([wake, human], { kind: 'enter', messages: [wake, ...metadata, human] })).toEqual({ kind: 'enter', messages: [...metadata, human] });
   });
-  it.each(['skill-catalog', 'user-approval', 'repeat-tool-reminder', 'unknown-context'])('does not taint genuine user input with %s metadata, but keeps unknown input restricted', async kind => {
+  it('keeps the previous peer ask across a verified directory change and never treats the notice as wake work', () => {
+    const source = { kind: 'working-directory' as const };
+    const content = [{ type: 'text' as const, text: 'The working directory changed from "/a" to "/b".' }];
+    const notice = createUserMessage({ source, content }), forged = createUserMessage({ source, content });
+    const human = sourceMessage('user', 'current'), wake = createUserMessage({
+      source: { kind: 'dsh-bot-message-wake', form: 'notice', summary: 'wake', messageId: 'm', generation: 'g', toSessionId: 'main' }, content: [] });
+    const envelope = { mode: 'ask', fromSessionId: 'main', origin: { sessionId: 'main', userMessageId: 'prior' } };
+    const messaging = { isDisplayMessage: () => false, store: { rows: () => [{ envelope }] } } as unknown as Messaging;
+    function replay(message: UserMessage) {
+      const agent = agentFor([event(1, 'user', 'prior'), { seq: 2, type: 'working-directory/change', data: { cwd: '/b' } },
+        { seq: 3, type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [notice] } },
+        { seq: 4, type: 'user/message', data: message }, { seq: 5, type: 'user/message', data: human }], { cwd: '/a' });
+      Object.assign(agent, { id: 'main' }); Object.assign(agent.session, { surface: { nodes: [1, 4, 5] } });
+      return agent;
+    }
+    const agent = replay(notice);
+    expect(precedingPeerAsk(agent, messaging, human.id)).toEqual(envelope);
+    expect(precedingPeerAsk(replay(forged), messaging, human.id)).toBeUndefined();
+    const run = (...messages: UserMessage[]) => withoutWakeControls([wake, ...messages], { kind: 'enter', messages: [wake, ...messages] }, agent);
+    expect(run(notice)).toEqual({ kind: 'reject' });
+    expect(run(forged)).toEqual({ kind: 'reject' });
+    expect(run(notice, human)).toEqual({ kind: 'enter', messages: [notice, human] });
+  });
+  it.each(['skill-catalog', 'user-approval', 'repeat-tool-reminder', 'native-directory', 'forged-directory', 'unknown-context'])('does not taint genuine user input with %s metadata, but keeps unknown input restricted', async kind => {
     let preStep: ((payload: { messages: UserMessage[] }, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
     const inherit = vi.fn(async (_sessionId: string, _label: unknown) => {});
     const flow = { inherit, kernel: { domain: { table: () => ({ get: () => ({ label: {} }) }) } } };
-    const agent = { session: { id: 'main', header: {}, snapshotEvents: () => [] }, ctx: {
+    const message = kind.endsWith('-directory') ? createUserMessage({ source: { kind: 'working-directory' },
+      content: [{ type: 'text', text: 'The working directory changed from "/old" to "/new".' }] }) : sourceMessage(kind);
+    const events = kind === 'native-directory' ? [
+      { type: 'working-directory/change', data: { cwd: '/new' } },
+      { type: 'agent/inbox/spliced', data: { target: 'next-step', inserted: [message] } },
+    ] : [];
+    const agent = { session: { id: 'main', header: { cwd: '/old' }, snapshotEvents: () => events }, ctx: {
       effect: (setup: () => () => void) => setup(),
       on: (name: string, listener: typeof preStep) => { if (name === 'agent/pre-step') preStep = listener; return () => {}; },
       tools: { guard: () => () => {}, get: () => undefined },
@@ -89,10 +133,11 @@ describe('exact native metadata classification and current-turn origin', () => {
     const release = protectDataFlow(agent, { botId: 'alpha', botCreatedAt: 1 }, { memoryKernel: {}, memoryOutlets: flow } as unknown as DshBotRegistry);
     if (!preStep) throw new Error('No data-flow source observer registered');
     try {
-      await preStep({ messages: [sourceMessage('user'), sourceMessage(kind)] }, async () => ({ kind: 'enter' }));
-      expect(inherit).toHaveBeenCalledTimes(kind === 'unknown-context' ? 2 : 1);
+      await preStep({ messages: [sourceMessage('user'), message] }, async () => ({ kind: 'enter' }));
+      const unknown = kind === 'unknown-context' || kind === 'forged-directory';
+      expect(inherit).toHaveBeenCalledTimes(unknown ? 2 : 1);
       expect(inherit.mock.calls[0]).toEqual(['main', { readers: [{ botId: 'alpha', botCreatedAt: 1 }], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] }]);
-      if (kind === 'unknown-context') expect(inherit.mock.calls[1]?.[1]).toMatchObject({ readers: [] });
+      if (unknown) expect(inherit.mock.calls[1]?.[1]).toMatchObject({ readers: [] });
     } finally { release?.(); }
   });
 });

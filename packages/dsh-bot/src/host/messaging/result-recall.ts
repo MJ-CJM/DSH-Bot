@@ -4,6 +4,7 @@ import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import type { MessageRecord } from '../../shared/messaging.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { DshBotRegistry } from '../registry.js';
 import type { Messaging } from './service.js';
 
@@ -20,7 +21,8 @@ function visibleEvents(agent: Agent) {
 
 function previousRequests(agent: Agent, messaging: Messaging, currentMessageId: string, peerId?: string) {
   const inputs = visibleEvents(agent).filter(event => event.type === 'user/message' &&
-    !isNativeAmbientSource(event.data.source.kind) && !messaging.isDisplayMessage(agent, event.data));
+    !isNativeAmbientSource(event.data.source.kind) && !isWorkingDirectoryNotice(agent, event.data) &&
+    !messaging.isDisplayMessage(agent, event.data));
   const current = inputs.at(-1), previous = inputs.at(-2);
   if (current?.type !== 'user/message' || current.data.source.kind !== 'user' || current.data.id !== currentMessageId ||
     previous?.type !== 'user/message' || previous.data.source.kind !== 'user') return [];

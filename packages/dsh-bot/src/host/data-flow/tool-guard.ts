@@ -10,6 +10,7 @@ import type { ManagedOutlets } from './outlets.js';
 import { nativePolicy } from './native-policy.js';
 import { isOwnedGroupTool, isAdmittedGroupInput } from '../groups/worker-tool.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { isScopedCollaborationInput } from '../supergroup/collaboration.js';
 
 /** Missing real Host infrastructure fails closed; older isolated unit fixtures have no memory kernel. */
@@ -52,7 +53,7 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
         readers: 'shared', originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [],
       });
       for (const message of payload.messages) {
-        if (await isScopedCollaborationInput(agent, message)) continue;
+        if (isWorkingDirectoryNotice(agent, message) || await isScopedCollaborationInput(agent, message)) continue;
         if (message.source.kind === 'user' && !agent.session.header.parentSession) {
           await flow.inherit(agent.session.id, { readers: [bot], originTrust: 'candidate',
             sourceVersions: [], restrictions: [], grants: [] });

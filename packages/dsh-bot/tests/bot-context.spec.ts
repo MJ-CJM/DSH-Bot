@@ -166,14 +166,15 @@ describe('Bot preset context using the published scope and tool services', () =>
       .find((section) => section.name === 'dsh-bot:home')?.text;
     for (const subject of [first.subject, second.subject]) {
       const guidance = await text(subject);
-      expect(guidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home"; put your files there.');
-      expect(guidance).toContain('Bots share this root without isolation');
-      expect(guidance).toContain('writes outside it follow native permissions and approval');
+      expect(guidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home".');
+      expect(guidance).toContain('Bots share the root "/fixture/dsh-bot/bots" without isolation');
+      expect(guidance).toContain('File access follows native permissions and approval');
       expect(guidance).not.toMatch(/\p{Script=Han}/u);
     }
-    expect(await text(first.subject)).toContain('Your cwd is the shared Bots root "/fixture/dsh-bot/bots".');
-    expect(await text(second.subject)).toContain('Your cwd is "/fixture/user-workspace"; the shared Bots root is "/fixture/dsh-bot/bots".');
-    expect(await text(second.subject)).not.toContain('Your cwd is the shared Bots root');
+    // The native directory service projects the effective cwd on every request.
+    // A Bot's persistent prompt must not pin the session's original directory.
+    expect(await text(second.subject)).toContain('native current working directory');
+    expect(await text(second.subject)).not.toContain('/fixture/user-workspace');
     expect(ensureHome).toHaveBeenCalledTimes(2);
     await first.scope.dispose();
     expect(await text(first.subject)).toBeUndefined();

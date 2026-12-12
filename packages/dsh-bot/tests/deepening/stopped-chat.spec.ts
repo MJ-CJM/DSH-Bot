@@ -6,11 +6,12 @@ import { describe, expect, it } from 'vitest';
 import { bindings } from '../../src/host/data-flow/agent-binding.js';
 import type { MemoryKernel } from '../../src/host/memory/op-log.js';
 import { beginStoppedChat, matchesStoppedStep, stoppedChatOwner } from '../../src/host/memory/stopped-chat.js';
+import { isWorkingDirectoryNotice } from '../../src/host/common/working-directory-notice.js';
 
 const owner = { botId: 'new-bot', botCreatedAt: 10 };
 const id = SessionId('new-bot-main');
 function fixture() {
-  const session = Session.create(id, [], { id, version: 4, createdAt: 11, isSeeded: false, agentPreset: 'bot-new-bot' }, SessionLogOffset(0));
+  const session = Session.create(id, [], { id, version: 4, createdAt: 11, cwd: '/original', isSeeded: false, agentPreset: 'bot-new-bot' }, SessionLogOffset(0));
   const agent = { session } as Agent;
   bindings.set(agent, owner);
   const openings = new Set<string>();
@@ -29,6 +30,28 @@ function fixture() {
   return { agent, session, ctx, kernel, message, table, openings, proof: () => beginStoppedChat(ctx, agent, kernel, owner, [message], 1, 1) };
 }
 describe('text chat admission during another Bot’s private stop', () => {
+  it('allows a native directory notice beside the original pending text but requires the recorded transition and inbox identity', () => {
+    const f = fixture(), source = { kind: 'working-directory' as const };
+    const content = [{ type: 'text' as const, text: 'The working directory changed from "/original" to "/selected".' }];
+    const actual = createUserMessage({ source, content }), duplicate = createUserMessage({ source, content });
+    f.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [f.message] });
+    f.session.append('working-directory/change', { cwd: '/selected' });
+    f.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [actual] });
+    expect(isWorkingDirectoryNotice(f.agent, actual)).toBe(true);
+    expect(isWorkingDirectoryNotice(f.agent, duplicate)).toBe(false);
+    f.session.append('agent/inbox/spliced', { target: 'next-step', start: 1, inserted: [duplicate] });
+    expect(isWorkingDirectoryNotice(f.agent, duplicate)).toBe(false);
+    expect(beginStoppedChat(f.ctx, f.agent, f.kernel, owner, [actual], 1, 1)).toBeUndefined();
+    expect(beginStoppedChat(f.ctx, f.agent, f.kernel, owner, [duplicate, f.message], 1, 1)).toBeUndefined();
+    const proof = beginStoppedChat(f.ctx, f.agent, f.kernel, owner, [actual, f.message], 1, 1);
+    if (!proof) throw Error('Expected native pending text to be admitted');
+    f.session.append('step/start', { turn: 1, step: 1 });
+    f.session.append('user/message', actual, { surfaceOp: 'append' });
+    f.session.append('user/message', f.message, { surfaceOp: 'append' });
+    expect(matchesStoppedStep(f.agent, proof)).toBe(true);
+    f.session.append('user/message', duplicate, { surfaceOp: 'append' });
+    expect(matchesStoppedStep(f.agent, proof)).toBe(false);
+  });
   it('requires an empty or previously admitted surface and the exact newly claimed input', () => {
     const f = fixture();
     f.session.append('turn/start', { turn: 1 });

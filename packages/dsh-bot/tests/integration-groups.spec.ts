@@ -104,6 +104,26 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
     },
     async reopen() { await groups.close(); domain = await f.ctx.storageDomain.open(groupsDomain); groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start(); }, close: () => groups.close() };
 }
+it('sets the effective directory on the existing root and rejects stale or archived requests', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.createGroup(), key = groupKey(g);
+    const agent = s.roots.get(g.rootSessionId)?.agent;
+    if (!agent) throw new Error('Expected the existing group root');
+    let cwd = g.cwd;
+    const set = vi.fn(async (_agent: Agent, selected: string) => { cwd = selected; return selected; });
+    f.ctx.provide('workingDirectory', { get: () => cwd, set } as unknown as typeof f.ctx.workingDirectory);
+    Object.assign(agent, { runMaintenance: (work: (signal: AbortSignal) => Promise<unknown>) => work(new AbortController().signal) });
+    const created = s.create.mock.calls.length;
+    expect(await s.groups.setWorkingDirectory(key, cwd, '/selected project ')).toEqual({ sessionId: g.rootSessionId, cwd: '/selected project ' });
+    expect(agent.session.header.cwd).toBe(g.cwd);
+    expect(s.create.mock.calls).toHaveLength(created);
+    await expect(s.groups.setWorkingDirectory(key, g.cwd, '/another')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    await s.groups.archive(key, g.revision);
+    await expect(s.groups.setWorkingDirectory(key, cwd, '/another')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect(set).toHaveBeenCalledTimes(1);
+  } finally { await s.close(); }
+}));
 it('deletes only the confirmed group generation and keeps native history and independent Bot identity', () => withIntegrations(async f => {
   const s = await fixture(f, true);
   try {

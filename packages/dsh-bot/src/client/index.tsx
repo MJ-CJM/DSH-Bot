@@ -1,6 +1,6 @@
 import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
-import { CAPABILITIES_REMOTE } from '../shared/capabilities-contract.js';
+import { CAPABILITIES_REMOTE, capabilityResult } from '../shared/capabilities-contract.js';
 import { createModelCatalog } from './model-catalog-state.js';
 import { sharedPollingScheduler } from './polling-scheduler.js';
 import { createBackgroundActions } from './background-work-state.js';
@@ -60,6 +60,7 @@ import { Config } from './config.js';
 import { registerBotsRightTab } from './right-tab.js';
 import { BotsPage, type BotsPageInjected } from './pages/BotsPage.js';
 import { createPendingWorkSource } from './pending-work.js';
+import { BotConversationWorkspace, type BotWorkspaceInjected } from './components/BotConversationWorkspace.js';
 import { BotComposerIdentity } from './components/BotComposerIdentity.js';
 import { createOnboardingTransport } from './onboarding-transport.js';
 import { registerOnboardingNotice } from './onboarding-notice.js';
@@ -556,6 +557,25 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     name: 'conversation.session.header.utilities', id: 'dsh-bot-first-chat', locale: namespace,
     inject: firstChatInjected,
   }, FirstChatHint)), 'dsh-bot: first chat guidance');
+  const setDirectory: BotWorkspaceInjected['setDirectory'] = async (bot, sessionId, expectedCwd, selected, signal) => {
+    if (!active || signal.aborted) return;
+    const navigation = ctx.layout.beginNavigation();
+    const current = () => active && !signal.aborted && !navigation.aborted;
+    const path = selected ?? await ctx.uiWorkspace.pickDirectory();
+    if (!path || path === expectedCwd || !current()) return;
+    const service = ctx.get('remote.dshBot.capabilities');
+    if (!service) throw new Error(t('errors.unavailable'));
+    const result = capabilityResult.parse(unwrap(await service.request({ action: 'setWorkingDirectory', bot, sessionId, expectedCwd, path })));
+    if (result.kind !== 'workingDirectory' || result.sessionId !== sessionId) throw new Error(t('errors.unavailable'));
+    if (current()) await sessions.refreshProjections(sessionId as SessionId);
+  };
+  ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left', id: 'dsh-bot-conversation-workspace', locale: namespace,
+    inject: () => ({
+      hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe }, workspaceCatalog: ctx.workspaces.list },
+      setDirectory, canPickDirectory: typeof ctx.uiWorkspace.pickDirectory === 'function',
+    }),
+  }, BotConversationWorkspace)), 'dsh-bot: conversation working directory');
   ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'dsh-bot-empty-identity', order: -20, locale: namespace,
     inject: firstChatInjected,

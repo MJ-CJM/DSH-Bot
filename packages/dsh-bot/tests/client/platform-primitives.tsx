@@ -25,6 +25,7 @@ export const IconEllipsisOutlineRegular = Icon;
 export const IconMoreHorizontalOutlineRegular = Icon;
 export const IconDataOutlineRegular = Icon;
 export const IconChevronDownOutlineRegular = Icon;
+export const IconFolderOpenOutlineRegular = Icon;
 export const IconPaperclipOutlineRegular = Icon;
 export const IconSendOutlineRegular = Icon;
 export const IconThinkOutlineRegular = Icon;
@@ -77,6 +78,9 @@ export function PathLabel({ path, ...attributes }: { path: string } & import('re
   return <span {...attributes} title={path} data-path-label="">{path}</span>;
 }
 
+export function MenuItemButton({ children, onSelect, disabled }: {
+  children: ReactNode; onSelect(): void; disabled?: boolean;
+}) { return <button type="button" role="menuitem" disabled={disabled} onClick={onSelect}>{children}</button>; }
 export function MenuSurface({ children, ...props }: import('react').HTMLAttributes<HTMLDivElement>) { return <div {...props}>{children}</div>; }
 export function observeComposition(document: Document) {
   let composing = false, ended = false;

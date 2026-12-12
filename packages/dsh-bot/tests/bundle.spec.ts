@@ -264,7 +264,10 @@ describe('built bundle contract', () => {
     } as unknown as Context['locale']);
     ctx.provide('slots', {
       inject: (name: string, callback: () => () => void) => mode === 'missing-slot' && name === 'conversation.chat.node' ? () => {} : callback(),
-      register: (options: { name: string; key?: string }) => register(options.key ? `${options.name}:${options.key}` : options.name),
+      register: (options: { name: string; key?: string; id?: string }) => {
+        const identity = options.key ?? (options.name.startsWith('conversation.input.') ? options.id : undefined);
+        return register(identity ? `${options.name}:${identity}` : options.name);
+      },
     } as unknown as Context['slots']);
     ctx.provide('uiWorkspace', { openWorkspace: vi.fn() } as unknown as Context['uiWorkspace']);
     ctx.provide('layout', { selectPanel: vi.fn() } as unknown as Context['layout']);
@@ -335,7 +338,8 @@ describe('built bundle contract', () => {
       const resources = [...(mode === 'native' ?
         ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         // The group composer's '/' menu drops its cached native command catalog on change.
-        []), 'commands.change', 'conversation.composer', 'conversation.input.dock', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
+        []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity',
+        'conversation.input.left:dsh-bot-conversation-workspace', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
         'plugins.bundle.config:dsh-botgroup',
         'remote.automation', 'remote.capabilities', 'remote.collaboration', 'remote.dshBot', 'remote.groups', 'remote.messaging', 'remote.p34', 'remote.permission', 'remote.proactive', 'remote.schedule', 'remote.subagents', 'remote.supergroup',
         'remote.town', 'remote.workspace', 'schedule.changed', 'shell.overlay',
@@ -350,7 +354,7 @@ describe('built bundle contract', () => {
         'dshBot.collaboration/board', 'dshBot.collaboration/createTask', 'dshBot.collaboration/ensure', 'dshBot.collaboration/updateTask',
         'dshBot.connectors/applyIdle', 'dshBot.connectors/catalog', 'dshBot.connectors/importLegacy', 'dshBot.connectors/saveAssignment',
           'dshBot.connectors/saveDefinition',
-        'dshBot.groups/setConcurrency',
+        'dshBot.groups/setConcurrency', 'dshBot.groups/setWorkingDirectory',
         'dshBot.groups/getExportApprovalSettings', 'dshBot.groups/setExportApproval',
         'dshBot.groups/getRelayDetails', 'dshBot.groups/reviewExport', 'dshBot.groups/decideExport', 'dshBot.groups/discardExport', 'dshBot.groups/closeStaleExports', 'dshBot.groups/revokeExport', 'dshBot.groups/teamList', 'dshBot.groups/teamCapture', 'dshBot.groups/teamSave', 'dshBot.groups/teamRemove', 'dshBot.groups/teamPreview', 'dshBot.groups/teamApply', 'dshBot.groups/teamApplyMembers', 'dshBot.groups/editMembers', 'dshBot.groups/getMemberEditResult',
         'dshBot.groups/archive', 'dshBot.groups/cancel', 'dshBot.groups/continueTurn', 'dshBot.groups/create', 'dshBot.groups/deleteGroup', 'dshBot.groups/edit', 'dshBot.groups/list', 'dshBot.groups/markRead',

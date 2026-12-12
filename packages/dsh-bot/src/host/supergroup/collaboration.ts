@@ -15,6 +15,7 @@ import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
 import { digest, OperationError, redactedErrorMetadata } from '../common/operations.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { HumanAnswer } from '../common/human-answers.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 
@@ -135,11 +136,21 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
     const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
       if (!isLiveScopedCollaboration(agent)) return { kind: 'reject' as const, reason: en.tools['bot_supergroup.collaborationRevoked'] };
       await binding.scope.check();
+      const directoryNotices = new Set<string>();
+      let hasTask = false;
       for (const message of payload.messages) {
-        if (!isNativeAmbientSource(message.source.kind) && !await isScopedCollaborationInput(agent, message))
+        if (isWorkingDirectoryNotice(agent, message)) { directoryNotices.add(message.id); continue; }
+        if (isNativeAmbientSource(message.source.kind)) continue;
+        if (!await isScopedCollaborationInput(agent, message))
           return { kind: 'reject' as const, reason: en.tools['bot_supergroup.unadmittedInput'] };
+        hasTask = true;
       }
-      return next();
+      if (!directoryNotices.size) return next();
+      if (!hasTask) return { kind: 'reject' as const, reason: en.tools['bot_supergroup.unadmittedInput'] };
+      // A native child can inherit its parent's effective cwd before its reserved
+      // task arrives. The transition itself is neither work nor a shared message.
+      const decision = await next();
+      return decision.kind === 'enter' ? { ...decision, messages: decision.messages.filter(m => !directoryNotices.has(m.id)) } : decision;
     }, { prepend: true });
     // restrict() hides inherited definitions only. Filter the public final assembly as well,
     // so local native/preset tools are absent from the model's advertised schemas.

@@ -533,6 +533,7 @@ CLI rc.3 Web 夹具 READY；Chromium MachPort 拒绝，8 组截图均 FAIL(envir
 完整结果见 [B4 返工报告](deepening/B4-rework.md)。以下覆盖 B4 初轮的“所有路径始终阻断”。
 
 - 2026-12-10 在桌面宿主 0.2.2-rc.5 复验，其他 Bot 停止使用私有记忆后，独立的原生普通根会话仍可聊天。最终 `llm/stream` 核对宿主的 `isAgentLoopRequest` 标记、当前 Agent、消息和工具历史，以及 Bot 绑定、读取收据、会话标签和清理名单。旧屏障曾将作用域统一写为 private，目标的历史版本用于核实真实作用域。Agent 上的流监听仍可能收到别的会话，须核对 `options.sessionId`。空白会话首次发言前切回普通模式时可撤下该次 Bot 选择的守卫；有记忆读取等归属证据时继续保留。隔离宿主已用本地模型验证在同一进程和重启后的行为。
+- DSH 的原始项目路径 `session.header.cwd` 与实时工作目录可不同。通过公开服务 `workingDirectory.get(session)` 读取、`workingDirectory.set(agent, path, signal)` 切换；宿主在同一会话追加 `working-directory/change`，客户端读取 `workingDirectory` 投影。后续文件工具和新命令按新目录解析相对路径；`sandboxPolicy.resolve({session}).workspaceRoot` 继续使用原始项目路径。群普通成员由原生 subagents 从群根继承实际目录。原生换目录提示进入 next-step 队列且不唤醒模型，群根不调用模型，仅移除可核实的系统换目录提示。
 - 同一桌面宿主也会把原生 `runtime-context` 与真人输入或一次性开场一起交给 `agent/pre-step`。其他 Bot 的私有记忆已停止清理时，插件核对当前主会话绑定、清理目标、读取记录与实际请求消息，只允许可确认来源的文字对话；原工具和记忆访问限制继续生效。开场若在提交前被拒绝，不重复放回真人消息之前。
 - 复用公开 `sessionQuery.listSessions()` 的完整目录元数据及 `SessionHeader.agentPreset/parentSession`，
   枚举受管 Bot 会话与递归子会话，再合并已登记读取收据；目录不可用时不能完成强遗忘。
@@ -1707,6 +1708,7 @@ V051 setup 最终真实 Host 通过：`.dsh-dev/groups-workspace/1793260808752-2
 - 独立 storage domain 保存投递回执，冷恢复只通过 SessionPersistence.open(read)/read/close 核对，不唤醒 Agent。不确定状态不重放；Host 确认未派发时才提供人工恢复。原生 request/header 会持久化输出上限，model/selection 只选择模型及推理配置。普通请求沿用欢迎上限时，插件仅恢复欢迎前的显式输出预算，原先未指定则交给当前适配器。已有会话根据欢迎输入和后续请求头核对上限来源，旧回执的 restored 标记可能先于请求头持久化。单次 maxTokens+超时并非固定计费次数保证。
 - bot_manage 复用原生审批，ToolExecution.token 绑定准确审批草案与代际/版本，tools/result 及卸载清理快照。正式角色路径要求 get 后带 expectedCreatedAt/expectedUpdatedAt；旧调用只保护准备审批起的快照，不能声称保护未知早期读取。prefix 修改保留 suffix/complete；工具输出剔除 Host-owned onboarding 字段。
 - 当前职责按钮通过公开 ctx.conversation.input.requestDraftInitialization(binding,{prompt}) 写入草稿，ctx.sessions.using/ready 确认准确目标并释放引用；已有草稿保留，不发消息。没有 uiConversation.input API，也未使用私有 editor。
+- 单 Bot 的工作目录选择器使用公开的会话级列表 `conversation.input.left`，与原生输入框的权限等操作同排。普通群在自有输入框的工具栏复用该选择器。
 - rc.2 ui-workspace rows/Rows.tsx 仅对非 blank 行调用 leading slot；blank conversation 同样无 header utilities。新 Bot 空态通过公开 conversation.input.dock 显示头像/姓名/恢复提示，保留原生 composer。非空私聊的 leading/header 使用主会话绑定，历史归属要求 ActivityRecord.botCreatedAt 精确匹配；旧记录不猜生日。群图标为主题 token 控制的组合鲸鱼 SVG，无图像生成和主题硬编码。
 
 ## U：Bot 展示与设置返回（2026-11-01）

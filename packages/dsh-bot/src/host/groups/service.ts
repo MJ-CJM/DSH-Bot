@@ -76,6 +76,7 @@ export class Groups {
     await this.deletion.recover();
     await this.roots.start();
   }
+  setWorkingDirectory(...args: Parameters<GroupRoots['setWorkingDirectory']>) { return this.roots.setWorkingDirectory(...args); }
   open(...args: Parameters<GroupRoots['open']>) { return this.roots.open(...args); }
   /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
   isRoot(sessionId: string): boolean {

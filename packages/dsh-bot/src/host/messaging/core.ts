@@ -15,6 +15,7 @@ import { committedBot, isCommittedLiveMain } from '../registry/snapshot.js';
 import { getBotBinding } from '../bot-context.js';
 import { OperationError, Serial } from '../common/operations.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { MessageStore, } from './store.js';
 export interface MessagingAuthorization {
   /** Called after exact origin/target resolution and before any native delivery. B04 must implement concrete native approval. */
@@ -90,8 +91,9 @@ export abstract class MessagingCore {
     const events = agent.session.snapshotEvents();
     const turn = events.findLast((e) => e.type === 'turn/start');
     const current = events.filter(
-      (e) => e.type === 'user/message' && !isNativeAmbientSource(e.data.source.kind) &&
-        !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage?.(agent, e.data) && (!turn || e.seq > turn.seq),
+      (e) => e.type === 'user/message' && (!turn || e.seq > turn.seq) &&
+        !isNativeAmbientSource(e.data.source.kind) && !isWorkingDirectoryNotice(agent, e.data) &&
+        !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage?.(agent, e.data),
     );
     const incoming = current.filter(
       (e) => e.type === 'user/message' && e.data.source.kind === 'dsh-bot-message',

@@ -695,3 +695,19 @@
   .recentRow > button, .recentRow > div > button { min-height: 44px; }
   .recentRow .relativeTime { display: none; }
 }
+
+.conversationDirectory { display: inline-flex; align-items: center; min-width: 0; vertical-align: middle; }
+.conversationDirectory .directoryTrigger {
+  display: inline-flex; align-items: center; gap: 5px; padding-inline: 6px;
+  color: var(--dsw-alias-label-secondary); white-space: nowrap;
+}
+.directoryTrigger svg { flex: none; }
+.directoryName { max-inline-size: 12ch; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 760px) {
+  .directoryName, .directoryChevron { display: none; }
+}
+.directoryMenu { width: min(26rem, calc(100vw - 2rem)); max-height: min(28rem, 65vh); overflow-y: auto; }
+.directoryInfo { display: grid; gap: .4rem; padding: .5rem .75rem; color: var(--dsw-alias-label-secondary); }
+.directoryInfo span { display: block; overflow-wrap: anywhere; white-space: normal; color: var(--dsw-alias-label-primary); }
+.directoryInfo p { margin: 0; white-space: normal; }
+.directoryHeading { padding: .5rem .75rem .25rem; color: var(--dsw-alias-label-secondary); }

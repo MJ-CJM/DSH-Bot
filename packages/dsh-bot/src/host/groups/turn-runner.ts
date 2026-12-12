@@ -421,12 +421,15 @@ export class GroupTurnRunner {
       const outputTokens = owner ? this.state.registry.config.proactiveModelOutputTokens ?? 1024 : requestBudget?.outputTokens ?? 1024;
       const options = { provider: approvedModel.provider, model: approvedModel.model, ...(approvedModel.reasoningEffort ? { reasoningEffort: ReasoningEffortId(approvedModel.reasoningEffort) } : {}), maxTokens: outputTokens };
       let requested = false, dispatched = false;
+      // These tool-free, read-only reviews create an Agent directly. Ordinary group
+      // workers inherit their parent's effective directory through native subagents.
+      const reviewCwd = await prepared.root.agent.ctx.get('workingDirectory')?.ensure(prepared.root.agent, signal) ?? group.cwd;
       const create = (dispatchSignal: AbortSignal) => {
         createAttempted = true;
         return this.state.ctx.agents.create({
         sessionId: childId,
         parentAgent: prepared.root.agent,
-        meta: { cwd: group.cwd, parentSession: prepared.root.agent.session.id,
+        meta: { cwd: reviewCwd, parentSession: prepared.root.agent.session.id,
           origin: 'subagent', delegationDepth: 1, agentPreset: d.presetId },
         agentOptions: options,
         signal: dispatchSignal,

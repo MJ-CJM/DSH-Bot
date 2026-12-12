@@ -4,6 +4,7 @@ import { teamRecipeSchema, savedTeamRecipeSchema, teamPreviewSchema, teamMapping
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info';
 import { botKeySchema, resourceId } from './identity.js';
 import { groupRecallInputSchema, groupRecallPageSchema } from './group-recall.js';
+import { nativeDirectorySchema } from './schema.js';
 import { groupSetConcurrencySchema } from './group-concurrency.js';
 import type { RemoteResult, TypertRemoteSpec } from '@deepseek-ai/dsh-typert-protocol';
 import {
@@ -75,6 +76,9 @@ export const groupsSpec = {
       ...base, parameters: [param('group', groupKeySchema)],
       result: codec('OpenedGroup', z.strictObject({ sessionId: z.string().min(1), workspaceId: z.string().min(1) })),
     },
+    'dshBot.groups/setWorkingDirectory': { ...base, parameters: [param('group', groupKeySchema),
+      param('expectedCwd', nativeDirectorySchema), param('path', nativeDirectorySchema)],
+      result: codec('WorkingDirectory', z.strictObject({ sessionId: z.string().min(1), cwd: nativeDirectorySchema })) },
     'dshBot.groups/openAttachment': {
       ...base,
       parameters: [param('group', groupKeySchema), param('messageId', z.string().min(1)), param('attachmentId', z.string().min(1))],

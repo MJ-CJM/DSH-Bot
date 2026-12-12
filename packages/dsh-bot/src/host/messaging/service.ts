@@ -97,7 +97,7 @@ export class Messaging extends MessagingProjection {
         async (payload, next) => {
           const decision = await next();
           for (const m of payload.messages) if (isWake(m)) this.wakes.delete(m.id);
-          return withoutWakeControls(payload.messages, decision);
+          return withoutWakeControls(payload.messages, decision, payload.agent);
         },
         { global: true },
       ),

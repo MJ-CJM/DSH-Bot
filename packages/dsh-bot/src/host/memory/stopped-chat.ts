@@ -6,6 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { MemoryKernel } from './op-log.js';
 
 export interface StoppedChatStep {
@@ -38,7 +39,7 @@ export function stoppedChatOwner(ctx: Context, agent: Agent, kernel: MemoryKerne
 
 export function beginStoppedChat(ctx: Context, agent: Agent, kernel: MemoryKernel, owner: BotKey,
   messages: readonly UserMessage[], turn: number, step: number): StoppedChatStep | undefined {
-  const inputs = messages.filter(m => !isNativeAmbientSource(m.source.kind));
+  const inputs = messages.filter(m => !isNativeAmbientSource(m.source.kind) && !isWorkingDirectoryNotice(agent, m));
   if (!inputs.length || !inputs.every(m => m.content.every(block => block.type === 'text') &&
       (m.source.kind === 'user' ||
       (m.source.kind === 'dsh-bot-onboarding' && ctx.get('dshBots')?.onboarding?.owns(agent, owner, m))))) return;
@@ -55,7 +56,7 @@ export function beginStoppedChat(ctx: Context, agent: Agent, kernel: MemoryKerne
   for (const ev of session.snapshotEvents(SessionLogOffset(prior?.nextSeq ?? 0))) {
     if (unknownAudience && ev.type === 'agent/inbox/spliced') for (const queued of ev.data.inserted) {
       if (queued.source.kind === 'user' && queued.content.every(block => block.type === 'text')) continue;
-      if (isNativeAmbientSource(queued.source.kind)) continue;
+      if (isNativeAmbientSource(queued.source.kind) || isWorkingDirectoryNotice(agent, queued)) continue;
       if (queued.source.kind !== 'dsh-bot-onboarding' || !ctx.get('dshBots')?.onboarding?.inputState(agent, owner, queued)) return;
       openingSeen = true;
     }
@@ -84,7 +85,7 @@ export function matchesStoppedStep(agent: Agent, proof: StoppedChatStep): boolea
       if (ev.type === 'user/message') {
         const input = proof.inputs.get(ev.data.id);
         if (input && isDeepStrictEqual(input, ev.data)) seen.add(ev.data.id);
-        else if (!isNativeAmbientSource(ev.data.source.kind)) return false;
+        else if (!isNativeAmbientSource(ev.data.source.kind) && !isWorkingDirectoryNotice(agent, ev.data)) return false;
       } else if (ev.type !== 'system/message' && ev.type !== 'developer/message') return false;
     }
   }

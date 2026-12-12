@@ -177,13 +177,10 @@ export function apply(ctx: Context, config: Config): void {
         if (cleanTask || groupChild) throw new Error('Task execution uses its inherited workspace');
         const { path } = await ctx.dshBots.ensureHome(botId);
         const root = dirname(dirname(path));
-        const cwd = agent.session.header.cwd;
         homeText = [
-          `Your private working directory is ${JSON.stringify(path)}; put your files there.`,
-          cwd === root
-            ? `Your cwd is the shared Bots root ${JSON.stringify(root)}.`
-            : `Your cwd is ${JSON.stringify(cwd)}; the shared Bots root is ${JSON.stringify(root)}.`,
-          'Bots share this root without isolation; writes outside it follow native permissions and approval.',
+          `Your private working directory is ${JSON.stringify(path)}. Use it for Bot-owned files.`,
+          `Bots share the root ${JSON.stringify(root)} without isolation. Use the native current working directory for project tasks.`,
+          'File access follows native permissions and approval.',
         ].join('\n');
       } catch {
         // Filesystem failure must not prevent ordinary session initialization.

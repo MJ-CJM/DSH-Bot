@@ -50,12 +50,13 @@ export const botRegistryStateSchema = z
   );
 // Browser-safe syntax validation; the Host additionally applies its platform's
 // absolute-path rules and checks the existing directory before a write.
-export const absoluteDirectorySchema = nonempty.refine(
+export const nativeDirectorySchema = z.string().refine(
   (value) =>
     !value.includes('\0') &&
     (value.startsWith('/') || /^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\]+\\[^\\]+/u.test(value)),
   'Expected an absolute directory path',
 );
+export const absoluteDirectorySchema = nonempty.pipe(nativeDirectorySchema);
 // JSON omits undefined properties. Canonicalize records, but not patches:
 // explicit undefined in a patch must still clear the previous optional value.
 function withoutUndefined<T>(value: T): T {
