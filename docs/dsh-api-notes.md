@@ -1,5 +1,13 @@
 # DSH API 核实记录
 
+## 2026-12-12 群外转问的持续授权
+
+DSH 的执行权限管理工具调用和工作目录访问。群外 Bot、受托成员和群内读者的关系由插件管理。继续使用原生任务、收发回执与既有数据出口，每段投递仍按实际正文和接收方独立校验。群内只发布受托成员的回报，原文读取沿用原有权限。
+
+仅所有者可通过 `dshBot.groups/reviewExport` 预览两段接收范围，在 `decideExport` 中选择 `relay-tools` 仅授权本地工具结果，或选择 `relay-always` 同意同时分享涉及私有记忆的回复。两次投递分别按实际的 `sourceVersions` 检查，受托成员新引入的记忆也需要授权。普通成员的 `always`、直接问群外 Bot、原生工具审批各自独立。群外转问授权绑定群和两个 Bot 的 ID 与创建时间、受托成员身份、名单版本及读者集合。除当前明确同意的转问外，仅新建时记录了本次授权 ID 的转问可用它。撤销后重新授权会生成新 ID，旧请求仍需确认。
+
+群设置通过 `getExportApprovalSettings` 读取已保存的转问组合，用 `revokeRelayApproval` 携带群版本和成员版本撤销一项。变更成员会重置该群的转问授权。旧数据无此字段，默认逐次确认。
+
 ## 2026-12-12 后台子任务与首次收信
 
 在隔离的官方 `0.2.2-rc.5` 宿主中，`@deepseek-ai/dsh-subagent/remote` 的 `subagents.interruptByUser(childSessionId)` 和 `prompt({ childSessionId, requestId, delivery, content })` 按子会话寻址。`0.2.1-rc.2` 仍用 `interruptByParent(childSessionId, parentSessionId, 'continuable')`，补充内容还要传 `parentSessionId` 和 `mode`。操作前复核 Bot 主会话、子会话归属及可继续状态，按已挂载的方法选择一次协议。拒绝后不切换协议重试。新版已用同一父会话下的两个子任务验证定向排队与中止。

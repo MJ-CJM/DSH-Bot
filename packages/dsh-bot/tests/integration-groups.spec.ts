@@ -8,6 +8,7 @@ import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent';
 import type { SubagentResult } from '@deepseek-ai/dsh-subagent';
 import { withIntegrations, alpha, beta } from './integration-support.js';
 import { Config } from '../lib/host/registry.js';
+import { GroupsRemote } from '../lib/host/groups/remote.js';
 import { Groups, groupsDomain } from '../src/host/groups/service.js';
 import type { GroupState } from '../src/host/groups/state.js';
 import { groupContext, routeMembers, selectOnDemand } from '../src/host/groups/routing.js';
@@ -1157,6 +1158,8 @@ it('only delivers the explicitly addressed owner question to a guest and publish
           expect(preview.content).toBe(secret);
           await expect(s.groups.exportReview.decide(key, held.id, preview.token, 'always'))
             .rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+          await expect(s.groups.exportReview.decide(key, held.id, preview.token, 'relay-always'))
+            .rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
           await s.groups.exportReview.decide(key, held.id, preview.token, allow);
           const decided = await s.groups.view(key);
           if (allow) {
@@ -1316,6 +1319,168 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
     });
   } finally { await x.close(); }
 }, 20000);
+
+it.each([false, true])('remembers only the approved guest → member → group route and issues fresh grants per leg (unrelated stop %s)', async stopped => {
+  const x = await flowFixture(), guest = { botId: 'visitor', botCreatedAt: 5 };
+  x.current.set('beta', beta.botCreatedAt);
+  x.current.set(guest.botId, guest.botCreatedAt);
+  try {
+    await withIntegrations(async f => {
+      const s = await fixture(f);
+      try {
+        if (stopped) {
+          await x.f.bots.create({ id: 'unrelated', name: 'Other' }, 3);
+          const { BotMemoryService } = await import('../src/host/memory/service.js');
+          await new BotMemoryService(x.f.store, 'unrelated').save({ content: 'Other private memory' });
+          await x.f.store.removeByBot('unrelated');
+        }
+        expect(x.f.kernel.blocked).toBe(stopped);
+        const snapshot = (id: string, generation: number) => {
+          const bot = f.bots.get(id); return bot?.createdAt === generation ? bot : undefined;
+        };
+        Object.assign(f.registry, x.registry(), { botSnapshot: snapshot, onboardingSnapshot: snapshot });
+        f.registry.config.groupTaskTimeoutMs = 10000;
+        f.bots.set(guest.botId, { ...need(f.bots.get('alpha')), id: guest.botId, name: 'Jarvis', createdAt: guest.botCreatedAt });
+        const key = groupKey(await s.createGroup());
+        const remote = Object.create(GroupsRemote.prototype) as GroupsRemote;
+        Object.defineProperties(remote, {
+          ctx: { value: { invocation: { peer: { principal: { kind: 'owner' } }, signal: new AbortController().signal } } },
+          groups: { get: () => s.groups },
+        });
+        let serial = 0, currentGuest = guest;
+        let privateGuestMemory: string | undefined, readViaMemory = false;
+        s.start.mockImplementation(async ({ childId, request }) => {
+          const outside = request.agentPreset === 'bot-visitor';
+          if (outside) {
+            await x.flow.inherit(need(childId), { readers: [currentGuest], originTrust: 'candidate', sourceVersions: [], grants: [], restrictions: ['no-egress'] });
+            if (privateGuestMemory) await x.seed(need(childId), privateGuestMemory);
+          } else {
+            expect(request.prompt[0]?.text).toContain('PRIVATE_OUTSIDE_');
+            if (readViaMemory) await x.seed(need(childId), x.privateId);
+          }
+          const text = (outside ? 'PRIVATE_OUTSIDE_' : 'MEMBER_REPORT_') + ++serial;
+          return { childId: need(childId), messageId: 'accepted-' + serial, result: Promise.resolve({
+            output: [{ type: 'text', text }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
+        });
+        const ask = async (operationId: string, via = alpha, target = key) => {
+          const t = await s.groups.sendOwner(target, { operationId, expectedMembershipRevision: 1,
+            expectedGuest: currentGuest, expectedRelay: via, text: '@' + via.botId + ' 问下 Jarvis toolchain' });
+          await s.groups.waitForTurn(t.id);
+          return t.id;
+        };
+        const pending = async (id: string, target = key) => {
+          expect(s.domain.table('deliveries').get(id)?.reasonCode).toBe('export-approval-required');
+          return remote.reviewExport(target, id);
+        };
+        const grantIds = new Set<string>();
+        const delivered = async (id: string) => {
+          await s.groups.waitForTurn(id);
+          const view = await s.groups.view(key);
+          expect(view.deliveries.filter(d => d.turnId === id)).toMatchObject([{ state: 'completed' }, { state: 'completed' }]);
+          expect(view.messages.filter(m => m.turnId === id && m.speaker)).toMatchObject([
+            { relayReply: true, text: expect.stringMatching(/^MEMBER_REPORT_/), speaker: { bot: alpha } },
+          ]);
+          expect(JSON.stringify(view)).not.toContain('PRIVATE_OUTSIDE_');
+          for (const ordinal of [0, 1]) {
+            const d = need(s.domain.table('deliveries').get(id + ':' + ordinal));
+            const rows = [...x.f.kernel.domain.table('flows').entries()].filter(([, row]) =>
+              row.state === 'delivered' && row.envelope?.binding.invocation === d.childSessionId + '/' + d.id + ':result');
+            expect(rows).toHaveLength(1);
+            const [flowId, row] = need(rows[0]), grant = need(row.grantUse);
+            expect(row.envelope?.binding.target).toEqual(ordinal ? { kind: 'group', ...key, members: [alpha, beta] } : { kind: 'bot', bot: alpha });
+            expect(x.f.kernel.domain.table('ops').get(flowId)?.grantUse).toBe(grant);
+            expect(grantIds.has(grant)).toBe(false);
+            grantIds.add(grant);
+          }
+        };
+        // A settings write failure must not replay or lose the already approved delivery.
+        const state = (s.groups as unknown as { state: GroupState }).state;
+        const put = state.putGroup.bind(state);
+        const fault = vi.spyOn(state, 'putGroup').mockImplementation(async group => {
+          if (group.relayApprovals?.length) throw new Error('Simulated preference write failure');
+          await put(group);
+        });
+        const failed = await ask('save-failure');
+        for (const ordinal of [0, 1]) {
+          const id = `${failed}:${ordinal}`;
+          await expect(remote.decideExport(key, id, (await pending(id)).token, 'relay-always'))
+            .rejects.toMatchObject({ code: 'dsh-bot/group-export-preference-failed' });
+          await s.groups.waitForTurn(failed);
+          expect((await remote.getExportApprovalSettings(key)).relayApprovals ?? []).toEqual([]);
+        }
+        fault.mockRestore();
+        await delivered(failed);
+        expect(grantIds.size).toBe(2);
+        const older = await ask('older'), first = await ask('grant');
+        const preview = await pending(first + ':0');
+        expect(preview.relay).toMatchObject({ guest: { bot: guest }, via: { bot: alpha }, readers: [{ bot: alpha }, { bot: beta }] });
+        await expect(remote.decideExport(key, first + ':0', preview.token, 'always')).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+        await remote.decideExport(key, first + ':0', preview.token, 'relay-tools');
+        await delivered(first);
+        await s.reopen();
+        const settings = await remote.getExportApprovalSettings(key);
+        expect(settings.relayApprovals).toEqual([{ guest, via: alpha, toolsOnly: true }]);
+        expect(settings.enabledBots).toEqual([]);
+        await delivered(await ask('next'));
+        expect(grantIds.size).toBe(6);
+
+        if (!stopped) {
+          // The two jobs have independent sources. Tool-only consent must stop at the first
+          // protected memory read, even when this is the intermediary's own new read.
+          const { BotMemoryService } = await import('../src/host/memory/service.js');
+          await x.f.bots.create({ id: guest.botId, name: 'Jarvis' }, guest.botCreatedAt);
+          privateGuestMemory = (await new BotMemoryService(x.f.store, guest.botId).save({ content: 'Guest-private note' })).id;
+          for (const leg of [0, 1]) {
+            const id = `${await ask(`memory-${leg}`)}:${leg}`;
+            const review = await pending(id);
+            expect(review.sourceKind).toBe('private-memory');
+            await expect(remote.decideExport(key, id, review.token, 'relay-tools'))
+              .rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+            await remote.decideExport(key, id, review.token, false);
+            privateGuestMemory = undefined;
+            readViaMemory = true;
+          }
+          readViaMemory = false;
+        }
+
+        // New preferences must not silently publish the report of an older held request.
+        await remote.decideExport(key, older + ':0', (await pending(older + ':0')).token, true);
+        await s.groups.waitForTurn(older);
+        const oldReport = await pending(older + ':1');
+        const changedVia = await ask('different-member', beta);
+        expect((await pending(changedVia + ':0')).recipients.map(r => r.bot)).toEqual([beta]);
+        const other = groupKey(await s.createGroup('other-group'));
+        const otherTurn = await ask('different-group', alpha, other);
+        await pending(otherTurn + ':0', other);
+        await expect(remote.revokeRelayApproval(key, guest, alpha, settings.groupRevision + 1, settings.membershipRevision))
+          .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+        await remote.revokeRelayApproval(key, guest, alpha, settings.groupRevision, settings.membershipRevision);
+        expect((await remote.getExportApprovalSettings(key)).relayApprovals ?? []).toEqual([]);
+        await expect(remote.decideExport(key, older + ':1', oldReport.token, 'relay-always')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+        const after = await ask('after-revoke');
+        await remote.decideExport(key, after + ':0', (await pending(after + ':0')).token, true);
+        await s.groups.waitForTurn(after);
+        await remote.decideExport(key, after + ':1', (await pending(after + ':1')).token, 'relay-always');
+        await delivered(after);
+        readViaMemory = !stopped;
+        await delivered(await ask('after-report-approval'));
+        readViaMemory = false;
+        const saved = await remote.getExportApprovalSettings(key);
+        expect(saved.relayApprovals).toEqual([{ guest, via: alpha }]);
+        currentGuest = { ...guest, botCreatedAt: guest.botCreatedAt + 1 };
+        f.bots.set(guest.botId, { ...need(f.bots.get(guest.botId)), createdAt: currentGuest.botCreatedAt });
+        x.current.set(guest.botId, currentGuest.botCreatedAt);
+        await pending((await ask('recreated-guest')) + ':0');
+        const gamma = { botId: 'gamma', botCreatedAt: 1 };
+        f.bots.set('gamma', { ...need(f.bots.get('alpha')), id: 'gamma', name: 'Gamma' });
+        x.current.set('gamma', gamma.botCreatedAt);
+        await s.groups.editMembers(key, { operationId: 'new-audience', members: [alpha, beta, gamma], historyConfirmed: true,
+          expectedRevision: saved.groupRevision, expectedMembershipRevision: saved.membershipRevision });
+        expect((await remote.getExportApprovalSettings(key)).relayApprovals ?? []).toEqual([]);
+      } finally { await s.close(); }
+    });
+  } finally { await x.close(); }
+}, 30000);
 
 describe('member management — durable intent, exact audience and safe removal', () => {
   const gamma = { botId: 'gamma', botCreatedAt: 1 };

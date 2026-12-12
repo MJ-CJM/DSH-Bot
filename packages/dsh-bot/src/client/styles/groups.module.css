@@ -1441,6 +1441,8 @@
 .exportQueueItem { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
 .exportQueueItem .exportBody { margin: 0; padding: 8px 10px; max-height: 22vh; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.55; }
 .exportQueueActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.exportQueueActions > .exportPolicyConfirm { flex-basis: 100%; }
+.exportQueueActions > [data-review-relay-always] { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .exportQueueLaterBtn { justify-self: start; }
 .panel .composer .exportQueue button { white-space: normal; text-align: start; height: auto; min-height: 28px; padding: 5px 10px; border-radius: 6px; font-size: 12px; line-height: 18px; }
 .panel .composer .exportQueue button:disabled { opacity: 0.6; cursor: default; }

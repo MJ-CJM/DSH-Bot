@@ -1,3 +1,4 @@
+import { relayPreference } from './relay-approval.js';
 import { roleKeywords } from '../../shared/builtin-team.js';
 import { followupInput, groupInput, checkGroupDispatch } from './data-flow.js';
 import { outlets } from '../data-flow/tool-guard.js';
@@ -234,6 +235,7 @@ export class GroupTurns {
           // IDs came from the native root-owned receipt and retain their native identity.
           ...files as Extract<ContentBlock, { type: 'file' | 'image' }>[]] });
       const at = Date.now();
+      const relayApproval = relayPreference(this.state, g, guest);
       const turn: GroupTurn = {
         id,
         group: key,
@@ -244,6 +246,7 @@ export class GroupTurns {
         orderedMemberIds: [...selected.map(m => m.id), ...(guest?.via ? [guest.via.memberId] : [])],
         ...(!restricted && !g.supergroup && choice ? { routing: choice.routing } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
+        ...(relayApproval ? { relayApprovalId: relayApproval.id } : {}),
         mode: restricted ? 'round-robin' : g.mode,
         ...(proactive ? { proactive: proactive.review } : {}),
         ...(owner ? { ownerFollowUp: owner.binding } : {}),

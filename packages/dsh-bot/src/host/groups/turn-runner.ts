@@ -335,12 +335,12 @@ export class GroupTurnRunner {
         try {
           if (t.guestQuestion?.via && d.ordinal === 0) {
             const id = await groupResult(this.state, g, d.bot, childId, prepared.root.agent, JSON.stringify(message),
-              deliveryId + ':result', flowId => need(flowId), signal, true, false, t.guestQuestion.via.bot);
+              deliveryId + ':result', flowId => need(flowId), signal, true, false, t.guestQuestion.via.bot, d);
             await releaseRelayAnswer(this.state, t, d, id, signal);
             return;
           }
           event = await groupResult(this.state, g, d.bot, childId, prepared.root.agent,
-            JSON.stringify(message), `${deliveryId}:result`, send, signal, true, !t.guestQuestion?.via);
+            JSON.stringify(message), `${deliveryId}:result`, send, signal, true, !t.guestQuestion?.via, undefined, t.guestQuestion?.via ? d : undefined);
         } catch (error) {
           if (!(error instanceof GroupExportError)) throw error;
           await this.state.putDelivery({ ...d, state: 'failed', endedAt: Date.now(), stopReason: result.stopReason,

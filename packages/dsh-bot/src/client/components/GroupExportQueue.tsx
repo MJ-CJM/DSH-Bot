@@ -9,11 +9,12 @@ import type { GroupMethods } from '../../shared/groups-contract.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { type GroupActions, unwrapGroup } from '../groups-state.js';
 import { formatList } from '../format.js';
+import { GroupRelayApproval, relayApprovalFor } from './GroupRelayApproval.js';
 import styles from '../styles/groups.module.css';
 
 type Preview = Extract<Awaited<ReturnType<GroupMethods['reviewExport']>>, { ok: true }>['value'];
 type Receipt = 'sent' | 'rejected' | 'changed' | 'unavailable' | 'previewFailed' | 'uncertain' | 'preferenceFailed' | 'sentReceiptFailed';
-type Item = { identity: string; delivery: GroupDelivery; preview?: Preview; selected?: boolean; later?: boolean; receipt?: Receipt; processing?: 'preview' | 'decision' };
+type Item = { identity: string; delivery: GroupDelivery; preview?: Preview; selected?: boolean; later?: boolean; receipt?: Receipt; relaySaved?: boolean; processing?: 'preview' | 'decision' };
 type StaleResult = { closed: number } | 'conflict' | 'failed';
 type ReviewList = { ids: string[]; batch: boolean };
 const identity = (delivery: GroupDelivery, membershipRevision: number) => JSON.stringify([delivery.id, delivery.revision, delivery.exportFlowId, membershipRevision]);
@@ -33,7 +34,7 @@ export function GroupExportQueueLink({ view, actions, stale, t }: { view: GroupV
   const focus = () => {
     const target = [...document.querySelectorAll<HTMLElement>('[data-group-export-queue]')].find(node => node.dataset.groupExportQueue === view.group.id);
     if (!target) return false;
-    if (!stale) (target.querySelector<HTMLButtonElement>('button[data-review-round]') ?? target.querySelector<HTMLButtonElement>('button[aria-expanded="false"],button[data-other-replies]'))?.click();
+    if (!stale) (target.querySelector<HTMLButtonElement>('button[data-review-round]') ?? target.querySelector<HTMLButtonElement>('button[data-export-queue-toggle][aria-expanded="false"],button[data-other-replies]'))?.click();
     target.scrollIntoView?.({ block: 'nearest' }); target.focus({ preventScroll: true });
     return true;
   };
@@ -171,8 +172,9 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       await refresh();
     } finally { lock.current = false; if (alive.current) setBusy(false); }
   };
-  const decide = async (deliveries: GroupDelivery[], allow: boolean | 'always') => {
+  const decide = async (deliveries: GroupDelivery[], allow: Parameters<GroupMethods['decideExport']>[3]) => {
     if (lock.current || view.group.archived) return;
+    const saveRelay = allow === 'relay-always' || allow === 'relay-tools';
     const decisions = deliveries.flatMap(delivery => {
       const item = current(delivery);
       return item.preview && !item.receipt ? [{ delivery, preview: item.preview, identity: item.identity }] : [];
@@ -191,11 +193,13 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
         const latest = currentView.current;
         const row = latest.deliveries.find(candidate => candidate.id === delivery.id);
         if (!row || identity(row, latest.group.membershipRevision) !== decision.identity || !matchesReaders(latest, row, preview) ||
+          (saveRelay && (deliveries.length !== 1 || list?.batch || !relayApprovalFor(latest, row, preview))) ||
+          (allow === 'relay-tools' && preview.sourceKind !== 'local-tool') ||
           groupExportReviewStatus(latest.group, latest.turns.find(turn => turn.id === row.turnId), row) !== 'pending') throw { code: 'dsh-bot/conflict' };
         unwrapGroup(await actions.remote().decideExport(key, delivery.id, preview.token, allow));
         receipt = allow ? 'sent' : 'rejected';
       } catch (error) { receipt = failure(error); }
-      if (alive.current) patch(delivery, { receipt, processing: undefined });
+      if (alive.current) patch(delivery, { receipt, processing: undefined, relaySaved: receipt === 'sent' && saveRelay });
       completed++;
       await refresh();
     }
@@ -324,6 +328,8 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
           {turnRows.map(delivery => {
             const item = current(delivery), preview = item.preview, receipt = item.receipt;
             const recipient = handoff(delivery);
+            const relay = !list.batch && !receipt && preview && matchesReaders(view, delivery, preview)
+              ? relayApprovalFor(view, delivery, preview) : undefined;
             const reviewLabel = recipient ? t('groups.relay.reviewHandoff', { sender: recipient.name }) : t('groups.export.review');
             const showUnpreviewedReview = !receipt && !preview && !item.processing;
             const canActPending = !item.processing && statuses.get(delivery.id) === 'pending' && (!list.batch || !preview) &&
@@ -335,7 +341,12 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
                 {!receipt && !recipient && Boolean(preview) && <label><input type="checkbox" checked={Boolean(item.selected)} disabled={busy || view.group.archived}
                   onChange={event => select(delivery, event.currentTarget.checked)} />{t('groups.export.select')}</label>}
               </div>
-              {receipt && <p tabIndex={-1} role="status" data-export-receipt={delivery.id}>{recipient && receipt === 'sent' ? t('groups.relay.handoffApproved', { sender: recipient.name }) : t(`groups.export.receipt.${receipt}`)}</p>}
+              {receipt && <p tabIndex={-1} role="status" data-export-receipt={delivery.id}>
+                {receipt === 'preferenceFailed' && turn?.guestQuestion?.via
+                  ? t(recipient ? 'groups.relay.handoffSaveFailed' : 'groups.relay.reportSaveFailed')
+                  : recipient && receipt === 'sent' ? t('groups.relay.handoffApproved', { sender: recipient.name }) : t(`groups.export.receipt.${receipt}`)}
+                {item.relaySaved && <> {t('groups.relay.alwaysSaved')}</>}
+              </p>}
               {receipt === 'uncertain' && <div className={styles.exportQueueActions}><button type="button" className={styles.exportSecondaryBtn} disabled={busy} onClick={() => {
                 // A read-only fresh preview may restore the controls for a still-held reply.
                 // Lost or already-dispatched operations never retry their old decision.
@@ -357,6 +368,8 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
                     <button type="button" className={styles.exportSecondaryBtn} disabled={busy || view.group.archived} onClick={() => { void decide([delivery], false); }}>{t('groups.export.reject')}</button>
                     <button type="button" className={styles.exportSecondaryBtn} disabled={busy || view.group.archived} onClick={() => patch(delivery, { preview: undefined, selected: false, later: true, receipt: undefined })}>{t('groups.export.close')}</button>
                   </>}
+                  {relay && <GroupRelayApproval key={preview.token} relay={relay} group={preview.groupName} disabled={busy || view.group.archived}
+                    sourceKind={preview.sourceKind} onConfirm={choice => { void decide([delivery], choice); }} t={t} />}
                 </div>}
                 {!list.batch && !recipient && !turn?.guestQuestion && <p className={styles.exportQueueHint}>{t('groups.export.policySettingsHint')}</p>}
               </>}

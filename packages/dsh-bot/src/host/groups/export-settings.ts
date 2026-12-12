@@ -28,7 +28,22 @@ export class GroupExportSettings {
       const eligibleBots = this.state.members(g).filter(m => m.enabled && m.removedAt === undefined &&
         members.some(bot => sameBot(bot, m.bot))).map(m => m.bot);
       return { groupRevision: g.revision, membershipRevision: g.membershipRevision, readers, eligibleBots,
+        ...(current.relayApprovals?.length ? { relayApprovals: current.relayApprovals.map(({ guest, via, toolsOnly }) => ({ guest, via, ...(toolsOnly ? { toolsOnly } : {}) })) } : {}),
         enabledBots: eligibleBots.filter(bot => autoExportAllowed(this.state, current, bot)), canEnable };
+    });
+  }
+  revokeRelay(key: GroupKey, guest: BotKey, via: BotKey, expectedRevision: number, expectedMembershipRevision: number,
+    signal?: AbortSignal) {
+    return this.state.queue.run(async () => {
+      signal?.throwIfAborted();
+      const g = this.state.record(key);
+      if (g.revision !== expectedRevision || g.membershipRevision !== expectedMembershipRevision)
+        throw new OperationError('conflict');
+      const relayApprovals = (g.relayApprovals ?? []).filter(row => !sameBot(row.guest, guest) || !sameBot(row.via, via));
+      if (relayApprovals.length === (g.relayApprovals ?? []).length) throw new OperationError('conflict');
+      const next = { ...g, relayApprovals, revision: g.revision + 1, updatedAt: Date.now() };
+      await this.state.putGroup(next);
+      return next;
     });
   }
   set(key: GroupKey, bot: BotKey, enabled: boolean, expectedRevision: number, expectedMembershipRevision: number,

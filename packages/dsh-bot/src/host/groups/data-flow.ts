@@ -1,3 +1,5 @@
+import { activeRelayApproval } from './relay-approval.js';
+import { sameBot } from '../../shared/identity.js';
 import { permitGroupEnvelope, permitGuestInput, type GroupPermit } from './cleanup-admission.js';
 import { guestContext, guestProjectionId } from './guest-question.js';
 import { groupContextSession, autoExportAllowed, assertGroupAudience } from './context-flow.js';
@@ -75,7 +77,8 @@ export async function groupChild(state: GroupState, g: GroupRecord, root: Agent,
   return { id, childId };
 }
 export async function groupResult<T>(state: GroupState, g: GroupRecord, bot: BotKey, childId: string,
-  root: Agent, content: string, call: string, send: (flowId?: string) => T | Promise<T>, signal: AbortSignal, holdForReview = false, useSavedApproval = true, relayRecipient?: BotKey): Promise<T> {
+  root: Agent, content: string, call: string, send: (flowId?: string) => T | Promise<T>, signal: AbortSignal,
+  holdForReview = false, useSavedApproval = true, relayRecipient?: BotKey, relayDelivery?: GroupDelivery): Promise<T> {
   const flow = outlets(state.registry);
   if (!flow) {
     if (relayRecipient || !useSavedApproval) throw new GroupExportError('export-blocked');
@@ -84,10 +87,30 @@ export async function groupResult<T>(state: GroupState, g: GroupRecord, bot: Bot
   await checkSupergroup(state, g);
   let envelope: FlowEnvelope | undefined, group: GroupPermit | undefined;
   let id: string;
+  const relayApproval = (result: FlowEnvelope) => {
+    if (useSavedApproval || !relayDelivery || call !== relayDelivery.id + ':result') return;
+    const d = state.table('deliveries').get(relayDelivery.id), t = d && state.table('turns').get(d.turnId);
+    if (!d || !t?.guestQuestion?.via || t.group.groupId !== g.id || t.group.groupCreatedAt !== g.createdAt ||
+        d.childSessionId !== childId || !sameBot(d.bot, bot) || (d.ordinal === 0
+          ? !relayRecipient || !sameBot(relayRecipient, t.guestQuestion.via.bot) : !!relayRecipient)) return;
+    return activeRelayApproval(state, t, d, result.binding.sourceVersions);
+  };
+  let approvalId: string | undefined;
   try {
     envelope = flow.draft('group-result', bot, childId, call, relayRecipient ? { kind: 'bot', bot: relayRecipient } : audience(state, g), content);
     group = permitGroupEnvelope(state, g, root, envelope);
-    const grant = (!flow.kernel?.blocked || group?.privateResult) && useSavedApproval && autoExportAllowed(state, g, bot) ? flow.checker.grants.issue(envelope.binding, envelope.content) : undefined;
+    const eligible = !flow.kernel?.blocked || group?.privateResult;
+    // Keep public replies grant-free. Only a reviewable private result can use a saved route.
+    if (eligible && relayDelivery && g.relayApprovals?.length) {
+      try { flow.checker.check(envelope, undefined, undefined, signal, undefined, group); }
+      catch (error) {
+        if (!(error instanceof ExportAuthorizationRequired)) throw error;
+        approvalId = relayApproval(envelope);
+        if (!approvalId) throw error;
+      }
+    }
+    const grant = approvalId || (eligible && useSavedApproval && autoExportAllowed(state, g, bot))
+      ? flow.checker.grants.issue(envelope.binding, envelope.content) : undefined;
     id = await flow.admit(envelope, grant, signal, group);
   } catch (error) {
     signal.throwIfAborted();
@@ -99,7 +122,10 @@ export async function groupResult<T>(state: GroupState, g: GroupRecord, bot: Bot
   }
   try {
     if (g.supergroup) await flow.inherit(root.session.id, envelope.label);
-    return await flow.dispatch(id, () => send(id), signal, () => checkGroupDispatch(state, g));
+    return await flow.dispatch(id, () => send(id), signal, async () => {
+      await checkGroupDispatch(state, g);
+      if (approvalId && (!envelope || relayApproval(envelope) !== approvalId)) throw new OperationError('conflict');
+    });
   } catch (error) {
     signal.throwIfAborted();
     if (['admitted', 'cancelled'].includes(flow.get(id).state)) throw new GroupExportError('export-blocked');

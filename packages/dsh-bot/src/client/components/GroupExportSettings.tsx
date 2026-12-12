@@ -3,14 +3,13 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupMethods } from '../../shared/groups-contract.js';
 import { groupKey, type GroupRecord } from '../../shared/groups.js';
-import type { BotKey } from '../../shared/identity.js';
+import { type BotKey, sameBot } from '../../shared/identity.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { type GroupActions, unwrapGroup } from '../groups-state.js';
 import styles from '../styles/groups.module.css';
 
 type ExportSettings = Extract<Awaited<ReturnType<GroupMethods['getExportApprovalSettings']>>, { ok: true }>['value'];
-const sameBot = (a: BotKey, b: BotKey) => a.botId === b.botId && a.botCreatedAt === b.botCreatedAt;
 
 export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
   group: GroupRecord;
@@ -48,14 +47,14 @@ export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
   const nameOf = (bot: BotKey) => bots.find(row => row.id === bot.botId && row.createdAt === bot.botCreatedAt)?.name
     ?? settings?.readers.find(row => sameBot(row.bot, bot))?.name ?? bot.botId;
   const refresh = () => { setProblem(undefined); setAttempt(value => value + 1); };
-  const save = async (bot: BotKey, enabled: boolean, snapshot: ExportSettings) => {
+  const update = async (change: () => Promise<void>) => {
     if (lock.current) return;
     lock.current = true;
     setBusy(true);
     setProblem(undefined);
     setSelected(undefined);
     try {
-      unwrapGroup(await actions.remote().setExportApproval(groupKey(group), bot, enabled, snapshot.groupRevision, snapshot.membershipRevision));
+      await change();
     } catch (error) {
       if (mounted.current) setProblem(hasOperationCode(error, 'conflict') ? 'changed' : 'save');
     } finally {
@@ -65,14 +64,16 @@ export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
       if (mounted.current) setBusy(false);
     }
   };
-  const saveAll = async (snapshot: ExportSettings) => {
+  const save = (bot: BotKey, enabled: boolean, snapshot: ExportSettings) => update(async () => {
+    unwrapGroup(await actions.remote().setExportApproval(groupKey(group), bot, enabled, snapshot.groupRevision, snapshot.membershipRevision));
+  });
+  const revokeRelay = (guest: BotKey, via: BotKey, snapshot: ExportSettings) => update(async () => {
+    unwrapGroup(await actions.remote().revokeRelayApproval(groupKey(group), guest, via, snapshot.groupRevision, snapshot.membershipRevision));
+  });
+  const saveAll = (snapshot: ExportSettings) => {
     const targets = snapshot.eligibleBots.filter(bot => !snapshot.enabledBots.some(row => sameBot(row, bot)));
-    if (lock.current || !snapshot.canEnable || !targets.length) return;
-    lock.current = true;
-    setBusy(true);
-    setProblem(undefined);
-    setSelected(undefined);
-    try {
+    if (!snapshot.canEnable || !targets.length) return;
+    return update(async () => {
       let revision = snapshot.groupRevision;
       const membershipRevision = snapshot.membershipRevision;
       for (const bot of targets) {
@@ -81,14 +82,7 @@ export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
         );
         revision = typeof updated?.revision === 'number' ? updated.revision : revision + 1;
       }
-    } catch (error) {
-      if (mounted.current) setProblem(hasOperationCode(error, 'conflict') ? 'changed' : 'save');
-    } finally {
-      if (mounted.current) setAttempt(value => value + 1);
-      await Promise.allSettled([onSaved(), actions.catalog.refresh(), actions.messageView(groupKey(group)).refresh()]);
-      lock.current = false;
-      if (mounted.current) setBusy(false);
-    }
+    });
   };
   const confirm = selected && settings && selected.settings.groupRevision === settings.groupRevision &&
     selected.settings.membershipRevision === settings.membershipRevision && settings.canEnable ? selected : undefined;
@@ -126,6 +120,24 @@ export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
           </li>;
         })}
       </ul>
+      {Boolean(settings.relayApprovals?.length) && <>
+        <h4>{t('groups.relay.approvals')}</h4>
+        <p>{t('groups.relay.approvalsHint')}</p>
+        <ul className={styles.exportPolicyList}>
+          {settings.relayApprovals?.map(({ guest, via, toolsOnly }) => {
+            const names = { guest: nameOf(guest), via: nameOf(via) };
+            return <li key={JSON.stringify([guest, via])} data-relay-approval="" data-relay-guest={guest.botId} data-relay-via={via.botId}>
+              <span className={styles.exportPolicyMember}>
+                <strong>{t('groups.relay.always', names)}</strong>
+                <small data-relay-scope={toolsOnly ? 'tools' : 'all'}>{t(toolsOnly ? 'groups.relay.scopeTools' : 'groups.relay.scopeAll')}</small>
+              </span>
+              <Button type="button" variant="ghost" size="sm" data-revoke-relay-approval="" disabled={busy}
+                aria-label={t('groups.relay.revokeLabel', names)}
+                onClick={() => { void revokeRelay(guest, via, settings); }}>{t('groups.relay.revoke')}</Button>
+            </li>;
+          })}
+        </ul>
+      </>}
     </>}
     {confirm && <fieldset ref={confirmation} tabIndex={-1} className={styles.exportPolicyConfirm} aria-label={t('groups.export.policyConfirm', { bot: nameOf(confirm.bot) })}>
       <p>{t('groups.export.policyReaders', { bot: nameOf(confirm.bot), members: confirm.settings.readers.map(row => row.name).join(t('groups.export.policyReaderSeparator')) })}</p>

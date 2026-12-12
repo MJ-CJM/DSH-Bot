@@ -38,8 +38,11 @@ export class GroupsRemote extends TypertRemoteService {
   @Remote async reviewExport(group: GroupKey, deliveryId: string) {
     this.owner(); return this.groups.exportReview.review(group, deliveryId, this.ctx.invocation?.signal);
   }
-  @Remote async decideExport(group: GroupKey, deliveryId: string, token: string, allow: boolean | 'always') {
+  @Remote async decideExport(group: GroupKey, deliveryId: string, token: string, allow: boolean | 'always' | 'relay-always' | 'relay-tools') {
     this.owner(); return this.groups.exportReview.decide(group, deliveryId, token, allow, this.ctx.invocation?.signal);
+  }
+  @Remote async revokeRelayApproval(group: GroupKey, guest: BotKey, via: BotKey, expectedRevision: number, expectedMembershipRevision: number) {
+    this.owner(); return this.groups.exportSettings.revokeRelay(group, guest, via, expectedRevision, expectedMembershipRevision, this.ctx.invocation?.signal);
   }
   @Remote async revokeExport(group: GroupKey, bot: BotKey) {
     this.owner(); return this.groups.exportReview.revoke(group, bot);

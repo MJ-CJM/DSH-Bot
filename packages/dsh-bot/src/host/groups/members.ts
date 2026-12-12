@@ -288,7 +288,7 @@ export class GroupMembers {
         ...(resolvedStarterPrompt !== undefined ? { starterPrompt: resolvedStarterPrompt } : {}),
         revision: g.revision + 1,
         membershipRevision: g.membershipRevision + Number(membershipChanged),
-        ...(membershipChanged ? { exportApprovals: [] } : {}),
+        ...(membershipChanged ? { exportApprovals: [], ...(g.relayApprovals ? { relayApprovals: [] } : {}) } : {}),
         updatedAt: at,
         state: 'recovery_needed' as const,
       };

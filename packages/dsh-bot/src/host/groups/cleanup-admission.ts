@@ -1,3 +1,4 @@
+import { activeRelayApproval } from './relay-approval.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
@@ -277,7 +278,8 @@ function guestResultPermit(state: GroupState, group: GroupRecord, root: Agent, k
         row?.state === 'delivered' && isDeepStrictEqual(row.envelope, envelope);
     }
     if (review) return privateResult && reviewedResult(kernel, d, envelope, review, grant);
-    return !grant && d.state === 'running' && state.workers.get(source)?.deliveryId === d.id;
+    return d.state === 'running' && state.workers.get(source)?.deliveryId === d.id &&
+      (!grant || privateResult && !!activeRelayApproval(state, turn, d, binding.sourceVersions));
   } });
   return permit;
 }
