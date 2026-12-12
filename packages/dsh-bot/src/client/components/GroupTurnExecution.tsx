@@ -1,6 +1,6 @@
 import { defaultStatisticsTurn, statisticsDeliveries } from '../group-statistics.js';
 import { stopDisplayedMember, stopDisplayedTurn } from '../group-member-stop.js';
-import { RelayDetails } from './RelayDetails.js';
+import { GroupRelayDetails } from './RelayDetails.js';
 import { GroupMemberStatistics } from './GroupStatistics.js';
 import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
 import { Fragment, useCallback, useId, useRef, useState, useSyncExternalStore } from 'react';
@@ -126,8 +126,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
     {exportState === 'groups.export.expiredStatus' && <GroupExportQueueLink view={view} actions={actions} stale t={t} />}
     {turn.memoryStatusOnly && <p role="status">{t('groups.memoryStatus.summary', groupMemoryWriteCounts(deliveries))}</p>}
     <div id={bodyId} hidden={!expanded}>
-      {expanded && turn.guestQuestion?.via && <RelayDetails actions={actions} request={{ kind: 'group', group: key, turnId: turn.id }}
-        revision={JSON.stringify([view.group.membershipRevision, turn.revision, ...turnDeliveries.map(d => d.revision)])} t={t} />}
+      {expanded && <GroupRelayDetails actions={actions} view={view} turn={turn} deliveries={turnDeliveries} t={t} />}
       {turn.state === 'paused' && <p role="status">{t('execution.budgetPaused')} <button type="button" disabled={disabled} onClick={() => {
         void perform(async () => unwrapGroup(await actions.remote().continueTurn(key, turn.id, turn.revision)));
       }}>{t('execution.continue')}</button></p>}

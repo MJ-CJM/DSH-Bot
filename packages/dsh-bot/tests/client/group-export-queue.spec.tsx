@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { GroupExportQueue } from '../../src/client/components/GroupExportQueue.js';
 import { GroupExportSettings } from '../../src/client/components/GroupExportSettings.js';
@@ -327,6 +327,30 @@ it('reconciles an uncertain decision from the exact published or rejected delive
   } finally { await f.close(); }
 });
 
+it('opens the next question normally after clearing the last receipt', async () => {
+  const f = await mount();
+  try {
+    const pending = f.data.deliveries[0];
+    assert.isDefined(pending);
+    f.data.deliveries = [pending];
+    await f.render();
+    await click(button(f.row(0), f.t('groups.export.reject')));
+    f.data.deliveries = [{ ...pending, reasonCode: 'export-rejected', exportFlowId: undefined, revision: 2 }];
+    await f.render();
+    expect(f.element.textContent).not.toContain(f.t('groups.export.batchHint'));
+    expect(button(f.element, f.t('groups.export.receiptCount', { count: 1 }))).toBeTruthy();
+    await click(button(f.element, f.t('groups.export.clearReceipts')));
+    f.data.deliveries.push({ ...pending, id: 'delivery:7', turnId: 'turn:2', exportFlowId: crypto.randomUUID() });
+    await f.render();
+    const toggle = f.element.querySelector<HTMLButtonElement>('[data-export-queue-toggle]');
+    assert.isNotNull(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await click(toggle);
+    expect(f.row(7)).toBeTruthy();
+    expect(f.reviewExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
 it('rechecks an unchanged pending decision with a fresh Host preview and no selection', async () => {
   const f = await mount();
   try {
@@ -337,6 +361,41 @@ it('rechecks an unchanged pending decision with a fresh Host preview and no sele
     expect(f.reviewExport).toHaveBeenCalledTimes(2);
     expect(f.row(0).querySelector('pre')).not.toBeNull();
     expect(f.row(0).querySelector<HTMLInputElement>('input')?.checked).toBe(false);
+    expect(f.decideExport).toHaveBeenCalledTimes(1);
+  } finally { await f.close(); }
+});
+
+it.each(['en', 'zh'] as const)('%s explains private relay recipients without offering ordinary member approval', async language => {
+  const f = await mount(language);
+  try {
+    const [turn] = f.data.turns, [outside, member] = f.data.deliveries;
+    assert.isDefined(turn); assert.isDefined(outside); assert.isDefined(member);
+    assert.isDefined(outside.exportFlowId); assert.isDefined(member.exportFlowId);
+    const via = { name: 'Guide', bot: member.bot, memberId: member.memberId, botRevision: 1, presetId: member.presetId };
+    expect(f.element.textContent).toContain(f.t('groups.export.batchHint'));
+    turn.guestQuestion = { name: 'Scout', bot: outside.bot, via };
+    f.data.deliveries = [outside];
+    await f.render();
+    expect(f.element.textContent).not.toContain(f.t('groups.export.batchHint'));
+    expect(button(f.element, f.t('groups.relay.handoffCount', { count: 1 }))).toBeTruthy();
+    f.reviewExport.mockResolvedValueOnce({ ok: true, value: { token: 'a'.repeat(64), deliveryRevision: 1,
+      flowId: outside.exportFlowId, groupName: f.data.group.name, recipients: [{ bot: via.bot, name: via.name }],
+      sourceKind: 'local-tool', content: 'Only for Guide' } });
+    await click(button(f.row(0), f.t('groups.relay.reviewHandoff', { sender: via.name })));
+    expect(f.row(0).textContent).toContain(f.t('groups.relay.handoffNotice', { sender: via.name }));
+    expect(f.element.querySelector('[data-send-always], [data-send-selection-always]')).toBeNull();
+    await click(button(f.row(0), f.t('groups.relay.approveHandoff', { sender: via.name })));
+    f.data.deliveries = [member];
+    await f.render();
+    f.reviewExport.mockResolvedValueOnce({ ok: true, value: { token: 'b'.repeat(64), deliveryRevision: 1,
+      flowId: member.exportFlowId, groupName: f.data.group.name, recipients: f.data.members.map(m => ({ bot: m.bot, name: m.bot.botId })),
+      sourceKind: 'local-tool', content: 'Report to the group' } });
+    await f.preview(1);
+    expect(f.element.textContent).not.toContain(f.t('groups.export.batchHint'));
+    expect(f.row(1).textContent).toContain(f.t('groups.relay.reportNotice', { guest: 'Scout' }));
+    expect(f.row(1).textContent).not.toContain(f.t('groups.export.noticeLocalTool'));
+    await f.select(1);
+    expect(f.element.querySelector('[data-send-always], [data-send-selection-always]')).toBeNull();
     expect(f.decideExport).toHaveBeenCalledTimes(1);
   } finally { await f.close(); }
 });

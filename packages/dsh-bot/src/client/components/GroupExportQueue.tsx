@@ -114,7 +114,8 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
     return { ...scoped, [delivery.id]: { ...(before?.identity === expected ? before : {}), identity: expected, delivery, selected: checked } };
   });
   const selected = pendingRows.filter(delivery => { const item = current(delivery); return list?.ids.includes(delivery.id) && !handoff(delivery) && item.preview && item.selected && !item.receipt; });
-  const pendingCount = pendingRows.filter(delivery => !finished(current(delivery).receipt)).length;
+  const pending = pendingRows.filter(delivery => !finished(current(delivery).receipt));
+  const pendingCount = pending.length;
   const laterCount = pendingRows.filter(delivery => current(delivery).later && !current(delivery).receipt).length;
   const focusReceipt = (deliveryId: string) => {
     const node = [...(region.current?.querySelectorAll<HTMLElement>('[data-export-receipt]') ?? [])].find(element => element.dataset.exportReceipt === deliveryId);
@@ -270,11 +271,10 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       onClick={() => { void reviewRound(candidates); }}>{t('groups.export.reviewRound', { count: candidates.length })}</button>;
   const batchPreview = selected[0] && current(selected[0]).preview;
   const batchHasGuest = selected.some(row => Boolean(turnsById.get(row.turnId)?.guestQuestion));
-  const noticeKey = (preview?: Preview) => preview?.sourceKind === 'private-memory'
-    ? 'groups.export.noticeMemory'
-    : preview?.sourceKind === 'local-tool'
-      ? 'groups.export.noticeLocalTool'
-      : 'groups.export.notice';
+  const queueLabel = !pendingCount ? t('groups.export.receiptCount', { count: rows.length })
+    : t(pending.every(handoff) ? 'groups.relay.handoffCount' : 'groups.export.queueCount', { count: pendingCount });
+  const showMemberHint = !list?.batch && listed.some(row => statuses.get(row.id) === 'pending' && !current(row).receipt)
+    && listed.every(row => !turnsById.get(row.turnId)?.guestQuestion);
   return <section ref={region} tabIndex={-1} className={styles.exportQueue} aria-label={t('groups.export.queue')} data-group-export-queue={view.group.id}>
     {rows.length > 0 && <>
       <div className={styles.exportQueueHeader} data-export-queue-header="">
@@ -283,7 +283,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
             if (list) setList(undefined);
             else if (autoPreviewLatest && latestBatch.length > 0 && latestBatch.length === pendingCount) void reviewRound(latestBatch, 1);
             else openAll();
-          }}>{t('groups.export.queueCount', { count: pendingCount })}</button>
+          }}>{queueLabel}</button>
         {!list && batchButton(latestBatch)}
         {list && outsideCount > 0 && <button type="button" className={styles.exportQueuePill} data-other-replies="" disabled={busy} onClick={openAll}>{t('groups.export.showOtherPending', { count: outsideCount })}</button>}
       </div>
@@ -298,7 +298,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       {typeof staleResult === 'string' ? t(`groups.export.closeExpiredResult.${staleResult}`) : t('groups.export.closeExpiredResult.closed', { count: staleResult.closed })}
     </p>}
     {list && listed.length > 0 && <div id={listId} className={styles.exportQueueList}>
-      {!list.batch && <p className={styles.exportQueueMeta}>{t('groups.export.batchHint')}</p>}
+      {showMemberHint && <p className={styles.exportQueueMeta}>{t('groups.export.batchHint')}</p>}
       {turns.map(turnId => {
         const turn = turnsById.get(turnId);
         const question = view.messages.find(message => message.id === turn?.inputMessageId)?.text;
@@ -308,17 +308,19 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
           return itemPreview ? [itemPreview] : [];
         }) : [];
         const common = commonPreviews[0];
-        const commonNoticeKey = commonPreviews.some(itemPreview => itemPreview.sourceKind === 'private-memory')
-          ? 'groups.export.noticeMemory'
-          : commonPreviews.some(itemPreview => itemPreview.sourceKind === 'local-tool')
-            ? 'groups.export.noticeLocalTool'
-            : 'groups.export.notice';
+        const reportNotice = (previews: Preview[]) => {
+          // A relay can inherit restrictions from an answer without calling tools itself.
+          const guest = turn?.guestQuestion;
+          if (guest?.via) return t('groups.relay.reportNotice', { guest: guest.name });
+          if (previews.some(p => p.sourceKind === 'private-memory')) return t('groups.export.noticeMemory');
+          return t(previews.some(p => p.sourceKind === 'local-tool') ? 'groups.export.noticeLocalTool' : 'groups.export.notice');
+        };
         return <section key={turnId} className={styles.exportQueueTurn} aria-label={t('groups.export.round', { round: view.turns.findIndex(row => row.id === turnId) + 1 })}>
           <div className={styles.exportQueueHeader}><h4>{t('groups.export.round', { round: view.turns.findIndex(row => row.id === turnId) + 1 })}</h4>
             {!list.batch && batchButton(candidatesFor(turnId).filter(row => list.ids.includes(row.id)))}</div>
           {question && <p className={styles.exportQueueQuestion}>{question}</p>}
           {common && <><p className={styles.exportQueueMeta}>{t('groups.export.scope', { group: common.groupName, members: formatList(common.recipients.map(reader => reader.name), t('activity.locale')) })}</p>
-            <p className={styles.exportQueueMeta}>{t(commonNoticeKey)}</p></>}
+            <p className={styles.exportQueueMeta}>{reportNotice(commonPreviews)}</p></>}
           {turnRows.map(delivery => {
             const item = current(delivery), preview = item.preview, receipt = item.receipt;
             const recipient = handoff(delivery);
@@ -345,7 +347,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
               {!receipt && preview && <>
                 {!list.batch && <><p className={styles.exportQueueMeta}>{recipient ? t('groups.relay.handoffScope', { sender: preview.recipients[0]?.name }) :
                   t('groups.export.scope', { group: preview.groupName, members: formatList(preview.recipients.map(row => row.name), t('activity.locale')) })}</p>
-                <p className={styles.exportQueueMeta}>{recipient ? t('groups.relay.handoffNotice', { sender: recipient.name }) : t(noticeKey(preview))}</p></>}
+                <p className={styles.exportQueueMeta}>{recipient ? t('groups.relay.handoffNotice', { sender: recipient.name }) : reportNotice([preview])}</p></>}
                 {/* biome-ignore lint/a11y/noNoninteractiveTabindex: Complete private reply is keyboard-readable plain text, never Markdown. */}
                 <pre tabIndex={0} className={styles.exportBody}>{preview.content}</pre>
                 {!list.batch && <div className={styles.exportQueueActions}>
@@ -383,6 +385,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       </>}
       {clearableReceipts.length > 0 && <button type="button" className={styles.exportSecondaryBtn} disabled={busy} onClick={() => {
         const ids = new Set(clearableReceipts.map(item => item.delivery.id));
+        if (!listed.some(row => !ids.has(row.id))) setList(undefined);
         setItems(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.has(id))));
         setAnnouncement('');
       }}>{t('groups.export.clearReceipts')}</button>}

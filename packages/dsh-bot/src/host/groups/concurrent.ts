@@ -1,5 +1,6 @@
 import { markRelay, readRelayAnswer, assertRelayMember } from './relay-answer.js';
 import { bindRelayPrompt } from './cleanup-admission.js';
+import { workerResult } from './worker-result.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -197,13 +198,18 @@ export class ConcurrentGroups {
   private async deliver(t: GroupTurn, d0: GroupDelivery, controller: AbortController) {
     const admission = new AbortController();
     this.state.inputAdmissions.set(d0.id, admission);
-    let nativeDispatchStarted = false;
+    let nativeDispatchStarted = false, refusedFollowup = false;
     let activation: SubagentActivation | undefined, childId: string | undefined, runId: string | undefined;
+    let disposal: Promise<void> | undefined;
     let acceptedMessageId: string | undefined;
     let releaseEvents = () => {}, timer: ReturnType<typeof setTimeout> | undefined;
     const cleanupErrors: unknown[] = [];
     const stop = () => {
-      if (activation) { void activation.dispose().catch(() => {}); return; }
+      if (activation) {
+        disposal ??= activation.dispose();
+        void disposal.catch(() => {});
+        return;
+      }
       if (!childId) return;
       const root = this.state.roots.get(t.group.groupId);
       if (!root) return;
@@ -279,7 +285,8 @@ export class ConcurrentGroups {
       if ((await this.state.bot(prepared.d.bot)).updatedAt !== prepared.d.botRevision) { controller.abort('bot-changed'); throw new OperationError('conflict'); }
       await this.state.queue.run(async () => this.state.putDelivery({ ...need(this.state.table('deliveries').get(d0.id)), state: 'running', nativeRunId: runId, childMessageId: acceptedMessageId, ...(t.guestQuestion ? { acceptedAt: Date.now() } : {}) }));
       if (t.guestQuestion?.via) await markRelay(this.state, g, t, d0.ordinal === 0 ? 'request' : 'reply', controller.signal);
-      const result = await (activation?.result ?? end);
+      const result = await workerResult(this.state, childId, acceptedMessageId, activation?.result ?? end, controller.signal, admission);
+      refusedFollowup = !activation && result.stopReason === 'refusal';
       this.state.settledInputs.add(d0.id);
       await this.runner.recordDeliveryResult(t, d0.id, prepared, childId, result, controller.signal);
     } catch (error) {
@@ -295,11 +302,11 @@ export class ConcurrentGroups {
       admission.abort(); clearTimeout(timer); releaseEvents(); controller.signal.removeEventListener('abort', stop);
       try {
         try {
-          await activation?.dispose();
+          await (disposal ?? activation?.dispose());
         } catch (error) {
           cleanupErrors.push(error);
         }
-        if (controller.signal.aborted && childId) {
+        if ((controller.signal.aborted || refusedFollowup) && childId) {
           const root = this.state.roots.get(t.group.groupId);
           if (root && typeof this.state.ctx.subagents?.drainChildren === 'function') {
             try {

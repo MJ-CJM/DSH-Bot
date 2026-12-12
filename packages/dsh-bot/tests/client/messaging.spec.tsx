@@ -5,6 +5,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { MessageCard, messageDefinition, messageGroupTree, messageLabel, messageText } from '../../src/client/messaging.js';
+import { RelayDetails } from '../../src/client/components/RelayDetails.js';
 import type { GroupActions } from '../../src/client/groups-state.js';
 import { messageSourceSchema } from '../../src/shared/messaging.js';
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
@@ -115,6 +116,56 @@ describe('B05 formal message projection and keyboard cards', () => {
       await render(source.fromSessionId); await act(async () => finish(value));
       expect(container.querySelector('[data-group-relay-details]')).toBeNull(); expect(container.textContent).not.toContain('PERMITTED QUESTION');
     } finally { await act(async () => root.unmount()); container.remove(); }
+  });
+  it('retries a failed receipt in place, without exposing raw teammate data or transport errors', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const container = document.createElement('div'), root = createRoot(container);
+    const data = { ...node.data, source: { ...source, groupRelayReceipt: true as const } };
+    const getRelayDetails = vi.fn().mockRejectedValueOnce(Error('private details')).mockResolvedValueOnce({
+      ok: true, value: { sender: 'Guide', guest: 'Scout', question: { state: 'readable', text: 'Original question' } },
+    });
+    const groups = { remote: () => ({ getRelayDetails }), catalog: { getSnapshot: () => ({ pollIntervalMs: 60_000 }) } } as unknown as GroupActions;
+    try {
+      await act(async () => root.render(<MessageCard node={{ ...node, data }} t={key => (zh.ui as Record<string, string>)[key] ?? key} groups={groups} sessionId={source.toSessionId} />));
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')?.click());
+      expect(container.querySelector('[role=status]')?.textContent).toBe(zh.ui['groups.relay.unavailable']);
+      expect(container.textContent).not.toMatch(/private details|方案风险/);
+      const retry = container.querySelector<HTMLButtonElement>('[data-group-relay-details] button');
+      expect(retry?.textContent).toBe(zh.ui['actions.retry']);
+      await act(async () => retry?.click());
+      expect(getRelayDetails).toHaveBeenCalledTimes(2);
+      expect(getRelayDetails.mock.calls[1]).toEqual(getRelayDetails.mock.calls[0]);
+      expect(container.querySelector('[data-relay-part=question] dd')?.textContent).toBe('Original question');
+      expect(container.querySelector('[data-group-relay-details] button')).toBeNull();
+    } finally { await act(async () => root.unmount()); }
+  });
+  it('keeps each group relay part separate and refreshes permissions when retrying an unavailable part', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const container = document.createElement('div'), root = createRoot(container);
+    const value = { sender: 'Guide', guest: 'Scout', question: { state: 'readable', text: 'Question' },
+      answer: { state: 'unavailable' }, report: { state: 'pending' } };
+    const getRelayDetails = vi.fn().mockResolvedValueOnce({ ok: true, value }).mockResolvedValueOnce({ ok: true,
+      value: { ...value, question: { state: 'restricted' }, answer: { state: 'readable', text: 'Reply' } } });
+    const actions = { remote: () => ({ getRelayDetails }), catalog: { getSnapshot: () => ({ pollIntervalMs: 60_000 }) } } as unknown as GroupActions;
+    const request = { kind: 'group' as const, group: { groupId: 'g', groupCreatedAt: 1 }, turnId: 't' };
+    const body = (part: string) => container.querySelector(`[data-relay-part=${part}] dd`)?.textContent;
+    try {
+      await act(async () => root.render(<RelayDetails actions={actions} request={request} t={key => (zh.ui as Record<string, string>)[key] ?? key} />));
+      expect(body('question')).toBe('Question');
+      expect(body('answer')).toBe(zh.ui['groups.relay.unavailable']);
+      expect(body('report')).toBe(zh.ui['groups.relay.pending']);
+      await act(async () => container.querySelector('button')?.click());
+      expect(body('question')).toBe(zh.ui['groups.relay.restricted']);
+      expect(body('answer')).toBe('Reply');
+      expect(container.querySelector('button')).toBeNull();
+      getRelayDetails.mockResolvedValueOnce({ ok: true, value: { ...value, answer: { state: 'restricted' } } });
+      const render = (answerReceipt: boolean) => act(async () => root.render(<RelayDetails actions={actions} request={request}
+        revision="2" answerReceipt={answerReceipt} t={key => (zh.ui as Record<string, string>)[key] ?? key} />));
+      await render(true);
+      expect(body('answer')).toBe(zh.ui['groups.relay.privateAnswer']);
+      await render(false);
+      expect(body('answer')).toBe(zh.ui['groups.relay.restricted']);
+    } finally { await act(async () => root.unmount()); }
   });
   it('keeps teammate messages out of the folded Turn process', () => {
     // Received messages are the Turn's input, like a user message; the sender's notice stays in its Turn.

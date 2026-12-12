@@ -15,6 +15,8 @@ import { groupDeliverySchema, groupKey, groupViewSchema, GROUP_ROOT_PRESET, type
 import { groupExportReviewStatus } from '../src/shared/group-export-review.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
 import { flowFixture } from './deepening/managed-flow-fixture.js';
+import { bindings } from '../src/host/data-flow/agent-binding.js';
+import { beginMemberStep, cleanMember } from '../src/host/groups/cleanup-admission.js';
 import { MemoryLineage } from '../src/host/data-flow/lineage.js';
 import { createMemoryTools } from '../src/host/memory/tools.js';
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], verifyRoot = false) {
@@ -1168,7 +1170,7 @@ it('only delivers the explicitly addressed owner question to a guest and publish
   } finally { await x.close(); }
 });
 
-it('routes an owner handoff through the quoted member, sends only the authorized question, and gates the exact outside answer', async () => {
+it.each([false, true])('routes an owner handoff through the quoted member, sends only the authorized question, and gates the exact outside answer (unrelated stop %s)', async stopped => {
   const x = await flowFixture(), guest = { botId: 'visitor', botCreatedAt: 5 };
   x.current.set('beta', beta.botCreatedAt);
   x.current.set('visitor', guest.botCreatedAt);
@@ -1176,7 +1178,14 @@ it('routes an owner handoff through the quoted member, sends only the authorized
     await withIntegrations(async f => {
       const s = await fixture(f);
       try {
-        Object.assign(f.registry, x.registry(), { onboardingSnapshot: (id: string, generation: number) => {
+        if (stopped) {
+          await x.f.bots.create({ id: 'unrelated', name: 'Other' }, 3);
+          const { BotMemoryService } = await import('../src/host/memory/service.js');
+          await new BotMemoryService(x.f.store, 'unrelated').save({ content: 'Unrelated private memory' });
+          await x.f.store.removeByBot('unrelated');
+          expect(x.f.kernel.blocked).toBe(true);
+        }
+        Object.assign(f.registry, x.registry(), { botSnapshot: (id: string) => f.bots.get(id), onboardingSnapshot: (id: string, generation: number) => {
           const bot = f.bots.get(id); return bot?.createdAt === generation ? bot : undefined;
         } });
         f.registry.config.groupTaskTimeoutMs = 10000;
@@ -1193,6 +1202,22 @@ it('routes an owner handoff through the quoted member, sends only the authorized
         await expect(s.groups.sendOwner(key, request)).rejects.toMatchObject({ code: 'dsh-bot/relay-topic-required' });
         const native = (text: string, protect = false) => s.start.mockImplementationOnce(async ({ childId, request }) => {
           const prompt = need(request.prompt[0]).text;
+          if (stopped && request.agentPreset === 'bot-alpha') {
+            const { agent, value, scope } = f.createAgent(need(childId));
+            value.session = Session.create(agent.id, undefined, { version: 4, id: agent.id, createdAt: 4, origin: 'subagent',
+              isSeeded: false, parentSession: request.parent.session.id, agentPreset: request.agentPreset });
+            await scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { value.ctx = ctx; } }).await();
+            bindings.set(agent, alpha);
+            try {
+              await f.ctx.serial(scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' });
+              const step = (text: string) => beginMemberStep(x.f.kernel, agent, [], [
+                createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }),
+              ], 1, 1);
+              expect(cleanMember(x.f.kernel, agent, [])?.localOnly).toBe(protect);
+              expect(step(prompt + ' substituted')).toBeUndefined();
+              expect(step(prompt)?.owner).toEqual(alpha);
+            } finally { bindings.delete(agent); }
+          }
           if (request.agentPreset === 'bot-visitor') {
             expect(prompt).toContain('toolchain');
             expect(prompt).not.toContain('UNRELATED_PRIVATE_GROUP_HISTORY');
@@ -1239,7 +1264,7 @@ it('routes an owner handoff through the quoted member, sends only the authorized
             expect(view.messages.filter(m => m.turnId === t.id && m.speaker)).toHaveLength(0);
             const preview = await s.groups.exportReview.review(key, held.id);
             expect(preview.recipients.map(r => r.bot)).toEqual([alpha]);
-            if (path !== 'deny') native('Alpha published answer using Jarvis');
+            if (path !== 'deny') native('Alpha published answer using Jarvis', true);
             await s.groups.exportReview.decide(key, held.id, preview.token, path !== 'deny');
             view = await settle(t.id);
             if (path !== 'deny') {
@@ -1276,7 +1301,16 @@ it('routes an owner handoff through the quoted member, sends only the authorized
           const d = need(s.domain.table('deliveries').get(t.id + ':1')), copy = need(s.domain.table('deliveries').get(t.id + ':0')?.relayAnswerFlowId);
           expect(x.flow.get(copy).envelope?.binding.target).toEqual({ kind: 'bot', bot: alpha });
           expect(x.flow.get(need(d.inputFlowId)).envelope?.content).not.toContain('JARVIS_RAW_REPLY');
-          if (i > 0) expect(x.flow.label(need(d.childSessionId)).readers).toEqual([]);
+          if (i > 0) {
+            expect(x.flow.label(need(d.childSessionId)).readers).toEqual([]);
+            const record = x.flow.get(copy);
+            // A consumed grant for the later group post cannot stand in for the original handoff.
+            const flows = x.f.kernel.domain.table('flows');
+            const other = need([...flows.entries()].find(([, row]) => row.grantUse && row.grantUse !== record.grantUse));
+            await flows.put(copy, { ...record, grantUse: other[1].grantUse });
+            try { expect(() => x.flow.deliveredBotResult(copy, guest, alpha)).toThrow(); }
+            finally { await flows.put(copy, record); }
+          }
         }
       } finally { await s.close(); }
     });

@@ -3,13 +3,13 @@ import type { EgressTarget } from '../../shared/data-flow.js';
 import { groupKey, type GroupDelivery, type GroupRecord, type GroupTurn } from '../../shared/groups.js';
 import { relayDetailsRequestSchema, type RelayDetails, type RelayDetailsRequest, type RelayPart } from '../../shared/group-relay-details.js';
 import { sameBot, type BotKey } from '../../shared/identity.js';
-import { digest, need, OperationError, parse } from '../common/operations.js';
+import { need, OperationError, parse } from '../common/operations.js';
 import { ExportAuthorizationRequired } from '../data-flow/egress.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { groupRelayMarker, scopedMessageId } from '../messaging/scoped-projection.js';
+import { assertRelayHistory, readDeliveredRelay } from './cleanup-admission.js';
 import { audience } from './data-flow.js';
 import { textOf } from './model.js';
-import { assertRelayMember, readRelayAnswer } from './relay-answer.js';
 import { relayWorkId } from './relay-receipts.js';
 import type { GroupState } from './state.js';
 
@@ -45,26 +45,15 @@ export function deliveredQuestionText(prompt: string): string {
   return json.question;
 }
 
-function questionPart(state: GroupState, turn: GroupTurn, first: GroupDelivery, target: EgressTarget): RelayPart {
+function questionPart(state: GroupState, group: GroupRecord, turn: GroupTurn, first: GroupDelivery, target: EgressTarget): RelayPart {
   if (first.acceptedAt === undefined) return { state: 'pending' };
-  const flow = need(outlets(state.registry)), row = flow.get(need(first.inputFlowId)), e = row.envelope;
-  if (row.state !== 'delivered' || !e || e.outlet !== 'group-input' || !sameBot(e.binding.bot, first.bot) ||
-      e.binding.target.kind !== 'bot' || !sameBot(e.binding.target.bot, first.bot) ||
-      first.inputFlowSessionId !== 'guest-question-' + digest([turn.group, turn.id, turn.inputMessageId, turn.guestQuestion, e.content]) ||
-      e.binding.invocation !== first.inputFlowSessionId + '/' + first.id) return unavailable();
-  flow.checker.check({ ...e, binding: { ...e.binding, target } });
-  return { state: 'readable', text: deliveredQuestionText(e.content) };
+  return { state: 'readable', text: deliveredQuestionText(readDeliveredRelay(state, group, turn, first, target)) };
 }
 
 function answerPart(state: GroupState, group: GroupRecord, turn: GroupTurn, first: GroupDelivery,
   member: GroupDelivery | undefined, target: EgressTarget): RelayPart {
   if (first.answeredAt === undefined || member?.acceptedAt === undefined) return { state: 'pending' };
-  const flow = need(outlets(state.registry)), answer = readRelayAnswer(state, group, turn, member);
-  const e = need(flow.get(answer.id).envelope);
-  // readRelayAnswer validates the exact delivered copy for A. A's consumed grant cannot authorize other readers.
-  if (target.kind !== 'bot' || !sameBot(target.bot, member.bot))
-    flow.checker.check({ ...e, binding: { ...e.binding, target } });
-  return { state: 'readable', text: answer.text };
+  return { state: 'readable', text: readDeliveredRelay(state, group, turn, first, target, member) };
 }
 
 function reportPart(state: GroupState, turn: GroupTurn, member: GroupDelivery | undefined, target: EgressTarget): RelayPart {
@@ -72,12 +61,14 @@ function reportPart(state: GroupState, turn: GroupTurn, member: GroupDelivery | 
   const flow = need(outlets(state.registry));
   for (const [id, row] of flow.kernel.domain.table('flows').entries()) {
     const e = row.envelope;
-    if (!e || row.state !== 'delivered' || e.outlet !== 'group-result' || !sameBot(e.binding.bot, member.bot) ||
+    if (!e || row.id !== id || row.state !== 'delivered' || e.outlet !== 'group-result' || !sameBot(e.binding.bot, member.bot) ||
+        (row.grantUse && flow.kernel.domain.table('ops').get(id)?.grantUse !== row.grantUse) ||
         e.binding.invocation !== member.childSessionId + '/' + member.id + ':result' ||
         e.binding.target.kind !== 'group' || e.binding.target.groupId !== turn.group.groupId ||
         e.binding.target.groupCreatedAt !== turn.group.groupCreatedAt) continue;
     const message = JSON.parse(e.content) as UserMessage, source = message.source;
     if (message.id !== member.outputMessageId || source.kind !== 'dsh-bot-group' || !source.relayReply || source.guestReply ||
+        source.replyTo !== turn.inputMessageId || source.causeId !== turn.id || source.childSessionId !== undefined ||
         source.group.groupId !== turn.group.groupId || source.group.groupCreatedAt !== turn.group.groupCreatedAt ||
         source.turnId !== turn.id || source.memberId !== member.memberId || !sameBot(source.speaker.bot, member.bot) ||
         !message.content.every(block => block.type === 'text')) continue;
@@ -103,19 +94,22 @@ export async function readRelayDetails(state: GroupState, raw: RelayDetailsReque
   await Promise.all([state.bot(initial.bot), state.bot(initial.via.bot)]);
   signal?.throwIfAborted(); state.check();
   const { group, turn, viewer, phase } = scope();
-  const guest = need(turn.guestQuestion), via = assertRelayMember(state, turn);
-  if (group.id !== turn.group.groupId || group.createdAt !== turn.group.groupCreatedAt || group.state !== 'ready' || group.supergroup ||
-      state.members(group).some(m => m.removedAt === undefined && sameBot(m.bot, guest.bot))) return unavailable();
+  const first = need(state.table('deliveries').get(turn.id + ':0')), member = state.table('deliveries').get(turn.id + ':1');
+  const guest = need(turn.guestQuestion), via = assertRelayHistory(state, group, turn, first, member);
   const flow = need(outlets(state.registry)), groupTarget = audience(state, group);
   flow.kernel.assertReadable(); flow.kernel.assertOwnership();
-  if (flow.kernel.blocked || !groupTarget.members.length) return unavailable();
-  flow.checker.checkGroupCopies([need(turn.inputFlowId)], groupTarget);
-  const first = need(state.table('deliveries').get(turn.id + ':0')), member = state.table('deliveries').get(turn.id + ':1');
-  if (first.turnId !== turn.id || !sameBot(first.bot, guest.bot) ||
-      (member && (member.turnId !== turn.id || member.memberId !== via.memberId || !sameBot(member.bot, via.bot)))) return unavailable();
+  if (!groupTarget.members.length) return unavailable();
+  const inputId = need(turn.inputFlowId), input = flow.get(inputId), e = need(input.envelope);
+  flow.checker.checkGroupCopies([inputId], groupTarget);
+  if (input.id !== inputId || e.outlet !== 'group-input' ||
+      e.binding.invocation !== need(turn.inputFlowSessionId) + '/' + turn.id) return unavailable();
+  const message = JSON.parse(e.content) as UserMessage;
+  const origin = message.source as { kind: string; turnId?: string; group?: GroupTurn['group'] };
+  if (message.id !== turn.inputMessageId || origin.kind !== 'user' || origin.turnId !== turn.id ||
+      origin.group?.groupId !== group.id || origin.group.groupCreatedAt !== group.createdAt) return unavailable();
   const target = viewer ? { kind: 'bot' as const, bot: viewer } : groupTarget;
   return { sender: via.name, guest: guest.name,
-    ...(phase !== 'reply' && { question: projectPart(() => questionPart(state, turn, first, target)) }),
+    ...(phase !== 'reply' && { question: projectPart(() => questionPart(state, group, turn, first, target)) }),
     ...(phase !== 'request' && { answer: projectPart(() => answerPart(state, group, turn, first, member, target)) }),
     ...(!phase && { report: projectPart(() => reportPart(state, turn, member, target)) }) };
 }

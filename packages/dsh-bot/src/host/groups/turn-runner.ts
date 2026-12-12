@@ -9,6 +9,7 @@ import { untilAbort } from './recall-sessions.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import { verifyOwnerFollowUpChoice } from './owner-follow-up.js';
 import { ConcurrentGroups } from './concurrent.js';
+import { workerResult } from './worker-result.js';
 import { workerReservations } from './worker-tool.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
@@ -617,7 +618,7 @@ export class GroupTurnRunner {
           childSessionId: activation?.childId,
         });
       });
-      const result = await activation.result;
+      const result = await workerResult(this.state, activation.childId, activation.messageId, activation.result, controller.signal, inputAdmission);
       // Close supplementation before waiting for the shared persistence queue.
       this.state.settledInputs.add(d0.id);
       await this.recordDeliveryResult(t, d0.id, prepared, activation.childId, result, controller.signal);

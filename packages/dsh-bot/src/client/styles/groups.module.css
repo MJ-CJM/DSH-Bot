@@ -140,8 +140,8 @@
   background: transparent;
   border: 0;
   border-radius: 0;
-  padding: 12px 4px;
-  margin-block: 4px;
+  padding: 6px 4px;
+  margin-block: 2px;
   min-width: 0;
   max-width: 100%;
 }
@@ -155,12 +155,17 @@
 }
 .userMessage .messageContent {
   order: 0;
+  align-self: flex-end;
+  width: fit-content;
+  max-width: 100%;
+  box-sizing: border-box;
   padding: 10px 16px;
   border-radius: 20px;
   background: var(--dsw-alias-interactive-bg-hover);
 }
-.userMessage .messageContent p:first-child { margin-top: 0; }
-.userMessage .bar { order: 1; justify-content: flex-end; margin-top: 8px; }
+.message .messageContent p:first-child { margin-top: 0; }
+.userMessage .bar { order: 1; justify-content: flex-end; margin-top: 2px; }
+.userMessage :where(.messageHeader) > time { order: 1; }
 .userMessage .bar > strong { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .botMessage { margin-inline-start: 0; width: 100%; }
 @media (max-width: 440px) { .userMessage { max-width: 92%; } }
@@ -395,7 +400,7 @@
 }
 /* Message bodies use the public platform Markdown renderer. */
 .message > div:not(.bar) {
-  margin-top: 8px;
+  margin-top: 0;
   min-width: 0;
 }
 .message :is(pre, table) {
@@ -1270,30 +1275,34 @@
 
 /* These selectors only touch plugin-owned message/disclosure elements. */
 .panel.workspaceMessage { padding-block: 0; }
-.messageHeader { gap: 8px; flex-wrap: nowrap; }
+.bar.messageHeader { gap: 6px; flex-wrap: nowrap; }
+.messageHeader small { flex: none; }
+.botMessage .replyFoldToggle[data-short-message][aria-expanded="true"] { order: 1; }
 .foldedReply { padding-block: 2px; }
-.userMessage .messageHeader:has(.replyFoldToggle) { order: -1; margin-block: 0 2px; }
 .userMessage.foldedReply .messageHeader { margin-block: 0; }
 .userMessage.foldedReply { max-width: min(85%, 62ch); }
 .userMessage .replyFoldToggle { text-align: start; }
 .panel .replyFoldToggle {
   display: flex;
-  flex: 1;
+  flex: none;
   align-items: center;
-  min-width: 0;
-  min-height: 40px;
+  justify-content: center;
+  min-width: 26px;
+  min-height: 26px;
   gap: 8px;
-  padding: 4px;
+  padding: 0 4px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   color: inherit;
   scroll-margin-block: 12px;
 }
+.panel .foldedReply .replyFoldToggle { flex: 1; min-width: 0; min-height: 32px; padding-inline-start: 0; }
+.messageAuthor { min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .replyFoldToggle .messageAuthor { flex: 0 1 auto; max-width: 35%; }
 .replyFoldToggle > :first-child { flex-shrink: 0; }
 .replyFoldPreview { flex: 1; min-width: 0; overflow: hidden; color: var(--dsw-alias-label-secondary); text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
-.replyFoldArrow { margin-inline-start: auto; display: inline-flex; flex: none; color: var(--dsw-alias-label-secondary); }
+.replyFoldArrow { display: inline-flex; flex: none; color: var(--dsw-alias-label-secondary); }
 .replyFoldToggle[aria-expanded="false"] .replyFoldArrow { transform: rotate(-90deg); }
 .roundReplyTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
 .panel .roundReplyTools button, .panel .replyFoldFooter {
@@ -1304,17 +1313,19 @@
   color: var(--dsw-alias-state-business-primary);
   font-size: 13px;
 }
-@media (pointer: coarse) {
-  .panel .replyFoldToggle, .panel .roundReplyTools button, .panel .replyFoldFooter { min-height: 44px; }
-}
-.messageAuthor { min-width: 0; font-size: 13px; font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .messageHeader time { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
-.panel .messageHeader .replyAction { margin-inline-start: auto; min-height: 28px; padding: 2px 8px; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+.panel .messageHeader .replyAction { margin-inline-start: 0; flex: none; min-height: 26px; padding: 2px 5px; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
+@media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
+  .message:not(:hover):not(:focus-within) .messageHeader .replyFoldToggle[data-short-message][aria-expanded="true"] { opacity: 0; }
+}
+@media (any-pointer: coarse) {
+  .panel .messageHeader :is(.replyFoldToggle, .replyAction), .panel .roundReplyTools button, .panel .replyFoldFooter { min-height: 44px; min-width: 44px; }
+}
 .panel .message:hover .messageHeader .replyAction,
 .panel .message:focus-within .messageHeader .replyAction { color: var(--dsw-alias-label-secondary); }
 .panel .messageHeader .replyAction:hover,
 .panel .messageHeader .replyAction:focus-visible { color: var(--dsw-alias-label-primary); background: var(--dsw-alias-interactive-bg-hover); }
-.botMessage > .messageContent { margin-inline-start: 36px; font-size: 14px; line-height: 1.7; }
+.message.botMessage > .messageContent { margin: 3px 0 0; margin-inline-start: 34px; font-size: 14px; line-height: 1.65; }
 .memberJoin { display: flex; align-items: center; justify-content: center; gap: 6px; margin-block: 14px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.6; }
 .memberJoin > span:not([data-bot-avatar]) { min-width: 0; overflow-wrap: anywhere; }
 .memberJoin time { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }

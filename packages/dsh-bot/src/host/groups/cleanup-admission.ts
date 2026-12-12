@@ -1,9 +1,11 @@
 import { isDeepStrictEqual } from 'node:util';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
-import { GROUP_ROOT_PRESET, groupMessageAttachment, type GroupRecord, type GroupDelivery } from '../../shared/groups.js';
+import { GROUP_ROOT_PRESET, groupMessageAttachment, type GroupRecord, type GroupDelivery, type GroupTurn } from '../../shared/groups.js';
 import type { FlowEnvelope } from '../../shared/managed-flow.js';
+import type { EgressTarget } from '../../shared/data-flow.js';
 import { sameBot, type BotKey } from '../../shared/identity.js';
+import { mergeLabels } from '../data-flow/labels.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { ownsNativeTool, ownsWorkspaceTool } from '../data-flow/native-policy.js';
 import { independentPrivateCleanups } from '../memory/cleanup-scope.js';
@@ -12,8 +14,8 @@ import type { StoppedChatStep } from '../memory/stopped-chat.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { autoExportAllowed } from './context-flow.js';
-import { digest } from '../common/operations.js';
-import { guestContext, guestProjectionId } from './guest-question.js';
+import { digest, need, OperationError } from '../common/operations.js';
+import { guestContext, guestDeliveryKey, guestProjectionId } from './guest-question.js';
 import { assertRelayMember, readRelayAnswer } from './relay-answer.js';
 import { groupReaders } from './supergroup-admission.js';
 import type { GroupState } from './state.js';
@@ -29,7 +31,7 @@ export function bindRelayPrompt(binding: WorkerBinding, flowId: string, text: st
 /** The retained root log is never the source. Only a projection created by the
  * group bridge and delivered copies for the current audience are eligible. */
 function cleanAudience(state: GroupState, group: GroupRecord, kernel: MemoryKernel, readers: readonly BotKey[], source: string,
-  privateOwner?: BotKey, guest?: BotKey) {
+  privateOwner?: BotKey | 'approved-relay', guest?: BotKey) {
   const current = state.record({ groupId: group.id, groupCreatedAt: group.createdAt });
   const audience = guest ? [...readers, guest] : readers;
   const root = state.roots.get(group.id)?.agent;
@@ -40,7 +42,8 @@ function cleanAudience(state: GroupState, group: GroupRecord, kernel: MemoryKern
       !isDeepStrictEqual(groupReaders(state, current), readers) ||
       !independentPrivateCleanups(kernel, new Set(audience.map(r => r.botId)), new Set([current.rootSessionId, source]))) return false;
   const label = kernel.domain.table('flow_sessions').get(source)?.label;
-  if (!label || !isDeepStrictEqual(label.readers, privateOwner ? [privateOwner] : audience) || label.sourceVersions.length || label.grants.length ||
+  const expected = privateOwner === 'approved-relay' ? [] : privateOwner ? [privateOwner] : audience;
+  if (!label || !isDeepStrictEqual(label.readers, expected) || label.sourceVersions.length || label.grants.length ||
       (guest && label.groupCopies?.length) ||
       label.originTrust !== 'candidate' || !isDeepStrictEqual(label.restrictions, ['no-egress']) ||
       kernel.domain.table('recall_reads').get(source)) return false;
@@ -86,7 +89,16 @@ function memberInput(kernel: MemoryKernel, state: GroupState, group: GroupRecord
   if (turn?.guestQuestion) {
     if (delivery.ordinal === 0) return guestInput(state, group, kernel, readers, delivery, e) ? e : undefined;
     if (!turn.guestQuestion.via || delivery.ordinal !== 1) return;
-    readRelayAnswer(state, group, turn, delivery);
+    const answer = readRelayAnswer(state, group, turn, delivery);
+    const worker = kernel.domain.table('flow_sessions').get(delivery.childSessionId)?.label;
+    // A one-off guest → member disclosure does not make the guest's private
+    // answer group-readable. Keep the empty intersection, and prove its two
+    // exact inputs on every step and again when the member's draft is reviewed.
+    const privateAnswer = isDeepStrictEqual(answer.label.readers, [turn.guestQuestion.bot]);
+    if (worker?.readers.length === 0 || privateAnswer) {
+      if (!privateAnswer || !flow.get(answer.id).grantUse ||
+          !isDeepStrictEqual(worker, mergeLabels(e.label, answer.label))) return;
+    }
   }
   if (!e.label.groupCopies?.length || !isDeepStrictEqual(e.label.readers, readers)) return;
   const copies = kernel.domain.table('flow_sessions').get(delivery.childSessionId)?.label.groupCopies;
@@ -130,6 +142,91 @@ export function permitRelayMarker(state: GroupState, group: GroupRecord, envelop
     !!independentPrivateCleanups(kernel, new Set(readers.map(key => key.botId)), new Set([group.rootSessionId, source])) });
   return permit;
 }
+/** Recheck persisted facts without requiring a live worker or native root.
+ * Recovery and the owner UI both run synchronously after this check. */
+export function assertRelayHistory(state: GroupState, group: GroupRecord, turn: GroupTurn,
+  first: GroupDelivery, member?: GroupDelivery) {
+  const via = assertRelayMember(state, turn), guest = need(turn.guestQuestion);
+  // An upgrade may interrupt a reply after the handoff. Keep the delivered
+  // parts readable without resuming work or overriding an explicit stop.
+  const unloaded = [first, member].some(d => d?.state === 'cancelled' && d.reasonCode === 'host-unloaded' && d.acceptedAt !== undefined);
+  if (group.id !== turn.group.groupId || group.createdAt !== turn.group.groupCreatedAt || group.state !== 'ready' ||
+      group.supergroup || group.archived || (turn.state === 'cancelled' && !unloaded) || turn.membershipRevision !== group.membershipRevision ||
+      state.members(group).some(m => m.removedAt === undefined && sameBot(m.bot, guest.bot)) ||
+      first.id !== turn.id + ':0' || first.turnId !== turn.id || first.ordinal !== 0 || !sameBot(first.bot, guest.bot) ||
+      first.memberId !== guestDeliveryKey(guest.bot) || turn.stoppedMemberIds?.includes(first.memberId) ||
+      turn.orderedMemberIds.length !== 2 || turn.orderedMemberIds[0] !== first.memberId || turn.orderedMemberIds[1] !== via.memberId ||
+      (member && (member.id !== turn.id + ':1' || member.turnId !== turn.id || member.ordinal !== 1 ||
+        member.botRevision !== via.botRevision || member.memberId !== via.memberId || !sameBot(member.bot, via.bot))))
+    throw new OperationError('group-data-blocked');
+  const kernel = need(state.registry.memoryKernel);
+  if (kernel.blocked) {
+    const owners = new Set([...groupReaders(state, group), guest.bot].map(bot => bot.botId));
+    const sessions = new Set([group.rootSessionId, turn.inputFlowSessionId, first.inputFlowSessionId, first.childSessionId,
+      member?.inputFlowSessionId, member?.childSessionId].filter((id): id is string => !!id));
+    if (!independentPrivateCleanups(kernel, owners, sessions)) throw new OperationError('group-data-blocked');
+  }
+  return via;
+}
+
+function relayInspection(state: GroupState, group: GroupRecord, turn: GroupTurn,
+  first: GroupDelivery, id: string, answer: boolean) {
+  const flow = need(state.registry.memoryOutlets), kernel = flow.kernel;
+  const row = flow.get(id), e = need(row.envelope);
+  const source = need(answer ? first.childSessionId : first.inputFlowSessionId);
+  if (!answer && (row.id !== id || row.state !== 'delivered' || !sameBot(e.binding.bot, first.bot) ||
+        row.grantUse || e.outlet !== 'group-input' || e.binding.target.kind !== 'bot' ||
+        !sameBot(e.binding.target.bot, first.bot) || source !== guestProjectionId(turn, e.content) ||
+        e.binding.invocation !== source + '/' + first.id)) throw new OperationError('group-data-blocked');
+  if (answer) {
+    const msg = JSON.parse(e.content) as UserMessage, origin = msg.source;
+    if (e.binding.invocation !== source + '/' + first.id + ':result' || origin.kind !== 'dsh-bot-group' ||
+        !origin.guestReply || origin.relayReply || origin.childSessionId !== undefined || origin.stopReason !== 'completed' ||
+        origin.replyTo !== turn.inputMessageId || origin.causeId !== turn.id || origin.turnId !== turn.id ||
+        origin.memberId !== first.memberId || !sameBot(origin.speaker.bot, first.bot) || !isDeepStrictEqual(origin.group, turn.group) ||
+        !msg.content.length || !msg.content.every(b => b.type === 'text')) throw new OperationError('group-data-blocked');
+  }
+  if (kernel.blocked) {
+    const { binding, label } = e, audience = [...groupReaders(state, group), first.bot];
+    if (state.registry.memoryKernel !== kernel || binding.sourceVersions.length || binding.sourceRefs.length ||
+        label.sourceVersions.length || label.grants.length || label.groupCopies?.length || label.originTrust !== 'candidate' ||
+        !isDeepStrictEqual(label.restrictions, ['no-egress']) || !isDeepStrictEqual(flow.label(source), label) ||
+        (!isDeepStrictEqual(label.readers, audience) && !(answer && isDeepStrictEqual(label.readers, [first.bot]))) ||
+        kernel.domain.table('recall_reads').get(source)) throw new OperationError('group-data-blocked');
+    for (const [, read] of kernel.domain.table('receipts').entries())
+      if (read.sessionId === source && (read.state !== 'read' || read.versionIds.length)) throw new OperationError('group-data-blocked');
+  }
+  // Only these two synchronous checks can use the proof. Never return it,
+  // accept a new grant or reuse a consumed grant for a different audience.
+  const inspect = <T>(envelope: FlowEnvelope, check: (permit?: GroupPermit) => T) => {
+    if (!kernel.blocked) return check();
+    const permit = Object.freeze({ privateResult: false });
+    permits.set(permit, { kernel, envelope: structuredClone(envelope), valid: grant => !grant });
+    try { return check(permit); } finally { permits.delete(permit); }
+  };
+  return { flow, e, inspect };
+}
+
+/** Reconstruct a receipt only after the caller matched the unique delivered result. */
+export function readRecoveredRelayResult(state: GroupState, group: GroupRecord, turn: GroupTurn, first: GroupDelivery, id: string) {
+  const via = assertRelayHistory(state, group, turn, first);
+  const { flow, e, inspect } = relayInspection(state, group, turn, first, id, true);
+  flow.checker.checkGroupCopies([need(turn.inputFlowId)], { kind: 'group', ...turn.group, members: groupReaders(state, group) });
+  return inspect(e, p => flow.deliveredBotResult(id, first.bot, via.bot, p));
+}
+
+/** Owner-only view. A consumed grant is valid only for its original recipient. */
+export function readDeliveredRelay(state: GroupState, group: GroupRecord, turn: GroupTurn,
+  first: GroupDelivery, target: EgressTarget, member?: GroupDelivery): string {
+  const id = need(member ? first.relayAnswerFlowId : first.inputFlowId);
+  const { flow, e, inspect } = relayInspection(state, group, turn, first, id, !!member);
+  const text = member ? inspect(e, p => readRelayAnswer(state, group, turn, member, p)).text : e.content;
+  if (!member || target.kind !== 'bot' || !sameBot(target.bot, member.bot)) {
+    const preview = { ...e, binding: { ...e.binding, target } };
+    inspect(preview, p => flow.checker.check(preview, undefined, undefined, undefined, [], p));
+  }
+  return text;
+}
 type Review = { id: string; deliveryId: string; relayReadback?: true };
 function reviewedResult(kernel: MemoryKernel, delivery: GroupDelivery, envelope: FlowEnvelope, review: Review, grant: boolean) {
   const held = kernel.domain.table('flows').get(review.id);
@@ -153,7 +250,8 @@ function guestResultPermit(state: GroupState, group: GroupRecord, root: Agent, k
   if (origin?.kind !== 'dsh-bot-group' || origin.childSessionId !== undefined || origin.stopReason !== 'completed' ||
       !origin.speaker?.bot || !sameBot(origin.speaker.bot, binding.bot) || !message.content?.length ||
       !message.content.every(b => b.type === 'text')) return;
-  const privateResult = isDeepStrictEqual(label.readers, [binding.bot]);
+  const relayOnly = origin.relayReply && label.readers.length === 0;
+  const privateResult = relayOnly || isDeepStrictEqual(label.readers, [binding.bot]);
   const permit = Object.freeze({ privateResult });
   permits.set(permit, { kernel, envelope: structuredClone(envelope), valid: grant => {
     const d = state.table('deliveries').get(deliveryId), turn = d && state.table('turns').get(d.turnId);
@@ -170,8 +268,8 @@ function guestResultPermit(state: GroupState, group: GroupRecord, root: Agent, k
     const target = via ? { kind: 'bot', bot: via.bot }
       : { kind: 'group', ...turn.group, members: readers };
     if (!isDeepStrictEqual(binding.target, target) || !isDeepStrictEqual(label.readers,
-      privateResult ? [d.bot] : guest ? [...readers, guest] : readers) ||
-      !cleanAudience(state, group, kernel, readers, source, privateResult ? d.bot : undefined, guest) ||
+      relayOnly ? [] : privateResult ? [d.bot] : guest ? [...readers, guest] : readers) ||
+      !cleanAudience(state, group, kernel, readers, source, relayOnly ? 'approved-relay' : privateResult ? d.bot : undefined, guest) ||
       !memberInput(kernel, state, group, d, readers)) return false;
     if (review?.relayReadback) {
       const row = kernel.domain.table('flows').get(review.id);
@@ -259,8 +357,9 @@ export function cleanMember(kernel: MemoryKernel, agent: Agent, observed: readon
   const label = kernel.domain.table('flow_sessions').get(agent.session.id)?.label;
   const guest = turn.guestQuestion && delivery.ordinal === 0 ? delivery.bot : undefined;
   const localOnly = !isDeepStrictEqual(label?.readers, guest ? [...readers, guest] : readers);
+  const relayOnly = turn.guestQuestion?.via && delivery.ordinal === 1 && label?.readers.length === 0;
   if (group.membershipRevision !== turn.membershipRevision || group.rootSessionId !== binding.rootId ||
-      !cleanAudience(state, group, kernel, readers, agent.session.id, localOnly ? owner : undefined, guest)) return;
+      !cleanAudience(state, group, kernel, readers, agent.session.id, relayOnly ? 'approved-relay' : localOnly ? owner : undefined, guest)) return;
   const input = memberInput(kernel, state, group, delivery, readers);
   if (input) return { owner, input, localOnly, binding };
 }

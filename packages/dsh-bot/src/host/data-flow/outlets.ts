@@ -224,9 +224,10 @@ export class ManagedOutlets {
    * denials; the consumed exact grant covers the original private delivery only. */
   deliveredBotResult(id: string, sender: BotKey, recipient: BotKey, permit?: GroupPermit): FlowEnvelope {
     const row = this.get(id), e = row.envelope;
-    if (row.state !== 'delivered' || !e || e.outlet !== 'group-result' || !sameBot(e.binding.bot, sender) ||
+    if (row.id !== id || row.state !== 'delivered' || !e || e.outlet !== 'group-result' || !sameBot(e.binding.bot, sender) ||
       e.binding.target.kind !== 'bot' || !sameBot(e.binding.target.bot, recipient) ||
-      (row.grantUse && !this.kernel.snapshot.grantUses.has(row.grantUse))) throw new Error('Unavailable Bot handoff');
+      (row.grantUse && (!this.kernel.snapshot.grantUses.has(row.grantUse) || this.kernel.domain.table('ops').get(id)?.grantUse !== row.grantUse)))
+      throw new Error('Unavailable Bot handoff');
     try { this.check(e, undefined, undefined, this.signal(), permit); }
     catch (error) { if (!(error instanceof ExportAuthorizationRequired) || !row.grantUse) throw error; }
     return e;
