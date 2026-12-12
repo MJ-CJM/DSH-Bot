@@ -1,0 +1,34 @@
+import { isAbsolute, relative, sep } from 'node:path';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { DirectoryAccess } from '../../shared/capabilities-contract.js';
+
+export function directoryAccess(agent: Agent, cwd: string): DirectoryAccess {
+  const service = agent.ctx.get('sandboxPolicy');
+  const policy = service?.resolve({ session: agent.session });
+  if (!policy) return 'unknown';
+  if (policy.mode === 'read-only') return 'readOnly';
+  if (policy.mode === 'danger-full-access') return 'writable';
+  if (policy.mode !== 'workspace-write') return 'unknown';
+  const extra = (policy as { additionalWritableRoots?: readonly string[] }).additionalWritableRoots ?? [];
+  const within = [policy.workspaceRoot, ...extra].some(root => {
+    if (!root || !isAbsolute(root) || !isAbsolute(cwd)) return false;
+    const suffix = relative(root, cwd);
+    return !isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith('..' + sep);
+  });
+  if (within) return 'writable';
+  return writableRootPolicy(agent) ? 'needsGrant' : 'unsupported';
+}
+
+interface WritableRootPolicy {
+  registerWritableRoot(session: Agent['session'], directory: string): () => void;
+}
+
+/** This public per-session registration is available on newer desktop hosts. */
+export function writableRootPolicy(agent: Agent): WritableRootPolicy | undefined {
+  const policy = agent.ctx.get('sandboxPolicy') as Partial<WritableRootPolicy> | undefined;
+  if (typeof policy?.registerWritableRoot === 'function') return policy as WritableRootPolicy;
+}
+
+export function directoryRevision(session: Agent['session']): number {
+  return session.snapshotEvents().findLast(event => event.type === 'working-directory/change')?.seq ?? -1;
+}

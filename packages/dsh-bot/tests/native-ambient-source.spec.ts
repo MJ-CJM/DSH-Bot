@@ -116,7 +116,7 @@ describe('exact native metadata classification and current-turn origin', () => {
     expect(run(notice, human)).toEqual({ kind: 'enter', messages: [notice, human] });
   });
   it.each(['skill-catalog', 'user-approval', 'repeat-tool-reminder', 'native-directory', 'forged-directory', 'unknown-context'])('does not taint genuine user input with %s metadata, but keeps unknown input restricted', async kind => {
-    let preStep: ((payload: { messages: UserMessage[] }, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
+    let preStep: ((payload: { agent: Agent; messages: UserMessage[] }, next: () => Promise<unknown>) => Promise<unknown>) | undefined;
     const inherit = vi.fn(async (_sessionId: string, _label: unknown) => {});
     const flow = { inherit, kernel: { domain: { table: () => ({ get: () => ({ label: {} }) }) } } };
     const message = kind.endsWith('-directory') ? createUserMessage({ source: { kind: 'working-directory' },
@@ -133,7 +133,9 @@ describe('exact native metadata classification and current-turn origin', () => {
     const release = protectDataFlow(agent, { botId: 'alpha', botCreatedAt: 1 }, { memoryKernel: {}, memoryOutlets: flow } as unknown as DshBotRegistry);
     if (!preStep) throw new Error('No data-flow source observer registered');
     try {
-      await preStep({ messages: [sourceMessage('user'), message] }, async () => ({ kind: 'enter' }));
+      await preStep({ agent: {} as Agent, messages: [sourceMessage('user'), message] }, async () => ({ kind: 'enter' }));
+      expect(inherit).not.toHaveBeenCalled();
+      await preStep({ agent, messages: [sourceMessage('user'), message] }, async () => ({ kind: 'enter' }));
       const unknown = kind === 'unknown-context' || kind === 'forged-directory';
       expect(inherit).toHaveBeenCalledTimes(unknown ? 2 : 1);
       expect(inherit.mock.calls[0]).toEqual(['main', { readers: [{ botId: 'alpha', botCreatedAt: 1 }], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] }]);

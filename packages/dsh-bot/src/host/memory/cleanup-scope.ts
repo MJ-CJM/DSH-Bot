@@ -1,0 +1,247 @@
+import type { Context } from '@deepseek-ai/cordis';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { ToolCallBlock, UserMessage } from '@deepseek-ai/dsh-llm';
+import type { SessionEvent } from '@deepseek-ai/dsh-session';
+import { isDeepStrictEqual } from 'node:util';
+import { sameBot, type BotKey } from '../../shared/identity.js';
+import type { ForgetJob } from '../../shared/memory-forget.js';
+import { isWorkspaceSourceTool, WORKSPACE_CHILD_REQUIRED } from '../data-flow/native-policy.js';
+import type { MemoryVersion } from '../../shared/memory-v2.js';
+import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { hasJobSource, isWorkspaceJobNotice } from '../common/workspace-job-notice.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
+import { getBotBinding } from '../data-flow/agent-binding.js';
+import { allowsWorkspaceChildTool, isWorkspaceChildScopeDenial, workspaceChildInput, workspaceChildIsLive, workspaceChildOf } from '../delegate/workspace-child.js';
+import { matchesWorkspaceChildReceipt, workspaceChildCallResult, workspaceChildNotice } from '../delegate/workspace-child-proof.js';
+import type { MemoryKernel } from './op-log.js';
+
+export const MEMORY_TOOL_BLOCKED = 'Memory cleanup pending; tool access blocked';
+const memoryDenial = [{ type: 'text', text: `Error: ${MEMORY_TOOL_BLOCKED}` }];
+const subagentDenials = [WORKSPACE_CHILD_REQUIRED, 'Data export blocked: unaudited tool boundary']
+  .map(reason => [{ type: 'text', text: `Error: ${reason}` }]);
+
+export function boundMemoryOwner(ctx: Context, agent: Agent, kernel: MemoryKernel, prefix: string): BotKey | undefined {
+  const owner = getBotBinding(agent), registry = ctx.get('dshBots');
+  const { id, header } = agent.session;
+  if (owner && !kernel.snapshot.retired.has(JSON.stringify(owner)) && registry?.botSnapshot?.(owner.botId, owner.botCreatedAt) &&
+      header.id === id && header.agentPreset === prefix + owner.botId && header.isSeeded === false &&
+      ctx.get('agentPresets')?.composedPreset(agent.ctx) === header.agentPreset &&
+      registry.mainSessions?.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent)) return owner;
+}
+
+function ownInput(ctx: Context, agent: Agent, owner: BotKey, message: UserMessage, historical: boolean, kernel?: MemoryKernel) {
+  if (isNativeAmbientSource(message.source.kind) || isWorkingDirectoryNotice(agent, message)) return true;
+  if (workspaceChildOf(agent)) return workspaceChildInput(agent, message);
+  if (message.source.kind === 'user' || isWorkspaceJobNotice(agent, message)) return true;
+  if (kernel && workspaceChildNotice(kernel, agent, message)) return true;
+  if (message.source.kind !== 'dsh-bot-onboarding') return false;
+  const state = ctx.get('dshBots')?.onboarding?.inputState(agent, owner, message);
+  return state === 'active' || (historical && state === 'settled');
+}
+
+/** rc.9 classified background shell output as unknown before a model step could
+ * commit it. For local workspace operations only, re-prove the original rejected
+ * delivery and every queued input. The durable no-egress label remains in force. */
+function rejectedWorkspaceJob(ctx: Context, agent: Agent, owner: BotKey, kernel: MemoryKernel, launchCallId?: string): boolean {
+  const queues: Record<'next-step' | 'next-turn', UserMessage[]> = { 'next-step': [], 'next-turn': [] };
+  const claimed = new Set<string>();
+  let restored = false, witnessed = false;
+  for (const e of agent.session.snapshotEvents()) {
+    // A non-fork child receives the prompt at its own native launch. Later
+    // messages queued for the parent cannot become inputs to that child.
+    if (launchCallId && e.type === 'tool/call' && e.data.name === 'subagent' && e.data.callId === launchCallId) return witnessed;
+    if (e.type === 'agent/inbox/spliced') {
+      const { target, start, inserted, removedCount } = e.data;
+      const queue = queues[target];
+      if (start < 0 || start > queue.length || (removedCount ?? 0) > queue.length - start) return false;
+      const removed = queue.splice(start, removedCount ?? 0, ...inserted);
+      for (const m of removed) if (hasJobSource(m)) claimed.add(m.id);
+      for (const m of inserted) {
+        if (!ownInput(ctx, agent, owner, m, true, kernel)) return false;
+        if (hasJobSource(m) && claimed.delete(m.id)) restored = true;
+      }
+    }
+    if (e.type === 'user/message') claimed.delete(e.data.id);
+    if (e.type === 'turn/end') {
+      if (e.data.reason.kind === 'blocked' && restored) witnessed = true;
+      restored = false;
+      claimed.clear();
+    }
+  }
+  return !launchCallId && witnessed && independentSurface(ctx, agent, owner, [], true, kernel);
+}
+
+/** Host evidence of a private stop, including the original op when a historical
+ * barrier only said "private". The preview's sessionIds are an inventory of
+ * possible readers; the positive evidence is the read lineage and blocked heads. */
+export function independentMemoryOwner(ctx: Context, agent: Agent, kernel: MemoryKernel, prefix: string,
+  observed: readonly string[], prospective?: Pick<ForgetJob, 'id' | 'targets' | 'epoch' | 'revision'>,
+  admittedAt: number = agent.session.seq): BotKey | undefined {
+  const child = workspaceChildOf(agent);
+  const root = child?.parent ?? agent;
+  const owner = boundMemoryOwner(ctx, root, kernel, prefix);
+  if (!owner) return;
+  // A fresh native child has its own Agent, transcript and tools. Its authority
+  // originates in the exact parent call; both transcripts and both sets of
+  // dependencies must survive a stop. A parentSession string alone is insufficient.
+  if (child && (!workspaceChildIsLive(agent) || !sameBot(owner, child.owner) ||
+      !independentSurface(ctx, child.parent, owner, [], true, kernel))) return;
+  const id = agent.session.id, domain = kernel.domain;
+  const sessions = new Set<string>([root.session.id, id]);
+  const rootLabel = domain.table('flow_sessions').get(root.session.id)?.label;
+  let recoveredRoot = false;
+  const labelled: string[] = [];
+  for (const session of sessions) {
+    const label = domain.table('flow_sessions').get(session)?.label;
+    if (!label || label.readers === 'shared' ||
+        label.groupCopies?.length || label.grants.length || label.restrictions.some(r => r !== 'no-egress') ||
+        domain.table('recall_reads').get(session)) return;
+    const known = label.readers.length === 1 && label.readers.every(reader => sameBot(reader, owner));
+    if (!known) {
+      if (session === root.session.id) {
+        if (label.readers.length || label.originTrust !== 'candidate' || !label.restrictions.includes('no-egress') ||
+            (child && !matchesWorkspaceChildReceipt(kernel, child)) ||
+            !rejectedWorkspaceJob(ctx, root, owner, kernel, child?.callId)) return;
+        recoveredRoot = true;
+      } else if (!recoveredRoot || !isDeepStrictEqual(label, rootLabel)) return;
+    }
+    labelled.push(...label.sourceVersions);
+  }
+  const stopped = kernel.snapshot.forgotten, targets = new Set<string>(), proven = new Set<string>();
+  if (!stopped.size && !prospective) return;
+  const jobs = domain.table('forget_jobs'), barriers = domain.table('barriers'), ops = domain.table('ops');
+  for (const [key, job] of jobs.entries()) {
+    const barrier = barriers.get(key), op = ops.get(key);
+    if (key === prospective?.id && !op && !barrier) {
+      if (job.choice !== 'stop' || job.phase !== 'intent' || job.blockedHeads?.some(session => sessions.has(session)) ||
+          job.epoch !== prospective.epoch || job.revision !== prospective.revision || !isDeepStrictEqual(job.targets, prospective.targets)) return;
+      continue;
+    }
+    if (job.blockedHeads?.some(session => sessions.has(session)) || barrier?.affectedSessionIds.some(session => sessions.has(session)) || !op || op.kind !== 'forget' ||
+        !barrier || barrier.scope !== 'private' || barrier.epoch !== job.epoch || op.forgetEpoch !== job.epoch ||
+        !job.targets.length || !isDeepStrictEqual(job.targets, barrier.targets) || !isDeepStrictEqual(job.targets, op.subjectIds)) return;
+    const receipt = job.verificationReceipt && domain.table('receipts').get(job.verificationReceipt);
+    const settled = job.phase === 'verified' && barrier.state === 'verified' && receipt && receipt.state === 'verified' &&
+      receipt.epoch === job.epoch && barrier.receipts.includes(receipt.id);
+    if (!settled && !(job.choice === 'stop' && job.phase === 'stopped' && ['stopped', 'blocked'].includes(barrier.state))) return;
+    for (const target of job.targets) targets.add(target);
+  }
+  if (targets.size !== stopped.size || [...stopped].some(key => !targets.has(key))) return;
+  if (prospective) {
+    if (prospective.epoch !== kernel.epoch + 1 || prospective.revision !== kernel.seq || !prospective.targets.length) return;
+    for (const target of prospective.targets) targets.add(target);
+  }
+  for (const [key] of barriers.entries()) if (!jobs.get(key)) return;
+  const versions = new Map<string, MemoryVersion>();
+  for (const [, op] of ops.entries()) {
+    if (op.kind === 'forget' && !jobs.get(op.opId)) return;
+    for (const v of op.versions) {
+      versions.set(v.versionId, v);
+      if (!targets.has(v.memoryId)) continue;
+      if (v.scope !== 'private' || v.ownerBotKey.botId === owner.botId || v.sourceRefs.some(ref => ref.sessionId && sessions.has(ref.sessionId))) return;
+      proven.add(v.memoryId);
+    }
+  }
+  if (proven.size !== targets.size) return;
+  const reads = domain.table('receipts');
+  const checked = new Set<string>(), visiting = new Set<string>();
+  const independent = (versionId: string): boolean => {
+    if (checked.has(versionId)) return true;
+    const v = versions.get(versionId);
+    if (!v || targets.has(v.memoryId) || visiting.has(versionId) || v.scope !== 'private' ||
+        !sameBot(v.ownerBotKey, owner) || v.labels.grants.length || v.labels.groupCopies?.length ||
+        v.labels.restrictions.some(r => r !== 'no-egress')) return false;
+    visiting.add(versionId);
+    const parents = [...v.labels.sourceVersions, ...(v.consolidation?.sourceIds ?? [])];
+    for (const ref of v.sourceRefs) {
+      if (ref.sessionId && !sessions.has(ref.sessionId)) return false;
+      if (ref.parentVersionId) parents.push(ref.parentVersionId);
+      if (ref.entryReceiptId) {
+        const receipt = reads.get(ref.entryReceiptId);
+        if (receipt?.state !== 'read' || !sessions.has(receipt.sessionId)) return false;
+        parents.push(...receipt.versionIds);
+      }
+    }
+    if (!parents.every(independent)) return false;
+    visiting.delete(versionId); checked.add(versionId); return true;
+  };
+  const readSessions = new Set<string>();
+  for (const [, receipt] of reads.entries()) if (sessions.has(receipt.sessionId)) {
+    if (receipt.state !== 'read' || receipt.epoch > kernel.epoch || !receipt.versionIds.every(independent)) return;
+    readSessions.add(receipt.sessionId);
+  }
+  if (child && !readSessions.has(child.parent.session.id)) return;
+  if (!readSessions.has(id) && agent.session.snapshotEvents().some(event => event.seq < admittedAt &&
+      (event.surfaceOp || event.type === 'step/start' || event.type === 'request/header'))) return;
+  if (!labelled.every(independent) || !observed.every(independent)) return;
+  for (const [, flow] of domain.table('flows').entries()) {
+    const envelope = flow.envelope;
+    if (!envelope) continue;
+    const { binding } = envelope;
+    const addressed = binding.target.kind === 'bot' && sameBot(binding.target.bot, owner);
+    if (!addressed && !binding.sourceRefs.some(ref => ref.sessionId && sessions.has(ref.sessionId))) continue;
+    if (flow.state === 'cancelled') continue;
+    if (flow.state === 'unknown' || envelope.label.grants.length || envelope.label.groupCopies?.length ||
+        envelope.label.restrictions.some(r => r !== 'no-egress') || !binding.sourceVersions.every(independent) ||
+        !envelope.label.sourceVersions.every(independent) || binding.sourceRefs.some(ref =>
+          ref.parentVersionId && !independent(ref.parentVersionId))) return;
+  }
+  return owner;
+}
+
+/** A native prompt refresh replaces a single earlier system node during an
+ * actual step. It cannot erase a user input, a tool result, or a range of history. */
+export function isSystemPromptRefresh(agent: Agent, event: SessionEvent, active?: { turn: number; step: number }): boolean {
+  const op = event.surfaceOp;
+  if (event.type !== 'system/message' || !active || event.data.turn !== active.turn || event.data.step !== active.step ||
+      event.data.message.source.kind !== 'system-prompt' || !op || op === 'append' || op.op !== 'replace' ||
+      op.startSeq !== op.endSeq || op.startSeq >= event.seq || event.sourceEventSeqs?.length !== 1 ||
+      event.sourceEventSeqs[0] !== op.startSeq) return false;
+  const prior = agent.session.eventAt(op.startSeq);
+  return prior?.type === 'system/message' && prior.data.message.source.kind === 'system-prompt';
+}
+
+/** Match durable results to their native assistant call and source event.
+ * No model-supplied call ID, tool result or imported user message establishes
+ * session ownership. Ordinary tools still execute through their owning policy. */
+export function independentSurface(ctx: Context, agent: Agent, owner: BotKey, inputs: readonly UserMessage[], allowPending = false,
+  kernel?: MemoryKernel): boolean {
+  if (!inputs.every(m => ownInput(ctx, agent, owner, m, false, kernel))) return false;
+  const child = workspaceChildOf(agent);
+  const workspaceTool = (name: string) => child ? allowsWorkspaceChildTool(agent, name) : isWorkspaceSourceTool(name);
+  const calls = new Map<string, { block: ToolCallBlock; turn: number; step: number; event?: SessionEvent<'tool/call'> }>();
+  let active: { turn: number; step: number } | undefined;
+  for (const ev of agent.session.snapshotEvents()) {
+    if (ev.type === 'step/start') active = ev.data;
+    if (ev.type === 'turn/end' || ev.type === 'step/end') active = undefined;
+    if (ev.surfaceOp && ev.surfaceOp !== 'append' && !isSystemPromptRefresh(agent, ev, active)) return false;
+    if (ev.type === 'user/message' && !ownInput(ctx, agent, owner, ev.data, true, kernel)) return false;
+    if (ev.type === 'assistant/message') {
+      for (const block of ev.data.message.content) if (block.type === 'tool-call') {
+        if (ev.surfaceOp !== 'append' || calls.has(block.id)) return false;
+        calls.set(block.id, { block, turn: ev.data.turn, step: ev.data.step });
+      }
+    } else if (ev.type === 'tool/call') {
+      const call = calls.get(ev.data.callId);
+      if (!call || call.event || call.turn !== ev.data.turn || call.step !== ev.data.step ||
+          call.block.name !== ev.data.name || call.block.arguments !== ev.data.arguments) return false;
+      call.event = ev;
+    } else if (ev.type === 'tool/result') {
+      const call = calls.get(ev.data.message.toolCallId);
+      if (!call?.event || call.turn !== ev.data.turn || call.step !== ev.data.step || ev.surfaceOp !== 'append' ||
+          ev.sourceEventSeqs?.length !== 1 || ev.sourceEventSeqs[0] !== call.event.seq) return false;
+      const result = ev.data.message;
+      const knownDenial = result.isError && (isDeepStrictEqual(result.content, memoryDenial) || (child && isWorkspaceChildScopeDenial(agent, result)) || (call.block.name === 'subagent' &&
+        subagentDenials.some(content => isDeepStrictEqual(result.content, content))));
+      const reviewedResult = !child && (['bot_memory_search', 'bot_memory_list'].includes(call.block.name) ||
+        (kernel && call.block.name === 'subagent' && workspaceChildCallResult(kernel, agent, call.block.id, result)));
+      if (!workspaceTool(call.block.name) && !knownDenial && !reviewedResult) return false;
+      calls.delete(ev.data.message.toolCallId);
+    } else if (ev.type === 'tool/ptc-dispatch' || ev.type === 'tool/ptc-dispatch-start') return false;
+  }
+  // Sibling proposals in this same open step have added no result data. Each
+  // must still pass its own execution guard. At the next model boundary every
+  // result must be paired and verified, including errors.
+  return !calls.size || (allowPending && !!active &&
+    [...calls.values()].every(call => call.turn === active.turn && call.step === active.step));
+}

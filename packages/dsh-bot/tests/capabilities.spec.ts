@@ -59,24 +59,19 @@ describe('public capability bridge and own skill management', () => {
     await expect(f.service.request({ action: 'freshConversation', bot: { ...key, botCreatedAt: 99 }, expectedSessionId: 'main' })).rejects.toThrow();
     expect(fresh).toHaveBeenCalledTimes(1);
   }));
-  it('changes only the exact live main directory, preserves its inbox and rejects stale editor state', async () => fixture(async f => {
-    let cwd = '/before';
-    const directory = { get: vi.fn(() => cwd), set: vi.fn(async (_agent, path: string) => { cwd = path; return cwd; }) };
-    const session = { id: 'main' }, inbox = { nextTurn: [{ id: 'pending' }] };
-    const agent = { session, inbox, fixtureBinding: key, ctx: { get: () => directory },
-      runMaintenance: (work: (signal: AbortSignal) => unknown) => work(new AbortController().signal) };
+  it('routes an owner directory selection to the exact live main and forwards write consent', async () => fixture(async f => {
+    const agent = { session: { id: 'main' } };
     f.agents.get.mockReturnValue(agent);
-    Object.assign(f.registry, { botSnapshot: () => f.bot });
-    Object.assign(f.registry.mainSessions ?? {}, { boundSessionId: () => 'main', isBoundLiveMain: () => true });
-    const flush = vi.fn(async () => true); f.ctx.provide('sessions', { flush } as never);
-    const request = { action: 'setWorkingDirectory' as const, bot: key, sessionId: 'main', expectedCwd: cwd, path: '/selected ' };
-    for (const stale of [{ sessionId: 'other' }, { expectedCwd: '/older' }, { bot: { ...key, botCreatedAt: 99 } }, { path: 'relative' }])
+    const change = vi.fn(async () => '/selected');
+    Object.assign(f.registry.mainSessions ?? {}, { boundSessionId: () => 'main', changeWorkingDirectory: change });
+    const request = { action: 'setWorkingDirectory' as const, bot: key, sessionId: 'main', expectedCwd: '/before', path: '/selected' };
+    for (const stale of [{ sessionId: 'other' }, { bot: { ...key, botCreatedAt: 99 } }, { path: 'relative' }])
       await expect(f.service.request({ ...request, ...stale })).rejects.toThrow();
-    expect(directory.set).not.toHaveBeenCalled();
-    expect(await f.service.request(request)).toEqual({ kind: 'workingDirectory', sessionId: 'main', cwd: '/selected ' });
-    expect(flush).toHaveBeenCalledExactlyOnceWith(session); expect(agent.inbox).toEqual({ nextTurn: [{ id: 'pending' }] });
-    await expect(f.service.request({ ...request, path: '/another' })).rejects.toThrow();
-    expect(directory.set).toHaveBeenCalledTimes(1);
+    expect(change).not.toHaveBeenCalled();
+    await f.service.request(request);
+    expect(change).toHaveBeenLastCalledWith(agent, key, '/before', '/selected', false, undefined);
+    expect(await f.service.request({ ...request, allowWorkspaceWrite: true })).toEqual({ kind: 'workingDirectory', sessionId: 'main', cwd: '/selected' });
+    expect(change).toHaveBeenLastCalledWith(agent, key, '/before', '/selected', true, undefined);
   }));
   it('creates, reads and edits own SKILL.md with hash CAS; stale editor cannot overwrite', async () => fixture(async f => {
     const first = await f.service.request({ action: 'skillWrite', bot: key, name: 'review', content, expectedHash: null });

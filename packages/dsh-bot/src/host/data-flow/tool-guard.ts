@@ -8,10 +8,13 @@ import type { DshBotRegistry } from '../registry.js';
 import { unknownLabel } from './labels.js';
 import type { ManagedOutlets } from './outlets.js';
 import { nativePolicy } from './native-policy.js';
+import { localBotTools as local, projectAgentCatalog } from './tool-catalog.js';
 import { isOwnedGroupTool, isAdmittedGroupInput } from '../groups/worker-tool.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isWorkspaceJobNotice } from '../common/workspace-job-notice.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { isScopedCollaborationInput } from '../supergroup/collaboration.js';
+import { observeWorkspaceChildResults, waitWorkspaceChildNotices, workspaceChildNotice } from '../delegate/workspace-child-proof.js';
 
 /** Missing real Host infrastructure fails closed; older isolated unit fixtures have no memory kernel. */
 export function outlets(registry: DshBotRegistry): ManagedOutlets | undefined {
@@ -35,8 +38,6 @@ export async function inheritOwnSchedule(agent: Agent, bot: BotKey, registry: Ds
     return true;
   } catch { return false; }
 }
-const local = new Set(['bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
-  'bot_message', 'bot_delegate', 'bot_notify', 'bot_follow_up', 'bot_group_recall', 'bot_supergroup']);
 /** Own lifetime is the Agent. Unload does not remove protection from surviving Agents. */
 export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegistry) {
   const flow = outlets(registry); if (!flow) return;
@@ -44,16 +45,20 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
   const legacy = !flow.kernel.domain.table('flow_sessions').get(agent.session.id) &&
     agent.session.snapshotEvents().some(e => ['user/message', 'assistant/message', 'tool/result'].includes(e.type));
   return agent.ctx.effect(() => {
+    const releaseWorkspace = native.registerWorkspaceTools();
+    const releaseResults = observeWorkspaceChildResults(agent, flow.kernel);
     const releaseExternal = registerWorkerExternalCapabilities(agent, name => native.candidate(name) ? native.owns(name) : Boolean(connectorDestination(agent, name)));
     const off = agent.ctx.on('agent/pre-step', async (payload, next) => {
+      if (payload.agent !== agent) return next();
       native.capture();
+      if (payload.messages.some(m => m.source.kind === 'subagent-settled')) await waitWorkspaceChildNotices(flow.kernel, agent);
       const persisted = flow.kernel.domain.table('flow_sessions').get(agent.session.id);
       if (!persisted) await flow.inherit(agent.session.id, legacy || payload.messages.some(m =>
         ['dsh-bot-message', 'dsh-bot-message-sent', 'dsh-bot-group'].includes(m.source.kind)) ? unknownLabel() : {
         readers: 'shared', originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [],
       });
       for (const message of payload.messages) {
-        if (isWorkingDirectoryNotice(agent, message) || await isScopedCollaborationInput(agent, message)) continue;
+        if (isWorkingDirectoryNotice(agent, message) || isWorkspaceJobNotice(agent, message) || workspaceChildNotice(flow.kernel, agent, message) || await isScopedCollaborationInput(agent, message)) continue;
         if (message.source.kind === 'user' && !agent.session.header.parentSession) {
           await flow.inherit(agent.session.id, { readers: [bot], originTrust: 'candidate',
             sourceVersions: [], restrictions: [], grants: [] });
@@ -73,6 +78,11 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
         }
       }
       return next();
+    }, { prepend: true });
+    const catalog = agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
+      const result = await next();
+      if (!Array.isArray(result.tools)) return result;
+      return { ...result, tools: projectAgentCatalog(agent, registry, result.tools, bot) };
     }, { prepend: true });
     const guard = agent.ctx.tools.guard(exec => {
       if (exec.agent !== agent) return 'Wrong data-flow owner';
@@ -96,6 +106,6 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
         await flow.inherit(agent.session.id, unknownLabel());
       return value;
     }, { prepend: true });
-    return () => { releaseExternal(); off(); guard(); result(); };
+    return () => { catalog(); releaseResults(); releaseWorkspace(); releaseExternal(); off(); guard(); result(); };
   }, 'dsh-bot: retained data-flow guard');
 }

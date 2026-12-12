@@ -5,6 +5,7 @@ import type { BotKey } from '../../shared/identity.js';
 import type { DshBotRegistry } from '../registry.js';
 import type { ManagedOutlets } from './outlets.js';
 import { canReadLabel } from './labels.js';
+import { isWorkspaceChildRequest, runWorkspaceChildCall } from '../delegate/workspace-child.js';
 
 /** Browser provider registration only publishes a name in rc.2; it exposes no exact
  * Session-owned ToolDefinition catalog. Never infer browser authority from providerName,
@@ -13,7 +14,8 @@ import { canReadLabel } from './labels.js';
  */
 
 /** Closed catalog verified against the rc.2 preset's public tools. No namespace/prefix admission.
- * Creation of children remains managed by bot_delegate, which records their audience before startup.
+ * A fresh same-Bot project reader is bound during the native subagent call. Cross-Bot
+ * delegation uses bot_delegate, which records its audience before startup.
  * run_code remains closed: its transport and all nested dispatches need a separate audit.
  */
 export { NATIVE_TOOL_NAMES } from './native-tools.js';
@@ -24,6 +26,14 @@ import { NATIVE_TOOL_NAMES } from './native-tools.js';
  * initialization (first pre-step, or first direct dispatch); reject subsequent shadow/replacements.
  */
 const privateSourceTools = new Set(['write', 'edit', 'read', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output']);
+export const WORKSPACE_CHILD_REQUIRED = 'This Bot can start a fresh reader in its current workspace only';
+
+const workspaceOwners = new WeakMap<Agent, (name: string) => boolean>();
+export const isWorkspaceSourceTool = (name: string): boolean => privateSourceTools.has(name);
+export function ownsWorkspaceTool(agent: Agent, name: string): boolean {
+  return privateSourceTools.has(name) && ownsNativeTool(agent, name);
+}
+export function ownsNativeTool(agent: Agent, name: string): boolean { return workspaceOwners.get(agent)?.(name) === true; }
 
 export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry, flow: ManagedOutlets) {
   let definitions: Map<string, ToolDefinition> | undefined;
@@ -31,7 +41,8 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
   const capture = () => {
     if (definitions) return;
     definitions = new Map();
-    for (const name of NATIVE_TOOL_NAMES) {
+    // Keep subagent separate from the catalog inherited by group workers.
+    for (const name of [...NATIVE_TOOL_NAMES, 'subagent']) {
       const definition = agent.ctx.tools.get(name, agent);
       if (definition) definitions.set(name, definition);
     }
@@ -46,6 +57,8 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
     exec.signal.throwIfAborted();
     if (exec.agent !== agent || !owns(exec.name)) throw new Error('Native tool identity changed or unavailable');
     assertWorkerExecution(agent, exec.name);
+    if (exec.name === 'subagent' && (exec.parent !== undefined || !isWorkspaceChildRequest(exec.arguments) ||
+        !registry.memoryAdmission?.offersWorkspaceSubagent(agent))) throw new Error(WORKSPACE_CHILD_REQUIRED);
     flow.kernel.assertReadable(); flow.kernel.assertOwnership();
     const label = flow.label(agent.session.id);
     if (label.restrictions.some(r => ['revoked', 'pending-cleanup', 'secret'].includes(r)))
@@ -54,7 +67,11 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
   };
   return {
     capture, owns,
-    candidate: (name: string) => (NATIVE_TOOL_NAMES as readonly string[]).includes(name),
+    registerWorkspaceTools() {
+      workspaceOwners.set(agent, owns);
+      return () => { if (workspaceOwners.get(agent) === owns) workspaceOwners.delete(agent); };
+    },
+    candidate: (name: string) => name === 'subagent' || (NATIVE_TOOL_NAMES as readonly string[]).includes(name),
     reason(exec: ToolExecution): string | undefined {
       try { assertAllowed(exec); } catch (error) { return error instanceof Error ? error.message : 'Native execution unavailable'; }
     },
@@ -74,6 +91,7 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
         await flow.inherit(args.agent_id, source);
       }
       assertAllowed(exec); // asynchronous persistence must not permit policy/definition changes
+      if (exec.name === 'subagent') return runWorkspaceChildCall(exec, bot, next);
       return next();
     },
   };

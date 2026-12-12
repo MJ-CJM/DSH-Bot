@@ -15,10 +15,13 @@ export type Commit = Omit<MemoryOp, 'seq' | 'versions' | 'payloadRefs' | 'receip
 export class MemoryKernel {
   private tail: Promise<unknown> = Promise.resolve();
   private state: Projection = emptyProjection();
+  private writingStop?: Promise<void>;
+  /** Native steps can wait for a stop to settle, then check the published state. */
+  get settlingStop(): Promise<void> | undefined { return this.writingStop; }
   frozen = true;
   stopped = false;
   cacheFailures = 0;
-  readonly listeners = new Set<() => void>();
+  readonly listeners = new Set<(pendingStop?: ForgetJob) => void>();
   constructor(readonly domain: MemoryDomain, private readonly assertOwner: () => void,
     readonly retrievalConfig: RetrievalConfig = defaultRetrievalConfig) {}
 
@@ -65,6 +68,8 @@ export class MemoryKernel {
     return this.serial(() => this.commitNow(input, beforeCommit));
   }
   private async commitNow(input: Commit, beforeCommit?: () => Promise<void>): Promise<MemoryOp> {
+    let finishStop: (() => void) | undefined;
+    try {
       this.assertReadable();
       this.assertOwner();
       const payloads = Object.fromEntries(Object.entries(input.payloads ?? {}).map(([id, p]) => [id, jsonValue(payloadSchema.parse(p))]));
@@ -92,18 +97,31 @@ export class MemoryKernel {
         if (previous && !isDeepStrictEqual(previous, payload)) throw new Error('Payload identity conflict');
         await this.domain.table('payloads').put(id, payload);
       }
-      let automaticStop: ForgetJob | undefined;
-      // Install the in-memory barrier before waiting on the authoritative forget commit.
+      let stop: ForgetJob | undefined;
       if (op.kind === 'forget') {
-        this.frozen = true;
-        this.publish();
-        if (!this.domain.table('forget_jobs').get(op.opId)) {
+        const intent = this.domain.table('forget_jobs').get(op.opId);
+        if (!intent) {
           const sessionIds = [...new Set([...this.domain.table('receipts').entries()]
             .filter(([, r]) => r.state === 'read').map(([, r]) => r.sessionId))];
-          automaticStop = { id: op.opId, targets: op.subjectIds,
+          stop = { id: op.opId, targets: op.subjectIds,
             sessionIds, epoch: op.forgetEpoch, revision: op.expectedRevision, choice: 'stop', phase: 'intent',
             reasons: [], historyVerified: [], copiesVerified: false };
-          await this.domain.table('forget_jobs').put(op.opId, automaticStop);
+        } else if (intent.choice === 'stop' && intent.phase === 'intent' && intent.id === op.opId &&
+            intent.epoch === op.forgetEpoch && intent.revision === op.expectedRevision &&
+            isDeepStrictEqual(intent.targets, op.subjectIds)) {
+          stop = intent;
+        }
+        // Notify synchronously while the old projection can still identify affected
+        // readers. Freeze before the first await. Strong cleanup has no exception.
+        if (stop) {
+          this.writingStop = new Promise<void>(resolve => { finishStop = resolve; });
+          this.publish(stop);
+        }
+        this.frozen = true;
+        if (!stop) this.publish();
+        if (!intent && stop) {
+          try { await this.domain.table('forget_jobs').put(op.opId, stop); }
+          catch (error) { this.publish(); throw error; }
         }
       }
       try { this.assertOwner(); await this.domain.table('ops').put(op.opId, op); }
@@ -117,8 +135,8 @@ export class MemoryKernel {
         try {
           await this.domain.table('barriers').put(op.opId, { id: op.opId, epoch: op.forgetEpoch, targets: op.subjectIds,
             affectedSessionIds: [], state: 'blocked', scope: 'private', previewRevision: op.expectedRevision, receipts: [] });
-          // Store deletions have no ForgetRunner to settle their stop until restart.
-          if (automaticStop) await this.domain.table('forget_jobs').put(op.opId, { ...automaticStop, phase: 'stopped' });
+          // Readers first see the new projection with its matching settled stop.
+          if (stop) await this.domain.table('forget_jobs').put(op.opId, { ...stop, phase: 'stopped' });
           this.frozen = false;
         } catch (cause) { this.publish(); throw new Error('Forget committed; barrier recovery required', { cause }); }
       }
@@ -128,7 +146,11 @@ export class MemoryKernel {
         if (op.kind === 'forget') await persistProjection(this.domain, next);
       } catch { this.cacheFailures++; }
       return structuredClone(op);
+    } finally {
+      this.writingStop = undefined;
+      finishStop?.();
+    }
   }
-  private publish(): void { for (const listener of this.listeners) listener(); }
+  private publish(pendingStop?: ForgetJob): void { for (const listener of this.listeners) listener(pendingStop); }
   async close(): Promise<void> { this.stopped = true; this.publish(); await this.tail; await this.domain.close(); }
 }

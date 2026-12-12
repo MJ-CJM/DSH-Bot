@@ -534,7 +534,9 @@ CLI rc.3 Web 夹具 READY；Chromium MachPort 拒绝，8 组截图均 FAIL(envir
 
 - 2026-12-10 在桌面宿主 0.2.2-rc.5 复验，其他 Bot 停止使用私有记忆后，独立的原生普通根会话仍可聊天。最终 `llm/stream` 核对宿主的 `isAgentLoopRequest` 标记、当前 Agent、消息和工具历史，以及 Bot 绑定、读取收据、会话标签和清理名单。旧屏障曾将作用域统一写为 private，目标的历史版本用于核实真实作用域。Agent 上的流监听仍可能收到别的会话，须核对 `options.sessionId`。空白会话首次发言前切回普通模式时可撤下该次 Bot 选择的守卫；有记忆读取等归属证据时继续保留。隔离宿主已用本地模型验证在同一进程和重启后的行为。
 - DSH 的原始项目路径 `session.header.cwd` 与实时工作目录可不同。通过公开服务 `workingDirectory.get(session)` 读取、`workingDirectory.set(agent, path, signal)` 切换；宿主在同一会话追加 `working-directory/change`，客户端读取 `workingDirectory` 投影。后续文件工具和新命令按新目录解析相对路径；`sandboxPolicy.resolve({session}).workspaceRoot` 继续使用原始项目路径。群普通成员由原生 subagents 从群根继承实际目录。原生换目录提示进入 next-step 队列且不唤醒模型，群根不调用模型，仅移除可核实的系统换目录提示。
-- 同一桌面宿主也会把原生 `runtime-context` 与真人输入或一次性开场一起交给 `agent/pre-step`。其他 Bot 的私有记忆已停止清理时，插件核对当前主会话绑定、清理目标、读取记录与实际请求消息，只允许可确认来源的文字对话；原工具和记忆访问限制继续生效。开场若在提交前被拒绝，不重复放回真人消息之前。
+- 同一桌面宿主也会把原生 `runtime-context` 与真人输入或一次性开场一起交给 `agent/pre-step`。开场若在提交前被拒绝，队列继续保留原有的真人消息。
+- 选择「停止使用」一条私有记忆时，预览中的 `sessionIds` 是强清理需要检查的会话清单。判断当前主会话能否使用工作区工具时，插件另行核对清理目标的历代版本、主会话绑定、读取收据、数据来源和原生工具历史。确认独立后，当前会话可以继续执行宿主原已授权的工作区工具，并将真实工具结果送入下一步。切换工作目录沿用原会话的沙箱和审批设置。
+- 清理意图落盘前同步检查正在运行的会话。原生工具的 `tools.guard` 为同步判断，恰逢私有记忆停止事务写入时，通过公开的 `tools/pre-execute` 等待事务结束，再使用已提交的状态检查。强清理、读取了目标记忆或来源无法核实的会话继续使用原有保护。
 - 复用公开 `sessionQuery.listSessions()` 的完整目录元数据及 `SessionHeader.agentPreset/parentSession`，
   枚举受管 Bot 会话与递归子会话，再合并已登记读取收据；目录不可用时不能完成强遗忘。
   rc.2 只读出处：`packages/session-query/session-query/src/index.ts:174`、`packages/core/session/src/types.ts:95-132`。
@@ -2237,3 +2239,31 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 - **共享工作里的选中回答：** 同一条用户消息已有运行中的 Supergroup 工作时，未点名的 `bot_message send` 复用那份工作（`hasSharedWork`），起草用的是工作本身的任务。此前 `answerIds` 在这里被忽略，交换照常完成。现在共享工作的起草输入 `userTask` 改为 `{"request": 工作任务, "userAnswers": [...]}`，回答按与点名派活相同的范围、重名和大小规则核对（新 hook `sharedAnswers`）；没有 `answerIds` 时不变。隔离执行中的成员没有自己的卡片回答，带 `answerIds` 时报 `dsh-bot/answers-not-sent`（工具错误 `automation/answers-not-sent`）。测试：`tests/supergroup-service.spec.ts`（真实的 Supergroup + ScopedCollaboration 夹具）、`tests/scoped-collaboration.spec.ts`。
 
 上面两项的新测试在 `88a294d` 上失败（已实测）。
+
+### Bot 工作区内的原生子任务
+
+在桌面宿主 0.2.2-rc.5 上，原生 `subagent` 先创建一个独立的本地 `spawn`，工具调用立即返回子任务名称。子任务初始输入的公开来源是 `user`。插件在当前父工具调用的异步作用域内绑定新 Agent，并对照父 Bot 代际、原生描述符、实际工作目录、沙箱和首次输入。已归档的子任务无法凭历史调用重新获得工具权限。
+
+DSH 将子任务结果作为 `subagent-settled` 送到父收件箱，随后发出 `subagent/end`。当父会话空闲时，首条通知可能在结束回调之前就已被父会话取走。插件按父会话本次启动之后的 `agent/inbox/spliced` 核对投递，比较子任务、激活编号、结束状态和实际关闭消息。持久凭据只记录身份、调用和消息摘要。冷启动后可用同一凭据验证原通知。
+
+隔离桌面使用本地测试模型和随机文件标记，在同一父会话并发开启三个子任务。每个子任务在切换后的工作目录读取一个文件，三个标记均进入父模型的后续请求。另一 Bot 已停止使用的私有记忆未进入这些请求。回归覆盖旧会话、重启、同批调用部分拒绝以及目录外文件。
+
+记忆清理通过 `agents.get(id)` 读取活动会话，通过 `sessionQuery.readSurface(id)` 检查未加载会话的首条系统消息。桌面宿主对原生子任务的 `sessionController.resolveAgent(id)` 返回 `session/agent-busy`。执行强清理时，插件只为有创建凭据的工作区子任务调用 `agents.resume`，在 `setup` 中核对会话、创建时间和父子关系，用返回的 handle 做原生维护、持久化重读和请求验证，完成后调用 `dispose()`。隔离桌面实测，三个已归档子任务未涉及目标时，两个主会话和三个子会话全部通过强清理。一个子任务的系统头含目标时，只有该子会话被标记为阻断。两种情景均未启动新子任务或调用模型。
+
+桌面 0.2.2-rc.5 会在 `system-prompt/assemble` 返回后填入工具列表。普通 Bot 主会话通过 `ToolRuntime.setExecutor` 的 `describe` 提供当前可用工具，执行复用 `@deepseek-ai/dsh-tools/pipeline` 的原生调度。借助 Cordis `Fiber.getEffects()` 和 `@deepseek-ai/dsh-scope` 的公开作用域判断保留自定义执行器。宿主在工具发生变化时可用 `system/message` 更新原系统提示，准入核对实际步骤、更新范围及原始事件引用，仅接纳对单个原生系统提示节点的替换。
+
+桌面宿主的后台 shell 通知使用 `tool-jobs` 和 `form: notice`，消息来源没有 jobId。与工作区目录变更一样，插件检查原生投递事件。它在同一父会话内关联 assistant 工具调用、`job/registered`、后台或超时转后台的工具返回、`job/settled` 和紧随其后的首次入队。再次领取同一通知时核对原消息 ID 和全部内容。宿主仍保有完整的输出时，使用公开的非消费读取 `jobs.readAt(jobId, 0, sessionId)` 核对内联正文。重启后以内存之外的原生会话归档为准。历史 rc.9 会话曾在 pre-step 对这个输入写入空读者并把它退回队列；遇到这种归档，工作区准入另外检查拒绝记录、历次输入、工具返回和现有记忆依赖。持久化的 no-egress 限制继续用于对外发送。
+
+### Bot 主会话里未执行的后台唤醒
+
+原生 Chat 将 `turn/end` 的 `blocked` 映射成普通完成用时，最低显示一秒。插件通过公开的 `conversation.chat.turnTail` 取得所展示会话每轮的结束原因，通过同一会话的 `useChat` 对照前一轮，并借用 `sessions.binding(id).eventSource` 的已加载窗口检查唤醒来源。前一轮也受阻、当前轮有完整起止且零步骤、紧邻开始事件的原生入队只含后台任务或子任务通知时，原生用时行不再重复显示。人工重试、窗口缺证和有步骤的受阻轮保留「本轮执行受阻」。主会话按 Bot 目录匹配。在子任务详情中，DSH 的 `SessionProvider` 将同一个插槽绑定到子会话。插件核对 `useSession` 的原生子任务地址、子 ID、父 ID 与 Bot 主会话绑定，读取该子会话自己的轮次。普通父子会话保留宿主界面。原生按钮保留键盘折叠与展开。
+
+桌面同版 rc.5 的隔离 Web 宿主已用模拟记录回放。中文亮暗主题下，三个零步骤后台唤醒不再产生可见完成行，独立人工重试保留。原生按钮的无障碍名称、Enter 与空格切换、普通会话原有文案、正常完成、停止和错误均已核对。
+
+### Bot 主会话的工作目录写权限
+
+日常桌面宿主 0.2.2-rc.5 的公开服务支持 `sandboxPolicy.registerWritableRoot(session, directory)`，返回仅撤销该次授权的 disposer。前述锁定开发版本 0.2.1-rc.2 没有此方法，插件按能力检测，在旧宿主上保留目录导航。授权只扩展指定 Session 的 workspace-write 操作；原始工作区、宿主预设的额外目录和平台临时区继续依原生策略处理。已启动进程沿用创建时的权限，Windows 的额外目录仅适用于文件工具。
+
+插件通过 owner Remote 记录 Bot 主会话的显式目录选择。切换后撤销插件授予的上一目录；重新打开时核对 Bot 代际、会话创建时间、路径和最近一次原生目录变更的序号，再恢复授权。普通 cd 与旧版留下的 cwd 不产生授权；用户可以在选择器中重新选用当前目录。
+
+Bot 主会话的目录权限显示取自宿主公开接口 `sandboxPolicy.resolve({ session })` 的 `mode`、`workspaceRoot` 和支持时的 `additionalWritableRoots`。原生换目录记录不证明用户已授权写入；外部目录未获授权时，所有者可从输入栏授权当前目录。额外目录在 Windows 上的命令沙箱限制仍按宿主执行。

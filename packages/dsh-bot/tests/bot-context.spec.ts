@@ -8,6 +8,7 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-user-approval';
 import { describe, expect, it, vi } from 'vitest';
 import * as botContext from '../src/host/bot-context.js';
+import * as toolCatalog from '../src/host/data-flow/tool-catalog.js';
 import { notMainRefusal } from '../src/host/main-entry.js';
 import { workerReservations } from '../src/host/groups/worker-tool.js';
 import { Config as RegistryConfig } from '../lib/host/registry.js';
@@ -122,6 +123,22 @@ async function withFixture(run: (value: Awaited<ReturnType<typeof fixture>>) => 
 }
 
 describe('Bot preset context using the published scope and tool services', () => {
+  it('describes only available kinds of background work and honors Supergroup routing', async () => withFixture(async f => {
+    const preset = await f.preset('beta'), session = f.agent(preset.key); await session.announce();
+    const offered = new Set(['bot_delegate', 'subagent']);
+    const visible = vi.spyOn(toolCatalog, 'offersCatalogTool').mockImplementation((_agent, _registry, name) => offered.has(name));
+    const hint = async () => (await session.scope.ctx.systemPrompt.assemble({ scope: session.subject, agent: session.subject }))
+      .sections.find(section => section.name === 'dsh-bot:background-work')?.text ?? '';
+    try {
+      expect(await hint()).toContain('targetBotId=beta');
+      f.ctx.provide('dshBotCollaboration', { enabled: () => true } as unknown as Context['dshBotCollaboration']);
+      const both = await hint(); expect(both).toContain('Use subagent'); expect(both).toContain('Use bot_delegate');
+      expect(both).not.toContain('targetBotId=beta');
+      offered.delete('bot_delegate');
+      const researchOnly = await hint(); expect(researchOnly).toContain('Use subagent'); expect(researchOnly).not.toContain('bot_delegate');
+      offered.clear(); expect(await hint()).toBe('');
+    } finally { visible.mockRestore(); }
+  }));
   it('hides and denies an assigned same-layer MCP tool while preserving sibling tools', async () => withFixture(async f => {
     const record = f.records.get('beta'); if (!record) throw new Error('Missing beta');
     record.tools.deny = ['mcp__fixture__blocked'];

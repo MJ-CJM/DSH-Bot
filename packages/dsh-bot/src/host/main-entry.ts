@@ -62,6 +62,7 @@ export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding
   };
   const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
     if (payload.agent !== agent) return next();
+    ctx.dshBots.mainSessions?.restoreWritableDirectory?.(agent, binding);
     refused = undefined;
     const typed = new Set(payload.messages.filter(message => message.source.kind === 'user').map(message => message.id));
     if (!typed.size) return next();
@@ -88,5 +89,5 @@ export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding
     if (payload.agent === agent && refused?.turn === payload.turn && refused.step === payload.step) throw new Error(refused.text);
     return next();
   }, { prepend: true });
-  return () => { offStep(); offRequest(); };
+  return () => { offStep(); offRequest(); ctx.dshBots.mainSessions?.releaseWritableDirectory?.(agent.session); };
 }

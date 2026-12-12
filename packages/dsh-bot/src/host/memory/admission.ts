@@ -4,11 +4,19 @@ import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import { SessionId } from '@deepseek-ai/dsh-session';
 import { isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm';
 import { preserveInbox } from './preserve-inbox.js';
 import { removalNotice } from './history.js';
 import type { MemoryKernel } from './op-log.js';
-import { beginStoppedChat, matchesStoppedStep, stoppedChatOwner, type StoppedChatStep } from './stopped-chat.js';
+import type { ForgetJob } from '../../shared/memory-forget.js';
+import type { ToolExecution } from '@deepseek-ai/dsh-tools';
+import { ownsNativeTool, ownsWorkspaceTool } from '../data-flow/native-policy.js';
+import { allowsWorkspaceChildTool, claimWorkspaceChild, isWorkspaceChildRequest, workspaceChildIsLive, workspaceChildOf } from '../delegate/workspace-child.js';
+import { isRecordedWorkspaceChild, recordWorkspaceChild, waitWorkspaceChildNotices } from '../delegate/workspace-child-proof.js';
+import { getBotBinding } from '../data-flow/agent-binding.js';
+import { boundMemoryOwner, independentMemoryOwner, independentSurface, MEMORY_TOOL_BLOCKED } from './cleanup-scope.js';
+import { beginStoppedChat, beginWorkspaceStep, matchesStoppedStep, matchesWorkspaceCall, stoppedChatOwner, type StoppedChatStep } from './stopped-chat.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 
@@ -23,6 +31,9 @@ function matchesNativeSurface(agent: Agent, options: GenerateOptions): boolean {
   return isAgentLoopRequest(options) && isDeepStrictEqual(options.messages, agent.session.deriveMessages()) &&
     isDeepStrictEqual(options.toolHistory, agent.session.toolHistory());
 }
+
+const reviewedAfterCleanup = new Set(['bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
+  'bot_group_recall', 'mcp__bot_memory_graph__read_graph', 'mcp__bot_memory_graph__search_nodes', 'mcp__bot_memory_graph__open_nodes']);
 
 /** Only a settled "stop" for identifiable private memories can spare unrelated sessions.
  * Older barriers stamped every scope as private. Read the versions in the authoritative log. */
@@ -58,7 +69,11 @@ export class MemoryAdmission {
   private ready = false;
   private startupFailed = false;
   private readonly agents = new Map<string, Agent>();
+  private readonly archivedChildren = new WeakSet<Agent>();
   private readonly releaseGuards = new WeakMap<Agent, () => Promise<void>>();
+  // A stop can commit while the native provider is streaming an ordinary step.
+  private readonly nativeSteps = new WeakMap<Agent, StoppedChatStep>();
+  private readonly claimedTools = new WeakMap<StoppedChatStep, Map<string, symbol>>();
   private readonly chatSteps = new WeakMap<Agent, StoppedChatStep>();
   private readonly leases = new Map<string, { agent: Agent; done: Promise<void>; finish: () => void }>();
   private readonly seen = new Map<string, string[]>();
@@ -70,17 +85,31 @@ export class MemoryAdmission {
     this.cleanupReads.set(callId, agent);
     try { return await read(); } finally { this.cleanupReads.delete(callId); }
   }
-  assertToolAllowed(exec: { agent?: Agent; callId: string; name: string }): void {
+  assertToolAllowed(exec: { agent?: Agent; callId: string; name: string } & Partial<Omit<ToolExecution, 'callId'>>): void {
     if (this.stopped || !this.ready) throw new Error('Memory admission stopped');
     this.kernel?.assertOwnership();
     if (exec.agent && exec.name === 'mcp__bot_memory_graph__read_graph' && this.cleanupReads.get(exec.callId) === exec.agent) return;
+    const agent = exec.agent, kernel = this.kernel;
+    if (agent && this.archivedChildren.has(agent)) throw new Error('Workspace child authorization expired');
+    if (agent && kernel?.snapshot.forgotten.size && this.agents.get(agent.session.id) === agent) {
+      const proof = this.chatSteps.get(agent) ?? this.nativeSteps.get(agent);
+      const permitted = workspaceChildOf(agent) ? allowsWorkspaceChildTool(agent, exec.name)
+        : exec.name === 'subagent' ? ownsNativeTool(agent, exec.name) && isWorkspaceChildRequest(exec.arguments)
+        : ownsWorkspaceTool(agent, exec.name);
+      const owner = proof?.workspace && permitted
+        ? independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? []) : undefined;
+      if (proof && owner && proof.owner.botId === owner.botId && proof.owner.botCreatedAt === owner.botCreatedAt &&
+          independentSurface(this.ctx, agent, owner, [], true, kernel) && matchesWorkspaceCall(agent, proof, exec) && exec.token) {
+        const claims = this.claimedTools.get(proof) ?? new Map<string, symbol>();
+        if (claims.has(exec.callId) && claims.get(exec.callId) !== exec.token) throw new Error('Native call already claimed');
+        claims.set(exec.callId, exec.token); this.claimedTools.set(proof, claims);
+        this.assertDerivedSources(agent.session.id); return;
+      }
+    }
     this.assertAllowed();
     if (exec.agent) this.assertDerivedSources(exec.agent.session.id);
     // Raw events are intentionally retained. After forgetting, unreviewed readers and side-effect tools stay closed.
-    if (this.kernel?.snapshot.forgotten.size && !['bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
-      'bot_group_recall',
-      'mcp__bot_memory_graph__read_graph', 'mcp__bot_memory_graph__search_nodes',
-      'mcp__bot_memory_graph__open_nodes'].includes(exec.name)) throw new Error('Raw history access is restricted after memory cleanup');
+    if (this.kernel?.snapshot.forgotten.size && !reviewedAfterCleanup.has(exec.name)) throw new Error('Raw history access is restricted after memory cleanup');
   }
   /** Native request assembly, captured at final admission without reaching any provider or executing a tool. */
   async verifyRequest(agent: Agent): Promise<GenerateOptions> {
@@ -112,10 +141,36 @@ export class MemoryAdmission {
   constructor(private readonly ctx: Context, private readonly presetPrefix = 'bot-') {
     ctx.effect(() => ctx.on('llm/stream', (options, next) => this.stream(options, next, this.kernel?.epoch)),
       'dsh-bot: memory final admission');
+    ctx.effect(() => ctx.on('agent/created', async ({ agent, source }) => {
+      if (this.stopped || !this.ready || !agent.session.header.parentSession) return;
+      if (!claimWorkspaceChild(agent, source)) {
+        if (this.kernel && isRecordedWorkspaceChild(this.kernel, agent)) this.protectArchivedChild(agent);
+        return;
+      }
+      this.protect(agent);
+      const child = workspaceChildOf(agent), kernel = this.kernel;
+      const flow = this.ctx.get('dshBots')?.memoryOutlets;
+      if (!child || !kernel || !flow || this.agents.get(child.parent.session.id) !== child.parent)
+        throw new Error('Workspace child owner is unavailable');
+      if (kernel.settlingStop) await kernel.settlingStop;
+      await flow.inherit(agent.session.id, flow.label(child.parent.session.id));
+      await recordWorkspaceChild(kernel, agent, child);
+    }), 'dsh-bot: same-owner workspace child');
   }
   start(kernel: MemoryKernel): void {
-    this.kernel = kernel; this.startupFailed = false; this.ready = true;
+    this.kernel = kernel; this.startupFailed = false;
+    // A surviving child can predate this plugin activation (or be announced
+    // while the ledger opens). Restore the archive guard before opening the gate.
+    for (const id of kernel.domain.table('workspace_children').keys()) {
+      const child = this.ctx.get('agents')?.get(SessionId(id));
+      if (child) this.protectArchivedChild(child);
+    }
+    this.ready = true;
     kernel.listeners.add(this.changed);
+  }
+  private protectArchivedChild(agent: Agent): void {
+    this.archivedChildren.add(agent);
+    this.protect(agent);
   }
   /** Permanent startup failure can never produce managed Agents. Recording it
    * lets the final admission release positively unrelated sessions instead of
@@ -129,14 +184,23 @@ export class MemoryAdmission {
     for (const [, op] of this.kernel.domain.table('ops').entries()) for (const v of op.versions)
       if (ids.has(v.versionId) && !consolidationReadable(this.kernel, v)) throw new Error('Derived memory source changed; start a fresh request context');
   }
-  private changed = () => {
+  private changed = (pendingStop?: ForgetJob) => {
+    const kernel = this.kernel;
     for (const agent of this.agents.values()) {
-      try { this.assertDerivedSources(agent.session.id); } catch { agent.cancel({ kind: 'hook', reason: 'Derived memory source changed' }, { keepInbox: true }); }
-    }
-    if (!this.kernel?.blocked && !this.stopped) return;
-    // No whenIdle here: forget can be called from the very turn being cancelled.
-    for (const agent of this.agents.values()) {
-      try { this.assertChatAllowed(agent); }
+      try { this.assertDerivedSources(agent.session.id); }
+      catch { agent.cancel({ kind: 'hook', reason: 'Derived memory source changed' }, { keepInbox: true }); continue; }
+      if (!pendingStop && !kernel?.blocked && !this.stopped) continue;
+      // A provider can already be streaming when another Bot chooses stop. Reuse
+      // the same ownership and history checks before and after the durable commit.
+      try {
+        if (kernel && this.ready && !this.stopped && !kernel.frozen && !kernel.stopped) {
+          const owner = independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix,
+            this.seen.get(agent.session.id) ?? [], pendingStop);
+          if (owner && independentSurface(this.ctx, agent, owner, [], true, kernel)) continue;
+        }
+        if (pendingStop) throw new Error('Affected by pending memory stop');
+        this.assertChatAllowed(agent);
+      }
       catch { agent.cancel({ kind: 'hook', reason: 'Memory admission blocked' }, { keepInbox: true }); }
     }
   };
@@ -145,11 +209,46 @@ export class MemoryAdmission {
     this.kernel.assertReadable();
     this.kernel.assertOwnership();
   }
+  /** Compute the catalog once per assembly. The live guard rechecks the exact call. */
+  toolFilterDuringCleanup(agent: Agent): ((name: string) => boolean) | undefined {
+    const kernel = this.kernel;
+    if (!this.ready || this.stopped || !kernel || kernel.frozen || kernel.stopped || this.archivedChildren.has(agent)) return () => false;
+    if (!kernel.blocked && !kernel.snapshot.forgotten.size) return;
+    if (this.agents.get(agent.session.id) !== agent) return () => false;
+    kernel.assertOwnership();
+    const id = agent.session.id, proof = this.chatSteps.get(agent);
+    const owner = independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(id) ?? [], undefined, proof?.nextSeq);
+    let workspace = !!owner && independentSurface(this.ctx, agent, owner, [], true, kernel);
+    if (!workspace && !kernel.domain.table('flow_sessions').get(id)?.label &&
+        !agent.session.snapshotEvents().some(event => event.surfaceOp || event.type === 'step/start' || event.type === 'request/header')) {
+      // Native catalogs can be assembled before the first human input gives the
+      // fresh main its owner label. The invocation still requires a real step.
+      workspace = !!this.cleanChatOwner(agent, kernel);
+    }
+    const child = workspaceChildOf(agent);
+    const reviewed = !kernel.blocked;
+    return name => {
+      if (child) return workspace && allowsWorkspaceChildTool(agent, name);
+      if (reviewed && reviewedAfterCleanup.has(name)) return true;
+      return workspace && (name === 'subagent' ? ownsNativeTool(agent, name) : ownsWorkspaceTool(agent, name));
+    };
+  }
+  offersToolDuringCleanup(agent: Agent, name: string): boolean {
+    return this.toolFilterDuringCleanup(agent)?.(name) ?? true;
+  }
+  offersWorkspaceSubagent(agent: Agent): boolean {
+    const kernel = this.kernel;
+    return !!kernel && this.ready && !this.stopped && !kernel.frozen && !kernel.stopped &&
+      this.agents.get(agent.session.id) === agent && !!boundMemoryOwner(this.ctx, agent, kernel, this.presetPrefix) &&
+      this.offersToolDuringCleanup(agent, 'subagent');
+  }
   isStoppedChat(agent: Agent): boolean {
     const kernel = this.kernel;
     // The native loop can render the prompt before pre-step. Never project a
     // memory into a potential text-only request, even on its first attempt.
-    return !!kernel?.blocked && !this.audits.has(agent.session.id) && !!this.cleanChatOwner(agent, kernel);
+    if (!kernel?.blocked || this.audits.has(agent.session.id) || !this.cleanChatOwner(agent, kernel)) return false;
+    const owner = independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? []);
+    return !owner || !independentSurface(this.ctx, agent, owner, [], true, kernel);
   }
   private cleanChatOwner(agent: Agent, kernel: MemoryKernel) {
     if (!this.ready || this.stopped || this.agents.get(agent.session.id) !== agent || this.seen.get(agent.session.id)?.length) return;
@@ -158,9 +257,14 @@ export class MemoryAdmission {
     if (owner && onlyStoppedPrivateCleanups(kernel, owner.botId)) return owner;
   }
   private assertChatAllowed(agent: Agent): void {
+    if (!this.ready || this.stopped || this.agents.get(agent.session.id) !== agent || this.archivedChildren.has(agent) ||
+        (workspaceChildOf(agent) && !workspaceChildIsLive(agent))) throw new Error('Memory admission blocked');
     const kernel = this.kernel, proof = this.chatSteps.get(agent);
     if (kernel?.blocked && proof?.epoch === kernel.epoch) {
-      const owner = this.cleanChatOwner(agent, kernel);
+      kernel.assertReadable(); kernel.assertOwnership();
+      const owner = proof.workspace
+        ? independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? [], undefined, proof.nextSeq)
+        : this.cleanChatOwner(agent, kernel);
       if (owner?.botId === proof.owner.botId && owner.botCreatedAt === proof.owner.botCreatedAt) return;
     }
     this.assertAllowed();
@@ -183,18 +287,29 @@ export class MemoryAdmission {
         try { admission.assertChatAllowed(agent); return false; } catch { return true; }
       });
       const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
+        if (payload.agent === agent && admission.kernel?.settlingStop) await admission.kernel.settlingStop;
+        if (payload.agent === agent && admission.kernel) {
+          const writing = waitWorkspaceChildNotices(admission.kernel, agent);
+          if (writing) await writing;
+        }
         const decision = await next();
         if (payload.agent !== agent) return decision;
+        if (admission.kernel?.settlingStop) await admission.kernel.settlingStop;
         admission.chatSteps.delete(agent);
+        admission.nativeSteps.delete(agent);
         const audit = admission.audits.get(id);
         if (audit && payload.messages.length === 1 && payload.messages[0]?.id === audit.inputId) {
           audit.admitted = true; return decision;
         }
         try {
           const kernel = admission.kernel;
-          if (kernel?.blocked && decision.kind === 'enter') {
-            const owner = admission.cleanChatOwner(agent, kernel);
-            const proof = owner && beginStoppedChat(admission.ctx, agent, kernel, owner, decision.messages, payload.turn, payload.step);
+          if (kernel?.snapshot.forgotten.size && decision.kind === 'enter') {
+            const independent = independentMemoryOwner(admission.ctx, agent, kernel, admission.presetPrefix, admission.seen.get(id) ?? []);
+            let proof = independent && beginWorkspaceStep(admission.ctx, agent, kernel, independent, decision.messages, payload.turn, payload.step);
+            if (!proof && kernel.blocked) {
+              const owner = admission.cleanChatOwner(agent, kernel);
+              proof = owner && beginStoppedChat(admission.ctx, agent, kernel, owner, decision.messages, payload.turn, payload.step);
+            }
             if (proof) admission.chatSteps.set(agent, proof);
           }
           admission.assertChatAllowed(agent);
@@ -213,10 +328,16 @@ export class MemoryAdmission {
         yield* next();
       });
       const offTools = agent.ctx.tools.guard(exec => {
-        try { admission.assertToolAllowed(exec); } catch { return 'Memory cleanup pending; tool access blocked'; }
+        try { admission.assertToolAllowed(exec); } catch { return MEMORY_TOOL_BLOCKED; }
       });
+      // Tool guards are synchronous. Let a call arriving during the durable
+      // write reach them once the new projection and its barrier agree.
+      const offPrepare = agent.ctx.on('tools/pre-execute', async (exec, next) => {
+        if (exec.agent === agent && admission.kernel?.settlingStop) await admission.kernel.settlingStop;
+        return next();
+      }, { prepend: true });
       return () => {
-        offStep(); offStream(); offTools(); inbox.dispose();
+        offStep(); offStream(); offTools(); offPrepare(); inbox.dispose();
         if (admission.agents.get(id) === agent) {
           admission.agents.delete(id);
           admission.seen.delete(id);
@@ -304,6 +425,13 @@ export class MemoryAdmission {
         await kernel.domain.table('receipts').put(id, { id, epoch, sessionId: agent.session.id,
           versionIds: [...new Set([...new MemoryLineage(kernel).seen(agent.session.id), ...(this.seen.get(agent.session.id) ?? [])])], state: 'read' });
         const proof = this.chatSteps.get(agent);
+        if (!proof && !kernel.blocked && matchesNativeSurface(agent, options)) {
+          const owner = getBotBinding(agent) ?? workspaceChildOf(agent)?.owner;
+          const tail = owner && agent.session.snapshotEvents().findLast(e => e.type === 'step/start' || e.type === 'step/end' || e.type === 'turn/end');
+          if (owner && tail?.type === 'step/start') this.nativeSteps.set(agent, {
+            owner, epoch: kernel.epoch, nextSeq: agent.session.seq, turn: tail.data.turn, step: tail.data.step, inputs: new Map(), workspace: true,
+          });
+        }
         if (proof && kernel.blocked) await kernel.domain.table('chat_checkpoints').put(agent.session.id, {
           owner: proof.owner, epoch: proof.epoch, createdAt: agent.session.header.createdAt,
           nextSeq: agent.session.seq, turn: proof.turn, step: proof.step });

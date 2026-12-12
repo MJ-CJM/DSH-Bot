@@ -22,7 +22,7 @@ it('displays the effective directory and the distinct original workspace, and pr
   disposers.push(async () => { await act(async () => root.unmount()); container.remove(); });
   const change = vi.fn<BotWorkspaceInjected['setDirectory']>().mockRejectedValue(new Error('stale'));
   const props: BotWorkspaceProps = {
-    sessionId: id, canPickDirectory: true, setDirectory: change, t: key => (en.ui as Record<string,string>)[key] ?? key,
+    sessionId: id, canPickDirectory: true, getDirectoryAccess: vi.fn().mockResolvedValue('needsGrant'), setDirectory: change, t: key => (en.ui as Record<string,string>)[key] ?? key,
     useCatalog: select => select({ entries: [{ bot: bot({ id: owner.botId, name: 'Alpha Bot', defaultCwd: '/unrelated-default' }),
       status: { id: owner.botId, presetId: 'bot-alpha-bot', mainSessionId: id, preset: { state: 'ok' } } }] } as never),
     useSessions: select => select({ byId: { [id]: { cwd: original, projectionValues: { workingDirectory: previous } } } } as never),
@@ -36,12 +36,13 @@ it('displays the effective directory and the distinct original workspace, and pr
   expect(anchor.getAttribute('aria-label')).toContain(en.ui['chat.currentDirectory']);
   expect(anchor.getAttribute('aria-label')).toContain(previous);
   expect(anchor.type).toBe('button');
+  expect(container.textContent).toContain(en.ui['chat.grantDirectoryWrite']);
   await act(async () => anchor.click());
   const menu = document.querySelector('[role="menu"]');
   assert.ok(menu, 'directory menu is open');
   expect(menu.textContent).toContain(previous);
   expect(menu.textContent).toContain(original);
-  expect(menu.textContent).toContain(en.ui['chat.directoryScope']);
+  expect(menu.textContent).toContain(en.ui['chat.botDirectoryScope']);
   expect(menu.textContent).not.toContain('/unrelated-default');
   const item = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(el => el.textContent === target);
   assert.ok(item, 'target directory is listed');
@@ -97,7 +98,7 @@ it('changes only the selected session and ignores a cancelled or superseded dire
   app.ctx.layout.beginNavigation(); resolve(target); await waiting;
   expect(request).not.toHaveBeenCalled();
   await actions.setDirectory(owner, id, previous, target, signal);
-  expect(request).toHaveBeenCalledExactlyOnceWith({ action: 'setWorkingDirectory', bot: owner, sessionId: id, expectedCwd: previous, path: target });
+  expect(request).toHaveBeenCalledExactlyOnceWith({ action: 'setWorkingDirectory', bot: owner, sessionId: id, expectedCwd: previous, path: target, allowWorkspaceWrite: true });
   expect((app.ctx.sessions as unknown as ISessions).refreshProjections).toHaveBeenCalledExactlyOnceWith(id);
   expect(app.createWorkspace).not.toHaveBeenCalled();
   expect(app.createSession).not.toHaveBeenCalled();

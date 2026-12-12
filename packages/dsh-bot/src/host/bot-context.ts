@@ -1,7 +1,10 @@
+import { directoryAccess } from './common/workspace-write-root.js';
 import { freeRouteRequired } from '../shared/usage-query.js';
 import { protectOnboarding } from './onboarding/guard.js';
 import { protectDelegateContinuation } from './delegate/continuation.js';
+import { claimWorkspaceChild } from './delegate/workspace-child.js';
 import { outlets, protectDataFlow } from './data-flow/tool-guard.js';
+import { installWorkspaceCatalog, offersCatalogTool } from './data-flow/tool-catalog.js';
 import { MemoryLineage } from './data-flow/lineage.js';
 import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
 import { executionWorkerMode, groupWorkerPermits, protectWorkerCapabilities, registerWorkerCapability } from './groups/worker-capabilities.js';
@@ -132,6 +135,7 @@ export function apply(ctx: Context, config: Config): void {
     const leaves = new WeakMap<Agent, number>();
     let stopped = false;
     const prepare = async (agent: Agent, source: SessionStartSource) => {
+      if (claimWorkspaceChild(agent, source)) return;
       if (bindings.has(agent)) throw new Error(`Agent ${agent.id} already has a Bot binding`);
       const entry = leaves.get(agent) ?? 0;
       const current = () => !stopped && ownsPreset(agent) && (leaves.get(agent) ?? 0) === entry;
@@ -326,11 +330,28 @@ export function apply(ctx: Context, config: Config): void {
           );
           if (collaborationTools && !groupChild && (!cleanTask || scoped) && !readOnlyGroupFollowUp && !bot.tools.deny.includes(BOT_DELEGATE_TOOL_NAME)) {
             releases.push(registerDelegateTool(agent));
-            if (!agent.session.header.parentSession) releases.push(agent.ctx.systemPrompt.section({
-              name: 'dsh-bot:background-work', order: memorySectionOrder, interpolate: false,
-              text: en.tools['bot_delegate.guidance'].replace('{botId}', botId),
-            }));
           }
+          if (!child) releases.push(agent.ctx.systemPrompt.context({
+            name: 'dsh-bot:directory-write', order: memorySectionOrder, interpolate: false,
+            text: () => {
+              const directory = agent.ctx.get('workingDirectory')?.get(agent.session);
+              if (!directory || directory === agent.session.header.cwd ||
+                  !ctx.dshBots.mainSessions?.isBoundLiveMain?.(botId, bot.createdAt, agent)) return '';
+              return directoryAccess(agent, directory) === 'needsGrant' ? en.tools['workspace.grantGuidance'] : '';
+            },
+          }));
+          if (!child) releases.push(agent.ctx.systemPrompt.section({
+            name: 'dsh-bot:background-work', order: memorySectionOrder, interpolate: false,
+            text: () => {
+              const hints: string[] = [];
+              if (offersCatalogTool(agent, ctx.dshBots, 'subagent')) hints.push(en.tools['subagent.workspaceGuidance']);
+              if (offersCatalogTool(agent, ctx.dshBots, BOT_DELEGATE_TOOL_NAME)) {
+                hints.push(en.tools['bot_delegate.guidance']);
+                if (!ctx.get('dshBotCollaboration')?.enabled()) hints.push(en.tools['bot_delegate.selfGuidance'].replace('{botId}', botId));
+              }
+              return hints.join('\n');
+            },
+          }));
           if (bot.builtinRole === 'sidekick' || bot.builtinRole === 'chief') {
             retainedGuards.push(agent.ctx.on('llm/stream', async function* (options, next) {
               if (options.sessionId !== agent.id) { yield* next(); return; }
@@ -426,15 +447,25 @@ export function apply(ctx: Context, config: Config): void {
             for (const release of retainedGuards.reverse()) release();
             await admission?.releaseBlank(agent);
           }
-          const releaseConnector = await starting;
-          await releaseConnector?.();
+          const releaseInstalled = await starting;
+          await releaseInstalled?.();
         })();
         return closing;
       };
-      // Publish cleanup before the asynchronous MCP start. A preset can unload
-      // while agent/created is awaiting discovery; teardown must join that start.
+      // A preset can unload during connector discovery or executor setup.
+      // Publish cleanup first so teardown also joins late installation.
       agents.set(agent, cleanup);
-      starting = (cleanTask || groupChild) && !executionWorker ? undefined : connectors?.attach(agent, binding);
+      starting = (async () => {
+        const releaseConnector = (cleanTask || groupChild) && !executionWorker ? undefined : await connectors?.attach(agent, binding);
+        if (!current() || child || !ctx.dshBots.memoryOutlets) return releaseConnector;
+        try {
+          const releaseCatalog = await installWorkspaceCatalog(agent, ctx.dshBots);
+          return async () => { try { releaseCatalog(); } finally { await releaseConnector?.(); } };
+        } catch (error) {
+          await releaseConnector?.();
+          throw error;
+        }
+      })();
       try {
         await starting;
         for (const name of deny.filter(name => name.startsWith('mcp__') && (!(cleanTask || groupChild) || executionWorker))) {

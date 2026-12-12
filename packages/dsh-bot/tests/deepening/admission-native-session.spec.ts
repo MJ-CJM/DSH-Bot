@@ -12,7 +12,7 @@ const id = SessionId('native-root');
 const userInput = () => createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello?' }] });
 type Listener = (request: GenerateOptions, next: () => AsyncIterable<StreamChunk>) => AsyncIterable<StreamChunk>;
 
-function fixture(header: Partial<SessionHeader> = {}) {
+function fixture(header: Partial<SessionHeader> = {}, forgotten = ['forgotten-memory']) {
   const session = Session.create(id, [], { id, version: 4, createdAt: 1, isSeeded: false, agentPreset: 'standard', ...header }, SessionLogOffset(0));
   const agentCtx = { effect: (setup: () => () => void) => setup(), on: () => () => {}, tools: { guard: () => () => {} } };
   const agent = { id, session, ctx: agentCtx, inbox: { nextStep: [], nextTurn: [] } } as unknown as Agent;
@@ -33,7 +33,7 @@ function fixture(header: Partial<SessionHeader> = {}) {
   table('barriers').set(job.id, barrier);
   const kernel = {
     get epoch() { return state.epoch; }, listeners: new Set(), get blocked() { return state.blocked; },
-    snapshot: { forgotten: new Set(['forgotten-memory']), versions: new Map() },
+    snapshot: { forgotten: new Set(forgotten), versions: new Map() },
     assertReadable() {}, assertOwnership() {}, domain: { table },
     serial: (fn: () => unknown) => fn(),
   } as unknown as MemoryKernel;
@@ -187,6 +187,16 @@ describe('ordinary native session admission after a Bot memory has been forgotte
     f.admission.start(f.kernel);
     await f.admission.close();
     await f.rejected();
+  });
+
+  it('restores an already loaded workspace child as archive-only when a new Host activation starts', async () => {
+    const f = fixture({ parentSession: SessionId('old-parent'), origin: 'subagent', delegationDepth: 1 }, []);
+    f.table('workspace_children').set(id, { parentId: 'old-parent', childCreatedAt: 1, callId: 'old-call' });
+    f.admission.start(f.kernel);
+    expect(f.admission.sessions()).toContain(f.agent);
+    expect(f.admission.offersToolDuringCleanup(f.agent, 'read')).toBe(false);
+    expect(() => f.admission.assertToolAllowed({ agent: f.agent, callId: 'new-call', name: 'read' })).toThrow(/expired/);
+    f.input(); await f.rejected();
   });
 });
 

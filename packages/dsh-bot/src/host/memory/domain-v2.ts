@@ -20,6 +20,11 @@ export const memoryDomain = defineDomain({ name: 'dsh_bot_memory', version: 3, c
   flows: domainTable(flowRecordSchema), flow_sessions: domainTable(flowSessionSchema),
   consolidation_runs: domainTable(consolidationRunSchema),
   recall_reads: domainTable(groupRecallReadsSchema),
+  // One fresh native child, its originating tool call and its actual return to the parent.
+  // No prompt, file contents or model output is retained in this table.
+  workspace_children: domainTable(z.strictObject({ owner: botKeySchema, parentId: z.string(),
+    parentCreatedAt: z.number(), childCreatedAt: z.number(), callId: z.string(),
+    notice: z.strictObject({ id: z.string(), digest: z.string() }).optional() })),
   // Optional proof of the last native text request admitted during a private stop.
   // Loss of this table cannot grant access to an existing conversation.
   chat_checkpoints: domainTable(z.strictObject({ owner: botKeySchema, epoch: z.number().int().nonnegative(),

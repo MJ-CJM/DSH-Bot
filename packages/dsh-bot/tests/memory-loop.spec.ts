@@ -117,7 +117,8 @@ async function runtime(ctx: Context, root: string) {
 async function send(agent: Agent, text: string) {
   agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }));
   await agent.whenIdle();
-  expect(agent.session.snapshotEvents().at(-1)).toMatchObject({
+  const end = agent.session.snapshotEvents().at(-1);
+  expect(end, end?.type === 'turn/end' ? JSON.stringify(end.data.reason) : undefined).toMatchObject({
     type: 'turn/end', data: { reason: { kind: 'completed' } },
   });
 }

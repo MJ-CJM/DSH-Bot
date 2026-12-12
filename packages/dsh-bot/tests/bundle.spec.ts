@@ -208,7 +208,7 @@ describe('built bundle contract', () => {
     for (const dictionary of [en.tools, zh.tools]) {
       expect(Object.keys(dictionary).sort()).toEqual([
         'bot_context.notAttached',
-        'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.approvalOff', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.guidance',
+        'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.approvalOff', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.guidance', 'bot_delegate.selfGuidance',
         'bot_follow_up.approval', 'bot_follow_up.description', 'bot_follow_up.guidance',
         'bot_group_recall.description', 'bot_group_recall.guidance',
         'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.delete',
@@ -219,7 +219,7 @@ describe('built bundle contract', () => {
         'bot_supergroup.collaborationGuidance', 'bot_supergroup.collaborationRevoked', 'bot_supergroup.description', 'bot_supergroup.identity', 'bot_supergroup.instructions',
         'bot_supergroup.messageDraftInstructions', 'bot_supergroup.messageEmptyReply', 'bot_supergroup.messageFailed', 'bot_supergroup.messageNotified', 'bot_supergroup.messageReceiverInstructions',
         'bot_supergroup.scope', 'bot_supergroup.taskQuestion', 'bot_supergroup.textToolBoundary', 'bot_supergroup.unadmittedInput',
-        'dataFlow.export.approval', 'dataFlow.message.approval', 'group_message.approvalGuidance', 'group_message.description', 'group_message.expertGuidance', 'schedule.guidance',
+        'dataFlow.export.approval', 'dataFlow.message.approval', 'group_message.approvalGuidance', 'group_message.description', 'group_message.expertGuidance', 'schedule.guidance', 'subagent.workspaceGuidance', 'workspace.grantGuidance',
       ]);
       for (const value of Object.values(dictionary)) expect(value.trim()).not.toBe('');
     }
@@ -263,7 +263,7 @@ describe('built bundle contract', () => {
       },
     } as unknown as Context['locale']);
     ctx.provide('slots', {
-      inject: (name: string, callback: () => () => void) => mode === 'missing-slot' && name === 'conversation.chat.node' ? () => {} : callback(),
+      inject: (name: string, callback: () => () => void) => mode === 'missing-slot' && ['conversation.chat.node', 'conversation.chat.turnTail'].includes(name) ? () => {} : callback(),
       register: (options: { name: string; key?: string; id?: string }) => {
         const identity = options.key ?? (options.name.startsWith('conversation.input.') ? options.id : undefined);
         return register(identity ? `${options.name}:${identity}` : options.name);
@@ -335,7 +335,7 @@ describe('built bundle contract', () => {
       await fork.await();
       expect(fork.state).toBe(2);
       expect(assembly?.events.entries().map(d => d.kind).sort() ?? []).toEqual(mode === 'native' ? ['dsh-bot-group', 'dsh-bot-message', 'dsh-bot-onboarding-notice', 'supergroup-work'] : []);
-      const resources = [...(mode === 'native' ?
+      const resources = [...(mode === 'missing-slot' ? [] : ['conversation.chat.turnTail']), ...(mode === 'native' ?
         ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         // The group composer's '/' menu drops its cached native command catalog on change.
         []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity',

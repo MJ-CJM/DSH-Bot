@@ -1,5 +1,6 @@
 import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
+import type { BotKey } from '../shared/identity.js';
 import { CAPABILITIES_REMOTE, capabilityResult } from '../shared/capabilities-contract.js';
 import { createModelCatalog } from './model-catalog-state.js';
 import { sharedPollingScheduler } from './polling-scheduler.js';
@@ -66,6 +67,7 @@ import { createOnboardingTransport } from './onboarding-transport.js';
 import { registerOnboardingNotice } from './onboarding-notice.js';
 import type { StartOnboardingInput } from '../shared/onboarding.js';
 import { FirstChatHint } from './components/FirstChatHint.js';
+import { BotBlockedTurnHeaders } from './components/BotBlockedTurnHeaders.js';
 import { SessionBotBadge } from './components/SessionBotBadge.js';
 import { BrandMark } from './components/BrandMark.js';
 import { SessionBotLeading, SessionBotHover, type SessionBotRowInjected } from './components/SessionBotLeading.js';
@@ -557,15 +559,22 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     name: 'conversation.session.header.utilities', id: 'dsh-bot-first-chat', locale: namespace,
     inject: firstChatInjected,
   }, FirstChatHint)), 'dsh-bot: first chat guidance');
+  ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail', id: 'dsh-bot-blocked-turn', locale: namespace,
+    inject: (sessionId: SessionId) => ({
+      hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe } },
+      turnEvents: sessions.binding(sessionId)?.eventSource,
+    }),
+  }, BotBlockedTurnHeaders)), 'dsh-bot: blocked conversation turns');
   const setDirectory: BotWorkspaceInjected['setDirectory'] = async (bot, sessionId, expectedCwd, selected, signal) => {
     if (!active || signal.aborted) return;
     const navigation = ctx.layout.beginNavigation();
     const current = () => active && !signal.aborted && !navigation.aborted;
     const path = selected ?? await ctx.uiWorkspace.pickDirectory();
-    if (!path || path === expectedCwd || !current()) return;
+    if (!path || !current()) return;
     const service = ctx.get('remote.dshBot.capabilities');
     if (!service) throw new Error(t('errors.unavailable'));
-    const result = capabilityResult.parse(unwrap(await service.request({ action: 'setWorkingDirectory', bot, sessionId, expectedCwd, path })));
+    const result = capabilityResult.parse(unwrap(await service.request({ action: 'setWorkingDirectory', bot, sessionId, expectedCwd, path, allowWorkspaceWrite: true })));
     if (result.kind !== 'workingDirectory' || result.sessionId !== sessionId) throw new Error(t('errors.unavailable'));
     if (current()) await sessions.refreshProjections(sessionId as SessionId);
   };
@@ -573,6 +582,13 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     name: 'conversation.input.left', id: 'dsh-bot-conversation-workspace', locale: namespace,
     inject: () => ({
       hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe }, workspaceCatalog: ctx.workspaces.list },
+      getDirectoryAccess: async (bot: BotKey, sessionId: string, expectedCwd: string) => {
+        const service = ctx.get('remote.dshBot.capabilities');
+        if (!service || !active) throw new Error(t('errors.unavailable'));
+        const result = capabilityResult.parse(unwrap(await service.request({ action: 'directoryAccess', bot, sessionId, expectedCwd })));
+        if (result.kind !== 'directoryAccess' || result.sessionId !== sessionId || result.cwd !== expectedCwd) throw new Error(t('errors.unavailable'));
+        return result.access;
+      },
       setDirectory, canPickDirectory: typeof ctx.uiWorkspace.pickDirectory === 'function',
     }),
   }, BotConversationWorkspace)), 'dsh-bot: conversation working directory');

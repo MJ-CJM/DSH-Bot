@@ -47,6 +47,45 @@ async function setup() {
 }
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) { const f = await setup(); try { await test(f); } finally { await f.close(); } }
 describe('single main mapping with real JSON store and native title service', () => {
+  it('grants only the selected live directory, restores it after reopen, and invalidates it on native cd', async () => fixture(async f => {
+    const owner = { botId: 'alpha', botCreatedAt: 10 }, main = await f.mains.open('alpha', 10);
+    const session = required(f.ctx.sessions.get(SessionId(main.sessionId)));
+    let cwd = '/before';
+    let granted: string | undefined;
+    const off = vi.fn(() => { granted = undefined; });
+    const registerWritableRoot = vi.fn((_: unknown, path: string) => { granted = path; return off; });
+    const resolvePolicy = () => ({ mode: 'workspace-write', workspaceRoot: '/before', additionalWritableRoots: granted ? [granted] : [] });
+    const directory = { get: () => cwd, set: (_: Agent, path: string) => {
+      if (cwd !== path) session.append('working-directory/change', { cwd: path });
+      cwd = path;
+      return cwd;
+    } };
+    const inbox = { nextTurn: [{ id: 'pending' }] };
+    const agent = { session, inbox, ctx: { get: (name: string) => name === 'workingDirectory' ? directory : { registerWritableRoot, resolve: resolvePolicy } },
+      runMaintenance: (work: (signal: AbortSignal) => unknown) => work(new AbortController().signal) } as unknown as Agent;
+    bindings.set(agent, owner);
+    Object.assign(f.bots, { botSnapshot: () => owner });
+    vi.spyOn(f.ctx.agents, 'get').mockReturnValue(agent);
+    const choose = (from: string, to: string, allow = true) => f.mains.changeWorkingDirectory(agent, owner, from, to, allow);
+    await expect(choose('/stale', '/unselected')).rejects.toThrow();
+    await choose(cwd, '/project', false);
+    await expect(f.mains.workingDirectoryAccess(agent, owner, '/stale')).rejects.toThrow();
+    await expect(f.mains.workingDirectoryAccess(agent, owner, cwd)).resolves.toBe('needsGrant');
+    expect(registerWritableRoot).not.toHaveBeenCalled();
+    await choose(cwd, '/project');
+    await expect(f.mains.workingDirectoryAccess(agent, owner, cwd)).resolves.toBe('writable');
+    expect(registerWritableRoot).toHaveBeenCalledExactlyOnceWith(session, '/project');
+    expect(agent.inbox).toEqual(inbox);
+    await f.reopen();
+    expect(off).toHaveBeenCalledOnce();
+    f.mains.restoreWritableDirectory(agent, owner);
+    expect(registerWritableRoot).toHaveBeenCalledTimes(2);
+    directory.set(agent, '/different'); directory.set(agent, '/project');
+    f.mains.restoreWritableDirectory(agent, owner);
+    expect(off).toHaveBeenCalledTimes(2); expect(registerWritableRoot).toHaveBeenCalledTimes(2);
+    await choose(cwd, '/target');
+    expect(registerWritableRoot).toHaveBeenLastCalledWith(session, '/target');
+  }));
   it('preserves an exact saved main through a missing live context without creating a replacement', async () => fixture(async f => {
     const main = await f.mains.open('alpha');
     const live = { session: required(f.ctx.sessions.get(main.sessionId as SessionId)) } as Agent;
