@@ -6,6 +6,7 @@ import { bindings } from '../src/host/data-flow/agent-binding.js';
 import { Messaging, messagingDomain } from '../src/host/messaging/service.js';
 import { MessageStore } from '../src/host/messaging/store.js';
 import { MessagingConfig } from '../src/host/messaging/config.js';
+import { historicalDisplay, reviewedHistoryResult } from '../src/host/memory/historical-exchange.js';
 import { teammateTurn } from '../src/host/messaging/safety.js';
 import { digest, need } from '../src/host/common/operations.js';
 import { Supergroup, supergroupDomain } from '../src/host/supergroup/service.js';
@@ -212,6 +213,45 @@ test('reads a confirmed answer only for its originating pair and exact request w
     expect(await s.messaging.peerResult(s.a, 'beta', ask.messageId)).toEqual({ status: 'unknown', requestId: ask.messageId });
     expect(s.followup).not.toHaveBeenCalled();
   } finally { await s.close(); }
+}));
+
+test('a historical delegation requires both exact delivered copies and a clean producer after compaction', () => withIntegrations(async f => {
+  const s = await fixture(f), { flowFixture } = await import('./deepening/managed-flow-fixture.js');
+  const ledger = await flowFixture(), kernel = ledger.f.kernel;
+  try {
+    ledger.current.set('beta', beta.botCreatedAt);
+    Object.assign(f.registry, ledger.registry());
+    for (const source of [s.input.labelSessionId, 'answer-child']) {
+      await ledger.flow.inherit(source, { readers: [alpha, beta], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
+      const id = crypto.randomUUID();
+      await kernel.domain.table('receipts').put(id, { id, epoch: kernel.epoch, sessionId: source, state: 'read', versionIds: [] });
+    }
+    const request = await s.messaging.projectScoped(s.input), text = 'The shared answer';
+    const reply = await s.messaging.projectScoped({ ...s.input, kind: 'reply', from: beta, to: alpha,
+      requestId: request.messageId, labelSessionId: 'answer-child', content: text });
+    const records = new Map<string, NonNullable<ReturnType<typeof historicalDisplay>>>();
+    for (const event of s.displays(s.a)) {
+      if (event.type !== 'user/message') throw new Error('Expected a displayed exchange');
+      const read = () => historicalDisplay(f.ctx, s.a, alpha, kernel, event);
+      const record = need(read());
+      await kernel.domain.table('flows').put(need(record.flowId), { id: need(record.flowId), state: 'cancelled' });
+      expect(read()?.envelope.id).toBe(record.envelope.id);
+      records.set(record.envelope.id, record);
+    }
+    const result = { workId: s.input.workId, operationId: s.input.operationId, from: alpha, to: beta, deliveryMode: 'ask',
+      status: 'completed', childId: 'answer-child', actualRequest: s.input.content, result: text,
+      requestMessageId: request.messageId, replyMessageId: reply.messageId };
+    const check = (value: typeof result, session: string) => reviewedHistoryResult('bot_delegate', '{"targetBotId":"beta"}', JSON.stringify(value), records, session);
+    expect(check(result, s.a.session.id)).toBe(true);
+    expect(check(result, s.b.session.id)).toBe(false);
+    expect(check({ ...result, result: 'extra data' }, s.a.session.id)).toBe(false);
+    const receipt = crypto.randomUUID();
+    await kernel.domain.table('receipts').put(receipt, { id: receipt, epoch: kernel.epoch, sessionId: 'answer-child',
+      state: 'read', versionIds: [need(kernel.snapshot.versions.get(ledger.privateId)).versionId] });
+    const last = s.displays(s.a).at(-1);
+    if (last?.type !== 'user/message') throw new Error('Missing reply');
+    expect(historicalDisplay(f.ctx, s.a, alpha, kernel, last)).toBeUndefined();
+  } finally { await s.close(); await ledger.close(); }
 }));
 
 test('fresh result reuse rechecks both managed copies, live policy, grant status and cleanup before returning text', () => withIntegrations(async f => {

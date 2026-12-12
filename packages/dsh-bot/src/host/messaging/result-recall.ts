@@ -72,7 +72,8 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
           return;
         }
       }
-      if (messaging && last?.type === 'user/message' && last.data.source.kind === 'user' &&
+      // While the store is blocked, use only the conversation the native model is allowed to see.
+      if (!registry.memoryKernel?.blocked && messaging && last?.type === 'user/message' && last.data.source.kind === 'user' &&
         last.data.content.length === 1 && last.data.content[0]?.type === 'text' && isResultQuestion(last.data.content[0].text) &&
         !events.some(e => e.seq > last.seq && (e.type === 'assistant/message' || e.type === 'tool/result'))) {
         const matches = previousRequests(agent, messaging, last.data.id);
@@ -80,6 +81,7 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
         if (ask) {
           const result = matches.length === 1 ? await messaging.peerResult(agent, ask.to.botId, ask.id) : { status: 'ambiguous' as const };
           options.signal?.throwIfAborted();
+          if (registry.memoryKernel?.blocked) { yield* next(); return; }
           registry.memoryAdmission?.assertAllowed();
           const strings = /\p{Script=Han}/u.test(last.data.content[0].text) ? zh.tools : en.tools;
           const text = result.status === 'completed' ? `${ask.toDisplay.name}\n\n${result.content}` : strings[`bot_message.recall.${result.status}`];

@@ -11,7 +11,7 @@ import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js'
 import type { MemoryKernel } from './op-log.js';
 
 export interface StoppedChatStep {
-  owner: BotKey; epoch: number; nextSeq: number; turn: number; step: number; inputs: ReadonlyMap<string, UserMessage>; workspace?: boolean;
+  owner: BotKey; epoch: number; nextSeq: number; turn: number; step: number; inputs: ReadonlyMap<string, UserMessage>; workspace?: boolean; scoped?: boolean;
 }
 
 /** A native main chat may carry a conservative no-egress label even when an

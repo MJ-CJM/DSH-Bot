@@ -170,6 +170,19 @@ it('keeps native details, supplement focus, member stop and task cancellation bo
   } finally { await f.close(); }
 });
 
+it('does not show another question’s access denial or native trace when the child identity conflicts', async () => {
+  const f = await fixture('en', ['child-second'], { childSessionId: 'child-second' });
+  try {
+    const question = f.question('second');
+    expect(question.querySelector('[data-group-permission-denied]')).toBeNull();
+    await click(question.querySelector('[data-group-turn] > button[aria-expanded]') as HTMLButtonElement);
+    expect(question.querySelector('[data-group-member-process]')).toBeNull();
+    expect(question.textContent).not.toContain(f.t('execution.viewDetails'));
+    expect(question.textContent).toContain(f.t('execution.unavailable'));
+    expect(f.retained).not.toContain('child-second');
+  } finally { await f.close(); }
+});
+
 it('shows a failed continuation locally and retries using the refreshed task revision', async () => {
   const f = await fixture();
   try {

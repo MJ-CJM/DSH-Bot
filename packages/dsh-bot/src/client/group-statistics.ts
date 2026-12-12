@@ -145,20 +145,29 @@ export class GroupStatsSource {
         reference = ref;
         void ref.ready.then(() => {
           if (ticket !== generation || this.disposed) return;
-          const refresh = () => { snapshot = readStatistics(ref.binding); emit(); };
+          const refresh = () => {
+            try { snapshot = readStatistics(ref.binding); }
+            catch { snapshot = { state: 'unavailable' }; }
+            emit();
+          };
           const update = () => {
             if (queued) return; queued = true;
             const flush = () => { frame = undefined; if (ticket !== generation || this.disposed) return; queued = false; refresh(); };
             if (typeof requestAnimationFrame === 'function') frame = requestAnimationFrame(flush); else queueMicrotask(flush);
           };
-          unsubscribers = ['sessionStats', 'tokenUsage', 'contextPressure', 'modelSelection'].map(key => ref.binding.session.projections.faceOf(key).subscribe(update));
+          for (const key of ['sessionStats', 'tokenUsage', 'contextPressure', 'modelSelection'])
+            unsubscribers.push(ref.binding.session.projections.faceOf(key).subscribe(update));
           let openState = ref.binding.session.getSnapshot().openState;
           unsubscribers.push(ref.binding.session.subscribe(() => {
             const next = ref.binding.session.getSnapshot().openState;
             if (next !== openState) { openState = next; update(); }
           }));
           refresh();
-        }).catch(() => { if (ticket === generation && !this.disposed) { snapshot = { state: 'unavailable' }; emit(); } });
+        }).catch(() => {
+          if (ticket !== generation || this.disposed) return;
+          // Readiness or a later subscription can fail after some listeners were installed.
+          stop(); snapshot = { state: 'unavailable' }; emit();
+        });
       } catch { snapshot = { state: 'unavailable' }; emit(); }
     };
     const source = { getSnapshot: () => snapshot, subscribe: (listener: () => void) => {

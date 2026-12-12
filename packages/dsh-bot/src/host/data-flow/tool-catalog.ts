@@ -1,3 +1,5 @@
+import { requiresScopedExchange } from '../memory/exchange-lease.js';
+import en from '../../../locale/en.json' with { type: 'json' };
 import { isDeepStrictEqual } from 'node:util';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -7,7 +9,7 @@ import * as hostTools from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { BotKey } from '../../shared/identity.js';
 import type { DshBotRegistry } from '../registry.js';
-import { isOwnedGroupTool } from '../groups/worker-tool.js';
+import { getGroupWorkerBinding, groupWorkerMode, isLiveGroupWorker, isOwnedGroupTool } from '../groups/worker-tool.js';
 import { connectorDestination } from './connector-boundary.js';
 import { getBotBinding } from './agent-binding.js';
 import { ownsNativeTool } from './native-policy.js';
@@ -17,9 +19,11 @@ export const localBotTools = new Set(['bot_memory_save', 'bot_memory_search', 'b
 
 function catalogFilter(agent: Agent, registry: DshBotRegistry, owner = getBotBinding(agent)) {
   const denied = owner && registry.botSnapshot?.(owner.botId, owner.botCreatedAt)?.tools.deny;
+  const scoped = requiresScopedExchange(registry.memoryKernel);
   const memory = registry.memoryAdmission?.toolFilterDuringCleanup?.(agent);
   return (name: string) => {
     if (!owner || denied?.includes(name) || memory && !memory(name) || !agent.ctx.tools.get(name, agent)) return false;
+    if (scoped && name === 'bot_delegate' && !registry.config.supergroup.enabled) return false;
     if (name === 'subagent') return ownsNativeTool(agent, name) && registry.memoryAdmission?.offersWorkspaceSubagent?.(agent) === true;
     return localBotTools.has(name) || isOwnedGroupTool(agent, name) || ownsNativeTool(agent, name) || !!connectorDestination(agent, name);
   };
@@ -30,8 +34,18 @@ export function offersCatalogTool(agent: Agent, registry: DshBotRegistry, name: 
 }
 
 /** Apply the same callable boundaries before the Host logs the request's tool header. */
-export function workspaceToolCatalog(tools: readonly ToolSchema[], permits: (name: string) => boolean): ToolSchema[] {
+export function workspaceToolCatalog(tools: readonly ToolSchema[], permits: (name: string) => boolean, scoped = false): ToolSchema[] {
   return tools.filter(tool => permits(tool.name)).map(tool => {
+    if (scoped && tool.name === 'bot_message') return { ...tool, description: en.tools['bot_message.scopedGuidance'],
+      parameters: { type: 'object', additionalProperties: false, required: ['action', 'mode', 'to', 'content'], properties: {
+        action: { type: 'string', enum: ['send'] }, mode: { type: 'string', enum: ['ask'] },
+        to: { type: 'string' }, content: { type: 'string' }, priority: { type: 'string', enum: ['normal'] },
+      } } };
+    if (scoped && tool.name === 'bot_delegate') {
+      const properties = tool.parameters.properties as Record<string, unknown>;
+      return { ...tool, description: en.tools['bot_delegate.scopedGuidance'],
+        parameters: { ...tool.parameters, properties: { ...properties, task: { type: 'string' } } } };
+    }
     if (tool.name !== 'subagent') return tool;
     const allowed = new Set(['prompt', 'name', 'description']);
     const properties = Object.entries(tool.parameters.properties ?? {}).filter(([key]) => allowed.has(key));
@@ -80,7 +94,10 @@ const sessionCatalogs = new WeakMap<Agent, SessionCatalog>();
 
 export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegistry): Promise<() => void> {
   const runtime: ExecutorRegistry = agent.ctx.tools as typeof agent.ctx.tools & ExecutorRegistry;
-  if (!runtime.setExecutor || agent.session.header.parentSession || !getBotBinding(agent)) return noop;
+  if (!runtime.setExecutor || !getBotBinding(agent)) return noop;
+  const member = agent.session.header.parentSession && getGroupWorkerBinding(agent);
+  if (agent.session.header.parentSession &&
+      (!member || groupWorkerMode(agent, member) !== 'member' || !requiresScopedExchange(registry.memoryKernel))) return noop;
   const previous = sessionCatalogs.get(agent);
   if (previous) {
     previous.registry = registry;
@@ -101,7 +118,7 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
   const executor: Executor = {
     describe: tools => {
       const raw = tools.map(tool => project(tool, false));
-      return { schemas: session.registry ? workspaceToolCatalog(raw, catalogFilter(agent, session.registry)) : raw };
+      return { schemas: session.registry ? workspaceToolCatalog(raw, catalogFilter(agent, session.registry), requiresScopedExchange(session.registry.memoryKernel)) : raw };
     },
     execute: input => executeToolBatch(input, pipeline, () => 10),
   };
@@ -112,7 +129,8 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
     const ownedRuntime = owner.tools as typeof owner.tools & ExecutorRegistry;
     let attempted = false;
     const install = () => {
-      if (attempted || !session.registry || !registry.mainSessions?.boundSessionIds().includes(agent.session.id)) return;
+      if (attempted || !session.registry) return;
+      if (member ? !isLiveGroupWorker(agent) : !registry.mainSessions?.boundSessionIds().includes(agent.session.id)) return;
       attempted = true;
       if (!usesStockNativeExecutor(agent)) return;
       try {
@@ -131,7 +149,7 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
       });
       if (agent.session.snapshotEvents().some(event => event.type === 'turn/start')) install();
       return () => { observe(); if (sessionCatalogs.get(agent) === session) sessionCatalogs.delete(agent); };
-    }, 'dsh-bot: main tool catalog');
+    }, 'dsh-bot: session tool catalog');
   } });
   await provider.await();
   return () => {
@@ -143,5 +161,5 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
 }
 
 export function projectAgentCatalog(agent: Agent, registry: DshBotRegistry, tools: readonly ToolSchema[], owner: BotKey): ToolSchema[] {
-  return workspaceToolCatalog(tools, catalogFilter(agent, registry, owner));
+  return workspaceToolCatalog(tools, catalogFilter(agent, registry, owner), requiresScopedExchange(registry.memoryKernel));
 }

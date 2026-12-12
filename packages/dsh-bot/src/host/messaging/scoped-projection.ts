@@ -9,6 +9,8 @@ import { outlets } from '../data-flow/tool-guard.js';
 import { hasCredential } from '../../shared/secrets.js';
 import { MessagingRouting } from './reply-routing.js';
 import { appendDisplay } from './display-turn.js';
+import { scopedMessageId } from '../memory/exchange-lease.js';
+export { scopedMessageId };
 
 /** Internal Host capability. Never accepted from model arguments or a Remote. */
 export interface ScopedMessageProjection {
@@ -43,7 +45,6 @@ export const scopedDisplayNote = 'Record only: a copy of a teammate exchange tha
 export const scopedSentNote = 'Sent for you: the Host drafted this message from the user\'s own words and delivered it as shown; your tool-call text was not sent as written. Any answer reaches you as the tool result. Do not resend or redo it.';
 export const groupRelayMarker = (kind: 'request' | 'reply') => kind === 'request' ? 'Group question received.' : 'Group question answered.';
 export const groupRelayWork = (workId: string) => workId.startsWith('group-relay:');
-export const scopedMessageId = (workId: string, operationId: string, phase: 'request' | 'reply') => `scoped:${digest([workId, operationId, phase])}`;
 const receipt = (row: MessageRecord): ScopedProjectionReceipt => ({ messageId: row.envelope.id,
   threadId: row.envelope.threadId, fromSessionId: row.envelope.fromSessionId, toSessionId: row.envelope.toSessionId });
 
@@ -61,15 +62,19 @@ export class MessagingProjection extends MessagingRouting {
   }
   /** Exact persisted display recognition only. This never grants collaboration authority. */
   isDisplayMessage(agent: Agent, message: unknown): boolean {
+    return !!this.displayRecord(agent, message);
+  }
+  /** Host receipt for the exact display payload, including compacted exchanges. */
+  displayRecord(agent: Agent, message: unknown): MessageRecord | undefined {
     const parsed = nativeMessageSchema.safeParse(message);
-    if (!parsed.success) return false;
+    if (!parsed.success) return;
     const row = this.store.get(parsed.data.source.messageId), binding = getBotBinding(agent);
-    if (!row?.execution || !binding) return false;
+    if (!row?.execution || !binding) return;
     const incoming = parsed.data.source.kind === 'dsh-bot-message';
     const key = incoming ? row.envelope.to : row.envelope.from;
     const sessionId = incoming ? row.envelope.toSessionId : row.envelope.fromSessionId;
     const expected = incoming ? row.execution.nativeDigest : row.execution.outgoingDigest;
-    return sameBot(binding, key) && agent.session.id === sessionId && digest(parsed.data) === expected;
+    return sameBot(binding, key) && agent.session.id === sessionId && digest(parsed.data) === expected ? row : undefined;
   }
   async projectScoped(input: ScopedMessageProjection): Promise<ScopedProjectionReceipt> {
     input.signal.throwIfAborted(); await input.check();
@@ -128,8 +133,7 @@ export class MessagingProjection extends MessagingRouting {
       const flow = outlets(this.registry);
       const draft = flow?.draft('message', input.from, input.labelSessionId, invocation, { kind: 'bot', bot: input.to },
         JSON.stringify({ envelope, nativeInput, outgoingInput }));
-      if (draft) for (const reader of input.readers)
-        need(flow).checker.check({ ...draft, binding: { ...draft.binding, target: { kind: 'bot', bot: reader } } });
+      if (draft) need(flow).checker.check(draft, undefined, undefined, input.signal, input.readers);
       const flowId = draft && await need(flow).admit(draft, undefined, input.signal);
       const save = () => this.store.accept({ envelope, nativeInput, outgoingInput,
         ...(flowId ? { flowId } : {}), execution: { kind: 'scoped', workId: input.workId, operationId: input.operationId,

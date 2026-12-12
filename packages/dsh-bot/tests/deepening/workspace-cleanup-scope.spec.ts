@@ -1,5 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
+import { registerWorkerCapability } from '../../src/host/groups/worker-capabilities.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session';
@@ -32,6 +34,63 @@ function main() {
 }
 
 describe('workspace calls during or after an unrelated private memory stop', () => {
+  it('retains owned exchange tools across verification, with no access from incomplete receipts or substituted definitions', async () => {
+    const v = await v2Fixture(), f = main();
+    try {
+      const definitions = new Map<string, ToolDefinition>();
+      Object.assign(f.agent.ctx.tools, { get: (name: string) => definitions.get(name),
+        register: (def: ToolDefinition) => { definitions.set(def.name, def); return () => definitions.delete(def.name); } });
+      const tools = ['bot_message', 'bot_delegate', 'bot_notify'];
+      for (const name of tools) registerWorkerCapability(f.agent, { name } as ToolDefinition);
+      await v.beta.save({ content: 'unrelated' });
+      await v.store.removeByBot('beta');
+      await v.kernel.domain.table('flow_sessions').put(f.id, { sessionId: f.id, label: {
+        readers: [owner], originTrust: 'candidate', sourceVersions: [], grants: [], restrictions: [] } });
+      const admission = new MemoryAdmission(f.ctx); admission.start(v.kernel); admission.protect(f.agent);
+      const visible = () => tools.filter(name => admission.offersToolDuringCleanup(f.agent, name));
+      const [job] = [...v.kernel.domain.table('forget_jobs').entries()].map(([, row]) => row);
+      const barrier = job && v.kernel.domain.table('barriers').get(job.id);
+      if (!job || !barrier) throw new Error('Missing stop');
+      expect(visible()).toEqual(['bot_message', 'bot_delegate']);
+      await v.kernel.domain.table('forget_jobs').put(job.id, { ...job, phase: 'verified' });
+      await v.kernel.domain.table('barriers').put(job.id, { ...barrier, state: 'verified' });
+      expect(visible()).toEqual([]);
+      const id = randomUUID();
+      await v.kernel.domain.table('receipts').put(id, { id, epoch: job.epoch, state: 'verified', sessionId: '', versionIds: [] });
+      await v.kernel.domain.table('forget_jobs').put(job.id, { ...job, phase: 'verified', verificationReceipt: id });
+      await v.kernel.domain.table('barriers').put(job.id, { ...barrier, state: 'verified', receipts: [id] });
+      expect(v.kernel.blocked).toBe(false);
+      expect(visible()).toEqual(['bot_message', 'bot_delegate']);
+      definitions.set('bot_message', { name: 'bot_message' } as ToolDefinition);
+      expect(visible()).toEqual(['bot_delegate']);
+    } finally { await v.close(); }
+  });
+  it('accepts a completed native directory listing before an unrelated stop and keeps unsupported tool results blocked', async () => {
+    const v = await v2Fixture();
+    try {
+      const transcript = (name: string, args: object, text: string) => {
+        const f = main(), turn = 1, step = 1, callId = ToolCallId('historical');
+        const block = { type: 'tool-call' as const, id: callId, name, arguments: JSON.stringify(args) };
+        f.session.append('step/start', { turn, step });
+        f.session.append('assistant/message', { turn, step, stream: [], message: createAssistantMessage({
+          source: { provider: 'mock', model: 'mock' }, content: [block],
+        }) }, { surfaceOp: 'append' });
+        const call = f.session.append('tool/call', { turn, step, name, callId, arguments: block.arguments });
+        const message = createToolResultMessage({ callId, isError: false, content: [{ type: 'text', text }] });
+        f.session.append('tool/result', { turn, step, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+        return independentSurface(f.ctx, f.agent, owner, [], false, v.kernel);
+      };
+      const listed = 'Found 0 Bot(s).\n{"action":"list","bots":[]}';
+      expect(transcript('bot_manage', { action: 'list' }, listed)).toBe(true);
+      expect(transcript('bot_manage', { action: 'get', id: 'alpha' }, listed)).toBe(false);
+      expect(transcript('bot_manage', { action: 'list' }, listed.replace('0 Bot', '1 Bot'))).toBe(false);
+      expect(transcript('bot_manage', { action: 'list' }, listed.replace('"bots":[]', '"bots":[],"other":1'))).toBe(false);
+      expect(transcript('bot_group_recall', { query: 'example' }, '{"items":[],"incomplete":false}')).toBe(true);
+      expect(transcript('bot_group_recall', { query: 'example' }, '{"items":["unknown"],"incomplete":false}')).toBe(false);
+      expect(transcript('bot_delegate', { targetBotId: 'beta' }, '{"status":"completed"}')).toBe(false);
+      expect(transcript('web_fetch', { url: 'https://example.org' }, 'Fetched https://other.example (HTTP 200)')).toBe(false);
+    } finally { await v.close(); }
+  });
   it('ties a new child of a recovered parent to the verified launch and its input boundary', async () => {
     const v = await v2Fixture(), f = main();
     try {

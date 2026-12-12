@@ -94,7 +94,14 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   } as unknown as typeof f.ctx.subagents);
   let domain = await f.ctx.storageDomain.open(groupsDomain); let groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start();
   const createGroup = (op = 'create-1', mode: 'natural' | 'mention' | 'round-robin' = 'natural') => groups.create({ operationId: op, name: 'Same name', members: [alpha, beta], mode, historyConfirmed: true });
-  const settle = async (g: GroupRecord) => { await vi.waitFor(async () => expect((await groups.view(groupKey(g))).turns.every(t => !['running', 'accepted'].includes(t.state))).toBe(true)); expect(errors).toEqual([]); return groups.view(groupKey(g)); };
+  const settle = async (g: GroupRecord) => {
+    // Wait for the actual work, including member handoffs, before checking its terminal state.
+    await groups.drain(groupKey(g));
+    const view = await groups.view(groupKey(g));
+    expect(view.turns.every(t => !['running', 'accepted'].includes(t.state))).toBe(true);
+    expect(errors).toEqual([]);
+    return view;
+  };
   return { get domain() { return domain; }, setOnStart(fn: NonNullable<typeof onStart>) { onStart = fn; }, get groups() { return groups; }, createGroup, settle, calls, resolveCallConfig, create, resume, flush, rename, roots, workspaces, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
     async seedUncertain(turnId: string) {
       const t = domain.table('turns').get(turnId); if (!t) throw new Error();

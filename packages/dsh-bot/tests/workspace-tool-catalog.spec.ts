@@ -8,6 +8,20 @@ import { nativePolicy } from '../src/host/data-flow/native-policy.js';
 import { offersCatalogTool, usesStockNativeExecutor, workspaceToolCatalog } from '../src/host/data-flow/tool-catalog.js';
 import type { DshBotRegistry } from '../src/host/registry.js';
 
+it('offers only a scoped question during cleanup and keeps the unrestricted definitions intact', () => {
+  const tools: ToolSchema[] = [
+    { name: 'bot_message', description: 'notify', parameters: { properties: { sharePrivate: {}, answerIds: {} } } },
+    { name: 'bot_delegate', description: 'delegate', parameters: { properties: { task: { description: 'private' }, targetBotId: {} } } },
+  ];
+  const originals = structuredClone(tools);
+  const [send, delegate] = workspaceToolCatalog(tools, () => true, true);
+  expect(send?.parameters).toEqual({ type: 'object', additionalProperties: false, required: ['action', 'mode', 'to', 'content'],
+    properties: { action: { type: 'string', enum: ['send'] }, mode: { type: 'string', enum: ['ask'] },
+      to: { type: 'string' }, content: { type: 'string' }, priority: { type: 'string', enum: ['normal'] } } });
+  expect(delegate?.parameters.properties).toEqual({ task: { type: 'string' }, targetBotId: {} });
+  expect(workspaceToolCatalog(tools, () => true)).toEqual(originals);
+});
+
 it('projects only the callable schema and leaves native declarations and logged history intact', () => {
   const tools: ToolSchema[] = ['read', 'subagent', 'subagent_fork', 'bot_delegate'].map(name => ({ name,
     description: 'Native tool', parameters: { type: 'object', properties: { prompt: { type: 'string' },

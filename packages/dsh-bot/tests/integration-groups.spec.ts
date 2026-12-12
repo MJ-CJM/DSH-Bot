@@ -9,6 +9,7 @@ import type { SubagentResult } from '@deepseek-ai/dsh-subagent';
 import { withIntegrations, alpha, beta } from './integration-support.js';
 import { Config } from '../lib/host/registry.js';
 import { Groups, groupsDomain } from '../src/host/groups/service.js';
+import type { GroupState } from '../src/host/groups/state.js';
 import { groupContext, routeMembers, selectOnDemand } from '../src/host/groups/routing.js';
 import { groupDeliverySchema, groupKey, groupViewSchema, GROUP_ROOT_PRESET, type GroupMessage, type GroupRecord } from '../src/shared/groups.js';
 import { groupExportReviewStatus } from '../src/shared/group-export-review.js';
@@ -104,6 +105,162 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
     },
     async reopen() { await groups.close(); domain = await f.ctx.storageDomain.open(groupsDomain); groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start(); }, close: () => groups.close() };
 }
+it.each(['cancel', 'stopMember', 'deadline'] as const)('releases a queued member on %s without waiting for another turn', action => withIntegrations(async f => {
+  const s = await fixture(f), state = (s.groups as unknown as { state: GroupState }).state;
+  f.registry.config.groupConcurrentMembers = 1;
+  f.registry.config.groupTaskTimeoutMs = action === 'deadline' ? 100 : 0;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const g = await s.createGroup(), key = groupKey(g), memberId = need((await s.groups.view(key)).members[0]).id;
+    const busy = state.schedule(`members:${g.id}`, 1, () => held);
+    const turn = await s.groups.send(key, { operationId: 'wait-in-line', memberIds: [memberId], text: 'Queued', expectedMembershipRevision: 1 });
+    if (action !== 'deadline') await vi.waitFor(() => expect(s.domain.table('turns').get(turn.id)?.state).toBe('running'));
+    const current = need(s.domain.table('turns').get(turn.id));
+    if (action === 'stopMember') await s.groups.stopMember(key, current.id, memberId, current.revision);
+    if (action === 'cancel') await s.groups.cancel(key, current.id, current.revision);
+    await vi.waitFor(() => expect(state.chains.has(turn.id)).toBe(false), { timeout: 2000 });
+    expect(s.domain.table('turns').get(turn.id)?.state).toBe('cancelled');
+    expect(state.deliveries(turn.id)[0]).toMatchObject({ state: 'cancelled', reasonCode: action === 'deadline'
+      ? 'configured-timeout' : action === 'stopMember' ? 'user-member-stop' : 'user-task-stop' });
+    release(); await busy;
+    expect(s.start).not.toHaveBeenCalled();
+  } finally { release(); await s.close(); }
+}));
+
+it.each(['stopMember', 'cancel'] as const)('settles a paused turn after %s removes its last pending request', action => withIntegrations(async f => {
+  const s = await fixture(f), state = (s.groups as unknown as { state: GroupState }).state;
+  try {
+    const g = await s.createGroup(), key = groupKey(g), members = (await s.groups.view(key)).members;
+    const turn = await s.groups.send(key, { operationId: 'initial', memberIds: [need(members[0]).id], text: 'Initial', expectedMembershipRevision: 1 });
+    await s.groups.waitForTurn(turn.id);
+    const paused = await state.putTurn({ ...need(s.domain.table('turns').get(turn.id)), state: 'paused',
+      automaticExecutions: 1, continuationAllowance: 1 });
+    const memberId = need(members[1]).id;
+    await state.putDelivery({ id: `${turn.id}:queued`, turnId: turn.id, memberId, ordinal: 1, bot: beta,
+      botRevision: 1, presetId: 'bot-beta', contextOutputMessageIds: [], contextTruncated: false, automatic: true, state: 'pending' });
+    const stopped = action === 'cancel' ? await s.groups.cancel(key, paused.id, paused.revision)
+      : await s.groups.stopMember(key, paused.id, memberId, paused.revision);
+    expect(stopped.state).toBe(action === 'cancel' ? 'cancelled' : 'idle');
+    expect(state.cancelledTurns.has(turn.id)).toBe(false);
+    expect(state.deliveries(turn.id).map(row => row.state)).toEqual(['completed', 'cancelled']);
+    expect(s.start).toHaveBeenCalledOnce();
+  } finally { await s.close(); }
+}));
+
+it('reports a partial result if one member succeeds and a second times out', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.createGroup(), key = groupKey(g), members = (await s.groups.view(key)).members;
+    f.registry.config.groupTaskTimeoutMs = 0;
+    f.registry.config.groupMemberTimeoutMs = 500;
+    f.registry.config.groupConcurrentMembers = 1;
+    const start = need(s.start.getMockImplementation());
+    s.start.mockImplementationOnce(async input => {
+      const successful = await start(input);
+      s.setBehavior('hold');
+      return successful;
+    });
+    const turn = await s.groups.send(key, { operationId: 'mixed', memberIds: members.map(m => m.id), text: 'Mixed', expectedMembershipRevision: 1 });
+    await s.groups.waitForTurn(turn.id);
+    const view = await s.groups.view(key);
+    expect(view.deliveries).toMatchObject([{ state: 'completed' }, { state: 'cancelled', reasonCode: 'configured-timeout' }]);
+    expect(view.turns[0]?.state).toBe('partial');
+  } finally { await s.close(); }
+}));
+
+it.each(['mention', 'round-robin'] as const)('preserves a published %s answer when the next pointer write fails', mode => withIntegrations(async f => {
+  const s = await fixture(f), state = (s.groups as unknown as { state: GroupState }).state;
+  try {
+    const g = await s.groups.create({ operationId: 'create', name: 'Group', members: [alpha, beta], mode, historyConfirmed: true });
+    const key = groupKey(g), members = (await s.groups.view(key)).members;
+    const put = state.putGroup.bind(state);
+    vi.spyOn(state, 'putGroup').mockImplementation(async group => {
+      if (group.nextMemberId !== g.nextMemberId) throw new Error('Group pointer unavailable');
+      return put(group);
+    });
+    const memberIds = mode === 'round-robin' ? members.map(member => member.id) : [need(members[0]).id];
+    const task = { operationId: 'once', memberIds, text: 'Answer once', expectedMembershipRevision: 1 };
+    const turn = await s.groups.send(key, task);
+    await s.groups.waitForTurn(turn.id);
+    const view = await s.groups.view(key);
+    expect(view.deliveries[0]).toMatchObject({ state: 'completed', outputMessageId: expect.any(String) });
+    if (mode === 'round-robin') expect(view.deliveries[1]?.state).toBe('cancelled');
+    expect(view.turns[0]?.state).toBe('recovery_needed');
+    expect(view.messages.filter(m => m.authorKind === 'bot')).toHaveLength(1);
+    await s.groups.send(key, task);
+    expect(s.start).toHaveBeenCalledOnce();
+  } finally { await s.close(); }
+}));
+
+it('does not start an expired round-robin request when a slot is released', () => withIntegrations(async f => {
+  const s = await fixture(f), state = (s.groups as unknown as { state: GroupState }).state;
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  try {
+    const g = await s.groups.create({ operationId: 'round', name: 'Group', members: [alpha, beta], mode: 'round-robin', historyConfirmed: true });
+    const busy = state.schedule(g.id, 1, () => held);
+    const turn = await s.groups.send(groupKey(g), { operationId: 'queued', memberIds: [], text: 'Queued', expectedMembershipRevision: 1 });
+    await state.putTurn({ ...turn, createdAt: Date.now() - f.registry.config.groupRoundTimeoutMs - 1 });
+    release(); await busy; await s.groups.waitForTurn(turn.id);
+    expect(s.start.mock.calls.length).toBe(0);
+    expect(state.deliveries(turn.id)[0]).toMatchObject({ state: 'cancelled', reasonCode: 'configured-timeout' });
+    expect(s.domain.table('turns').get(turn.id)?.state).toBe('cancelled');
+  } finally { release(); await s.close(); }
+}));
+
+it.each(['mention', 'round-robin'] as const)('rejects missing Bot defaults before native %s dispatch and respects overrides', mode => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const available = { provider: 'synthetic', model: 'loopback' };
+    const listModels = vi.fn(async () => [{ id: available.model }]);
+    f.ctx.provide('llm', { listProviders: () => [{ id: available.provider }], listModels,
+      resolveCallConfig: async () => available } as unknown as typeof f.ctx.llm);
+    for (const [id, bot] of f.bots) f.bots.set(id, { ...bot, model: { ...available, model: 'not-listed' } });
+    const g = await s.groups.create({ operationId: 'route', name: 'Group', members: [alpha, beta], mode, historyConfirmed: true });
+    const key = groupKey(g), memberIds = (await s.groups.view(key)).members.map(m => m.id);
+    const send = async (operationId: string) => {
+      const turn = await s.groups.send(key, { operationId, text: 'Route', memberIds, expectedMembershipRevision: 1 });
+      await s.groups.waitForTurn(turn.id);
+      return (await s.groups.view(key)).deliveries.filter(d => d.turnId === turn.id);
+    };
+    const failed = await send('missing');
+    expect(s.start.mock.calls.length).toBe(0);
+    expect(failed).toHaveLength(2);
+    for (const delivery of failed) expect(delivery).toMatchObject({ state: 'failed', reasonCode: 'bot-model-unavailable',
+      failure: { code: 'DSH_BOT_MODEL_UNAVAILABLE' } });
+    expect((await s.groups.view(key)).turns[0]?.state).toBe('partial');
+    await s.groups.setModel(key, { expectedModelRevision: 0, memberId: need(memberIds[0]), modelSelection: available });
+    expect(await send('one-override')).toMatchObject([{ state: 'completed' }, { state: 'failed' }]);
+    await s.groups.setModel(key, { expectedModelRevision: 1, modelSelection: available });
+    listModels.mockClear();
+    expect(await send('both-override')).toMatchObject([{ state: 'completed' }, { state: 'completed' }]);
+    expect(listModels).not.toHaveBeenCalled();
+    expect(s.start.mock.calls.length).toBe(3);
+  } finally { await s.close(); }
+}));
+
+it.each(['stop', 'deadline'] as const)('allows %s during an unresolved member model lookup', action => withIntegrations(async f => {
+  const s = await fixture(f);
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  try {
+    f.registry.config.groupTaskTimeoutMs = 0;
+    f.registry.config.groupMemberTimeoutMs = action === 'deadline' ? 250 : 0;
+    const listModels = vi.fn(async () => { await held; return [{ id: 'loopback' }]; });
+    f.ctx.provide('llm', { listProviders: () => [{ id: 'synthetic' }], listModels } as unknown as typeof f.ctx.llm);
+    f.bots.set('alpha', { ...need(f.bots.get('alpha')), model: { provider: 'synthetic', model: 'loopback' } });
+    const g = await s.createGroup(), key = groupKey(g), memberId = need((await s.groups.view(key)).members[0]).id;
+    const turn = await s.groups.send(key, { operationId: 'slow-catalog', text: 'Route', memberIds: [memberId], expectedMembershipRevision: 1 });
+    await vi.waitFor(() => expect(listModels).toHaveBeenCalledOnce());
+    if (action === 'stop') await s.groups.cancel(key, turn.id, need(s.domain.table('turns').get(turn.id)).revision);
+    await s.groups.waitForTurn(turn.id);
+    expect((await s.groups.view(key)).deliveries[0]).toMatchObject({ state: 'cancelled',
+      reasonCode: action === 'stop' ? 'user-task-stop' : 'configured-timeout' });
+    expect(s.start.mock.calls.length).toBe(0);
+  } finally { release(); await s.close(); }
+}));
+
 it('sets the effective directory on the existing root and rejects stale or archived requests', () => withIntegrations(async f => {
   const s = await fixture(f);
   try {
@@ -929,7 +1086,14 @@ it('only delivers the explicitly addressed owner question to a guest and publish
         const view = await s.groups.view(key);
         const first = await s.groups.send(key, { operationId: 'earlier', expectedMembershipRevision: 1,
           text: 'UNRELATED_GROUP_HISTORY', memberIds: [need(view.members[0]).id] });
-        await s.settle(group);
+        const completed = await s.settle(group);
+        const delivery = need(completed.deliveries.find(d => d.turnId === first.id));
+        const flowId = need(delivery.inputFlowId), contextId = need(delivery.inputFlowSessionId);
+        const isIsolated = (id: string, session: string) =>
+          s.groups.isWorkerInput(id, contextId, delivery.id, delivery.bot, new Set([session]));
+        expect(isIsolated(flowId, 'main')).toBe(true);
+        expect(isIsolated(flowId, need(delivery.childSessionId))).toBe(false);
+        expect(isIsolated('unverified', 'main')).toBe(false);
         const request = { operationId: 'ask-guest', expectedMembershipRevision: 1,
           text: '你问下 Jarvis 最近有和这个相关的吗？', replyTo: first.inputMessageId,
           expectedGuest: { botId: 'visitor', botCreatedAt: 5 }, relayTopic: 'HarmonyOS migration' };

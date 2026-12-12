@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis';
 import { type Agent, type ModelSelection, type ModelSelectionRef, installModelSelection } from '@deepseek-ai/dsh-agent';
-import { createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, type GenerateOptions, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { bindScopeParent, createScope, scopeChainOf, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
@@ -37,6 +37,7 @@ async function fixture() {
   const list = vi.fn(async () => structuredClone([...records.values()]));
   const ensureHome = vi.fn(async (id: string) => ({ path: `/fixture/dsh-bot/bots/${id}/home` }));
   ctx.provide('dshBots', { presetBot, list, ensureHome, config: RegistryConfig({}),
+    botSnapshot: (id: string, createdAt: number) => records.get(id)?.createdAt === createdAt ? records.get(id) : undefined,
     personaSnapshot: (id: string, createdAt: number) => records.get(id)?.createdAt === createdAt ? records.get(id)?.persona : undefined,
     subscribePersonaChanges: () => () => {},
   } as unknown as Context['dshBots']);
@@ -809,6 +810,47 @@ describe('Bot preset context using the published scope and tool services', () =>
 });
 
 describe('group override model precedence', () => {
+  it.each(['unset', 'different', 'no choice'])('checks Sidekick against the reserved group route with Bot default %s', async kind =>
+    withFixture(async ({ ctx, records, preset, agent }) => {
+      const record = records.get('alpha'); if (!record) throw new Error('Missing alpha');
+      record.builtinRole = 'sidekick';
+      if (kind === 'different') record.model = { provider: 'bot-provider', model: 'bot-model' };
+      const child = agent((await preset('alpha')).key), { subject } = child;
+      const route = { provider: 'group-provider', model: 'group-model' };
+      const select = vi.fn();
+      Object.assign(subject, { model: { select, current: () => route } });
+      Object.assign(subject.session.header, { parentSession: 'group-root', agentPreset: 'bot-alpha' });
+      let task = 'Write a summary';
+      Object.assign(subject.session, { snapshotEvents: () => [
+        { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: task }] } },
+        { type: 'user/message', data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'Host' }] } },
+      ] });
+      let active = true;
+      workerReservations.set(subject.session.id, { rootId: 'group-root', presetId: 'bot-alpha', childId: subject.session.id,
+        turnId: 'turn', deliveryId: 'delivery', audience: [], agent: subject, isActive: () => active,
+        modelSelection: kind === 'no choice' ? undefined : route });
+      const run = async (selected = route) => {
+        const stream = subject.ctx.waterfall(ctx.llm, 'llm/stream',
+          { sessionId: subject.id, ...selected, messages: [] } as GenerateOptions, async function* () {});
+        for await (const _chunk of stream) { /* drain the stream through the route guard */ }
+      };
+      try {
+        await child.announce();
+        await ctx.serial(scopeTarget(subject, subject), 'agent/status', { agent: subject, status: 'running' });
+        expect(select).not.toHaveBeenCalled();
+        if (kind === 'no choice') {
+          await expect(run()).rejects.toThrow('Choose a model for Sidekick');
+          return;
+        }
+        await expect(run()).resolves.toBeUndefined();
+        await expect(run({ ...route, provider: 'other' })).rejects.toThrow('other/group-model');
+        await expect(run({ ...route, model: 'other' })).rejects.toThrow('group-provider/other');
+        task = 'Use only a free model';
+        await expect(run()).rejects.toThrow('free-only');
+        task = 'Continue'; active = false;
+        await expect(run()).rejects.toThrow('Choose a model for Sidekick');
+      } finally { workerReservations.delete(subject.session.id); }
+    }));
   it.each([true, false])('applies a reserved group override only when its child lineage matches (%s)', async matches => withFixture(async ({ ctx, records, preset, agent }) => {
     const alpha = records.get('alpha'); if (!alpha) throw new Error('Missing alpha');
     alpha.model = { provider: 'bot-provider', model: 'bot-model', reasoningEffort: 'high' };

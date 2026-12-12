@@ -42,11 +42,35 @@ async function fixture() {
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element);
   const render = async (ids: string[], readyToRead = true) => act(async () => root.render(ids.map(id => <GroupMemberProcess key={id} parentId="group-root" childId={id} readyToRead={readyToRead} bridge={bridge}
     renderFactorySlot={renderFactorySlot as PropsRenderFactories['renderFactorySlot']} t={((key: string) => key) as PropsLocale<'dsh-bot'>['t']} />)));
-  return { ctx, states, releases, retain, binding, element, render, renderFactorySlot, finishLate,
+  return { ctx, states, releases, retain, binding, element, render, renderFactorySlot, finishLate, bridge,
     async update(id: string, snapshot: ChatSnapshot) { const state = states.get(id); if (!state) throw new Error('missing');
       await act(async () => { state.snapshot = snapshot; for (const listener of state.listeners) listener(); }); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); } };
 }
+
+it('drops a lost child projection and shows fresh data when the shared native binding recovers', async () => {
+  const f = await fixture();
+  const listeners = new Set<() => void>();
+  let state = 'ready';
+  f.bridge.statistics = { source: () => ({
+    subscribe(listener: () => void) { listeners.add(listener); return () => listeners.delete(listener); },
+    getSnapshot: () => ({ state, binding: { sessionId: 'a' } }),
+  }) } as unknown as ExecutionBridge['statistics'];
+  const change = (next: string) => act(async () => { state = next; for (const listener of listeners) listener(); });
+  try {
+    await f.render(['a']);
+    expect(f.element.textContent).toContain('a original');
+    await change('unavailable');
+    expect(f.element.textContent).toContain('execution.unavailable');
+    expect(f.states.get('a')?.listeners.size).toBe(0);
+    await f.update('a', chat('fresh result'));
+    await change('ready');
+    expect(f.element.textContent).toContain('fresh result');
+    expect(f.element.textContent).not.toContain('execution.unavailable');
+    expect(f.states.get('a')?.listeners.size).toBe(1);
+  } finally { await f.close(); }
+  expect(listeners.size).toBe(0);
+});
 
 it('renders exact live native reasoning separately for concurrent members and keeps the original text', async () => {
   const f = await fixture();

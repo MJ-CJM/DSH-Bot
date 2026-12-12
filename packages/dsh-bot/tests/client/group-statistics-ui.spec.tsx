@@ -49,7 +49,7 @@ async function fixture() {
   const render = async (sent?: { turnId: string; followup: boolean; sequence: number }) => act(async () => root.render(<GroupStatisticsBar view={data} bridge={bridge} sent={sent} t={t} />));
   await render();
   return { data, element,
-    async renderMember() { await act(async () => root.render(<GroupMemberStatistics bridge={bridge} parentId="p" workers={data.deliveries.slice(0, 2).map(delivery => ({ delivery: { ...delivery, memberId: 'legacy', state: 'cancelled' }, conflict: false }))} t={t} />)); },
+    async renderMember(state: GroupDelivery['state'] = 'cancelled') { await act(async () => root.render(<GroupMemberStatistics bridge={bridge} parentId="p" workers={data.deliveries.slice(0, 2).map(delivery => ({ delivery: { ...delivery, memberId: 'legacy', state }, conflict: false }))} t={t} />)); },
     retain, releases, form, listeners, render, lease,
     /** Let the native-ready microtasks of queued reads settle inside act. */
     async settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); },
@@ -58,6 +58,35 @@ async function fixture() {
     async select(text: string) { await click(element.querySelector('[aria-haspopup="menu"]') as HTMLButtonElement); const target = [...element.querySelectorAll('[role="menuitem"]')].find(b => b.querySelector('[data-statistics-question] span')?.textContent === text); assert.ok(target); await click(target as HTMLButtonElement); },
     async close() { await act(async () => root.unmount()); statistics.dispose(); await ctx.fiber.dispose(); element.remove(); } };
 }
+it('only shows waiting for queued dispatches without a child session, including member and whole-group details', async () => {
+  const f = await fixture();
+  try {
+    f.data.turns.splice(1); f.data.deliveries.splice(1);
+    const turn = f.data.turns[0], delivery = f.data.deliveries[0];
+    assert.ok(turn && delivery);
+    delete delivery.childSessionId;
+    f.retain.mockClear();
+    for (const state of ['pending', 'starting', 'cancelled', 'unknown', 'skipped', 'failed'] as const) {
+      const waiting = state === 'pending' || state === 'starting';
+      delivery.state = state;
+      turn.state = waiting ? 'running' : state === 'cancelled' ? 'cancelled' : 'partial';
+      const expected = en.ui[waiting ? 'statistics.waiting' : 'statistics.unavailable'];
+      await f.renderMember(state);
+      expect(f.element.textContent).toBe(expected);
+      await f.render();
+      expect(f.element.textContent).toContain(expected);
+      await click(f.element.querySelector('[aria-haspopup="dialog"]') as HTMLButtonElement);
+      expect(f.element.querySelector('dialog')?.textContent).toContain(expected);
+    }
+    await f.renderMember('failed'); await f.render();
+    await click(f.trigger()); const whole = f.rows()[1]; assert.ok(whole); await click(whole);
+    expect(f.element.textContent).toContain(en.ui['statistics.unavailable']);
+    await click(f.element.querySelector('[aria-haspopup="dialog"]') as HTMLButtonElement);
+    expect(f.element.querySelector('[data-statistics-breakdown-row] dd')?.textContent).toBe(en.ui['statistics.unavailable']);
+    expect(f.element.textContent).not.toContain(en.ui['statistics.waiting']);
+    expect(f.retain).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
 it('retains only 16 selected workers across 100 questions and never follows streaming updates after a manual choice', async () => {
   const f = await fixture();
   try {

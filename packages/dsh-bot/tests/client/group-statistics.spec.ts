@@ -17,6 +17,20 @@ function native() {
   return { values, binding, release, retain, listeners, sessions: { retain } as unknown as ISessions };
 }
 describe('native group statistics', () => {
+  it('releases partial subscriptions if the next native projection cannot be observed', async () => {
+    const f = native(), stats = new GroupStatsSource(() => f.sessions);
+    const original = f.binding.session.projections.faceOf.bind(f.binding.session.projections);
+    Object.assign(f.binding.session.projections, { faceOf(key: string) {
+      if (key === 'tokenUsage') throw new Error('offline');
+      return original(key as 'sessionStats');
+    } });
+    const source = stats.source('parent', 'child'), off = source.subscribe(() => {});
+    try {
+      await vi.waitFor(() => expect(source.getSnapshot().state).toBe('unavailable'));
+      expect(f.listeners.size).toBe(0);
+    } finally { off(); stats.dispose(); }
+    expect(f.release).toHaveBeenCalledOnce();
+  });
   it('weights cache by input, adds four buckets once, preserves known partial usage', () => {
     const sum = aggregateStatistics([{ state: 'ready', usage: usage(100, 80) }, { state: 'ready', usage: usage(900, 90) }, { state: 'unavailable' }]);
     assert.ok(sum.usage); expect(cachePercent(sum.usage)).toBe(17); expect(tokenTotal(sum.usage)).toBe(1040); expect(sum.readable).toBe(2);

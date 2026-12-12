@@ -15,13 +15,16 @@ import type { GroupPermissionState, GroupPermissionSnapshot } from '../../src/cl
 import { bots, view, summary } from './group-fixture.js';
 import { button, click, field, fill } from './helpers.js';
 import en from '../../locale/en.json';
+import zh from '../../locale/zh.json';
 import oldLabels from '../../../../docs/implementation/v061-toolbar-locales.json';
 import memberLabels from '../../../../docs/implementation/v062-model-locales.json';
-const labels = { en: { ...oldLabels.en, ...memberLabels.en }, zh: { ...oldLabels.zh, ...memberLabels.zh } };
+const labels = { en: { ...oldLabels.en, ...memberLabels.en, 'groups.modelRequired': en.ui['groups.modelRequired'] },
+  zh: { ...oldLabels.zh, ...memberLabels.zh, 'groups.modelRequired': zh.ui['groups.modelRequired'] } };
 
 const mounted: { root: Root; element: HTMLDivElement }[] = [];
 afterEach(async () => { for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove(); } });
 async function mount(language: 'en' | 'zh' = 'en', initial?: GroupRecord['modelSelection']) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let group: GroupRecord = { ...view().group, ...(initial ? { modelSelection: initial } : {}) };
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element); mounted.push({ root, element });
   const setModel = vi.fn<GroupMethods['setModel']>(async (_key, input) => {
@@ -154,6 +157,40 @@ describe('group model control', () => {
     expect(rows[0]?.textContent).toContain('Alpha bot model'); expect(rows[0]?.dataset.modelSource).toBe(f.t('groups.modelSourceBot'));
     expect(rows[1]?.dataset.modelSource).toBe(f.t('groups.modelSourceDsh'));
     expect(rows[0]?.querySelector('svg')).toBeTruthy();
+  });
+  it.each(['en', 'zh'] as const)('%s requires a Sidekick model only when no member, group or Bot choice exists', async language => {
+    const f = await mount(language);
+    const sidekick = f.configuredBots[1];
+    if (!sidekick) throw new Error('Missing Sidekick fixture');
+    sidekick.builtinRole = 'sidekick';
+    const row = () => {
+      const item = f.element.querySelector<HTMLElement>('[data-model-member-id="member:beta"]');
+      if (!item) throw new Error('Missing Sidekick row');
+      return item;
+    };
+    await f.render(); await f.open();
+    expect(row().textContent).not.toContain(f.t('groups.modelSourceDsh'));
+    expect(row().dataset.modelSource).toBe(f.t('groups.modelRequired'));
+    expect(row().textContent).toContain(f.t('groups.modelRequired'));
+    await act(async () => row().closest('button')?.click());
+    expect(f.element.querySelector('[role="menu"]')?.textContent).toContain(f.t('groups.modelRequired'));
+    expect(f.element.querySelector('[role="menu"]')?.textContent).not.toContain(f.t('groups.modelSourceDsh'));
+    await f.click(f.t('groups.modelBack'));
+    sidekick.model = { provider: 'bot-provider', model: 'Bot choice' };
+    await f.render();
+    expect(row().dataset.modelSource).toBe(f.t('groups.modelSourceBot'));
+    expect(row().textContent).toContain('Bot choice');
+    const group = { ...f.group, modelSelection: { provider: 'native-provider', model: 'native-model' } };
+    await f.render(group);
+    expect(row().dataset.modelSource).toBe(f.t('groups.modelSourceGroup'));
+    expect(row().textContent).toContain('Native model');
+    sidekick.model = undefined;
+    await f.render({ ...group, memberModelSelections: [{ memberId: 'member:beta',
+      modelSelection: { provider: 'alternate-provider', model: 'alternate-model', reasoningEffort: 'high' } }] });
+    expect(row().dataset.modelSource).toBe(f.t('groups.modelSourceMember'));
+    expect(row().textContent).toContain('Alternate model · Alternate provider · high');
+    expect(row().textContent).not.toContain(f.t('groups.modelRequired'));
+    expect(f.setModel).not.toHaveBeenCalled();
   });
   it('persists different models and reasoning per member, then clears only one override', async () => {
     const f = await mount('en', { provider: 'native-provider', model: 'native-model' });

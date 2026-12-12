@@ -106,7 +106,7 @@ async function fixture(options: { expert?: boolean; expertBot?: string; held?: b
     });
   }
   const service = new Supergroup(ctx, registry, groups, domain); await service.start();
-  return { service, table, sent, flows, experts, agent, config, authorities, ctx, registry,
+  return { service, table, sent, flows, experts, agent, config, authorities, ctx, registry, groups,
     requestExpert: (botId: string, callId: string) => need(handler)({ workId: need([...table.values()][0]).id,
       group: { groupId: group.id, groupCreatedAt: group.createdAt }, agent: { id: 'worker-alpha' },
       binding: { turnId: need(turns[0]).id }, botId, callId, question: 'Review the current task' } as SupergroupExpertRequest),
@@ -294,6 +294,36 @@ test('mode revocation fences an in-flight work, drains actual backend and preven
   } finally { f.release(); await f.service.close(); }
 });
 
+test.each(['createSupergroup', 'sendSupergroup'] as const)('a late %s receipt cannot reopen a cancelled work', async stage => {
+  const f = await fixture();
+  let pause!: () => void, resume!: () => void;
+  const paused = new Promise<void>(resolve => { pause = resolve; });
+  const resumed = new Promise<void>(resolve => { resume = resolve; });
+  const waitForCancel = () => { pause(); return resumed; };
+  if (stage === 'createSupergroup') {
+    const create = f.groups.createSupergroup.bind(f.groups);
+    vi.spyOn(f.groups, 'createSupergroup').mockImplementationOnce(async (...args) => {
+      const result = await create(...args); await waitForCancel(); return result;
+    });
+  } else {
+    const send = f.groups.sendSupergroup.bind(f.groups);
+    vi.spyOn(f.groups, 'sendSupergroup').mockImplementationOnce(async (...args) => {
+      const result = await send(...args); await waitForCancel(); return result;
+    });
+  }
+  try {
+    const task = f.service.invoke(f.agent, { action: 'start', memberIds: ['alpha', 'beta'] }, signal());
+    await paused;
+    const work = need([...f.table.values()][0]);
+    await f.service.cancel(work.id, work.revision);
+    resume();
+    await expect(task).resolves.toMatchObject({ state: 'cancelled', reason: 'user-stopped' });
+    expect(f.table.get(work.id)).toMatchObject({ state: 'cancelled', reason: 'user-stopped', group: { groupId: 'g' },
+      turnIds: stage === 'sendSupergroup' ? ['turn-1'] : [] });
+    expect(f.flows).toEqual([]);
+  } finally { resume(); await f.service.close(); }
+});
+
 test('restart marks unfinished durable associations unknown without creating or re-running Groups', async () => {
   const original = await fixture();
   await original.service.invoke(original.agent, { action: 'start', memberIds: ['alpha', 'beta'] }, signal());
@@ -403,13 +433,49 @@ test('direct operation admission binds arguments and target while terminal settl
     await expect(hooks.authorizeCollaboration(f.agent, 'beta', 'one-call', signal(), 'changed-digest')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     await expect(hooks.authorizeCollaboration(f.agent, 'gamma', 'one-call', signal(), 'first-digest')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     await hooks.finishCollaboration(scope, completedCollaboration(scope));
-    const original = structuredClone(f.table.get(scope.workId)?.collaboration);
+    const accepted = structuredClone(need(f.table.get(scope.workId)));
+    const original = accepted.collaboration;
     await hooks.finishCollaboration(scope, completedCollaboration(scope));
     expect(f.table.get(scope.workId)).toMatchObject({ state: 'completed', collaboration: original });
     // A late duplicate cannot replace the accepted child, result digest or terminal status.
-    await hooks.finishCollaboration(scope, { ...completedCollaboration(scope, 'wrong-child'), status: 'unknown', result: 'Changed late result' });
-    expect(f.table.get(scope.workId)).toMatchObject({ state: 'completed', collaboration: original });
+    await hooks.finishCollaboration(scope, { ...completedCollaboration(scope, 'wrong-child'), status: 'unknown', result: 'Changed late result', errorCode: 'late-error' });
+    expect(f.table.get(scope.workId)).toEqual(accepted);
     await expect(hooks.authorizeCollaboration(f.agent, 'beta', 'one-call', signal(), 'first-digest')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+  } finally { await f.service.close(); }
+});
+
+test.each(['completed', 'blocked'] as const)('a standalone %s exchange after a finished group settles its own card and deadline', async status => {
+  const f = await fixture(), hooks = collaborationHooks(f.service);
+  try {
+    await expect(f.service.invoke(f.agent, { action: 'start', memberIds: ['alpha', 'beta'] }, signal()))
+      .resolves.toMatchObject({ state: 'completed' });
+    const scope = await hooks.authorizeCollaboration(f.agent, 'gamma', 'later', signal(), 'args');
+    expect(f.table.get(scope.workId)?.state).toBe('running');
+    await hooks.finishCollaboration(scope, { ...completedCollaboration(scope), status });
+    const view = await f.service.forSession({ sessionId: f.agent.id, messageId: 'human-one' });
+    expect(view?.work.state).toBe(status === 'completed' ? 'completed' : 'partial');
+    expect(scope.signal.aborted).toBe(true);
+    expect(f.counts.createCalls).toBe(1);
+    f.human('follow-up', 'Please continue.');
+    await expect(f.service.invoke(f.agent, { action: 'continue', workId: scope.workId }, signal()))
+      .resolves.toMatchObject({ state: 'completed' });
+  } finally { await f.service.close(); }
+});
+
+test('a group result being delivered does not drop the timer for an overlapping exchange', async () => {
+  const f = await fixture(), hooks = collaborationHooks(f.service);
+  let exchange!: CollaborationScope;
+  vi.spyOn(need(f.registry.memoryOutlets), 'admit').mockImplementationOnce(async () => {
+    exchange = await hooks.authorizeCollaboration(f.agent, 'gamma', 'overlap', signal(), 'args');
+    return 'flow-id';
+  });
+  try {
+    await expect(f.service.invoke(f.agent, { action: 'start', memberIds: ['alpha', 'beta'] }, signal()))
+      .resolves.toMatchObject({ state: 'completed' });
+    expect(f.table.get(exchange.workId)?.state).toBe('running');
+    await hooks.finishCollaboration(exchange, { ...completedCollaboration(exchange), status: 'blocked' });
+    expect(f.table.get(exchange.workId)?.state).toBe('partial');
+    expect(exchange.signal.aborted).toBe(true);
   } finally { await f.service.close(); }
 });
 
@@ -1242,6 +1308,27 @@ test('each exchange for the same human message gets a full window, and an ended 
     expect(need(f.table.get(first.scope.workId))).toMatchObject({ state: 'cancelled', reason: 'deadline' });
     await expect(channel.preparePeer(f.agent, 'beta', 'fourth', { content: 'four' }, signal()))
       .rejects.toMatchObject({ code: 'dsh-bot/exchange-closed' });
+  } finally { await f.service.close(); vi.useRealTimers(); }
+});
+
+test('a deadline queued while the renewal is being saved cannot cancel the new exchange', async () => {
+  vi.useFakeTimers({ now: 1_000_000, toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  try {
+    f.human('peer-input', '问 beta：「检查构建」');
+    const first = need(await channel.preparePeer(f.agent, 'beta', 'first', { content: 'one' }, signal()));
+    vi.advanceTimersByTime(299_999);
+    const internal = f.service as unknown as { put(work: SupergroupWork): Promise<SupergroupWork> };
+    const put = internal.put.bind(f.service);
+    vi.spyOn(internal, 'put').mockImplementationOnce(work => {
+      vi.advanceTimersByTime(2);
+      return put(work);
+    });
+    const next = need(await channel.preparePeer(f.agent, 'beta', 'next', { content: 'two' }, signal()));
+    expect(next.scope.signal.aborted).toBe(false);
+    expect(f.table.get(first.scope.workId)?.state).toBe('running');
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(f.table.get(first.scope.workId)).toMatchObject({ state: 'cancelled', reason: 'deadline' });
   } finally { await f.service.close(); vi.useRealTimers(); }
 });
 

@@ -14,6 +14,7 @@ import { guestDeliveryKey, guestPrompt } from './guest-question.js';
 import { groupContext, groupParticipantLabel, selectOnDemand } from './routing.js';
 
 import { blocks, textOf, terminal } from './model.js';
+import { settledConcurrentState } from './concurrent.js';
 import type { GroupState } from './state.js';
 import type { GroupRoots } from './roots.js';
 import type { GroupMessages } from './messages.js';
@@ -426,7 +427,12 @@ export class GroupTurns {
         await this.state.queue.run(async () => {
           try {
             const t = this.state.table('turns').get(id);
-            if (t && !terminal(t)) await this.state.putTurn({ ...t, state: 'recovery_needed' });
+            if (t && !terminal(t)) {
+              await this.state.putTurn({ ...t, state: 'recovery_needed' });
+              // The runner has drained. Unstarted requests will not get another wake-up.
+              for (const d of this.state.deliveries(id)) if (d.state === 'pending')
+                await this.state.putDelivery({ ...d, state: 'cancelled', reasonCode: 'previous-result-unknown', endedAt: Date.now() });
+            }
           } catch (markError) {
             this.state.ctx.logger?.warn?.('[dsh-bot] Failed to persist recovery_needed after turn execution failure', {
               groupId: accepted.group.groupId, turnId: id, phase: 'execute', ...redactedErrorMetadata(markError),
@@ -537,10 +543,12 @@ export class GroupTurns {
       this.state.wakeTurns.get(t.id)?.();
       for (const d of this.state.deliveries(t.id)) {
         this.state.controllers.get(d.id)?.abort('user-task-stop');
-        if (d.state === 'pending') await this.state.putDelivery({ ...d, state: 'cancelled' });
+        if (d.state === 'pending') await this.state.putDelivery({ ...d, state: 'cancelled', reasonCode: 'user-task-stop', endedAt: Date.now() });
       }
       const active = this.state.deliveries(t.id).some((d) => ['starting', 'running'].includes(d.state));
-      return this.state.putTurn({ ...t, state: active ? t.state : 'cancelled' });
+      const stopped = await this.state.putTurn({ ...t, state: active ? t.state : 'cancelled' });
+      if (!this.state.chains.has(t.id)) this.state.cancelledTurns.delete(t.id);
+      return stopped;
     });
   }
   async continueTurn(key: GroupKey, turnId: string, revision: number) {
@@ -568,6 +576,10 @@ export class GroupTurns {
         if (d.state === 'pending') await this.state.putDelivery({ ...d, state: 'cancelled', endedAt: Date.now(), reasonCode: 'user-member-stop' });
       }
       this.state.wakeTurns.get(t.id)?.();
+      if (next.state === 'paused') {
+        const state = settledConcurrentState(this.state.deliveries(t.id), false);
+        if (state !== 'paused') return this.state.putTurn({ ...next, state });
+      }
       return next;
     });
   }

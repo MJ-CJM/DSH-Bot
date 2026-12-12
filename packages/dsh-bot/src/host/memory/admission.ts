@@ -1,3 +1,11 @@
+import { beginMemberStep, cleanMember, cleanMemberTool, isMemberStep } from '../groups/cleanup-admission.js';
+import { hasGroupParent } from '../groups/worker-tool.js';
+import type { BotKey } from '../../shared/identity.js';
+import { getScopedCollaborationBinding, isScopedCollaborationInput } from '../supergroup/collaboration.js';
+import { liveExchangeSource, scopedDelegateCalls } from './exchange-lease.js';
+import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
+import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { consolidationReadable } from './consolidation-source.js';
 import { MemoryLineage } from '../data-flow/lineage.js';
 import { randomUUID } from 'node:crypto';
@@ -85,6 +93,13 @@ export class MemoryAdmission {
     this.cleanupReads.set(callId, agent);
     try { return await read(); } finally { this.cleanupReads.delete(callId); }
   }
+  canServeExchange(agent: Agent, target: BotKey): boolean {
+    const kernel = this.kernel, proof = this.chatSteps.get(agent);
+    if (!kernel || !this.ready || this.stopped || kernel.stopped || kernel.frozen || !proof?.workspace ||
+        proof.epoch !== kernel.epoch || this.agents.get(agent.session.id) !== agent) return false;
+    return !!independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix,
+      this.seen.get(agent.session.id) ?? [], undefined, proof.nextSeq, target);
+  }
   assertToolAllowed(exec: { agent?: Agent; callId: string; name: string } & Partial<Omit<ToolExecution, 'callId'>>): void {
     if (this.stopped || !this.ready) throw new Error('Memory admission stopped');
     this.kernel?.assertOwnership();
@@ -93,13 +108,20 @@ export class MemoryAdmission {
     if (agent && this.archivedChildren.has(agent)) throw new Error('Workspace child authorization expired');
     if (agent && kernel?.snapshot.forgotten.size && this.agents.get(agent.session.id) === agent) {
       const proof = this.chatSteps.get(agent) ?? this.nativeSteps.get(agent);
+      const args = exec.arguments as { action?: string; mode?: string; priority?: string; sharePrivate?: boolean; answerIds?: string[] } | undefined;
+      const exchange = (exec.name === 'bot_delegate' && scopedDelegateCalls.has(exec) ||
+        exec.name === 'bot_message' && args?.action === 'send' && args.mode === 'ask' && !args.sharePrivate &&
+        !args.answerIds?.length && (!args.priority || args.priority === 'normal')) && ownsWorkerCapability(agent, exec.name);
       const permitted = workspaceChildOf(agent) ? allowsWorkspaceChildTool(agent, exec.name)
         : exec.name === 'subagent' ? ownsNativeTool(agent, exec.name) && isWorkspaceChildRequest(exec.arguments)
-        : ownsWorkspaceTool(agent, exec.name);
-      const owner = proof?.workspace && permitted
-        ? independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? []) : undefined;
+        : exchange || ownsWorkspaceTool(agent, exec.name);
+      const candidate = proof && isMemberStep(proof) && proof.epoch === kernel.epoch
+        ? cleanMember(kernel, agent, this.seen.get(agent.session.id) ?? []) : undefined;
+      const member = candidate && cleanMemberTool(agent, exec.name, candidate.localOnly) ? candidate : undefined;
+      const owner = member?.owner ?? (proof?.workspace && permitted
+        ? independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? []) : undefined);
       if (proof && owner && proof.owner.botId === owner.botId && proof.owner.botCreatedAt === owner.botCreatedAt &&
-          independentSurface(this.ctx, agent, owner, [], true, kernel) && matchesWorkspaceCall(agent, proof, exec) && exec.token) {
+          (member || independentSurface(this.ctx, agent, owner, [], true, kernel)) && matchesWorkspaceCall(agent, proof, exec) && exec.token) {
         const claims = this.claimedTools.get(proof) ?? new Map<string, symbol>();
         if (claims.has(exec.callId) && claims.get(exec.callId) !== exec.token) throw new Error('Native call already claimed');
         claims.set(exec.callId, exec.token); this.claimedTools.set(proof, claims);
@@ -227,9 +249,13 @@ export class MemoryAdmission {
     }
     const child = workspaceChildOf(agent);
     const reviewed = !kernel.blocked;
+    const member = cleanMember(kernel, agent, this.seen.get(id) ?? []);
     return name => {
       if (child) return workspace && allowsWorkspaceChildTool(agent, name);
       if (reviewed && reviewedAfterCleanup.has(name)) return true;
+      if (member) return cleanMemberTool(agent, name, member.localOnly);
+      if (workspace && (name === 'bot_delegate' || name === 'bot_message') && typeof agent.ctx.tools.get === 'function' &&
+          ownsWorkerCapability(agent, name)) return true;
       return workspace && (name === 'subagent' ? ownsNativeTool(agent, name) : ownsWorkspaceTool(agent, name));
     };
   }
@@ -246,6 +272,7 @@ export class MemoryAdmission {
     const kernel = this.kernel;
     // The native loop can render the prompt before pre-step. Never project a
     // memory into a potential text-only request, even on its first attempt.
+    if (kernel?.blocked && hasGroupParent(agent)) return true;
     if (!kernel?.blocked || this.audits.has(agent.session.id) || !this.cleanChatOwner(agent, kernel)) return false;
     const owner = independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? []);
     return !owner || !independentSurface(this.ctx, agent, owner, [], true, kernel);
@@ -262,6 +289,8 @@ export class MemoryAdmission {
     const kernel = this.kernel, proof = this.chatSteps.get(agent);
     if (kernel?.blocked && proof?.epoch === kernel.epoch) {
       kernel.assertReadable(); kernel.assertOwnership();
+      if (isMemberStep(proof) && cleanMember(kernel, agent, this.seen.get(agent.session.id) ?? [])) return;
+      if (proof.scoped && liveExchangeSource(kernel, agent.session.id) && getScopedCollaborationBinding(agent)?.agent === agent) return;
       const owner = proof.workspace
         ? independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? [], undefined, proof.nextSeq)
         : this.cleanChatOwner(agent, kernel);
@@ -306,6 +335,17 @@ export class MemoryAdmission {
           if (kernel?.snapshot.forgotten.size && decision.kind === 'enter') {
             const independent = independentMemoryOwner(admission.ctx, agent, kernel, admission.presetPrefix, admission.seen.get(id) ?? []);
             let proof = independent && beginWorkspaceStep(admission.ctx, agent, kernel, independent, decision.messages, payload.turn, payload.step);
+            proof ??= beginMemberStep(kernel, agent, admission.seen.get(id) ?? [], decision.messages, payload.turn, payload.step);
+            if (!proof && kernel.blocked && liveExchangeSource(kernel, id)) {
+              const binding = getScopedCollaborationBinding(agent);
+              const inputs = decision.messages.filter(m => !isNativeAmbientSource(m.source.kind) && !isWorkingDirectoryNotice(agent, m));
+              if (binding?.agent === agent && !agent.session.header.isSeeded && inputs.length === 1 && inputs[0] &&
+                  !agent.session.snapshotEvents().some(e => e.surfaceOp || e.type === 'step/start') &&
+                  await isScopedCollaborationInput(agent, inputs[0])) {
+                proof = { owner: binding.bot, scoped: true, epoch: kernel.epoch, nextSeq: agent.session.seq,
+                  turn: payload.turn, step: payload.step, inputs: new Map([[inputs[0].id, inputs[0]]]) };
+              }
+            }
             if (!proof && kernel.blocked) {
               const owner = admission.cleanChatOwner(agent, kernel);
               proof = owner && beginStoppedChat(admission.ctx, agent, kernel, owner, decision.messages, payload.turn, payload.step);

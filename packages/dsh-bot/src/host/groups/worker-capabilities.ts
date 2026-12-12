@@ -43,12 +43,13 @@ export function ownsWorkerCapability(agent: Agent, name: string): boolean {
 }
 
 /** The agent owns the guard through unload and loss of the worker reservation. */
-export function protectWorkerCapabilities(agent: Agent, currentMode: () => GroupWorkerMode | undefined, initialMode = currentMode(), executionPermitted = () => true) {
+export function protectWorkerCapabilities(agent: Agent, currentMode: () => GroupWorkerMode | undefined, initialMode = currentMode(),
+  executionPermitted: (name: string) => boolean = () => true) {
   if (protectedAgents.has(agent)) return;
   const permits = (name: string) => {
     const mode = currentMode();
     if (groupWorkerPermits(mode, name) && ownsWorkerCapability(agent, name)) return true;
-    return executionWorkerMode(mode) && executionPermitted() && externalCapabilities.get(agent)?.(name) === true;
+    return executionWorkerMode(mode) && executionPermitted(name) && externalCapabilities.get(agent)?.(name) === true;
   };
   agent.ctx.effect(() => {
     const mask = agent.ctx.tools.restrict({ allow: executionWorkerMode(initialMode)

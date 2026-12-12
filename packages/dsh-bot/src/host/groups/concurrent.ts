@@ -19,6 +19,13 @@ import { compatibleActivationSpec } from '../common/subagent-activation.js';
 import { checkSupergroup, groupReaders } from './supergroup-admission.js';
 import { effectiveConcurrentMembers } from '../../shared/group-concurrency.js';
 
+export function settledConcurrentState(rows: GroupDelivery[], cancelled: boolean): GroupTurn['state'] {
+  if (rows.some(d => d.state === 'unknown')) return 'recovery_needed';
+  if (cancelled || rows.filter(d => d.reasonCode !== 'message-published').every(d => d.state === 'cancelled')) return 'cancelled';
+  if (rows.some(d => d.state === 'pending')) return 'paused';
+  return rows.some(d => d.state === 'failed' || d.reasonCode === 'configured-timeout') ? 'partial' : 'idle';
+}
+
 /** Task-local single ownership; the shared FIFO bounds native work across tasks. */
 export class ConcurrentGroups {
   constructor(private state: GroupState, private roots: GroupRoots, private messages: GroupMessages, private runner: GroupTurnRunner) {}
@@ -108,6 +115,7 @@ export class ConcurrentGroups {
   }
   async execute(id: string) {
     const running = new Map<string, Promise<void>>();
+    let failure: { error: unknown } | undefined;
     let wake!: () => void;
     let changed = new Promise<void>(resolve => { wake = resolve; });
     this.state.wakeTurns.set(id, () => wake());
@@ -117,6 +125,7 @@ export class ConcurrentGroups {
         if (['accepted', 'paused'].includes(t.state)) await this.state.putTurn({ ...t, state: 'running' });
       });
       for (;;) {
+        if (failure) throw failure.error;
         let t = need(this.state.table('turns').get(id));
         const pending = this.state.deliveries(id).filter(d => d.state === 'pending');
         let available = Math.max(0, (t.continuationAllowance ?? 0) - (t.automaticExecutions ?? 0));
@@ -124,11 +133,9 @@ export class ConcurrentGroups {
           if (running.has(d.memberId)) continue;
           if (d.automatic && available <= 0 && !this.state.cancelledTurns.has(id) && !this.state.stopped) continue;
           if (d.automatic) available--;
-          // Mark task/member ownership before shared FIFO admission, including queued jobs.
-          // Read on every admission: the group's own value, else the plugin default (also for older records).
-          const promise = this.state.schedule(`members:${t.group.groupId}`, () => effectiveConcurrentMembers(
-            this.state.table('groups').get(t.group.groupId) ?? {}, this.state.registry.config.groupConcurrentMembers),
-            () => this.deliver(need(this.state.table('turns').get(id)), d)).finally(() => { running.delete(d.memberId); wake(); });
+          // A wake-up can win the race with a rejected job. Retain the first failure until the loop observes it.
+          const promise = this.scheduleMember(t, d).catch(error => { failure ??= { error }; })
+            .finally(() => { running.delete(d.memberId); wake(); });
           running.set(d.memberId, promise);
         }
         if (!running.size) {
@@ -137,9 +144,7 @@ export class ConcurrentGroups {
             t = need(this.state.table('turns').get(id));
             const rows = this.state.deliveries(id), remaining = rows.filter(d => d.state === 'pending');
             if (remaining.some(d => !d.automatic || (t.automaticExecutions ?? 0) < (t.continuationAllowance ?? 0)) && !this.state.stopped && !this.state.cancelledTurns.has(id)) return false;
-            const state = rows.some(d => d.state === 'unknown') ? 'recovery_needed' :
-              this.state.stopped || this.state.cancelledTurns.has(id) || rows.filter(d => d.reasonCode !== 'message-published').every(d => d.state === 'cancelled') ? 'cancelled' : remaining.length ? 'paused' :
-              rows.some(d => d.state === 'failed') ? 'partial' : 'idle';
+            const state = settledConcurrentState(rows, this.state.stopped || this.state.cancelledTurns.has(id));
             await this.state.putTurn({ ...t, state }); return true;
           });
           if (settled) break;
@@ -160,9 +165,37 @@ export class ConcurrentGroups {
       }
     }
   }
-  private async deliver(t: GroupTurn, d0: GroupDelivery) {
-    const controller = new AbortController(), admission = new AbortController();
-    this.state.controllers.set(d0.id, controller); this.state.inputAdmissions.set(d0.id, admission);
+  /** The task window includes FIFO wait. The individual worker window starts only after admission. */
+  private async scheduleMember(t: GroupTurn, d: GroupDelivery) {
+    const controller = new AbortController();
+    this.state.controllers.set(d.id, controller);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      // Time awaiting human approval does not consume the relay recipient's window.
+      const timeout = this.state.registry.config.groupTaskTimeoutMs;
+      const admittedAt = t.guestQuestion?.via && d.ordinal === 1 ? need(this.state.table('deliveries').get(t.id + ':0')?.answeredAt) : t.createdAt;
+      const deadline = timeout ? admittedAt + timeout : Infinity;
+      if (Date.now() >= deadline) controller.abort('configured-timeout');
+      else if (timeout) timer = setTimeout(() => controller.abort('configured-timeout'), deadline - Date.now());
+      await this.state.schedule(`members:${t.group.groupId}`, () => effectiveConcurrentMembers(
+        this.state.table('groups').get(t.group.groupId) ?? {}, this.state.registry.config.groupConcurrentMembers),
+        async () => {
+          if (Date.now() >= deadline) controller.abort('configured-timeout');
+          if (!controller.signal.aborted) await this.deliver(need(this.state.table('turns').get(t.id)), d, controller);
+        }, controller.signal);
+      if (controller.signal.aborted) await this.state.queue.run(async () => {
+        const row = this.state.table('deliveries').get(d.id);
+        if (row?.state === 'pending') await this.state.putDelivery({ ...row, state: 'cancelled',
+          reasonCode: String(controller.signal.reason), endedAt: Date.now() });
+      });
+    } finally {
+      clearTimeout(timer);
+      this.state.controllers.delete(d.id);
+    }
+  }
+  private async deliver(t: GroupTurn, d0: GroupDelivery, controller: AbortController) {
+    const admission = new AbortController();
+    this.state.inputAdmissions.set(d0.id, admission);
     let nativeDispatchStarted = false;
     let activation: SubagentActivation | undefined, childId: string | undefined, runId: string | undefined;
     let acceptedMessageId: string | undefined;
@@ -183,14 +216,12 @@ export class ConcurrentGroups {
     try {
       const prepared = await this.runner.prepareDelivery(t, d0.id, controller.signal);
       if (!prepared) return;
-      // Human review can take longer than a worker timeout. A gets its task window when B's reply is released.
-      const admittedAt = t.guestQuestion?.via && d0.ordinal === 1 ? need(this.state.table('deliveries').get(t.id + ':0')?.answeredAt) : t.createdAt;
-      const limits = [this.state.registry.config.groupTaskTimeoutMs ? admittedAt + this.state.registry.config.groupTaskTimeoutMs : Infinity,
-        this.state.registry.config.groupMemberTimeoutMs ? Date.now() + this.state.registry.config.groupMemberTimeoutMs : Infinity];
-      const deadline = Math.min(...limits);
-      if (Number.isFinite(deadline)) timer = setTimeout(() => controller.abort('configured-timeout'), Math.max(1, deadline - Date.now()));
+      controller.signal.throwIfAborted();
+      const timeout = this.state.registry.config.groupMemberTimeoutMs;
+      if (timeout) timer = setTimeout(() => controller.abort('configured-timeout'), timeout);
       const g = prepared.group;
       const prior = t.guestQuestion ? undefined : this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && d.childSessionId && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
+      if (!prior && !await this.runner.checkDefaultModel(prepared, controller.signal)) return;
       const flow = outlets(this.state.registry);
       const input = t.guestQuestion && d0.ordinal === 0 ? await guestQuestionInput(this.state, g, prepared.root.agent, t, d0, prepared.context.text, controller.signal)
         : prior ? undefined : await groupChild(this.state, g, prepared.root.agent, prepared.d.bot,
@@ -250,9 +281,14 @@ export class ConcurrentGroups {
       this.state.settledInputs.add(d0.id);
       await this.runner.recordDeliveryResult(t, d0.id, prepared, childId, result, controller.signal);
     } catch (error) {
-      await this.state.queue.run(async () => this.state.putDelivery({ ...need(this.state.table('deliveries').get(d0.id)),
-        state: controller.signal.aborted ? 'cancelled' : nativeDispatchStarted || error instanceof OperationError && error.code === 'dsh-bot/recovery-needed' ? 'unknown' : 'failed',
-        endedAt: Date.now(), reasonCode: controller.signal.aborted ? String(controller.signal.reason ?? 'user-stop') : error instanceof OperationError ? error.code : 'native-failure' }));
+      await this.state.queue.run(async () => {
+        const current = need(this.state.table('deliveries').get(d0.id));
+        // Recovery belongs to the turn once the answer itself has been published and recorded.
+        if (current.state === 'completed' && current.outputMessageId) throw error;
+        await this.state.putDelivery({ ...current,
+          state: controller.signal.aborted ? 'cancelled' : nativeDispatchStarted || error instanceof OperationError && error.code === 'dsh-bot/recovery-needed' ? 'unknown' : 'failed',
+          endedAt: Date.now(), reasonCode: controller.signal.aborted ? String(controller.signal.reason ?? 'user-stop') : error instanceof OperationError ? error.code : 'native-failure' });
+      });
     } finally {
       admission.abort(); clearTimeout(timer); releaseEvents(); controller.signal.removeEventListener('abort', stop);
       try {
@@ -272,7 +308,7 @@ export class ConcurrentGroups {
           }
         }
       } finally {
-        this.state.controllers.delete(d0.id); this.state.inputAdmissions.delete(d0.id); this.state.activations.delete(d0.id); this.state.settledInputs.delete(d0.id);
+        this.state.inputAdmissions.delete(d0.id); this.state.activations.delete(d0.id); this.state.settledInputs.delete(d0.id);
       }
     }
     if (cleanupErrors.length === 1) throw cleanupErrors[0];

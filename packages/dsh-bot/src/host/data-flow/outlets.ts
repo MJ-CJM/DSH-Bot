@@ -1,3 +1,4 @@
+import type { GroupPermit } from '../groups/cleanup-admission.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { createHash, randomUUID } from 'node:crypto';
@@ -38,6 +39,7 @@ export function readableExport(content: string): string {
 export class ManagedOutlets {
   private stopped = false;
   private readonly lifetime = new AbortController();
+  private readonly groupPermits = new Map<string, GroupPermit>();
   private readonly permissions = new Map<string, OnceGrant>();
   private readonly pending = new Set<Promise<unknown>>();
   constructor(readonly checker: EgressChecker) {}
@@ -140,54 +142,55 @@ export class ManagedOutlets {
     const grant = this.checker.grants.issue(envelope.binding, envelope.content);
     this.checker.check(envelope, grant, undefined, signal); return grant;
   }
-  async admit(envelope: FlowEnvelope, grant?: OnceGrant, signal?: AbortSignal): Promise<string> {
+  async admit(envelope: FlowEnvelope, grant?: OnceGrant, signal?: AbortSignal, group?: GroupPermit): Promise<string> {
     signal = this.signal(signal); signal.throwIfAborted();
     const parsed = flowEnvelopeSchema.parse(envelope), id = randomUUID();
     // Grant consumption shares the single authoritative ops commit point; interrupted row write cannot reuse it.
     if (grant) {
       const op = await this.kernel.transact(() => {
-        this.checker.check(parsed, grant, undefined, signal);
+        this.checker.check(parsed, grant, undefined, signal, undefined, group);
         return { opId: id, kind: 'cleanup', subjectIds: [], expectedRevision: this.kernel.seq,
           forgetEpoch: this.kernel.epoch, grantUse: grant.id };
       });
       this.checker.grants.admitted(grant, op.opId); this.permissions.set(id, grant);
     }
     await this.kernel.serial(async () => {
-      this.check(parsed, grant, grant ? id : undefined, signal);
+      this.check(parsed, grant, grant ? id : undefined, signal, group);
       await this.put({ id, state: 'admitted', envelope: parsed, ...(grant ? { grantUse: grant.id } : {}) });
+      if (group) this.groupPermits.set(id, group);
     });
     return id;
   }
   /** Pending bodies are not admitted and cannot be dispatched, including after restart. */
-  async holdForReview(envelope: FlowEnvelope, signal?: AbortSignal): Promise<string> {
+  async holdForReview(envelope: FlowEnvelope, signal?: AbortSignal, group?: GroupPermit): Promise<string> {
     const id = randomUUID();
     await this.kernel.serial(async () => {
-      this.reviewable(envelope, signal);
+      this.reviewable(envelope, signal, group);
       await this.put({ id, state: 'awaiting-approval', envelope });
     });
     return id;
   }
-  private reviewable(envelope: FlowEnvelope, signal?: AbortSignal) {
-    try { this.check(envelope, undefined, undefined, this.signal(signal)); }
+  private reviewable(envelope: FlowEnvelope, signal?: AbortSignal, group?: GroupPermit) {
+    try { this.check(envelope, undefined, undefined, this.signal(signal), group); }
     catch (error) { if (!(error instanceof ExportAuthorizationRequired)) throw error; }
   }
-  review(id: string, signal?: AbortSignal) {
+  review(id: string, signal?: AbortSignal, group?: GroupPermit) {
     const row = this.get(id);
     if (row.state !== 'awaiting-approval' || !row.envelope) throw new Error('Export review unavailable');
-    this.reviewable(row.envelope, signal);
+    this.reviewable(row.envelope, signal, group);
     return { envelope: row.envelope, digest: createHash('sha256').update(JSON.stringify(row.envelope)).digest('hex') };
   }
   /** Only the owner-facing group decision endpoint calls this, never a model tool. */
-  async approveReview(id: string, digest: string, signal?: AbortSignal) {
+  async approveReview(id: string, digest: string, signal?: AbortSignal, group?: GroupPermit) {
     const envelope = await this.kernel.serial(async () => {
-      const review = this.review(id, signal);
+      const review = this.review(id, signal, group);
       if (review.digest !== digest) throw new Error('Export review changed');
       // Consume the review before issuing any grant. A crash cannot replay the decision.
       await this.put({ id, state: 'cancelled', envelopeDigest: digest, redactedAt: Date.now() });
       return review.envelope;
     });
     const grant = this.checker.grants.issue(envelope.binding, envelope.content);
-    return this.admit(envelope, grant, signal);
+    return this.admit(envelope, grant, signal, group);
   }
   async rejectReview(id: string) {
     await this.kernel.serial(async () => {
@@ -201,17 +204,17 @@ export class ManagedOutlets {
     return this.kernel.serial(async () => {
       const row = this.get(id);
       if (!row.envelope || row.state !== 'admitted') throw new Error('Outlet persistence denied');
-      this.check(row.envelope, this.permissions.get(id), row.grantUse ? id : undefined, signal);
+      this.check(row.envelope, this.permissions.get(id), row.grantUse ? id : undefined, signal, this.groupPermits.get(id));
       return save();
     });
   }
-  private check(envelope: FlowEnvelope, grant?: OnceGrant, id?: string, signal?: AbortSignal) {
+  private check(envelope: FlowEnvelope, grant?: OnceGrant, id?: string, signal?: AbortSignal, group?: GroupPermit) {
     if (this.stopped) throw new Error('Outlet owner stopped');
     const session = envelope.binding.invocation.split('/')[0];
     if (!session) throw new Error('Missing outlet session');
     const current = this.label(session);
     if (!isDeepStrictEqual(mergeLabels(envelope.label, current), envelope.label)) throw new Error('Session lineage changed');
-    this.checker.check(envelope, grant, id, signal);
+    this.checker.check(envelope, grant, id, signal, undefined, group);
   }
   get(id: string): FlowRecord {
     const row = this.kernel.domain.table('flows').get(id);
@@ -233,7 +236,7 @@ export class ManagedOutlets {
       const row = this.get(id);
       if (!row.envelope || row.state !== 'admitted' || (content !== undefined && row.envelope.content !== content))
         throw new Error('Outlet held, attempted or payload changed');
-      this.check(row.envelope, this.permissions.get(id), row.grantUse ? id : undefined, signal);
+      this.check(row.envelope, this.permissions.get(id), row.grantUse ? id : undefined, signal, this.groupPermits.get(id));
     });
   }
   dispatch<T>(id: string, send: (envelope: FlowEnvelope, signal: AbortSignal) => T | Promise<T>, signal?: AbortSignal,
@@ -249,7 +252,7 @@ export class ManagedOutlets {
         const row = this.get(id);
         if (!row.envelope || row.state !== 'admitted') throw new Error('Outlet already attempted or held');
         const envelope = row.envelope, grant = this.permissions.get(id);
-        this.check(envelope, grant, row.grantUse ? id : undefined, signal);
+        this.check(envelope, grant, row.grantUse ? id : undefined, signal, this.groupPermits.get(id));
         await this.put({ ...row, state: 'dispatching' });
         // This check runs under the ledger queue and must not reacquire it.
         if (beforeAttempt) {
@@ -257,7 +260,7 @@ export class ManagedOutlets {
           catch (error) { refused = true; throw error; }
         }
         // Awaiting can observe cancellation or identity changes. Invoke transport before yielding again.
-        this.check(envelope, grant, row.grantUse ? id : undefined, signal); attempted = true;
+        this.check(envelope, grant, row.grantUse ? id : undefined, signal, this.groupPermits.get(id)); attempted = true;
         return { pending: Promise.resolve(send(structuredClone(envelope), this.signal(signal))) };
       });
       const value = await result.pending;
@@ -280,7 +283,7 @@ export class ManagedOutlets {
         }
       });
       this.permissions.delete(id); throw error;
-    }
+    } finally { this.groupPermits.delete(id); }
   }
   private notificationCopies(refs:readonly NotificationCopyRef[]) {
     return [...this.kernel.domain.table('flows').entries()].flatMap(([,row])=>{
@@ -363,10 +366,10 @@ export class ManagedOutlets {
       if (!row.envelope) continue;
       const envelopeDigest = createHash('sha256').update(JSON.stringify(row.envelope)).digest('hex');
       await this.put({ ...row, state: row.state === 'admitted' ? 'cancelled' : row.state, envelope: undefined, envelopeDigest, redactedAt: Date.now() });
-      this.permissions.delete(row.id); purged++;
+      this.groupPermits.delete(row.id); this.permissions.delete(row.id); purged++;
     }
     return purged;
   }
   private put(row: FlowRecord) { return this.kernel.domain.table('flows').put(row.id, flowRecordSchema.parse(row)); }
-  async close() { this.stop(); await Promise.allSettled([...this.pending]); this.permissions.clear(); }
+  async close() { this.stop(); await Promise.allSettled([...this.pending]); this.groupPermits.clear(); this.permissions.clear(); }
 }

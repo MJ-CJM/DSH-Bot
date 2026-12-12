@@ -1,3 +1,4 @@
+import { permitGroupEnvelope, type GroupPermit } from './cleanup-admission.js';
 import { assertRelayMember, releaseRelayAnswer } from './relay-answer.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -39,7 +40,12 @@ export class GroupExportReview {
     await checkSupergroup(this.state, g);
     const flow = need(outlets(this.state.registry));
     let review: ReturnType<typeof flow.review>;
-    try { review = flow.review(d.exportFlowId, signal); }
+    let permit: GroupPermit | undefined;
+    try {
+      if (flow.kernel?.blocked) permit = permitGroupEnvelope(this.state, g, need(this.state.roots.get(g.id)).agent,
+        need(flow.get(d.exportFlowId).envelope), { id: d.exportFlowId, deliveryId });
+      review = flow.review(d.exportFlowId, signal, permit);
+    }
     catch { throw new OperationError('group-data-blocked'); }
     const e = review.envelope;
     const target = e.binding.target, via = t.guestQuestion?.via;
@@ -56,7 +62,7 @@ export class GroupExportReview {
         message.source.childSessionId !== d.childSessionId) || !isDeepStrictEqual(message.source.group, key))
       throw new OperationError('conflict');
     const token = digest({ flowId: d.exportFlowId, digest: review.digest, revision: d.revision, membershipRevision: g.membershipRevision });
-    return { g, d, t, flow, review, message, token, expectedTarget };
+    return { g, d, t, flow, review, message, token, expectedTarget, permit };
   }
   review(key: GroupKey, deliveryId: string, signal?: AbortSignal) {
     return this.state.queue.run(async () => {
@@ -64,7 +70,7 @@ export class GroupExportReview {
       const p = await this.pending(key, deliveryId, signal);
       const recipients = await Promise.all((p.expectedTarget.kind === 'bot' ? [p.expectedTarget.bot] : p.expectedTarget.members).map(async bot => ({ bot, name: (await this.state.bot(bot)).name })));
       // Names require async reads. Recheck revocation immediately before returning private text.
-      if (p.flow.review(need(p.d.exportFlowId), signal).digest !== p.review.digest) throw new OperationError('conflict');
+      if (p.flow.review(need(p.d.exportFlowId), signal, p.permit).digest !== p.review.digest) throw new OperationError('conflict');
       const sourceKind = (p.review.envelope.binding.sourceVersions?.length ?? 0) > 0
         ? 'private-memory' as const
         : 'local-tool' as const;
@@ -170,7 +176,7 @@ export class GroupExportReview {
       let relayFlowId: string | undefined;
       let relayReleased = false;
       try {
-        const id = await p.flow.approveReview(need(p.d.exportFlowId), p.review.digest, signal);
+        const id = await p.flow.approveReview(need(p.d.exportFlowId), p.review.digest, signal, p.permit);
         const root = need(this.state.roots.get(p.g.id));
         if (p.t.guestQuestion?.via && p.d.ordinal === 0) {
           relayFlowId = id;

@@ -4,6 +4,8 @@ import type { ToolCallBlock, UserMessage } from '@deepseek-ai/dsh-llm';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { isDeepStrictEqual } from 'node:util';
 import { sameBot, type BotKey } from '../../shared/identity.js';
+import { historicalDisplay, isolatedWorkerInput, knownExchangeFailure, reviewedHistoryResult } from './historical-exchange.js';
+import type { MessageRecord } from '../../shared/messaging.js';
 import type { ForgetJob } from '../../shared/memory-forget.js';
 import { isWorkspaceSourceTool, WORKSPACE_CHILD_REQUIRED } from '../data-flow/native-policy.js';
 import type { MemoryVersion } from '../../shared/memory-v2.js';
@@ -76,7 +78,7 @@ function rejectedWorkspaceJob(ctx: Context, agent: Agent, owner: BotKey, kernel:
  * possible readers; the positive evidence is the read lineage and blocked heads. */
 export function independentMemoryOwner(ctx: Context, agent: Agent, kernel: MemoryKernel, prefix: string,
   observed: readonly string[], prospective?: Pick<ForgetJob, 'id' | 'targets' | 'epoch' | 'revision'>,
-  admittedAt: number = agent.session.seq): BotKey | undefined {
+  admittedAt: number = agent.session.seq, peer?: BotKey): BotKey | undefined {
   const child = workspaceChildOf(agent);
   const root = child?.parent ?? agent;
   const owner = boundMemoryOwner(ctx, root, kernel, prefix);
@@ -107,42 +109,12 @@ export function independentMemoryOwner(ctx: Context, agent: Agent, kernel: Memor
     }
     labelled.push(...label.sourceVersions);
   }
-  const stopped = kernel.snapshot.forgotten, targets = new Set<string>(), proven = new Set<string>();
-  if (!stopped.size && !prospective) return;
-  const jobs = domain.table('forget_jobs'), barriers = domain.table('barriers'), ops = domain.table('ops');
-  for (const [key, job] of jobs.entries()) {
-    const barrier = barriers.get(key), op = ops.get(key);
-    if (key === prospective?.id && !op && !barrier) {
-      if (job.choice !== 'stop' || job.phase !== 'intent' || job.blockedHeads?.some(session => sessions.has(session)) ||
-          job.epoch !== prospective.epoch || job.revision !== prospective.revision || !isDeepStrictEqual(job.targets, prospective.targets)) return;
-      continue;
-    }
-    if (job.blockedHeads?.some(session => sessions.has(session)) || barrier?.affectedSessionIds.some(session => sessions.has(session)) || !op || op.kind !== 'forget' ||
-        !barrier || barrier.scope !== 'private' || barrier.epoch !== job.epoch || op.forgetEpoch !== job.epoch ||
-        !job.targets.length || !isDeepStrictEqual(job.targets, barrier.targets) || !isDeepStrictEqual(job.targets, op.subjectIds)) return;
-    const receipt = job.verificationReceipt && domain.table('receipts').get(job.verificationReceipt);
-    const settled = job.phase === 'verified' && barrier.state === 'verified' && receipt && receipt.state === 'verified' &&
-      receipt.epoch === job.epoch && barrier.receipts.includes(receipt.id);
-    if (!settled && !(job.choice === 'stop' && job.phase === 'stopped' && ['stopped', 'blocked'].includes(barrier.state))) return;
-    for (const target of job.targets) targets.add(target);
-  }
-  if (targets.size !== stopped.size || [...stopped].some(key => !targets.has(key))) return;
-  if (prospective) {
-    if (prospective.epoch !== kernel.epoch + 1 || prospective.revision !== kernel.seq || !prospective.targets.length) return;
-    for (const target of prospective.targets) targets.add(target);
-  }
-  for (const [key] of barriers.entries()) if (!jobs.get(key)) return;
-  const versions = new Map<string, MemoryVersion>();
-  for (const [, op] of ops.entries()) {
-    if (op.kind === 'forget' && !jobs.get(op.opId)) return;
-    for (const v of op.versions) {
-      versions.set(v.versionId, v);
-      if (!targets.has(v.memoryId)) continue;
-      if (v.scope !== 'private' || v.ownerBotKey.botId === owner.botId || v.sourceRefs.some(ref => ref.sessionId && sessions.has(ref.sessionId))) return;
-      proven.add(v.memoryId);
-    }
-  }
-  if (proven.size !== targets.size) return;
+  // A directed exchange must be independent for both participants at the same epoch.
+  const owners = new Set([owner.botId]);
+  if (peer) owners.add(peer.botId);
+  const cleanup = independentPrivateCleanups(kernel, owners, sessions, prospective);
+  if (!cleanup) return;
+  const { targets, versions } = cleanup;
   const reads = domain.table('receipts');
   const checked = new Set<string>(), visiting = new Set<string>();
   const independent = (versionId: string): boolean => {
@@ -181,6 +153,16 @@ export function independentMemoryOwner(ctx: Context, agent: Agent, kernel: Memor
     const addressed = binding.target.kind === 'bot' && sameBot(binding.target.bot, owner);
     if (!addressed && !binding.sourceRefs.some(ref => ref.sessionId && sessions.has(ref.sessionId))) continue;
     if (flow.state === 'cancelled') continue;
+    // A group child is addressed by Bot identity, but its published context is not input to the private main.
+    if (addressed && envelope.outlet === 'group-input' && sameBot(binding.bot, owner) &&
+        !flow.grantUse && !binding.sourceRefs.length && !binding.sourceVersions.length && !envelope.label.sourceVersions.length &&
+        !envelope.label.grants.length && isDeepStrictEqual(envelope.label.restrictions, ['no-egress']) &&
+        binding.userScope === kernel.scope.scope.id && binding.epoch <= kernel.epoch) {
+      const [source, call, extra] = binding.invocation.split('/');
+      if (source && call && extra === undefined && !sessions.has(source) &&
+          ctx.get('dshBotGroups')?.isWorkerInput?.(flow.id, source, call, owner, sessions)) continue;
+    }
+    if (flow.state === 'unknown' && !flow.grantUse && isolatedWorkerInput(kernel, owner, sessions, envelope)) continue;
     if (flow.state === 'unknown' || envelope.label.grants.length || envelope.label.groupCopies?.length ||
         envelope.label.restrictions.some(r => r !== 'no-egress') || !binding.sourceVersions.every(independent) ||
         !envelope.label.sourceVersions.every(independent) || binding.sourceRefs.some(ref =>
@@ -209,13 +191,18 @@ export function independentSurface(ctx: Context, agent: Agent, owner: BotKey, in
   if (!inputs.every(m => ownInput(ctx, agent, owner, m, false, kernel))) return false;
   const child = workspaceChildOf(agent);
   const workspaceTool = (name: string) => child ? allowsWorkspaceChildTool(agent, name) : isWorkspaceSourceTool(name);
+  const displays = new Map<string, MessageRecord>();
   const calls = new Map<string, { block: ToolCallBlock; turn: number; step: number; event?: SessionEvent<'tool/call'> }>();
   let active: { turn: number; step: number } | undefined;
   for (const ev of agent.session.snapshotEvents()) {
     if (ev.type === 'step/start') active = ev.data;
     if (ev.type === 'turn/end' || ev.type === 'step/end') active = undefined;
     if (ev.surfaceOp && ev.surfaceOp !== 'append' && !isSystemPromptRefresh(agent, ev, active)) return false;
-    if (ev.type === 'user/message' && !ownInput(ctx, agent, owner, ev.data, true, kernel)) return false;
+    if (ev.type === 'user/message' && !ownInput(ctx, agent, owner, ev.data, true, kernel)) {
+      const row = !child && kernel && historicalDisplay(ctx, agent, owner, kernel, ev);
+      if (!row) return false;
+      displays.set(row.envelope.id, row);
+    }
     if (ev.type === 'assistant/message') {
       for (const block of ev.data.message.content) if (block.type === 'tool-call') {
         if (ev.surfaceOp !== 'append' || calls.has(block.id)) return false;
@@ -231,11 +218,16 @@ export function independentSurface(ctx: Context, agent: Agent, owner: BotKey, in
       if (!call?.event || call.turn !== ev.data.turn || call.step !== ev.data.step || ev.surfaceOp !== 'append' ||
           ev.sourceEventSeqs?.length !== 1 || ev.sourceEventSeqs[0] !== call.event.seq) return false;
       const result = ev.data.message;
-      const knownDenial = result.isError && (isDeepStrictEqual(result.content, memoryDenial) || (child && isWorkspaceChildScopeDenial(agent, result)) || (call.block.name === 'subagent' &&
+      const only = result.content.length === 1 ? result.content[0] : undefined;
+      const knownDenial = result.isError && ((!child && only?.type === 'text' && knownExchangeFailure(call.block.name, call.block.arguments, only.text)) || isDeepStrictEqual(result.content, memoryDenial) || (child && isWorkspaceChildScopeDenial(agent, result)) || (call.block.name === 'subagent' &&
         subagentDenials.some(content => isDeepStrictEqual(result.content, content))));
       const reviewedResult = !child && (['bot_memory_search', 'bot_memory_list'].includes(call.block.name) ||
         (kernel && call.block.name === 'subagent' && workspaceChildCallResult(kernel, agent, call.block.id, result)));
-      if (!workspaceTool(call.block.name) && !knownDenial && !reviewedResult) return false;
+      if (!workspaceTool(call.block.name) && !knownDenial && !reviewedResult) {
+        const [block] = result.content;
+        if (child || !kernel || result.isError || result.content.length !== 1 || block?.type !== 'text' ||
+            !reviewedHistoryResult(call.block.name, call.block.arguments, block.text, displays, agent.session.id)) return false;
+      }
       calls.delete(ev.data.message.toolCallId);
     } else if (ev.type === 'tool/ptc-dispatch' || ev.type === 'tool/ptc-dispatch-start') return false;
   }
@@ -244,4 +236,48 @@ export function independentSurface(ctx: Context, agent: Agent, owner: BotKey, in
   // result must be paired and verified, including errors.
   return !calls.size || (allowPending && !!active &&
     [...calls.values()].every(call => call.turn === active.turn && call.step === active.step));
+}
+
+/** A private cleanup can only spare a set of readers if all committed targets,
+ * their original owners and any verification receipts agree. */
+export function independentPrivateCleanups(kernel: MemoryKernel, owners: ReadonlySet<string>, sessions: ReadonlySet<string>,
+  prospective?: Pick<ForgetJob, 'id' | 'targets' | 'epoch' | 'revision'>) {
+  const domain = kernel.domain;
+  const stopped = kernel.snapshot.forgotten, targets = new Set<string>(), proven = new Set<string>();
+  if (!stopped.size && !prospective) return;
+  const jobs = domain.table('forget_jobs'), barriers = domain.table('barriers'), ops = domain.table('ops');
+  for (const [key, job] of jobs.entries()) {
+    const barrier = barriers.get(key), op = ops.get(key);
+    if (key === prospective?.id && !op && !barrier) {
+      if (job.choice !== 'stop' || job.phase !== 'intent' || job.blockedHeads?.some(session => sessions.has(session)) ||
+          job.epoch !== prospective.epoch || job.revision !== prospective.revision || !isDeepStrictEqual(job.targets, prospective.targets)) return;
+      continue;
+    }
+    if (job.blockedHeads?.some(session => sessions.has(session)) || barrier?.affectedSessionIds.some(session => sessions.has(session)) || !op || op.kind !== 'forget' ||
+        !barrier || barrier.scope !== 'private' || barrier.epoch !== job.epoch || op.forgetEpoch !== job.epoch ||
+        !job.targets.length || !isDeepStrictEqual(job.targets, barrier.targets) || !isDeepStrictEqual(job.targets, op.subjectIds)) return;
+    const receipt = job.verificationReceipt && domain.table('receipts').get(job.verificationReceipt);
+    const settled = job.phase === 'verified' && barrier.state === 'verified' && receipt && receipt.state === 'verified' &&
+      receipt.epoch === job.epoch && barrier.receipts.includes(receipt.id);
+    if (!settled && !(job.choice === 'stop' && job.phase === 'stopped' && ['stopped', 'blocked'].includes(barrier.state))) return;
+    for (const target of job.targets) targets.add(target);
+  }
+  if (targets.size !== stopped.size || [...stopped].some(key => !targets.has(key))) return;
+  if (prospective) {
+    if (prospective.epoch !== kernel.epoch + 1 || prospective.revision !== kernel.seq || !prospective.targets.length) return;
+    for (const target of prospective.targets) targets.add(target);
+  }
+  for (const [key] of barriers.entries()) if (!jobs.get(key)) return;
+  const versions = new Map<string, MemoryVersion>();
+  for (const [, op] of ops.entries()) {
+    if (op.kind === 'forget' && !jobs.get(op.opId)) return;
+    for (const v of op.versions) {
+      versions.set(v.versionId, v);
+      if (!targets.has(v.memoryId)) continue;
+      if (v.scope !== 'private' || owners.has(v.ownerBotKey.botId) || v.sourceRefs.some(ref => ref.sessionId && sessions.has(ref.sessionId))) return;
+      proven.add(v.memoryId);
+    }
+  }
+  if (proven.size !== targets.size) return;
+  return { targets, versions };
 }

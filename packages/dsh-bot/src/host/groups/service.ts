@@ -1,4 +1,5 @@
 import { digest } from '../common/operations.js';
+import { sameBot, type BotKey } from '../../shared/identity.js';
 import { getGroupWorkerBinding, installWorkerTools, isLiveGroupWorker, workerReservations } from './worker-tool.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionSeq } from '@deepseek-ai/dsh-session';
@@ -81,6 +82,16 @@ export class Groups {
   /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
   isRoot(sessionId: string): boolean {
     return [...this.state.table('groups').entries()].some(([, group]) => group.rootSessionId === sessionId);
+  }
+  /** A worker's receipt identifies its isolated destination, even after the worker has exited. */
+  isWorkerInput(flowId: string, source: string, call: string, bot: BotKey, sessions: ReadonlySet<string>) {
+    const row = this.state.table('deliveries').get(call);
+    if (!row?.childSessionId || sessions.has(row.childSessionId) || row.inputFlowId !== flowId ||
+        row.inputFlowSessionId !== source || !sameBot(row.bot, bot)) return false;
+    const turn = this.state.table('turns').get(row.turnId);
+    const group = turn && this.state.table('groups').get(turn.group.groupId);
+    return !!turn && !!group && group.createdAt === turn.group.groupCreatedAt && !group.supergroup &&
+      !sessions.has(group.rootSessionId) && !turn.proactive && !turn.ownerFollowUp && !turn.guestQuestion;
   }
   deleteGroup(key: GroupKey, expectedRevision: number) { return this.deletion.remove(key, expectedRevision); }
   create(value: unknown) { return this.membership.create(value); }

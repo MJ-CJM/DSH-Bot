@@ -17,7 +17,7 @@ import { GroupTimeline, groupMessagePreview } from './GroupTimeline.js';
 import { GroupDirectory } from './GroupDirectory.js';
 import { GroupDeleteDialog } from './GroupDeleteDialog.js';
 import { GroupMembersView, GroupOverview } from './GroupOverview.js';
-import { RosterManagement } from './RosterManagement.js';
+import { RosterManagement, rosterMemberName } from './RosterManagement.js';
 import { memoryOnlyIntent, singleMemoryReference } from '../../shared/group-memory-intent.js';
 import { isGroupDelegation, matchAddressedBot, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
 import { resolveGroupMentions } from '../group-mentions.js';
@@ -39,7 +39,7 @@ import {
 } from '../../shared/groups.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
 import { utf8Bytes, type BotRecord } from '../../shared/schema.js';
-import { GroupRouteUnavailable, type GroupActions, type GroupDraft, unwrapGroup } from '../groups-state.js';
+import { checkedGroupView, GroupRouteUnavailable, type GroupActions, type GroupDraft, unwrapGroup } from '../groups-state.js';
 import { formatBytes } from '../format-bytes.js';
 import { formatList } from '../format.js';
 import { BotAvatar } from './BotAvatar.js';
@@ -736,22 +736,26 @@ export function GroupConversation({
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [actions, focusRequest, focusMessageId, groupId, groupCreatedAt]);
-  const readSeq = view?.messages.at(-1)?.seq;
+  const readSeq = view?.messages.at(-1)?.seq, readRevision = view?.readRevision;
   useEffect(() => {
-    if (!view?.unread || readSeq === undefined || document.visibilityState === 'hidden') return;
-    let active = true;
-    void actions
-      .remote()
-      .markRead(groupKey(view.group), readSeq, view.readRevision)
-      .then(unwrapGroup)
-      .then(async () => {
+    if (!view?.unread || readSeq === undefined || readRevision === undefined) return;
+    let active = true, pending = false;
+    // An unchanged background snapshot is not published again on focus.
+    const markVisible = async () => {
+      if (pending || document.visibilityState === 'hidden') return;
+      pending = true;
+      try {
+        unwrapGroup(await actions.remote().markRead({ groupId, groupCreatedAt }, readSeq, readRevision));
         if (active) await Promise.all([...(catalog ? [catalog.refresh()] : []), actions.catalog.refresh()]);
-      })
-      .catch(() => {});
+      } catch { pending = false; }
+    };
+    document.addEventListener('visibilitychange', markVisible);
+    void markVisible();
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', markVisible);
     };
-  }, [actions, catalog, readSeq, view?.unread, view?.readRevision, view?.group]);
+  }, [actions, catalog, groupId, groupCreatedAt, readSeq, readRevision, view?.unread]);
   const [mentionIssues, setMentionIssues] = useState<ReturnType<typeof resolveGroupMentions>['issues']>([]);
   const mentionAlerts = new Map(mentionIssues.map(issue => [issue.reason + ':' + issue.mention, issue]));
   const [guestIssue, setGuestIssue] = useState<'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
@@ -841,18 +845,24 @@ export function GroupConversation({
     lock.current = true;
     setBusy(true);
     setError(false);
-    actions.patchDraft(rootId, value => ({ ...value, errorCode: undefined, errorDiagnostic: undefined }));
+    actions.patchDraft(rootId, value => ({ ...value, errorCode: undefined, errorDiagnostic: undefined, checkRoster: false }));
     try {
       await work();
       await Promise.all([...(catalog ? [catalog.refresh()] : []), actions.catalog.refresh()]);
     } catch (error) {
       const diagnostic = safeErrorCode(error);
       const fallback = classifyError(error, options);
+      // Host membership validation reports "conflict" for both a deleted Bot and
+      // a replacement with the same id. Keep the original send receipt for retries.
+      const checkRoster = !automaticGroup && options.isFollowup === false &&
+        (['conflict', 'unavailable', 'group-data-blocked'] as const).some(code => hasOperationCode(error, code));
+      if (checkRoster) void catalog?.refresh();
       let finalCode: NonNullable<GroupDraft['errorCode']> = fallback;
       actions.patchDraft(rootId, value => {
         finalCode = value.errorCode ?? fallback;
         return {
           ...value,
+          checkRoster,
           errorCode: finalCode,
           errorDiagnostic: finalCode === 'send-failed' ? diagnostic : undefined,
         };
@@ -1119,6 +1129,11 @@ export function GroupConversation({
       </p>
     );
   const members = view.members.filter((m) => m.enabled && m.removedAt === undefined);
+  const unavailable = error && sharedDraft.checkRoster && !automaticGroup && !sharedDraft.followup
+    ? members.filter(member => view.unavailableMemberIds.includes(member.id)).map(({ bot }) => {
+        const name = rosterMemberName(view, bot, bots);
+        return name === bot.botId ? name : `${name} (${bot.botId})`;
+      }) : [];
   const lookup = (memberId: string) => {
     const m = view.members.find((m) => m.id === memberId);
     return bots.find((b) => b.id === m?.bot.botId && b.createdAt === m.bot.botCreatedAt);
@@ -1172,10 +1187,19 @@ export function GroupConversation({
         </>
       )}
       {overMemberLimit && <p role="status">{t('groups.memberLimitBlocked', { limit })}</p>}
-      {(restart || error || snapshot.error) && <p role="alert">{restart ? t('errors.restartRequired') : <>{t(error ? draftErrorText[sharedDraft.errorCode ?? 'conflict'] : 'groups.disconnected', {
+      {(restart || error || snapshot.error) && <p role="alert">{restart ? t('errors.restartRequired') : unavailable.length ? <>
+        {sharedDraft.errorCode === 'group-data-blocked' && <>{t('groups.export.dataBlocked')} </>}
+        {sharedDraft.errorCode === 'send-failed' && <>{t('groups.export.sendFailed')} </>}
+        {t('groups.sendUnavailableMembers', { members: formatList(unavailable, t('activity.locale')) })}
+        {workspace && !view.group.archived && view.group.state === 'ready' &&
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(view)}>{t('groups.roster.manage')}</Button>}
+      </> : <>{t(error ? draftErrorText[sharedDraft.errorCode ?? 'conflict'] : 'groups.disconnected', {
         limit, members: members.map(m => lookup(m.id)?.name ?? m.bot.botId).join(', '),
       })}{error && sharedDraft.errorCode === 'send-failed' && sharedDraft.errorDiagnostic ? ` (${sharedDraft.errorDiagnostic})` : ''}</>}</p>}
       {(view.reason || view.group.state !== 'ready') && <p role="alert">{t('groups.recovery')}</p>}
+      {editing && (
+        <GroupRosterEditor bots={bots} actions={actions} initial={editing} t={t} onClose={() => setEditing(undefined)} />
+      )}
       {!workspace && <>
       <h3>{view.group.name}</h3>
       <div className={styles.bar}>
@@ -1215,18 +1239,14 @@ export function GroupConversation({
       )}
       <p>{t('navigation.memberCount', { count: view.members.filter(member => member.removedAt === undefined).length })}</p>
       <GroupMembersView view={view} bots={bots} actions={actions} executionBridge={executionBridge} t={t} />
-      {editing && (
-        <GroupRosterEditor bots={bots} actions={actions} initial={editing} t={t} onClose={() => setEditing(undefined)} />
-      )}
       {(hasOlder ?? view.hasEarlier) && (
         <button
           type="button"
           disabled={busy}
           onClick={() => {
             void perform(async () => {
-              const page = unwrapGroup(
-                await actions.remote().view(groupKey(view.group), { beforeSeq: messages[0]?.seq }),
-              );
+              const key = groupKey(view.group);
+              const page = checkedGroupView(key, unwrapGroup(await actions.remote().view(key, { beforeSeq: messages[0]?.seq })));
               if (alive.current) {
                 setOlder((old) => [...page.messages, ...old]);
                 setHasOlder(page.hasEarlier);

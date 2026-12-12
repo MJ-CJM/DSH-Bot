@@ -1,3 +1,5 @@
+import { addressedPeerTask } from './peer-task.js';
+import { requiresScopedExchange, EXCHANGE_FAILED, reserveExchangeSource } from '../memory/exchange-lease.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
@@ -188,6 +190,7 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
 /** Fresh native execution only. Long-lived Bot main history is never a payload source. */
 export class ScopedCollaboration {
   private readonly lifetime = new AbortController();
+  private readonly sources = new WeakMap<CollaborationPrepared, Array<() => void>>();
   private readonly operations = new Map<string, { digest: string; promise: Promise<CollaborationResult> }>();
   private readonly preparations = new WeakMap<Agent, Map<string, { target: string; digest: string; task: Promise<CollaborationPrepared> }>>();
   private readonly activations = new Set<SubagentActivation>();
@@ -289,6 +292,8 @@ export class ScopedCollaboration {
       if (prior.digest !== prepared.argumentDigest) throw new OperationError('conflict');
       return prior.promise;
     }
+    const releases: Array<() => void> = [];
+    this.sources.set(prepared, releases);
     const task = this.run(prepared, signal).catch(async error => {
       const aborted = signal.aborted || prepared.scope.signal.aborted || this.lifetime.signal.aborted;
       // A failure before the recipient's execution was accepted (for example an unavailable
@@ -303,6 +308,9 @@ export class ScopedCollaboration {
         childId: prepared.childId ?? '', status: aborted ? 'aborted' : notStarted ? 'blocked' : 'unknown', result: '',
         ...(notStarted ? { errorCode: safeErrorCode(error) } : {}) }).catch(failure => this.recordFailure('collaboration-finish-work', failure));
       throw error;
+    }).finally(() => {
+      for (const release of releases) release();
+      this.sources.delete(prepared);
     });
     this.operations.set(key, { digest: prepared.argumentDigest, promise: task });
     return task;
@@ -323,6 +331,16 @@ export class ScopedCollaboration {
     if (!from) throw new OperationError('approval-denied');
     const sender = await this.registry.get(from.botId), recipient = await this.registry.get(target.botId);
     const identities = { sender: { id: sender.id, name: sender.name }, recipient: { id: recipient.id, name: recipient.name } };
+    if (requiresScopedExchange(this.registry.memoryKernel)) {
+      const human = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && e.data.source.kind === 'user');
+      if (scope.origin !== agent || prepared.userAnswers?.length || human?.type !== 'user/message' ||
+          human.data.id !== scope.messageId || !this.registry.memoryAdmission?.canServeExchange(agent, target)) {
+        throw new Error(EXCHANGE_FAILED);
+      }
+      const humanText = human.data.content.map(b => b.type === 'text' ? b.text : '').join('\n');
+      if (scope.text !== humanText && !(scope.workId.startsWith('peer:') &&
+          scope.text === addressedPeerTask(humanText, target.botId, await this.registry.list()))) throw new Error(EXCHANGE_FAILED);
+    }
     let actualRequest = prepared.promptText; let labelSessionId: string = agent.session.id;
     const drafted = !getScopedCollaborationBinding(agent);
     if (drafted) {
@@ -393,12 +411,20 @@ export class ScopedCollaboration {
     const from = getBotBinding(agent); if (!from) throw new OperationError('approval-denied');
     const flow = outlets(this.registry); let inputId: string | undefined;
     if (flow) {
+      const kernel = this.registry.memoryKernel;
+      if (kernel?.blocked) {
+        if (flow.kernel !== kernel) throw new Error(EXCHANGE_FAILED);
+        const release = reserveExchangeSource(childId, kernel, {
+          workId: scope.workId, operationId: scope.operationId, from, to: prepared.target, phase,
+        }, () =>
+          !signal.aborted && this.registry.memoryAdmission?.canServeExchange(agent, prepared.target) === true);
+        this.sources.get(prepared)!.push(release);
+      }
       if (!sourceSessionId) await flow.inherit(childId, { readers: [...scope.readers], originTrust: 'candidate',
         sourceVersions: [], restrictions: [], grants: [] });
       const input = flow.draft('delegate-input', from, sourceSessionId ?? childId,
         `${scope.operationId}:${phase}`, { kind: 'bot', bot }, JSON.stringify(prompt));
-      for (const reader of scope.readers)
-        flow.checker.check({ ...input, binding: { ...input.binding, target: { kind: 'bot', bot: reader } } });
+      flow.checker.check(input, undefined, undefined, signal, scope.readers);
       inputId = await flow.admit(input, undefined, signal); await flow.inherit(childId, input.label);
     }
     reservations.set(childId, binding);

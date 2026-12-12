@@ -42,6 +42,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
   // A persistent worker can have several deliveries. Its native trace appears only once.
   const workers = statisticsDeliveries(view, turn.id);
   const deliveries = workers.map(row => row.delivery);
+  const readable = workers.filter(row => !row.conflict).map(row => row.delivery);
   const turnDeliveries = view.deliveries.filter(delivery => delivery.turnId === turn.id);
   const exportState = turnExportStatus(view.group, turn, turnDeliveries);
   const hasReview = turnDeliveries.some(delivery => groupExportReviewStatus(view.group, turn, delivery) === 'pending');
@@ -55,7 +56,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
     if (current.has(childId) === denied) return current;
     const next = new Set(current); if (denied) next.add(childId); else next.delete(childId); return next;
   }), []);
-  const deniedNames = [...new Set(deliveries.filter(delivery => delivery.childSessionId && deniedChildren.has(delivery.childSessionId)).map(nameOf))];
+  const deniedNames = [...new Set(readable.filter(delivery => delivery.childSessionId && deniedChildren.has(delivery.childSessionId)).map(nameOf))];
   const perform = async (work: () => Promise<unknown>) => {
     if (lock.current || disabled) return;
     lock.current = true; setBusy(true); setFailed(false);
@@ -107,7 +108,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
         })}
       </div>
     )}
-    {latest && !turn.guestQuestion && executionBridge && deliveries.map(delivery => delivery.childSessionId && !['pending', 'starting'].includes(delivery.state) &&
+    {latest && !turn.guestQuestion && executionBridge && readable.map(delivery => delivery.childSessionId && !['pending', 'starting'].includes(delivery.state) &&
       <GroupPermissionDenialProbe key={delivery.childSessionId} parentId={view.group.rootSessionId} childId={delivery.childSessionId}
         bridge={executionBridge} onChange={reportDenial} />)}
     {latest && deniedNames.length > 0 && <p role="status" className={styles.permissionDenied} data-group-permission-denied="">
@@ -129,7 +130,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
       {turn.state === 'paused' && <p role="status">{t('execution.budgetPaused')} <button type="button" disabled={disabled} onClick={() => {
         void perform(async () => unwrapGroup(await actions.remote().continueTurn(key, turn.id, turn.revision)));
       }}>{t('execution.continue')}</button></p>}
-      {deliveries.filter(delivery => !turn.guestQuestion?.via || (active && ['pending', 'starting', 'running'].includes(delivery.state))).map(delivery => {
+      {workers.filter(({ delivery }) => !turn.guestQuestion?.via || (active && ['pending', 'starting', 'running'].includes(delivery.state))).map(({ delivery, conflict }) => {
         const exportStatus = exportStatusKey(view.group, turn, delivery);
         const menuItems = [
           ...(delivery.state === 'running' && !turn.guestQuestion && onRequestSupplement !== null ? [{ id: 'supplement', label: t('groups.supplement') }] : []),
@@ -143,7 +144,8 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
         {delivery.reasonCode && !exportStatus && <span>{t(delivery.reasonCode === 'configured-timeout' ? 'execution.timeout' : delivery.reasonCode === 'user-member-stop' ? 'execution.memberStopped' : delivery.reasonCode === 'user-task-stop' ? 'execution.taskStopped' : delivery.state === 'unknown' ? 'execution.unknown' : 'execution.failed')}</span>}
         {delivery.failure && <span className={styles.failureReason}>{groupFailureText(delivery.failure, t)}</span>}
         {delivery.failure?.requestId && <span>{t('groups.failureRequestId')} <code className={styles.failureRequestId}>{delivery.failure.requestId}</code></span>}
-        {!turn.guestQuestion && delivery.childSessionId && <Button variant="ghost" onClick={() => { if (delivery.childSessionId) onOpenExecution(delivery.childSessionId); }}>{t('execution.viewDetails')}</Button>}
+        {!turn.guestQuestion && delivery.childSessionId && (conflict ? <span>{t('execution.unavailable')}</span> :
+          <Button variant="ghost" onClick={() => { if (delivery.childSessionId) onOpenExecution(delivery.childSessionId); }}>{t('execution.viewDetails')}</Button>)}
         {canSupplement(delivery) && (
           <Button
             variant="outline"
@@ -166,7 +168,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
         </div>
 
         {expanded && !turn.guestQuestion?.via && executionBridge?.statistics && workers.find(row => row.delivery.memberId === delivery.memberId)?.delivery === delivery && <GroupMemberStatistics bridge={executionBridge} parentId={view.group.rootSessionId} workers={workers.filter(row => row.delivery.memberId === delivery.memberId)} t={t} />}
-        {expanded && !turn.guestQuestion && !turn.memoryStatusOnly && delivery.childSessionId && executionBridge && renderFactorySlot && <GroupMemberProcess
+        {expanded && !conflict && !turn.guestQuestion && !turn.memoryStatusOnly && delivery.childSessionId && executionBridge && renderFactorySlot && <GroupMemberProcess
           key={delivery.childSessionId} parentId={view.group.rootSessionId} childId={delivery.childSessionId}
           readyToRead={!['pending', 'starting'].includes(delivery.state)} bridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
       </div>})}

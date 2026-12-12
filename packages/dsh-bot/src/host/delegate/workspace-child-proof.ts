@@ -1,6 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolResultMessage, UserMessage } from '@deepseek-ai/dsh-llm';
-import { SessionLogOffset } from '@deepseek-ai/dsh-session';
+import { SessionLogOffset, type SessionEvent } from '@deepseek-ai/dsh-session';
 import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent';
 import { isDeepStrictEqual } from 'node:util';
 import { sameBot } from '../../shared/identity.js';
@@ -32,20 +32,28 @@ export function matchesWorkspaceChildReceipt(kernel: MemoryKernel, lease: Worksp
   return !!row && row.callId === callId && row.childCreatedAt === agent.session.header.createdAt &&
     agent.session.header.parentSession === parent.id && sameBot(lease.owner, row.owner);
 }
+/** Newer hosts render the native name. The rc.2 v0 catalog has only a
+ * display label and renders the child ID for both creation and settlement. */
+function catalogIdentity(data: SessionEvent<'subagent/catalog'>['data']): string | undefined {
+  if (data.mode !== 'continuable') return;
+  if ('name' in data) return typeof data.name === 'string' && data.name.trim() ? data.name : undefined;
+  if (data.version === 0 && typeof data.label === 'string') return data.childId;
+}
 function catalogName(parent: Agent, id: string, created: number): string | undefined {
   for (const event of parent.session.snapshotEvents()) if (event.type === 'subagent/catalog') {
     const data = event.data;
-    if (data.childId === id && data.childCreatedAt === created && data.mode === 'continuable' && 'name' in data && typeof data.name === 'string') return data.name;
+    if (data.childId === id && data.childCreatedAt === created) return catalogIdentity(data);
   }
 }
-/** The public creation tool returns a native name. Bind it back to the exact call
+/** Bind the public creation tool's receipt back to the exact call
  * and local child, including after reopening the parent conversation. */
 export function workspaceChildCallResult(kernel: MemoryKernel, parent: Agent, callId: string, result: ToolResultMessage): boolean {
   if (result.isError || result.toolCallId !== callId) return false;
   for (const event of parent.session.snapshotEvents()) if (event.type === 'subagent/catalog') {
     const data = event.data, row = lookup(kernel, parent, data.childId);
-    if (row?.callId !== callId || row.childCreatedAt !== data.childCreatedAt || data.mode !== 'continuable' || !('name' in data) || typeof data.name !== 'string') continue;
-    return isDeepStrictEqual(result.content, [{ type: 'text', text: `started subagent ${data.name}` }]);
+    if (row?.callId !== callId || row.childCreatedAt !== data.childCreatedAt) continue;
+    const identity = catalogIdentity(data);
+    return !!identity && isDeepStrictEqual(result.content, [{ type: 'text', text: `started subagent ${identity}` }]);
   }
   return false;
 }

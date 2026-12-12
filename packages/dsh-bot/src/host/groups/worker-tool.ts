@@ -43,6 +43,12 @@ export function isLiveGroupWorker(agent: Agent): boolean {
   const binding = getGroupWorkerBinding(agent);
   return Boolean(binding && binding.agent === agent && workerReservations.get(agent.session.id) === binding && binding.isActive?.());
 }
+export function liveMemberState(agent: Agent) {
+  const binding = getGroupWorkerBinding(agent);
+  const policy = binding && modes.get(binding);
+  if (binding && policy?.mode === 'member' && policy.state.workers.get(agent.session.id) === binding &&
+      isLiveGroupWorker(agent) && groupWorkerMode(agent, binding) === 'member') return { state: policy.state, binding };
+}
 export function hasGroupParent(agent: Agent): boolean {
   // A group-root marker can only remove capabilities, never grant them.
   return Boolean(agent.session.header.parentSession?.startsWith(GROUP_ROOT_SESSION_PREFIX) || getGroupWorkerBinding(agent));
@@ -54,7 +60,14 @@ export function protectGroupWorker(agent: Agent) {
     const policy = binding && modes.get(binding);
     return policy && !policy.state.stopped && workerStates.has(policy.state) && isLiveGroupWorker(agent) ? policy.mode : undefined;
   }, (() => { const binding = getGroupWorkerBinding(agent); return binding && groupWorkerMode(agent, binding); })(),
-  () => workerApprovalMatches(agent));
+  name => {
+    if (!workerApprovalMatches(agent)) return false;
+    // A sibling call may have narrowed the audience while this one was
+    // waiting for approval. Recheck on dispatch after persistence as well.
+    if (name !== 'web_search' && name !== 'web_fetch') return true;
+    const registry = liveMemberState(agent)?.state.registry;
+    return !registry?.memoryKernel?.snapshot.forgotten.size || registry.memoryAdmission?.offersToolDuringCleanup(agent, name) === true;
+  });
 }
 function activateWorkerMode(agent: Agent, binding: WorkerBinding, mode: GroupWorkerMode, state: GroupState) {
   modes.set(binding, { mode, state });

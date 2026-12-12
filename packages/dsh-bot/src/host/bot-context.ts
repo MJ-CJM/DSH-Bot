@@ -1,12 +1,14 @@
+import { requiresScopedExchange } from './memory/exchange-lease.js';
 import { directoryAccess } from './common/workspace-write-root.js';
 import { freeRouteRequired } from '../shared/usage-query.js';
+import { isNativeAmbientSource } from './common/native-ambient-source.js';
 import { protectOnboarding } from './onboarding/guard.js';
 import { protectDelegateContinuation } from './delegate/continuation.js';
 import { claimWorkspaceChild } from './delegate/workspace-child.js';
 import { outlets, protectDataFlow } from './data-flow/tool-guard.js';
 import { installWorkspaceCatalog, offersCatalogTool } from './data-flow/tool-catalog.js';
 import { MemoryLineage } from './data-flow/lineage.js';
-import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
+import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isLiveGroupWorker, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
 import { executionWorkerMode, groupWorkerPermits, protectWorkerCapabilities, registerWorkerCapability } from './groups/worker-capabilities.js';
 import { getScopedCollaborationBinding, protectScopedCollaboration } from './supergroup/collaboration.js';
 import { BOT_GROUP_RECALL_TOOL_NAME, installLiveGroupRecall, protectGroupRecall } from './groups/recall-tool.js';
@@ -346,7 +348,7 @@ export function apply(ctx: Context, config: Config): void {
               const hints: string[] = [];
               if (offersCatalogTool(agent, ctx.dshBots, 'subagent')) hints.push(en.tools['subagent.workspaceGuidance']);
               if (offersCatalogTool(agent, ctx.dshBots, BOT_DELEGATE_TOOL_NAME)) {
-                hints.push(en.tools['bot_delegate.guidance']);
+                hints.push(en.tools[requiresScopedExchange(ctx.dshBots.memoryKernel) ? 'bot_delegate.scopedGuidance' : 'bot_delegate.guidance']);
                 if (!ctx.get('dshBotCollaboration')?.enabled()) hints.push(en.tools['bot_delegate.selfGuidance'].replace('{botId}', botId));
               }
               return hints.join('\n');
@@ -355,13 +357,18 @@ export function apply(ctx: Context, config: Config): void {
           if (bot.builtinRole === 'sidekick' || bot.builtinRole === 'chief') {
             retainedGuards.push(agent.ctx.on('llm/stream', async function* (options, next) {
               if (options.sessionId !== agent.id) { yield* next(); return; }
-              const input = agent.session.snapshotEvents().findLast(event => event.type === 'user/message');
+              const input = agent.session.snapshotEvents().findLast(event =>
+                event.type === 'user/message' && !isNativeAmbientSource(event.data.source.kind));
               const task = scoped?.scope.text ?? (input?.type === 'user/message' ? input.data.content.flatMap(block =>
                 block.type === 'text' ? [block.text] : []).join('\n') : '');
               const wholeTask = /(?:整单|整笔|全程|whole (?:task|job)|entire (?:task|job))/iu.test(task);
               if ((bot.builtinRole === 'sidekick' || wholeTask) && freeRouteRequired(task)) throw new Error(en.ui['teamUsage.free']);
               if (bot.builtinRole !== 'sidekick') { yield* next(); return; }
-              const current = ctx.dshBots.botSnapshot(botId, binding.botCreatedAt)?.model;
+              // The reserved choice is an explicit member/group selection. The
+              // Host's fallback route alone never authorizes a Sidekick run.
+              const identity = ctx.dshBots.botSnapshot(botId, binding.botCreatedAt);
+              const live = !groupBinding || (getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent));
+              const current = identity && live ? groupBinding?.modelSelection ?? identity.model : undefined;
               if (!current || options.provider !== current.provider || options.model !== current.model) {
                 const strings = /\p{Script=Han}/u.test(task) ? zh.ui : en.ui;
                 throw new HarnessError(current ? strings['teamUsage.modelMismatch']
@@ -371,7 +378,7 @@ export function apply(ctx: Context, config: Config): void {
               yield* next();
             }, { prepend: true }));
           }
-          if (bot.builtinRole === 'sidekick' && selection?.current) {
+          if (bot.builtinRole === 'sidekick' && !groupBinding?.modelSelection && selection?.current) {
             // Desktop 2026-12-03: a Sidekick chat opened before its model was chosen kept the Host default
             // route, and every later task in that chat failed the route check. Before each run, move the
             // chat to the model chosen now (the public Model API applies it to the next unprepared step).
@@ -457,7 +464,8 @@ export function apply(ctx: Context, config: Config): void {
       agents.set(agent, cleanup);
       starting = (async () => {
         const releaseConnector = (cleanTask || groupChild) && !executionWorker ? undefined : await connectors?.attach(agent, binding);
-        if (!current() || child || !ctx.dshBots.memoryOutlets) return releaseConnector;
+        const groupCatalog = workerMode === 'member' && requiresScopedExchange(ctx.dshBots.memoryKernel);
+        if (!current() || (child && !groupCatalog) || !ctx.dshBots.memoryOutlets) return releaseConnector;
         try {
           const releaseCatalog = await installWorkspaceCatalog(agent, ctx.dshBots);
           return async () => { try { releaseCatalog(); } finally { await releaseConnector?.(); } };

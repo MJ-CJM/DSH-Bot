@@ -138,6 +138,11 @@ test('the teammate guidance tells only a Full access Bot that replies go through
     name === 'approval' ? { overrideOf: () => undefined, config: { policy } } : name === 'sandboxPolicy' ? { resolve: () => ({ mode }) } : undefined } }) as unknown as Agent;
   const full = teammatesGuidance(agent('never', 'danger-full-access'), registry, 'alpha');
   expect(full).toContain(en.tools['bot_message.fullAccessGuidance']);
+  const restricted = teammatesGuidance(agent('never', 'danger-full-access'), { ...registry,
+    memoryKernel: { blocked: true } as NonNullable<typeof registry.memoryKernel> }, 'alpha');
+  expect(restricted).toContain(en.tools['bot_message.scopedGuidance']);
+  expect(restricted).not.toContain(en.tools['bot_message.fullAccessGuidance']);
+  expect(restricted).not.toContain('action=result');
   expect(full).toContain('"id":"beta"');
   expect(full).not.toContain('"id":"alpha"');
   for (const [policy, mode] of [['ask', 'danger-full-access'], ['never', 'workspace-write']] as const)

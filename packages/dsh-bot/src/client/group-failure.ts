@@ -1,5 +1,7 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupFailure } from '../shared/groups.js';
+import en from '../../locale/en.json';
+import zh from '../../locale/zh.json';
 
 type Translate = PropsLocale<'dsh-bot'>['t'];
 
@@ -9,7 +11,12 @@ type Translate = PropsLocale<'dsh-bot'>['t'];
  * keeps the provider's own message.
  */
 export function groupFailureText(failure: GroupFailure, t: Translate): string {
+  // Older Hosts keep the plugin's refusal text but replace its code with UNKNOWN.
+  if ((!failure.code || failure.code === 'UNKNOWN' || failure.code === 'DSH_BOT_SIDEKICK_MODEL') &&
+      (failure.message === en.ui['teamUsage.chooseModel'] || failure.message === zh.ui['teamUsage.chooseModel']))
+    return t('groups.failure.sidekickModel');
   switch (failure.code) {
+    case 'DSH_BOT_MODEL_UNAVAILABLE': return t('groups.failure.modelUnavailable');
     case 'QUOTA':
     case 'ACCOUNT_QUOTA': return t('groups.failure.quota');
     case 'AUTH': return t('groups.failure.auth');
