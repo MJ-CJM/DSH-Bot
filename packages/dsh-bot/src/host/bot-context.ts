@@ -464,7 +464,7 @@ export function apply(ctx: Context, config: Config): void {
       agents.set(agent, cleanup);
       starting = (async () => {
         const releaseConnector = (cleanTask || groupChild) && !executionWorker ? undefined : await connectors?.attach(agent, binding);
-        const groupCatalog = workerMode === 'member' && requiresScopedExchange(ctx.dshBots.memoryKernel);
+        const groupCatalog = (workerMode === 'member' || workerMode === 'guest') && requiresScopedExchange(ctx.dshBots.memoryKernel);
         if (!current() || (child && !groupCatalog) || !ctx.dshBots.memoryOutlets) return releaseConnector;
         try {
           const releaseCatalog = await installWorkspaceCatalog(agent, ctx.dshBots);

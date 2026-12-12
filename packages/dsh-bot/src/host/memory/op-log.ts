@@ -1,6 +1,8 @@
 import { defaultRetrievalConfig, type Config as RetrievalConfig } from './retrieval-config.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { sameBot } from '../../shared/identity.js';
+import { independentPrivateCleanups } from './cleanup-scope.js';
 import { metaSchema, opSchema, type MemoryOp } from '../../shared/memory-ops.js';
 import { payloadSchema, type MemoryPayload, type MemoryVersion } from '../../shared/memory-v2.js';
 import type { MemoryDomain } from './domain-v2.js';
@@ -67,6 +69,28 @@ export class MemoryKernel {
   async commit(input: Commit, beforeCommit?: () => Promise<void>): Promise<MemoryOp> {
     return this.serial(() => this.commitNow(input, beforeCommit));
   }
+  /** A new owner-authored private row has no session input to replay. Recheck
+   * both the operation and all cleanup evidence inside the commit queue. */
+  private independentManualCreate(op: MemoryOp, payloads: Record<string, MemoryPayload>): boolean {
+    const [v] = op.versions;
+    if (v?.scope !== 'private' || op.versions.length !== 1 || v.revision !== 1 || v.status !== 'active' ||
+        v.consolidation || v.provenance.channel !== 'management' || !sameBot(v.provenance.bot, v.ownerBotKey) ||
+        op.owner || op.grantUse || op.autoPolicy || op.quotaCharge ||
+        !isDeepStrictEqual(op.subjectIds, [v.memoryId]) || !isDeepStrictEqual(op.payloadRefs, [v.contentRef]) ||
+        !isDeepStrictEqual(v.sourceRefs, [{ managementOpId: op.opId }])) return false;
+    const trust = op.kind === 'accept' ? 'user_confirmed' : op.kind === 'propose' ? 'candidate' : undefined;
+    const owner = v.ownerBotKey, payload = payloads[v.contentRef], row = payload?.legacy;
+    if (v.trust !== trust || !isDeepStrictEqual(v.labels, {
+      readers: [owner], originTrust: trust, sourceVersions: [], restrictions: ['no-egress'], grants: [],
+    }) || !payload || !row || row.id !== v.memoryId || row.botId !== owner.botId || row.source?.by !== 'user' ||
+        row.source.sessionId !== undefined || payload.sourceExcerpt !== undefined || payload.confirmation !== undefined ||
+        this.state.retired.has(JSON.stringify(owner)) || this.state.versions.has(v.memoryId) ||
+        this.state.forgotten.has(v.memoryId) || this.domain.table('payloads').get(v.contentRef)) return false;
+    const proof = independentPrivateCleanups(this, new Set([owner.botId]), new Set());
+    if (!proof || proof.versions.has(v.versionId)) return false;
+    for (const old of proof.versions.values()) if (old.contentRef === v.contentRef) return false;
+    return true;
+  }
   private async commitNow(input: Commit, beforeCommit?: () => Promise<void>): Promise<MemoryOp> {
     let finishStop: (() => void) | undefined;
     try {
@@ -83,7 +107,8 @@ export class MemoryKernel {
         return structuredClone(old);
       }
       const disabling = op.kind === 'policy' && op.autoPolicy?.enabled === false;
-      if (this.blocked && !disabling && !['forget', 'cleanup', 'retire_shard'].includes(op.kind))
+      if (this.blocked && !disabling && !['forget', 'cleanup', 'retire_shard'].includes(op.kind) &&
+          (beforeCommit || !this.independentManualCreate(op, payloads)))
         throw new Error('Memory cleanup pending; writes blocked');
       if (input.forgetEpoch !== this.state.epoch + Number(input.kind === 'forget')) throw new Error('Stale memory epoch');
       if (input.expectedRevision !== this.state.seq) throw new Error('Memory revision conflict');

@@ -3,6 +3,7 @@ import { sameBot } from '../../shared/identity.js';
 import type { FlowEnvelope } from '../../shared/managed-flow.js';
 import type { MemoryKernel } from './op-log.js';
 import { digest } from '../common/operations.js';
+import en from '../../../locale/en.json' with { type: 'json' };
 
 /** The raw transcript remains restricted even after all cleanup jobs have receipts. */
 export function requiresScopedExchange(kernel?: MemoryKernel): boolean {
@@ -48,7 +49,7 @@ export function cleanExchangeEnvelope(kernel: MemoryKernel, envelope: Pick<FlowE
      (outlet === 'delegate-result' && call === operationId));
 }
 
-export const EXCHANGE_FAILED = 'Teammate exchange failed. Check its status before retrying.';
+export const EXCHANGE_FAILED = en.tools['bot_message.scopedFailed'];
 
 /** Set only by the plugin's pre-execute path once upstream approval is resolved. */
 export const scopedDelegateCalls = new WeakSet<object>();

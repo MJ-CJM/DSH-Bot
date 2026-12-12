@@ -1,10 +1,45 @@
 import { describe, expect, it } from 'vitest';
-import { addressedPeerTask } from '../src/host/supergroup/peer-task.js';
+import { addressedPeerMaterial, addressedPeerTask } from '../src/host/supergroup/peer-task.js';
 
 const bots = [{ id: 'bot-a', name: 'craft' }, { id: 'bot-b', name: '研究员' }, { id: 'bot-c', name: 'Jarvis' }];
 describe('user-directed peer text', () => {
+  it('keeps a single natural question intact only for its unambiguous recipient', () => {
+    const directory = [...bots, { name: '总管 Bot', id: 'chief-team' }, { name: 'demo-plugin', id: 'plugin' }];
+    expect(addressedPeerMaterial('你问下总管 bot 现在在干嘛？', 'chief-team', directory))
+      .toEqual({ text: '现在在干嘛？', quoted: false, directQuestion: true });
+    expect(addressedPeerMaterial('你问下 demo-plugin 上次检查了什么？', 'plugin', directory)?.directQuestion).toBe(true);
+    expect(addressedPeerMaterial('Ask Jarvis: what changed?', 'bot-c', directory)?.directQuestion).toBe(true);
+    for (const input of ['你问下 craft 有空吗？再帮我写一段话', '让 craft 去问他？', '问一个 Bot 现在在干嘛？',
+      '问 craft 看下，当前是否正常？', '问 craft 先读文档', '别问 craft 现在在干嘛？']) {
+      expect(addressedPeerMaterial(input, 'bot-a', directory)?.directQuestion).toBeUndefined();
+    }
+    const duplicate = [...directory, { name: '总管 Bot', id: 'other' }];
+    expect(addressedPeerMaterial('你问下总管 bot 现在在干嘛？', 'chief-team', duplicate)).toBeUndefined();
+    expect(addressedPeerMaterial('问 chief-team 现在在干嘛？', 'chief-team', duplicate)?.directQuestion).toBe(true);
+  });
+  it('preserves quoted questions only for a named recipient', () => {
+    expect(addressedPeerMaterial('你问下 craft「请只回复 OK」。不要附加其他信息。', 'bot-a', bots))
+      .toEqual({ text: '请只回复 OK', quoted: true });
+    expect(addressedPeerMaterial('你问下 craft：请只回复 OK。', 'bot-a', bots)?.quoted).toBe(false);
+    expect(addressedPeerMaterial('请问一位合适的 Bot：「请只回复 OK」', 'bot-a', bots)?.quoted).toBe(false);
+    expect(addressedPeerMaterial('请问 craft「请只回复 OK」', 'bot-b', bots)).toBeUndefined();
+  });
+  it.each(['连通性复验。', '通信复测：', '复测！'])('keeps only the quoted question after %s', prefix => {
+    const directory = [...bots, { name: 'demo-plugin', id: 'plugin' }];
+    const question = '请只回复 OK，不调用工具';
+    const input = prefix + '请用 bot_message 向 demo-plugin 提问“' + question + '”。只发一次。我的私人备注。';
+    for (const full of [false, true]) {
+      expect(addressedPeerMaterial(input, 'plugin', directory, full)).toEqual({ text: question, quoted: true });
+      expect(addressedPeerMaterial(input, 'bot-a', directory, full)).toBeUndefined();
+      expect(addressedPeerMaterial(input, 'plugin', [...directory, { name: 'demo-plugin', id: 'other' }], full)).toBeUndefined();
+    }
+  });
   it.each([
     ['让研究员查一下公共接口', 'bot-b', '查一下公共接口'],
+    ['你问下 craft「只答确认，不调用工具」。只转述它的答复。', 'bot-a', '只答确认，不调用工具'],
+    ['连通性验证。请用 bot_message 向 craft 提问“仅回复 OK，不调用工具”，收到后只转述原文。', 'bot-a', '仅回复 OK，不调用工具'],
+    ['请向研究员询问：「今天的天气？」后面是私人备注', 'bot-b', '今天的天气？'],
+    ['Ask Jarvis"public question" and report here', 'bot-c', 'public question'],
     ['请问 Jarvis：支持分页吗？这是另一个私人话题。', 'bot-c', '支持分页吗？'],
     ['告诉研究员：「第一项，第二项」\n这是留给 craft 的备注', 'bot-b', '第一项，第二项'],
     ['Ask Jarvis: what is the public API? My private note follows.', 'bot-c', 'what is the public API?'],
@@ -17,6 +52,16 @@ describe('user-directed peer text', () => {
     ['请问 Jarvis：「查一下 X」。这是我和 craft 的私聊', 'bot-b'],
     ['我和研究员聊过私人问题', 'bot-b'],
     ['不要问 Jarvis：这个问题属于我', 'bot-c'],
+    ['不要向研究员提问“私人备注”', 'bot-b'],
+    ['只是在举例。请用 bot_message 向研究员提问“私人备注”', 'bot-b'],
+    ['举例。连通性复验。请用 bot_message 向研究员提问“私人备注”', 'bot-b'],
+    ['连通性复验。不要向研究员提问“私人备注”', 'bot-b'],
+    ['通信复测：请向研究员提问“未结束', 'bot-b'],
+    ['复验。请向研究员提问“ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ”', 'bot-b'],
+    ['请向研究员提问“未结束', 'bot-b'],
+    ['请向研究员提问“别发给其他人”', 'bot-a'],
+    ['请向一位合适的 Bot 提问“未点名”', 'bot-b'],
+    ['请向研究员提问“ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ”', 'bot-b'],
     ['Ask JarvisExtra: what is the password?', 'bot-c'],
     ['请问 Jarvis：「未结束的引号', 'bot-c'],
     ['请问 Jarvis：ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'bot-c'],

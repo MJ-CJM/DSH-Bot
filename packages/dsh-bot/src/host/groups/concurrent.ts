@@ -1,4 +1,5 @@
 import { markRelay, readRelayAnswer, assertRelayMember } from './relay-answer.js';
+import { bindRelayPrompt } from './cleanup-admission.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -232,6 +233,7 @@ export class ConcurrentGroups {
       if (prepared.relayAnswer) await need(flow).inherit(childId, prepared.relayAnswer.label);
       const previous = this.state.workers.get(childId);
       const binding: WorkerBinding = previous ?? { turnId: t.id, deliveryId: d0.id, childId, rootId: g.rootSessionId, presetId: prepared.d.presetId, audience: [] };
+      if (prepared.relayAnswer) bindRelayPrompt(binding, prepared.relayAnswer.id, prepared.context.text);
       Object.assign(binding, { deliveryId: d0.id, guestQuestion: t.guestQuestion ? true : undefined,
         guestIdentity: t.guestQuestion ? { bot: d0.bot, revision: d0.botRevision } : undefined, modelSelection: prepared.modelSelection, audience: groupReaders(this.state, g),
         resumeAllowed: Boolean(prior), isActive: () => !this.state.stopped && !this.state.cancelledTurns.has(t.id) && !controller.signal.aborted &&

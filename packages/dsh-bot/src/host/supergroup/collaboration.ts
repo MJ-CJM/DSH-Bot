@@ -1,4 +1,4 @@
-import { addressedPeerTask } from './peer-task.js';
+import { addressedPeerMaterial } from './peer-task.js';
 import { requiresScopedExchange, EXCHANGE_FAILED, reserveExchangeSource } from '../memory/exchange-lease.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -331,6 +331,7 @@ export class ScopedCollaboration {
     if (!from) throw new OperationError('approval-denied');
     const sender = await this.registry.get(from.botId), recipient = await this.registry.get(target.botId);
     const identities = { sender: { id: sender.id, name: sender.name }, recipient: { id: recipient.id, name: recipient.name } };
+    let exactQuestion: string | undefined;
     if (requiresScopedExchange(this.registry.memoryKernel)) {
       const human = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && e.data.source.kind === 'user');
       if (scope.origin !== agent || prepared.userAnswers?.length || human?.type !== 'user/message' ||
@@ -338,8 +339,12 @@ export class ScopedCollaboration {
         throw new Error(EXCHANGE_FAILED);
       }
       const humanText = human.data.content.map(b => b.type === 'text' ? b.text : '').join('\n');
-      if (scope.text !== humanText && !(scope.workId.startsWith('peer:') &&
-          scope.text === addressedPeerTask(humanText, target.botId, await this.registry.list()))) throw new Error(EXCHANGE_FAILED);
+      const directed = scope.workId.startsWith('peer:')
+        ? addressedPeerMaterial(humanText, target.botId, await this.registry.list()) : undefined;
+      if (scope.text !== humanText && scope.text !== directed?.text) throw new Error(EXCHANGE_FAILED);
+      if ((directed?.quoted || directed?.directQuestion) && scope.text === directed.text && prepared.mode === 'ask') {
+        exactQuestion = directed.text;
+      }
     }
     let actualRequest = prepared.promptText; let labelSessionId: string = agent.session.id;
     const drafted = !getScopedCollaborationBinding(agent);
@@ -356,7 +361,9 @@ export class ScopedCollaboration {
           errorCode: draft.errorCode, diagnostic: draft.diagnostic };
         await this.hooks.finish(scope, failed); return failed;
       }
-      actualRequest = draft.text.trim(); labelSessionId = draft.childId;
+      // Preserve the verified draft session and its delivery checks. Rewriting
+      // a complete question can reverse who is asking and invent a status report.
+      actualRequest = exactQuestion ?? draft.text.trim(); labelSessionId = draft.childId;
     }
     if (!actualRequest.trim()) throw new OperationError('invalid');
     await check();

@@ -24,16 +24,16 @@ export function nextDayBoundary(now: number, timeZone: string): number {
 export function memoryContext(kernel: MemoryKernel, owner: BotKey, policy: ContextPolicy, injectLimit: number,
   clock = Date.now, observed: (ids: string[]) => void = () => {}, audience?: () => readonly BotKey[] | undefined) {
   let cached: { key: string; from: number; until: number; text: string; ids: string[] } | undefined;
-  return () => {
+  return (include?: (versionId: string) => boolean) => {
     kernel.assertReadable();
     const state = kernel.snapshot, now = clock();
     const readers = audience?.();
     const key = JSON.stringify([kernel.scope.scope.id, owner, state.seq, state.epoch, kernel.policyRevision, policy, injectLimit, readers]);
-    if (cached && cached.key === key && now >= cached.from && now < cached.until) { observed(cached.ids); return cached.text; }
+    if (!include && cached && cached.key === key && now >= cached.from && now < cached.until) { observed(cached.ids); return cached.text; }
     let until = nextDayBoundary(now, kernel.scope.quotaTimeZone);
     const view = temporalView(kernel, { at: now }), all = view.facts;
     until = Math.min(until, view.boundary);
-    const facts = adjudicate(all, now, owner).filter(f => f.state === 'active' &&
+    const facts = adjudicate(all, now, owner).filter(f => f.state === 'active' && (!include || include(f.version.versionId)) &&
       (!readers || readers.every(reader => canReadLabel(f.version.labels, reader))));
     // Future/expired entries must also invalidate the cache at their validity boundary.
     for (const { version, payload: p } of all) {
@@ -75,7 +75,8 @@ export function memoryContext(kernel: MemoryKernel, owner: BotKey, policy: Conte
     const text = selected.length ? [header, ...selected.map(r => r.line), ...(more ? [footer] : [])].join('\n')
       : more && chars(footer) <= policy.maxInjectChars ? footer : '';
     const ids = selected.map(r => r.id);
-    cached = { key, from: now, until, text, ids }; observed(ids); return text;
+    if (!include) cached = { key, from: now, until, text, ids };
+    observed(ids); return text;
   };
 }
 export function registerMemoryContext(agent: Agent, owner: BotKey, kernel: MemoryKernel, admission: MemoryAdmission,
@@ -84,5 +85,9 @@ export function registerMemoryContext(agent: Agent, owner: BotKey, kernel: Memor
   const provider = memoryContext(kernel, owner, policy, injectLimit, Date.now,
     ids => admission.observed(agent.session.id, ids), audience);
   return agent.ctx.systemPrompt.context({ name: 'dsh-bot:memory', order: policy.memorySectionOrder,
-    required: true, interpolate: false, text: () => kernel.blocked && admission.isStoppedChat(agent) ? '' : provider() });
+    required: true, interpolate: false, text: () => {
+      if (!kernel.blocked) return provider();
+      const include = admission.memoryFilterDuringCleanup(agent);
+      return include ? provider(include) : '';
+    } });
 }

@@ -374,6 +374,20 @@ test('a Supergroup setting cannot authorize a different named recipient or a pri
   } finally { await f.service.close(); }
 });
 
+test('a repeat check prepares only the named peer and the quoted human question', async () => {
+  const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
+  const args = { action: 'send', mode: 'ask', content: 'PRIVATE_MAIN_DRAFT' };
+  try {
+    f.human('peer-input', '连通性复验。请用 bot_message 向 beta 提问“请只回复 OK，不调用工具”。只发一次。私人备注。');
+    expect(await channel.preparePeer(f.agent, 'gamma', 'wrong-peer', args, signal())).toBeUndefined();
+    expect(f.table.size).toBe(0);
+    const prepared = need(await channel.preparePeer(f.agent, 'beta', 'repeat-check', args, signal()));
+    expect(prepared.promptText).toBe('请只回复 OK，不调用工具');
+    expect(prepared.scope.readers.map(reader => reader.botId)).toEqual(['alpha', 'beta']);
+    await expect(prepared.scope.check()).resolves.toBeUndefined();
+  } finally { await f.service.close(); }
+});
+
 test('two concurrent calls for a single freely chosen teammate reserve exactly one audience', async () => {
   const f = await fixture({ peerMessaging: true }), channel = need(f.ctx.get('dshBotCollaboration'));
   try {

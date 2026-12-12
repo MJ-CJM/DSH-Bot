@@ -1,4 +1,5 @@
 import { defaultStatisticsTurn, statisticsDeliveries } from '../group-statistics.js';
+import { stopDisplayedMember } from '../group-member-stop.js';
 import { RelayDetails } from './RelayDetails.js';
 import { GroupMemberStatistics } from './GroupStatistics.js';
 import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -163,7 +164,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
           open={menu === delivery.id} onClose={() => setMenu(undefined)} align="end" portal autoFocus
           anchor={<Button variant="ghost" disabled={disabled} aria-label={t('execution.memberActions', { name: nameOf(delivery) })} aria-expanded={menu === delivery.id} aria-haspopup="menu" onClick={() => setMenu(menu === delivery.id ? undefined : delivery.id)}>···</Button>}
           items={menuItems}
-          onSelect={id => { setMenu(undefined); if (id === 'supplement') supplement(delivery.id); else void perform(async () => unwrapGroup(await actions.remote().stopMember(key, turn.id, delivery.memberId, turn.revision))); }} />}
+          onSelect={id => { setMenu(undefined); if (id === 'supplement') supplement(delivery.id); else void perform(() => stopDisplayedMember(actions, view, turn, delivery)); }} />}
 
         </div>
 

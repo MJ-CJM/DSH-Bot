@@ -222,12 +222,12 @@ export class ManagedOutlets {
   }
   /** Reopen only a delivered B→A result for the same A. Revalidate lineage and hard
    * denials; the consumed exact grant covers the original private delivery only. */
-  deliveredBotResult(id: string, sender: BotKey, recipient: BotKey): FlowEnvelope {
+  deliveredBotResult(id: string, sender: BotKey, recipient: BotKey, permit?: GroupPermit): FlowEnvelope {
     const row = this.get(id), e = row.envelope;
     if (row.state !== 'delivered' || !e || e.outlet !== 'group-result' || !sameBot(e.binding.bot, sender) ||
       e.binding.target.kind !== 'bot' || !sameBot(e.binding.target.bot, recipient) ||
       (row.grantUse && !this.kernel.snapshot.grantUses.has(row.grantUse))) throw new Error('Unavailable Bot handoff');
-    try { this.check(e, undefined, undefined, this.signal()); }
+    try { this.check(e, undefined, undefined, this.signal(), permit); }
     catch (error) { if (!(error instanceof ExportAuthorizationRequired) || !row.grantUse) throw error; }
     return e;
   }

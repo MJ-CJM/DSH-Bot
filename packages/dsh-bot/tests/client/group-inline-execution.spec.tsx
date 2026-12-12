@@ -162,11 +162,37 @@ it('keeps native details, supplement focus, member stop and task cancellation bo
     expect(f.actions.draft('group-root-one')).toMatchObject({ text: 'Keep this draft', followup: { turnId: 'second', deliveryId: 'delivery-second' } });
     expect(document.activeElement).toBe(draft);
     await click(f.question('second').querySelector('button[aria-haspopup=menu]') as HTMLButtonElement);
+    // Another member starts while this menu is open. Refresh before the one write.
+    const turn = f.data.turns[1]!;
+    turn.revision = 7;
+    for (const ordinal of [1, 2]) f.data.deliveries.push({
+      ...f.data.deliveries[1]!, ordinal, id: `followup-${ordinal}`, state: 'pending', childSessionId: undefined,
+    });
     await click(button(f.question('second'), f.t('execution.stopMember')));
-    expect(f.remote.stopMember).toHaveBeenCalledWith(f.key, 'second', 'member:beta', 1);
+    expect(f.remote.stopMember).toHaveBeenCalledExactlyOnceWith(f.key, 'second', 'member:beta', 7);
     await click(button(f.question('second'), f.t('execution.stopTurn')));
-    expect(f.remote.cancel).toHaveBeenCalledWith(f.key, 'second', 1);
+    expect(f.remote.cancel).toHaveBeenCalledWith(f.key, 'second', 7);
     expect(f.question('first').querySelector('[data-group-turn] > button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+  } finally { await f.close(); }
+});
+
+it.each(['delivery', 'child', 'duplicate', 'member', 'settled', 'conflict'])('does not redirect or replay a stop after a %s change', async change => {
+  const f = await fixture();
+  try {
+    const question = f.question('second');
+    await click(question.querySelector('[data-group-turn] > button[aria-expanded]') as HTMLButtonElement);
+    await click(question.querySelector('button[aria-haspopup=menu]') as HTMLButtonElement);
+    const current = f.data.deliveries[1]!;
+    if (change === 'delivery') current.id = 'new-delivery';
+    if (change === 'child') current.childSessionId = 'new-child';
+    if (change === 'duplicate') f.data.deliveries.push({ ...current, id: 'other-delivery', childSessionId: 'other-child' });
+    if (change === 'member') current.bot.botCreatedAt++;
+    if (change === 'settled') current.state = 'completed';
+    if (change === 'conflict') f.remote.stopMember.mockRejectedValueOnce(new Error('dsh-bot/conflict'));
+    await click(button(question, f.t('execution.stopMember')));
+    expect(f.remote.stopMember).toHaveBeenCalledTimes(change === 'conflict' ? 1 : 0);
+    expect(f.remote.cancel).not.toHaveBeenCalled();
+    expect(question.querySelector('[role=alert]')).not.toBeNull();
   } finally { await f.close(); }
 });
 

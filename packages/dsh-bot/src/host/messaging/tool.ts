@@ -138,7 +138,6 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
         try {
           const prepared = input.action === 'send' && input.priority === 'normal' && !input.sharePrivate
             ? await collaboration?.preparePeer(agent, input.to, invocation(agent, exec), input, exec.signal) : undefined;
-          if (!prepared && (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel))) throw new Error(EXCHANGE_FAILED);
           if (prepared) {
             if (!collaboration) throw new OperationError('unavailable');
             const value = await collaboration.execute(prepared, input, exec.signal);
@@ -146,9 +145,13 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
             return { ...value };
           }
         } catch (error) {
-          if (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel)) throw new Error(EXCHANGE_FAILED);
+          if (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel)) throw new Error(localTools()['bot_message.scopedFailed']);
           throw exchangeEnded(error, input.action === 'send' ? input.to : '');
         }
+        // No worker was prepared. This invocation never dispatched, so a
+        // status lookup would be both misleading and outside the scoped tool.
+        if (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel))
+          throw new Error(localTools()['bot_message.scopedNotSent']);
         // answerIds only shapes a task the Host drafts from the person's words. This send carries content as written,
         // so refuse rather than report a queued message without the chosen answers (review on #92).
         if (input.action === 'send' && input.answerIds?.length)

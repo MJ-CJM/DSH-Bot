@@ -39,6 +39,50 @@ describe('Bot native child catalog actions', () => {
     expect(f.native.prompt).toHaveBeenCalledWith(expect.objectContaining({ parentSessionId: 'main', childSessionId: 'A', delivery: 'steer',
       content: [{ type: 'text', text: 'more details' }] }));
   });
+  it('uses the child-only desktop contract for supplement, single stop and bulk stop', async () => {
+    const f = fixture();
+    const interruptByUser = vi.fn(async (_id: string) => ok({ accepted: true }));
+    Object.assign(f.native, { interruptByUser });
+    await f.source.catalog.refresh();
+    const [a, , history] = f.source.catalog.getSnapshot().tasks;
+    if (!a || !history) throw new Error('Missing tasks');
+    await f.source.supplement(a, ' follow up ', 'queue');
+    expect(f.native.prompt).toHaveBeenCalledExactlyOnceWith({
+      childSessionId: 'A', requestId: expect.any(String), delivery: 'queue',
+      content: [{ type: 'text', text: 'follow up' }],
+    });
+    await expect(f.source.stop(history)).rejects.toThrow('native child conversation');
+    await f.source.stop(a);
+    expect(interruptByUser.mock.calls).toEqual([['A']]);
+    f.statuses.set('A', { running: false });
+    await f.source.stopAll();
+    expect(interruptByUser.mock.calls).toEqual([['A'], ['B']]);
+    expect(f.native.interruptByParent).not.toHaveBeenCalled();
+  });
+  it('does not retry a rejected child action through parent authorization', async () => {
+    const f = fixture();
+    const interruptByUser = vi.fn(async () => ({ ok: false, error: new Error('Child denied') }));
+    Object.assign(f.native, { interruptByUser });
+    await f.source.catalog.refresh();
+    const [a] = f.source.catalog.getSnapshot().tasks;
+    if (!a) throw new Error('Missing task');
+    await expect(f.source.stop(a)).rejects.toThrow('Child denied');
+    expect(interruptByUser).toHaveBeenCalledOnce();
+    expect(f.native.interruptByParent).not.toHaveBeenCalled();
+  });
+  it('rechecks the main conversation after loading the child catalog', async () => {
+    const f = fixture();
+    const interruptByUser = vi.fn();
+    Object.assign(f.native, { interruptByUser });
+    await f.source.catalog.refresh();
+    const [a] = f.source.catalog.getSnapshot().tasks;
+    if (!a) throw new Error('Missing task');
+    f.own.status.mockResolvedValueOnce(ok([{ id: 'alpha', mainSessionId: 'main' }]))
+      .mockResolvedValue(ok([{ id: 'alpha', mainSessionId: 'replacement' }]));
+    await expect(f.source.stop(a)).rejects.toThrow('Main conversation changed');
+    expect(interruptByUser).not.toHaveBeenCalled();
+    expect(f.native.interruptByParent).not.toHaveBeenCalled();
+  });
   it('rejects inactive or unknown continuation and rechecks state after selection', async () => {
     const f = fixture(); await f.source.catalog.refresh(); const a = f.source.catalog.getSnapshot().tasks[0];
     if (!a) throw new Error('Missing task');

@@ -46,8 +46,8 @@ export function isLiveGroupWorker(agent: Agent): boolean {
 export function liveMemberState(agent: Agent) {
   const binding = getGroupWorkerBinding(agent);
   const policy = binding && modes.get(binding);
-  if (binding && policy?.mode === 'member' && policy.state.workers.get(agent.session.id) === binding &&
-      isLiveGroupWorker(agent) && groupWorkerMode(agent, binding) === 'member') return { state: policy.state, binding };
+  if (binding && (policy?.mode === 'member' || policy?.mode === 'guest') && policy.state.workers.get(agent.session.id) === binding &&
+      isLiveGroupWorker(agent) && groupWorkerMode(agent, binding) === policy.mode) return { state: policy.state, binding };
 }
 export function hasGroupParent(agent: Agent): boolean {
   // A group-root marker can only remove capabilities, never grant them.

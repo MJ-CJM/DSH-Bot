@@ -34,6 +34,28 @@ function main() {
 }
 
 describe('workspace calls during or after an unrelated private memory stop', () => {
+  it('previews owned tools before a first input binds its label, without granting access to the model or invocation', async () => {
+    const v = await v2Fixture(), f = main();
+    try {
+      const definitions = new Map<string, ToolDefinition>();
+      Object.assign(f.agent.ctx.tools, { get: (name: string) => definitions.get(name),
+        register: (def: ToolDefinition) => { definitions.set(def.name, def); return () => definitions.delete(def.name); } });
+      registerWorkerCapability(f.agent, { name: 'bot_message' } as ToolDefinition);
+      await v.beta.save({ content: 'unrelated' });
+      await v.store.removeByBot('beta');
+      const jobs = v.kernel.domain.table('forget_jobs');
+      for (const [key, job] of jobs.entries()) await jobs.put(key, { ...job, sessionIds: [f.id] });
+      const admission = new MemoryAdmission(f.ctx); admission.start(v.kernel); admission.protect(f.agent);
+      expect(admission.offersToolDuringCleanup(f.agent, 'bot_message')).toBe(true);
+      expect(admission.memoryFilterDuringCleanup(f.agent)).toBeUndefined();
+      expect(independentMemoryOwner(f.ctx, f.agent, v.kernel, 'bot-', [])).toBeUndefined();
+      expect(() => admission.assertToolAllowed({ agent: f.agent, callId: 'proposal', name: 'bot_message' })).toThrow();
+      expect(v.kernel.domain.table('flow_sessions').get(f.id)).toBeUndefined();
+      f.session.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [] }), { surfaceOp: 'append' });
+      expect(admission.offersToolDuringCleanup(f.agent, 'bot_message')).toBe(false);
+      await admission.close();
+    } finally { await v.close(); }
+  });
   it('retains owned exchange tools across verification, with no access from incomplete receipts or substituted definitions', async () => {
     const v = await v2Fixture(), f = main();
     try {
@@ -90,6 +112,31 @@ describe('workspace calls during or after an unrelated private memory stop', () 
       expect(transcript('bot_delegate', { targetBotId: 'beta' }, '{"status":"completed"}')).toBe(false);
       expect(transcript('web_fetch', { url: 'https://example.org' }, 'Fetched https://other.example (HTTP 200)')).toBe(false);
     } finally { await v.close(); }
+  });
+  it('requires the exact claimed and committed job for legacy recovery, even with a clean read receipt', async () => {
+    const v = await v2Fixture();
+    try {
+      await v.beta.save({ content: 'stopped memory' });
+      await v.store.removeByBot('beta');
+      const job = createUserMessage({ source: { kind: 'tool-jobs', form: 'notice', summary: 'completed' } as unknown as Parameters<typeof createUserMessage>[0]['source'], content: [] });
+      vi.spyOn(jobNotices, 'isWorkspaceJobNotice').mockImplementation((_agent, message) => message.id === job.id);
+      const label = { readers: [], originTrust: 'candidate' as const, restrictions: ['no-egress' as const], grants: [], sourceVersions: [] };
+      const id = main().id, receipt = randomUUID();
+      await v.kernel.domain.table('flow_sessions').put(id, { sessionId: id, label });
+      await v.kernel.domain.table('receipts').put(receipt, { id: receipt, sessionId: id, epoch: v.kernel.epoch, state: 'read', versionIds: [] });
+      for (const mode of ['committed', 'canceled', 'unclaimed', 'modified', 'replayed']) {
+        const f = main();
+        const check = () => independentMemoryOwner(f.ctx, f.agent, v.kernel, 'bot-', []);
+        f.session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 0, inserted: [job] });
+        if (mode !== 'unclaimed') f.session.append('agent/inbox/spliced', {
+          target: 'next-turn', start: 0, removedCount: 1, inserted: [], ...(mode === 'canceled' ? { outcome: 'canceled' as const } : {}),
+        });
+        expect(check()).toBeUndefined();
+        f.session.append('user/message', mode === 'modified' ? { ...job, content: [{ type: 'text', text: 'changed' }] } : job, { surfaceOp: 'append' });
+        if (mode === 'replayed') f.session.append('user/message', job, { surfaceOp: 'append' });
+        expect(check()).toEqual(mode === 'committed' ? owner : undefined);
+      }
+    } finally { vi.restoreAllMocks(); await v.close(); }
   });
   it('ties a new child of a recovered parent to the verified launch and its input boundary', async () => {
     const v = await v2Fixture(), f = main();
@@ -191,6 +238,10 @@ describe('workspace calls during or after an unrelated private memory stop', () 
     const v = await v2Fixture(), f = main();
     try {
       await v.alpha.save({ content: 'ALPHA_LOCAL_PREFERENCE' });
+      const foreign = command(v, 'ALPHA_OTHER_SESSION'), version = foreign.versions[0];
+      if (!version) throw new Error('Missing version');
+      version.sourceRefs = [{ sessionId: 'another-session' }];
+      await v.kernel.commit(foreign);
       await v.beta.save({ content: 'BETA_PRIVATE_TARGET' });
       await v.store.removeByBot('beta');
       const label = { readers: [owner], originTrust: 'candidate' as const, sourceVersions: [], restrictions: [], grants: [] };
@@ -200,7 +251,12 @@ describe('workspace calls during or after an unrelated private memory stop', () 
         memorySectionOrder: 175, maxInjectChars: 4000, privateShare: 0.6, journalShare: 0.2, journalDays: 7,
       }, 20);
       expect(f.text()).toContain('ALPHA_LOCAL_PREFERENCE');
+      expect(f.text()).not.toContain('ALPHA_OTHER_SESSION');
       expect(f.text()).not.toContain('BETA_PRIVATE_TARGET');
+      expect(admission.isStoppedChat(f.agent)).toBe(false);
+      admission.observed(f.id, [version.versionId]);
+      expect(admission.isStoppedChat(f.agent)).toBe(true);
+      expect(f.text()).toBe('');
       off(); await admission.close();
       const newAdmission = new MemoryAdmission(f.ctx); newAdmission.start(v.kernel); newAdmission.protect(f.agent);
       await v.kernel.domain.table('flow_sessions').put(f.id, { sessionId: f.id, label: { ...label, readers: [], restrictions: ['no-egress'] } });

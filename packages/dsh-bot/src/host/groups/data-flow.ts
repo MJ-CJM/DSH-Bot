@@ -1,6 +1,5 @@
-import { permitGroupEnvelope, type GroupPermit } from './cleanup-admission.js';
-import { guestContext } from './guest-question.js';
-import { digest } from '../common/operations.js';
+import { permitGroupEnvelope, permitGuestInput, type GroupPermit } from './cleanup-admission.js';
+import { guestContext, guestProjectionId } from './guest-question.js';
 import { groupContextSession, autoExportAllowed, assertGroupAudience } from './context-flow.js';
 import { OperationError } from '../common/operations.js';
 import { randomUUID } from 'node:crypto';
@@ -45,11 +44,16 @@ export async function guestQuestionInput(state: GroupState, group: GroupRecord, 
   if (prompt.text !== text) throw new OperationError('group-data-blocked');
   const flow = outlets(state.registry);
   if (!flow) return;
-  const context = `guest-question-${digest([turn.group, turn.id, turn.inputMessageId, turn.guestQuestion, text])}`;
+  const context = guestProjectionId(turn, text);
   await flow.inherit(context, { readers: [...groupReaders(state, group), delivery.bot], originTrust: 'candidate',
     sourceVersions: [], restrictions: ['no-egress'], grants: [] });
   const envelope = flow.draft('group-input', delivery.bot, context, delivery.id, { kind: 'bot', bot: delivery.bot }, text);
-  const id = await flow.admit(envelope, undefined, signal), childId = SessionId(randomUUID());
+  const permit = permitGuestInput(state, group, root, envelope, delivery.id);
+  const id = await flow.admit(envelope, undefined, signal, permit).catch(() => {
+    signal.throwIfAborted();
+    throw new OperationError('group-data-blocked');
+  });
+  const childId = SessionId(randomUUID());
   await flow.inherit(childId, envelope.label);
   await state.queue.run(() => persistInput(state, delivery.id, id, context, childId));
   await checkGroupDispatch(state, group);

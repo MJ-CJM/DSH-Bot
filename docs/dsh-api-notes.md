@@ -1,5 +1,11 @@
 # DSH API 核实记录
 
+## 2026-12-12 后台子任务与首次收信
+
+在隔离的官方 `0.2.2-rc.5` 宿主中，`@deepseek-ai/dsh-subagent/remote` 的 `subagents.interruptByUser(childSessionId)` 和 `prompt({ childSessionId, requestId, delivery, content })` 按子会话寻址。`0.2.1-rc.2` 仍用 `interruptByParent(childSessionId, parentSessionId, 'continuable')`，补充内容还要传 `parentSessionId` 和 `mode`。操作前复核 Bot 主会话、子会话归属及可继续状态，按已挂载的方法选择一次协议。拒绝后不切换协议重试。新版已用同一父会话下的两个子任务验证定向排队与中止。
+
+首次收信时，宿主可能在 `agent/pre-step` 写入读取回执前索取工具目录。仅在核对空白主会话或已验证的收发记录后提供相应目录，工具执行仍逐次鉴权。纯展示消息必须匹配当前待处理消息的身份和内容摘要，且不能混入其他输入。该步骤只登记空读取并在本地结束，不向模型发送，也不替用户授权后续请求。
+
 ## 2026-12-10 Bots 工作区的原生「新会话」（#90）
 
 在隔离的官方 `0.2.2-rc.5` Web 宿主里，先让一个 Bot 主会话保持空白，再从 Bots 工作区的另一个会话点侧栏「新会话」。主分支 `393b1ee` 上，原生工作区复用了这个空白 ID，将当前 preset 从 Bot 改成 `standard`。Bot 的持久绑定仍指向原 ID，输入区随即显示身份保护提示。#92 的「其他会话切到 Bot 模式」处理的是另一个 ID。

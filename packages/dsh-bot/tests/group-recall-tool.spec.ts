@@ -6,7 +6,7 @@ import { buildForkSeed, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-ses
 import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools';
 import { describe, expect, it, vi } from 'vitest';
 import { BOT_GROUP_RECALL_TOOL_NAME, installLiveGroupRecall, protectGroupRecall, registerGroupRecallTool } from '../src/host/groups/recall-tool.js';
-import { groupRecallReference } from '../src/host/groups/recall.js';
+import { groupRecallReference, recallSourceKey } from '../src/host/groups/recall.js';
 import { MemoryAdmission } from '../src/host/memory/admission.js';
 import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
 import { ForgetRunner } from '../src/host/memory/forget-runner.js';
@@ -94,6 +94,24 @@ async function setup() {
 }
 
 describe('group recall through native tool dispatch and a durable memory domain', () => {
+  it('tracks only the verified publications of an unlabelled ordinary group and rechecks their exact reader', () => withSetup(async f => {
+    const root = vi.fn(() => { throw new Error('Unknown session lineage'); });
+    const checkGroupCopies = vi.fn();
+    Object.assign(f.registry.memoryOutlets!, { label: root, checker: { checkGroupCopies } });
+    f.validateRecall.mockImplementation(async (_bot, items, _signal, copies) => {
+      for (const it of items) for (const source of it.sources) copies?.set(recallSourceKey(source), 'copy-' + source.messageId);
+      return true;
+    });
+    expect(resultPage(await f.execute())).toEqual(page(item('one')));
+    expect(checkGroupCopies).toHaveBeenCalledWith(['copy-message:one'], { kind: 'bot', bot: owner });
+    expect(f.inherit).toHaveBeenCalledWith(f.agent.session.id, { ...sourceLabel, groupCopies: ['copy-message:one'] });
+    expect(root).not.toHaveBeenCalled();
+    checkGroupCopies.mockImplementationOnce(() => { throw new Error('Publication revoked'); });
+    expect((await f.execute({ query: 'two' })).isError).toBe(true);
+    expect(f.inherit).toHaveBeenCalledTimes(1);
+    expect(f.receipt()?.references).toEqual([groupRecallReference(item('one'))]);
+  }));
+
   it('returns an honest empty or unavailable page without tracking a read', () => withSetup(async f => {
     for (const expected of [page(), { items: [], incomplete: true, unavailable: true }] satisfies GroupRecallPage[]) {
       f.recall.mockResolvedValueOnce(expected);

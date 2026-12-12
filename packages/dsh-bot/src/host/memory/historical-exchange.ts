@@ -23,6 +23,7 @@ const fetchArgs = z.strictObject({ url: z.url({ protocol: /^https?$/ }) });
 const directory = z.strictObject({ action: z.literal('list'), bots: z.array(listedBot) });
 
 const routingFailures = new Set([
+  'Teammate exchange failed. Check its status before retrying.', // persisted by rc.17 and earlier
   EXCHANGE_FAILED, 'tool call aborted', 'tool call aborted before dispatch',
   'DSH-Bot: unavailable', 'DSH-Bot: approval-denied', 'DSH-Bot: conflict', 'DSH-Bot: not-found',
 ]);
@@ -47,6 +48,10 @@ export function knownExchangeFailure(name: string, args: string, text: string) {
     const input = JSON.parse(args);
     if (name === 'bot_delegate') return delegateFailures.has(reason) ||
       (reason === 'Invalid delegate arguments' && !delegateToolInputSchema.safeParse(input).success);
+    if (input.action === 'send' && [en, zh].some(({ tools }) =>
+      reason === tools['bot_message.scopedNotSent'] || reason === tools['bot_message.scopedFailed'])) return true;
+    if ((input.action === 'query' || input.action === 'result') &&
+        [en, zh].some(({ tools }) => reason === tools['bot_message.scopedStatusUnavailable'])) return true;
     const parsed = messageToolInputSchema.safeParse(input);
     return parsed.success ? messageFailures.has(reason) : reason === parsed.error.message;
   } catch { return false; }

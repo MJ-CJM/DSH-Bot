@@ -15,6 +15,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm';
 import { preserveInbox } from './preserve-inbox.js';
+import { displayOnlyRequest, pendingDisplayHead } from '../messaging/display-turn.js';
 import { removalNotice } from './history.js';
 import type { MemoryKernel } from './op-log.js';
 import type { ForgetJob } from '../../shared/memory-forget.js';
@@ -23,7 +24,7 @@ import { ownsNativeTool, ownsWorkspaceTool } from '../data-flow/native-policy.js
 import { allowsWorkspaceChildTool, claimWorkspaceChild, isWorkspaceChildRequest, workspaceChildIsLive, workspaceChildOf } from '../delegate/workspace-child.js';
 import { isRecordedWorkspaceChild, recordWorkspaceChild, waitWorkspaceChildNotices } from '../delegate/workspace-child-proof.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
-import { boundMemoryOwner, independentMemoryOwner, independentSurface, MEMORY_TOOL_BLOCKED } from './cleanup-scope.js';
+import { boundMemoryOwner, independentMemoryOwner, independentMemoryScope, independentSurface, MEMORY_TOOL_BLOCKED } from './cleanup-scope.js';
 import { beginStoppedChat, beginWorkspaceStep, matchesStoppedStep, matchesWorkspaceCall, stoppedChatOwner, type StoppedChatStep } from './stopped-chat.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -239,14 +240,9 @@ export class MemoryAdmission {
     if (this.agents.get(agent.session.id) !== agent) return () => false;
     kernel.assertOwnership();
     const id = agent.session.id, proof = this.chatSteps.get(agent);
-    const owner = independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(id) ?? [], undefined, proof?.nextSeq);
-    let workspace = !!owner && independentSurface(this.ctx, agent, owner, [], true, kernel);
-    if (!workspace && !kernel.domain.table('flow_sessions').get(id)?.label &&
-        !agent.session.snapshotEvents().some(event => event.surfaceOp || event.type === 'step/start' || event.type === 'request/header')) {
-      // Native catalogs can be assembled before the first human input gives the
-      // fresh main its owner label. The invocation still requires a real step.
-      workspace = !!this.cleanChatOwner(agent, kernel);
-    }
+    const owner = independentMemoryScope(this.ctx, agent, kernel, this.presetPrefix,
+      this.seen.get(id) ?? [], undefined, proof?.nextSeq, undefined, 'catalog')?.owner;
+    const workspace = !!owner && independentSurface(this.ctx, agent, owner, [], true, kernel);
     const child = workspaceChildOf(agent);
     const reviewed = !kernel.blocked;
     const member = cleanMember(kernel, agent, this.seen.get(id) ?? []);
@@ -269,13 +265,18 @@ export class MemoryAdmission {
       this.offersToolDuringCleanup(agent, 'subagent');
   }
   isStoppedChat(agent: Agent): boolean {
+    return !!this.kernel?.blocked && !this.memoryFilterDuringCleanup(agent);
+  }
+  memoryFilterDuringCleanup(agent: Agent): ((versionId: string) => boolean) | undefined {
     const kernel = this.kernel;
-    // The native loop can render the prompt before pre-step. Never project a
-    // memory into a potential text-only request, even on its first attempt.
-    if (kernel?.blocked && hasGroupParent(agent)) return true;
-    if (!kernel?.blocked || this.audits.has(agent.session.id) || !this.cleanChatOwner(agent, kernel)) return false;
-    const owner = independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix, this.seen.get(agent.session.id) ?? []);
-    return !owner || !independentSurface(this.ctx, agent, owner, [], true, kernel);
+    // Rendering may precede admission, or run again after step/start. Never mark
+    // an unrelated version as read just because the Host requested a preview.
+    if (!kernel?.blocked || !this.ready || this.stopped || kernel.frozen || kernel.stopped ||
+        hasGroupParent(agent) || this.archivedChildren.has(agent) || this.agents.get(agent.session.id) !== agent) return;
+    kernel.assertOwnership(); kernel.assertReadable();
+    const scope = independentMemoryScope(this.ctx, agent, kernel, this.presetPrefix,
+      this.seen.get(agent.session.id) ?? [], undefined, this.chatSteps.get(agent)?.nextSeq);
+    if (scope && independentSurface(this.ctx, agent, scope.owner, [], true, kernel)) return scope.include;
   }
   private cleanChatOwner(agent: Agent, kernel: MemoryKernel) {
     if (!this.ready || this.stopped || this.agents.get(agent.session.id) !== agent || this.seen.get(agent.session.id)?.length) return;
@@ -332,6 +333,16 @@ export class MemoryAdmission {
         }
         try {
           const kernel = admission.kernel;
+          // A first-contact display has no model step or tools. Only let the
+          // authenticated projection create the native head. Keep its empty
+          // read lineage so the next human turn can verify the complete history.
+          if (kernel && admission.ready && !admission.stopped && !kernel.stopped && !kernel.frozen &&
+              decision.kind === 'enter' && admission.agents.get(id) === agent &&
+              pendingDisplayHead(agent, decision.messages) && boundMemoryOwner(admission.ctx, agent, kernel, admission.presetPrefix)) {
+            await admission.recordRead(id, []);
+            if (!pendingDisplayHead(agent, decision.messages)) throw new Error('Display projection expired');
+            return decision;
+          }
           if (kernel?.snapshot.forgotten.size && decision.kind === 'enter') {
             const independent = independentMemoryOwner(admission.ctx, agent, kernel, admission.presetPrefix, admission.seen.get(id) ?? []);
             let proof = independent && beginWorkspaceStep(admission.ctx, agent, kernel, independent, decision.messages, payload.turn, payload.step);
@@ -363,12 +374,25 @@ export class MemoryAdmission {
         // The Host can deliver another live session's waterfall through this
         // context as well. Its own guards and the global final admission apply.
         if (options.sessionId && options.sessionId !== id) { yield* next(); return; }
-        if (admission.auditRequest(options)) { yield { type: 'finish', reason: { kind: 'stop' } }; return; }
+        if (admission.auditRequest(options) || displayOnlyRequest(agent, options)) {
+          yield { type: 'finish', reason: { kind: 'stop' } }; return;
+        }
         if (options.sessionId === id) admission.assertChatAllowed(agent); else admission.assertAllowed();
         yield* next();
       });
       const offTools = agent.ctx.tools.guard(exec => {
-        try { admission.assertToolAllowed(exec); } catch { return MEMORY_TOOL_BLOCKED; }
+        try { admission.assertToolAllowed(exec); } catch {
+          // A model may remember an older, broader schema. Do not authorize a
+          // lookup or suggest that an unsent question is pending cleanup.
+          const action = (exec.arguments as { action?: unknown } | undefined)?.action;
+          if (exec.agent === agent && exec.name === 'bot_message' && !exec.parent &&
+              (action === 'query' || action === 'result') && admission.kernel?.blocked && admission.chatSteps.get(agent)?.workspace) {
+            const last = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && e.data.source.kind === 'user');
+            const chinese = last?.type === 'user/message' && last.data.content.some(b => b.type === 'text' && /\p{Script=Han}/u.test(b.text));
+            return (chinese ? zh : en).tools['bot_message.scopedStatusUnavailable'];
+          }
+          return MEMORY_TOOL_BLOCKED;
+        }
       });
       // Tool guards are synchronous. Let a call arriving during the durable
       // write reach them once the new projection and its barrier agree.
@@ -422,6 +446,9 @@ export class MemoryAdmission {
     capturedEpoch: number | undefined): AsyncIterable<StreamChunk> {
     if (this.auditRequest(options)) { yield { type: 'finish', reason: { kind: 'stop' } }; return; }
     const agent = options.sessionId ? this.agents.get(options.sessionId) : undefined;
+    if (agent && displayOnlyRequest(agent, options)) {
+      yield { type: 'finish', reason: { kind: 'stop' } }; return;
+    }
     if (!agent) {
       const kernel = this.kernel;
       if (kernel?.snapshot.forgotten.size) {

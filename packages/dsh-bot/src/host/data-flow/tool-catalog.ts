@@ -8,6 +8,7 @@ import type { ToolSchema } from '@deepseek-ai/dsh-llm';
 import * as hostTools from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { BotKey } from '../../shared/identity.js';
+import { BOT_ID_PATTERN } from '../../shared/ids.js';
 import type { DshBotRegistry } from '../registry.js';
 import { getGroupWorkerBinding, groupWorkerMode, isLiveGroupWorker, isOwnedGroupTool } from '../groups/worker-tool.js';
 import { connectorDestination } from './connector-boundary.js';
@@ -39,7 +40,7 @@ export function workspaceToolCatalog(tools: readonly ToolSchema[], permits: (nam
     if (scoped && tool.name === 'bot_message') return { ...tool, description: en.tools['bot_message.scopedGuidance'],
       parameters: { type: 'object', additionalProperties: false, required: ['action', 'mode', 'to', 'content'], properties: {
         action: { type: 'string', enum: ['send'] }, mode: { type: 'string', enum: ['ask'] },
-        to: { type: 'string' }, content: { type: 'string' }, priority: { type: 'string', enum: ['normal'] },
+        to: { type: 'string', pattern: BOT_ID_PATTERN.source }, content: { type: 'string' }, priority: { type: 'string', enum: ['normal'] },
       } } };
     if (scoped && tool.name === 'bot_delegate') {
       const properties = tool.parameters.properties as Record<string, unknown>;
@@ -96,8 +97,9 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
   const runtime: ExecutorRegistry = agent.ctx.tools as typeof agent.ctx.tools & ExecutorRegistry;
   if (!runtime.setExecutor || !getBotBinding(agent)) return noop;
   const member = agent.session.header.parentSession && getGroupWorkerBinding(agent);
+  const mode = member && groupWorkerMode(agent, member);
   if (agent.session.header.parentSession &&
-      (!member || groupWorkerMode(agent, member) !== 'member' || !requiresScopedExchange(registry.memoryKernel))) return noop;
+      ((mode !== 'member' && mode !== 'guest') || !requiresScopedExchange(registry.memoryKernel))) return noop;
   const previous = sessionCatalogs.get(agent);
   if (previous) {
     previous.registry = registry;

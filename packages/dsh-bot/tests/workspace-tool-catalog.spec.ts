@@ -17,7 +17,7 @@ it('offers only a scoped question during cleanup and keeps the unrestricted defi
   const [send, delegate] = workspaceToolCatalog(tools, () => true, true);
   expect(send?.parameters).toEqual({ type: 'object', additionalProperties: false, required: ['action', 'mode', 'to', 'content'],
     properties: { action: { type: 'string', enum: ['send'] }, mode: { type: 'string', enum: ['ask'] },
-      to: { type: 'string' }, content: { type: 'string' }, priority: { type: 'string', enum: ['normal'] } } });
+      to: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{1,31}$' }, content: { type: 'string' }, priority: { type: 'string', enum: ['normal'] } } });
   expect(delegate?.parameters.properties).toEqual({ task: { type: 'string' }, targetBotId: {} });
   expect(workspaceToolCatalog(tools, () => true)).toEqual(originals);
 });

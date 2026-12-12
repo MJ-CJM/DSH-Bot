@@ -71,11 +71,11 @@ export class V2MemoryStore {
   }
   countByBot(botId: string): number { return this.records(botId).length; }
   async add(input: MemoryAddInput): Promise<MemoryRecord> { return (await this.persist(input, false)).record; }
-  async saveUnique(input: MemoryAddInput, signal?: AbortSignal) {
-    const result = await this.persist(input, true, signal);
+  async saveUnique(input: MemoryAddInput, signal?: AbortSignal, origin?: 'manual') {
+    const result = await this.persist(input, true, signal, origin);
     return { id: result.record.id, deduplicated: result.deduplicated };
   }
-  private persist(input: MemoryAddInput, deduplicate: boolean, signal?: AbortSignal) {
+  private persist(input: MemoryAddInput, deduplicate: boolean, signal?: AbortSignal, origin?: 'manual') {
     const fields = parseInput(memoryAddSchema, input);
     return this.mutate(async () => {
       signal?.throwIfAborted();
@@ -86,11 +86,11 @@ export class V2MemoryStore {
       const record = memorySchema.parse(previous ? { ...previous, tags: [...new Set([...previous.tags, ...fields.tags])],
         pinned: previous.pinned || fields.pinned, updatedAt: nextTimestamp(previous.updatedAt) }
         : { ...fields, id: randomUUID(), createdAt: Date.now(), updatedAt: Date.now() });
-      await this.put(record, owner);
+      await this.put(record, owner, origin);
       return { record, deduplicated: !!previous };
     });
   }
-  private async put(record: MemoryRecord, owner: BotKey): Promise<void> {
+  private async put(record: MemoryRecord, owner: BotKey, origin?: 'manual'): Promise<void> {
     const previous = this.kernel.snapshot.versions.get(record.id);
     if (previous?.consolidation) throw new Error('Use consolidation review for derived memories');
     const next = privateVersion(this.kernel, record, owner, { memoryId: record.id,
@@ -126,7 +126,9 @@ export class V2MemoryStore {
       const session = this.kernel.domain.table('flow_sessions').get(record.source.sessionId);
       if (session) version.labels = mergeLabels(version.labels, session.label);
     }
-    await this.kernel.commit({ opId: randomUUID(), kind: previous ? 'revise' : 'propose', subjectIds: [record.id],
+    const opId = randomUUID();
+    if (!previous && origin === 'manual') version.sourceRefs.push({ managementOpId: opId });
+    await this.kernel.commit({ opId, kind: previous ? 'revise' : 'propose', subjectIds: [record.id],
       expectedRevision: this.kernel.seq, forgetEpoch: this.kernel.epoch, versions: [version], payloads: { [version.contentRef]: payload } });
   }
   async update(botId: string, id: string, patch: MemoryPatch): Promise<MemoryRecord> {

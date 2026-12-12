@@ -11,6 +11,8 @@ import { groupReaders } from './supergroup-admission.js';
 import type { GroupState } from './state.js';
 
 export const guestDeliveryKey = (bot: BotKey) => `guest:${digest(bot)}`;
+export const guestProjectionId = (turn: GroupTurn, text: string) =>
+  `guest-question-${digest([turn.group, turn.id, turn.inputMessageId, turn.guestQuestion, text])}`;
 
 export function guestPrompt(question: string, maxBytes: number, via?: string) {
   const text = (via ? 'A group member is asking you on behalf of the user. Answer the requesting member, who will respond to the group. Only the following owner-authorized question and topic were shared.\n' : 'A person in a group addressed this question to you. Answer the person directly, as yourself. Only the question below was shared with you. If a reference is unclear, ask the person to clarify.\n') +

@@ -3,6 +3,8 @@ import { cleanExchangeEnvelope, EXCHANGE_FAILED, reserveExchangeSource, scopedMe
 import { knownExchangeFailure } from '../../src/host/memory/historical-exchange.js';
 import type { MemoryKernel } from '../../src/host/memory/op-log.js';
 import { messageToolInputSchema } from '../../src/shared/messaging.js';
+import en from '../../locale/en.json' with { type: 'json' };
+import zh from '../../locale/zh.json' with { type: 'json' };
 
 describe('teammate exchange during an unrelated private stop', () => {
   it('ends the clean source permission on cancellation, epoch change or release', () => {
@@ -56,6 +58,21 @@ describe('teammate exchange during an unrelated private stop', () => {
   });
 
   it('only recognizes a fixed exchange failure or the exact validation error for the archived arguments', () => {
+    expect(knownExchangeFailure('bot_message', '{}', 'Error: Teammate exchange failed. Check its status before retrying.')).toBe(true);
+    expect(EXCHANGE_FAILED).not.toContain('Check its status');
+    for (const { tools } of [en, zh]) {
+      const refused = `Error: ${tools['bot_message.scopedNotSent']}`;
+      const hidden = `Error: ${tools['bot_message.scopedStatusUnavailable']}`;
+      const send = '{"action":"send","to":"plugin","mode":"ask","content":"hello"}';
+      expect(knownExchangeFailure('bot_message', send, refused)).toBe(true);
+      expect(knownExchangeFailure('bot_message', send, hidden)).toBe(false);
+      expect(knownExchangeFailure('bot_message', send, `${refused} some data`)).toBe(false);
+      for (const action of ['query', 'result']) {
+        const args = JSON.stringify({ action, to: 'plugin' });
+        expect(knownExchangeFailure('bot_message', args, hidden)).toBe(true);
+        expect(knownExchangeFailure('bot_message', args, refused)).toBe(false);
+      }
+    }
     const args = JSON.stringify({ action: 'send', to: 'plugin', mode: 'ask', content: 'hello', title: 'extra' });
     const parsed = messageToolInputSchema.safeParse(JSON.parse(args));
     if (parsed.success) throw new Error('Expected invalid message parameters');

@@ -10,6 +10,7 @@ import { sameBot } from '../../shared/identity.js';
 import type { ForgetSelection, ForgetChoice, ForgetJob, CleanupReason } from '../../shared/memory-forget.js';
 import type { DshBotRegistry } from '../registry.js';
 import { ForgetPreviews } from './forget-preview.js';
+import { isManagedProjection } from './forget-projections.js';
 import { ForgetRunner } from './forget-runner.js';
 import { cleanHistory } from './history.js';
 import { detectRootInstructions } from './root-instructions.js';
@@ -123,7 +124,23 @@ export class MemoryForgetting {
       }
     }
     const reads = [...kernel.domain.table('receipts').entries()].filter(([, r]) => r.state === 'read');
-    const sessionIds = [...new Set([...known, ...reads.map(([, r]) => r.sessionId)])].sort();
+    // A read receipt can belong to a durable data-flow projection rather than a
+    // native Session. Keep all receipts in the preview stamp and copy checks,
+    // but never ask SessionQuery to open a proven projection as history.
+    const native = new Set<string>(corpus.map(row => row.header.id));
+    for (const row of corpus) if (row.header.parentSession) native.add(row.header.parentSession);
+    for (const [, child] of kernel.domain.table('workspace_children').entries()) native.add(child.parentId);
+    const nativeVersions = new Set<string>();
+    for (const [, receipt] of reads) if (known.has(receipt.sessionId) || native.has(receipt.sessionId))
+      for (const version of receipt.versionIds) nativeVersions.add(version);
+    for (const [, receipt] of reads) {
+      const id = receipt.sessionId;
+      if (known.has(id)) continue;
+      if (query && !native.has(id) && !this.ctx.get('agents')?.get(SessionId(id)) &&
+          isManagedProjection(kernel, id, receipt.versionIds, nativeVersions)) continue;
+      known.add(id);
+    }
+    const sessionIds = [...known].sort();
     const roots = await this.roots(), graph = this.ctx.get('dshBotReferenceMemory');
     const copies = graph ? await graph.forgetInventory() : undefined;
     const outlets = outletInventory(this.ctx);
