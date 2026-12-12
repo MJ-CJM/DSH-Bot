@@ -171,7 +171,6 @@ export function apply(ctx: Context, config: Config): void {
       }
       if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
       const admission = ctx.dshBots.memoryAdmission;
-      admission?.protect(agent);
       const memory = !cleanTask && memoryPolicy.enabled ? ctx.dshBots.memoryFor(botId) : undefined;
       let homeText = 'Private directory unavailable; use the current workspace under native permissions and approval.';
       try {
@@ -199,6 +198,7 @@ export function apply(ctx: Context, config: Config): void {
         } else if (groupChild) homeText = 'Use the shared group question and your available Bot tools. Other Bots’ private conversations are unavailable.';
       }
       if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
+      admission?.protect(agent);
       const retainedGuards: Array<() => void> = [];
       const dispose = agent.ctx.effect(() => {
         const releases: Array<() => void> = [];
@@ -425,7 +425,10 @@ export function apply(ctx: Context, config: Config): void {
         closing ??= (async () => {
           dispose();
           releaseNotify?.();
-          if (leavingBlank) for (const release of retainedGuards.reverse()) release();
+          if (leavingBlank) {
+            for (const release of retainedGuards.reverse()) release();
+            await admission?.releaseBlank(agent);
+          }
           const releaseConnector = await starting;
           await releaseConnector?.();
         })();

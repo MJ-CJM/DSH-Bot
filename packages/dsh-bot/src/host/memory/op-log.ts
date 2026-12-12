@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { metaSchema, opSchema, type MemoryOp } from '../../shared/memory-ops.js';
 import { payloadSchema, type MemoryPayload, type MemoryVersion } from '../../shared/memory-v2.js';
 import type { MemoryDomain } from './domain-v2.js';
+import type { ForgetJob } from '../../shared/memory-forget.js';
 import { applyOp, emptyProjection, rebuild, persistProjection, type Projection } from './projection.js';
 
 const jsonValue = <T,>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -91,6 +92,7 @@ export class MemoryKernel {
         if (previous && !isDeepStrictEqual(previous, payload)) throw new Error('Payload identity conflict');
         await this.domain.table('payloads').put(id, payload);
       }
+      let automaticStop: ForgetJob | undefined;
       // Install the in-memory barrier before waiting on the authoritative forget commit.
       if (op.kind === 'forget') {
         this.frozen = true;
@@ -98,9 +100,10 @@ export class MemoryKernel {
         if (!this.domain.table('forget_jobs').get(op.opId)) {
           const sessionIds = [...new Set([...this.domain.table('receipts').entries()]
             .filter(([, r]) => r.state === 'read').map(([, r]) => r.sessionId))];
-          await this.domain.table('forget_jobs').put(op.opId, { id: op.opId, targets: op.subjectIds,
+          automaticStop = { id: op.opId, targets: op.subjectIds,
             sessionIds, epoch: op.forgetEpoch, revision: op.expectedRevision, choice: 'stop', phase: 'intent',
-            reasons: [], historyVerified: [], copiesVerified: false });
+            reasons: [], historyVerified: [], copiesVerified: false };
+          await this.domain.table('forget_jobs').put(op.opId, automaticStop);
         }
       }
       try { this.assertOwner(); await this.domain.table('ops').put(op.opId, op); }
@@ -114,6 +117,8 @@ export class MemoryKernel {
         try {
           await this.domain.table('barriers').put(op.opId, { id: op.opId, epoch: op.forgetEpoch, targets: op.subjectIds,
             affectedSessionIds: [], state: 'blocked', scope: 'private', previewRevision: op.expectedRevision, receipts: [] });
+          // Store deletions have no ForgetRunner to settle their stop until restart.
+          if (automaticStop) await this.domain.table('forget_jobs').put(op.opId, { ...automaticStop, phase: 'stopped' });
           this.frozen = false;
         } catch (cause) { this.publish(); throw new Error('Forget committed; barrier recovery required', { cause }); }
       }

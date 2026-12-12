@@ -532,6 +532,8 @@ CLI rc.3 Web 夹具 READY；Chromium MachPort 拒绝，8 组截图均 FAIL(envir
 
 完整结果见 [B4 返工报告](deepening/B4-rework.md)。以下覆盖 B4 初轮的“所有路径始终阻断”。
 
+- 2026-12-10 在桌面宿主 0.2.2-rc.5 复验，其他 Bot 停止使用私有记忆后，独立的原生普通根会话仍可聊天。最终 `llm/stream` 核对宿主的 `isAgentLoopRequest` 标记、当前 Agent、消息和工具历史，以及 Bot 绑定、读取收据、会话标签和清理名单。旧屏障曾将作用域统一写为 private，目标的历史版本用于核实真实作用域。Agent 上的流监听仍可能收到别的会话，须核对 `options.sessionId`。空白会话首次发言前切回普通模式时可撤下该次 Bot 选择的守卫；有记忆读取等归属证据时继续保留。隔离宿主已用本地模型验证在同一进程和重启后的行为。
+- 同一桌面宿主也会把原生 `runtime-context` 与真人输入或一次性开场一起交给 `agent/pre-step`。其他 Bot 的私有记忆已停止清理时，插件核对当前主会话绑定、清理目标、读取记录与实际请求消息，只允许可确认来源的文字对话；原工具和记忆访问限制继续生效。开场若在提交前被拒绝，不重复放回真人消息之前。
 - 复用公开 `sessionQuery.listSessions()` 的完整目录元数据及 `SessionHeader.agentPreset/parentSession`，
   枚举受管 Bot 会话与递归子会话，再合并已登记读取收据；目录不可用时不能完成强遗忘。
   rc.2 只读出处：`packages/session-query/session-query/src/index.ts:174`、`packages/core/session/src/types.ts:95-132`。

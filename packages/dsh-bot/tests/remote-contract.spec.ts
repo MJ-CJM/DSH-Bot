@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { Context } from '@deepseek-ai/cordis';
 import * as Gateway from '@deepseek-ai/dsh-api-gateway/client';
 import { type ConnectionHandle, installConnection } from '@deepseek-ai/dsh-client-connection/client';
-import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol';
+import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol';
 import type { RemoteResult, RemoteStreamHandle, TypertRemoteNamespaceMap } from '@deepseek-ai/dsh-typert-protocol';
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -68,12 +68,16 @@ describe('single-source Remote contract', () => {
       }
     } finally { await ctx.fiber.dispose(); }
   });
-  it('preserves domain failures through the published Connection JSON response parser', async () => {
+  it.each([
+    new DshBotError('bot/not-found', 'Missing Bot'),
+    new RemoteError('bot/home-removal-review', 'Review the private directory before deleting it.',
+      { path: '/profile/dsh-bot/bots/test-bot/home', token: 'a'.repeat(64) }),
+    new RemoteError('bot/home-cleanup-failed', 'Cleanup incomplete', { recoveryPath: '/profile/retained-files' }),
+  ])('preserves $code details through the published Connection JSON response parser', async error => {
     const ctx = new Context();
-    const error = new DshBotError('bot/not-found', 'Missing Bot');
     let omitDetails = false;
     try {
-      expect(remoteErrorOf(error)).toMatchObject({ code: 'bot/not-found', details: {} });
+      expect(remoteErrorOf(error)).toMatchObject({ code: error.code, details: error.details });
       installConnection(ctx, {
         interactions: 'none',
         transport: {
@@ -90,10 +94,10 @@ describe('single-source Remote contract', () => {
         },
       });
       const connection = ctx.get('connection') as ConnectionHandle;
-      await expect(connection.rpc.call('/api', 'dshBot/get', { args: { id: 'missing-bot' } }))
-        .resolves.toEqual({ ok: false, error: { code: 'bot/not-found', message: 'Missing Bot', details: {} } });
+      await expect(connection.rpc.call('/api', 'dshBot/delete', { args: { id: 'test-bot' } }))
+        .resolves.toEqual({ ok: false, error: { code: error.code, message: error.message, details: error.details } });
       omitDetails = true;
-      await expect(connection.rpc.call('/api', 'dshBot/get', { args: { id: 'missing-bot' } }))
+      await expect(connection.rpc.call('/api', 'dshBot/delete', { args: { id: 'test-bot' } }))
         .rejects.toThrow('invalid server-response failure');
     } finally { await ctx.fiber.dispose(); }
   });
@@ -309,6 +313,12 @@ describe('single-source Remote contract', () => {
       .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: false } });
     expect(input('delete', { id: 'test-bot', options: { deleteHome: true } }))
       .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: true } });
+    const reviewed = { reviewedHome: 'a'.repeat(64), deleteHome: true, expectedCreatedAt: 123, expectedUpdatedAt: 456 };
+    expect(input('delete', { id: 'test-bot', options: reviewed }))
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, ...reviewed } });
+    for (const override of [{ deleteHome: false }, { expectedCreatedAt: undefined }, { expectedUpdatedAt: undefined }, { reviewedHome: 'typo' }]) {
+      expect(() => input('delete', { id: 'test-bot', options: { ...reviewed, ...override } })).toThrow();
+    }
     expect(() => input('list', { unknown: true })).toThrow();
     expect(() => input('get', { id: '../escape' })).toThrow();
     expect(() => input('create', { input: { id: 'test-bot', name: 'Bot', unexpected: true } })).toThrow();

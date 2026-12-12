@@ -68,7 +68,7 @@ export function onboardingPrompt(bot: BotRecord, language: 'zh' | 'en') {
   ].join('\n');
 }
 /** Exact event correlation, also usable on a cold read without resolving/waking an Agent. */
-export function onboardingEvidence(events: readonly SessionEvent[], input: UserMessage) {
+export function onboardingEvidence(events: readonly SessionEvent[], input: UserMessage, claimedTurn?: number) {
   let turn: number | undefined, current: number | undefined, assistantId: string | undefined;
   for (const event of events) {
     if (event.type === 'turn/start') current = event.data.turn;
@@ -78,6 +78,8 @@ export function onboardingEvidence(events: readonly SessionEvent[], input: UserM
     if (turn !== undefined && event.type === 'turn/end' && event.data.turn === turn)
       return { ended: true, turn, assistantId, state: event.data.reason.kind === 'completed' && assistantId ? 'completed' as const :
         event.data.reason.kind === 'interrupted' ? 'uncertain' as const : 'failed' as const };
+    if (turn === undefined && event.type === 'turn/end' && event.data.turn === claimedTurn && event.data.reason.kind === 'blocked')
+      return { ended: true, turn: claimedTurn, state: 'failed' as const };
   }
   return { ended: false, turn, assistantId, state: 'uncertain' as const };
 }
@@ -129,19 +131,25 @@ export class Onboarding {
     return this.statusOf(bot, this.domain.table('receipts').get(key(bot)));
   }
   /** No async gap: this exact persisted receipt is checked again at native pre-step. */
-  owns(agent: Agent, bot: BotKey, message: UserMessage): boolean {
-    if (this.stopped) return false;
-    const parsed = onboardingSourceSchema.safeParse(message.source); if (!parsed.success) return false;
+  inputState(agent: Agent, bot: BotKey, message: UserMessage): 'active' | 'settled' | undefined {
+    if (this.stopped) return;
+    const parsed = onboardingSourceSchema.safeParse(message.source); if (!parsed.success) return;
     const s = parsed.data;
     const row = this.domain?.table('receipts').get(JSON.stringify([bot.botId, bot.botCreatedAt]));
     const binding = getBotBinding(agent);
-    return !!row && ['dispatching', 'submitted'].includes(row.state) &&
+    const matches = !!row &&
       s.botId === bot.botId && s.botCreatedAt === bot.botCreatedAt && s.sessionId === agent.id && s.inputId === message.id &&
       binding?.botId === bot.botId && binding.botCreatedAt === bot.botCreatedAt &&
       row.operationId === s.operationId && row.sessionId === agent.id && isDeepStrictEqual(row.input, message) &&
       this.registry.mainSessions?.boundSessionId(bot.botId, bot.botCreatedAt) === agent.id &&
       this.registry.personaSnapshot(bot.botId, bot.botCreatedAt) !== undefined &&
       !agent.session.header.parentSession && agent.session.header.origin !== 'subagent' && (agent.session.header.delegationDepth ?? 0) === 0;
+    if (!matches) return;
+    if (row.state === 'dispatching' || row.state === 'submitted') return 'active';
+    if (row.state !== 'pending' && row.state !== 'unavailable') return 'settled';
+  }
+  owns(agent: Agent, bot: BotKey, message: UserMessage): boolean {
+    return this.inputState(agent, bot, message) === 'active';
   }
   async requestConfig(agent: Agent, resolved: LlmCallConfig, active: boolean): Promise<LlmCallConfig> {
     if (this.stopped) return resolved;
@@ -212,7 +220,7 @@ export class Onboarding {
       const operation: NonNullable<ReturnType<typeof this.running.get>> = { agent, input: message, task: Promise.resolve(),
         timer: setTimeout(() => this.cancel(id, 'timeout'), this.registry.config.onboardingTimeoutMs) };
       operation.release = agent.ctx.on('agent/inbox/claimed', ({ message: claimed, turn }) => {
-        if (claimed.id === message.id) operation.claimedTurn = turn;
+        if (isDeepStrictEqual(claimed, message)) operation.claimedTurn = turn;
       });
       this.running.set(id, operation);
       try { agent.followup(message); }
@@ -235,7 +243,7 @@ export class Onboarding {
         await Promise.race([ended, agent.whenIdle()]);
       } finally { release?.(); }
       if (!await this.ctx.sessions.flush(agent.session)) throw new Error('flush');
-      const { ended: _ended, ...evidence } = onboardingEvidence(agent.session.snapshotEvents(), message);
+      const { ended: _ended, ...evidence } = onboardingEvidence(agent.session.snapshotEvents(), message, this.running.get(id)?.claimedTurn);
       // Join start's submitted write before the terminal write.
       await this.tail;
       const row = this.domain.table('receipts').get(id);

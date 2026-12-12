@@ -84,5 +84,5 @@ export function registerMemoryContext(agent: Agent, owner: BotKey, kernel: Memor
   const provider = memoryContext(kernel, owner, policy, injectLimit, Date.now,
     ids => admission.observed(agent.session.id, ids), audience);
   return agent.ctx.systemPrompt.context({ name: 'dsh-bot:memory', order: policy.memorySectionOrder,
-    required: true, interpolate: false, text: provider });
+    required: true, interpolate: false, text: () => kernel.blocked && admission.isStoppedChat(agent) ? '' : provider() });
 }

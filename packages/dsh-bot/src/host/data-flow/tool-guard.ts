@@ -57,8 +57,9 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
           await flow.inherit(agent.session.id, { readers: [bot], originTrust: 'candidate',
             sourceVersions: [], restrictions: [], grants: [] });
         } else if (message.source.kind === 'dsh-bot-onboarding') {
-          if (registry.onboarding?.owns(agent, bot, message)) await flow.inherit(agent.session.id, { readers: [bot], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
-          else await flow.inherit(agent.session.id, unknownLabel());
+          const state = registry.onboarding?.inputState(agent, bot, message);
+          if (state === 'active') await flow.inherit(agent.session.id, { readers: [bot], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
+          else if (state !== 'settled') await flow.inherit(agent.session.id, unknownLabel());
         } else if ((message.source as { kind: string }).kind === 'schedule') {
           if (!await inheritOwnSchedule(agent, bot, registry, flow)) await flow.inherit(agent.session.id, unknownLabel());
         } else if (message.source.kind === 'dsh-bot-supergroup-result') {

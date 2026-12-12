@@ -201,7 +201,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       // The Host deletion has committed even though cleanup failed. Reflect
       // the authoritative catalog, then report the incomplete cleanup clearly.
       await Promise.all([catalog.refresh(), activity.refresh()]);
-      throw Object.assign(new Error(t('delete.homeCleanupFailed')), { code: result.error.code });
+      throw Object.assign(new Error(t('delete.homeCleanupFailed')), { code: result.error.code, details: result.error.details });
     }
     unwrap(result);
     // A successful commit must not reuse a read begun before that commit.
@@ -414,8 +414,8 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     onUpdate: (id, patch) => mutate(() => remote().update(id, patch)),
     onDuplicate: (id, newId) => mutate(() => remote().duplicate(id, newId)),
-    onDelete: (id, deleteMemories, deleteHome, expected) => mutate(() => remote().delete(id, { deleteMemories, deleteHome,
-      expectedCreatedAt: expected.createdAt, expectedUpdatedAt: expected.updatedAt })),
+    onDelete: (id, deleteMemories, deleteHome, expected, reviewedHome) => mutate(() => remote().delete(id, { deleteMemories, deleteHome,
+      expectedCreatedAt: expected.createdAt, expectedUpdatedAt: expected.updatedAt, ...(reviewedHome && { reviewedHome }) })),
     onEnsureHome: async (id) => unwrap(await remote().ensureHome(id)).path,
     onEnsureBotsWorkspace: async () => unwrap(await remote().ensureBotsWorkspace()).path,
     onPickDirectory:

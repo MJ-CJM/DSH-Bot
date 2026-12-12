@@ -273,6 +273,10 @@
 .error p {
   margin: 4px 0;
 }
+.error code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .dialog {
   position: relative;
   margin: 0;
@@ -321,6 +325,7 @@
 }
 .dialogFooter {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
   gap: 10px;
   padding: 16px 24px 22px;

@@ -37,6 +37,16 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
   const deleteChanged = !!deleting && (!latest || latest.bot.createdAt !== deleting.createdAt || latest.bot.updatedAt !== deleting.updatedAt);
   const mainId = latest?.status?.mainSessionId;
   const deletingRunning = !!mainId && sessions.byId[mainId as keyof typeof sessions.byId]?.running === true;
+  const deleteDisabled = busy || model.pageRestart.bots || memoryCount.count === undefined || deleteChanged || deletingRunning || Boolean(snapshot.error) || snapshot.loading;
+  const homeReview = dialog?.kind === 'delete' && deleteHome ? dialog.homeReview : undefined;
+  function confirmDelete(removeHome: boolean, reviewedHome?: string) {
+    if (!deleting || deleteDisabled) return;
+    void perform(
+      () => onDelete(deleting.id, deleteMemories, removeHome, { createdAt: deleting.createdAt, updatedAt: deleting.updatedAt }, reviewedHome),
+      'errors.delete',
+      deleteMemories ? 'delete.success' : 'delete.keptSuccess',
+    ).catch(() => {});
+  }
   return (
     <>
       {(dialog?.kind === 'create' || dialog?.kind === 'edit') && (
@@ -104,28 +114,34 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             )}
             <Checkbox checked={deleteMemories} disabled={busy} onChange={setDeleteMemories} label={t('delete.memories')} />
             <p className={styles.warning}>{t(deleteMemories ? 'delete.memoriesWarning' : 'delete.keepMemories')}</p>
-            <Checkbox checked={deleteHome} disabled={busy} onChange={setDeleteHome} label={t('delete.home')} />
-            <p className={styles.warning}>{t(deleteHome ? 'delete.homeWarning' : 'delete.keepHome')}</p>
+            <Checkbox checked={deleteHome} disabled={busy} onChange={checked => {
+              setDeleteHome(checked);
+              if (dialog.homeReview) setDialog({ ...dialog, homeReview: undefined });
+            }} label={t('delete.home')} />
+            {homeReview
+              ? <div className={styles.warning} role="alert">{homeReview === 'blocked' ? t('delete.homeRemovalBlocked') : <>
+                  <p>{t('delete.reviewHome')}</p>
+                  <p><code>{homeReview.path}</code></p>
+                  <p>{t('delete.reviewHomeWarning')}</p>
+                </>}</div>
+              : <p className={styles.warning}>{t(deleteHome ? 'delete.homeWarning' : 'delete.keepHome')}</p>}
             <details><summary>{t('settings.diagnostics')}</summary><p>{deletionText('delete.workspaceRetained')}</p></details>
           </div>
           <footer className={styles.dialogFooter}>
             <Button type="button" className={styles.button} disabled={busy} onClick={() => setDialog(undefined)}>
               {t('actions.cancel')}
             </Button>
-            <Button
-              type="button"
-              className={styles.dangerButton}
-              disabled={busy || model.pageRestart.bots || memoryCount.count === undefined || deleteChanged || deletingRunning || Boolean(snapshot.error) || snapshot.loading}
-              onClick={() => {
-                void perform(
-                  () => onDelete(dialog.bot.id, deleteMemories, deleteHome, { createdAt: dialog.bot.createdAt, updatedAt: dialog.bot.updatedAt }),
-                  'errors.delete',
-                  deleteMemories ? 'delete.success' : 'delete.keptSuccess',
-                ).catch(() => {});
-              }}
-            >
-              {t('actions.delete')}
-            </Button>
+            {homeReview && (
+              <Button type="button" className={styles.button} disabled={deleteDisabled} onClick={() => confirmDelete(false)}>
+                {t('delete.keepHomeAndDelete')}
+              </Button>
+            )}
+            {homeReview !== 'blocked' && (
+              <Button type="button" className={styles.dangerButton} disabled={deleteDisabled}
+                onClick={() => confirmDelete(deleteHome, homeReview?.token)}>
+                {t(homeReview ? 'delete.confirmHomeAndDelete' : 'actions.delete')}
+              </Button>
+            )}
           </footer>
         </Modal>
       )}

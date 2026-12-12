@@ -178,12 +178,21 @@ export const botPatchSchema = botPatchFields.extend({
   townCardId: botFields.shape.townCardId.nullable(),
   starterPrompt: botFields.shape.starterPrompt.nullable(),
 });
-export const botRemoveOptionsSchema = z.strictObject({
+export const botManageRemoveOptionsSchema = z.strictObject({
   deleteMemories: z.boolean().default(true),
-  deleteHome: z.boolean().default(false),
   expectedCreatedAt: timestampSchema.optional(),
   expectedUpdatedAt: timestampSchema.optional(),
 });
+export const homeRemovalReviewSchema = z.object({
+  path: z.string().min(1),
+  token: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const botRemoveOptionsSchema = botManageRemoveOptionsSchema.extend({
+  deleteHome: z.boolean().default(false),
+  reviewedHome: homeRemovalReviewSchema.shape.token.optional(),
+}).refine(options => options.reviewedHome === undefined ||
+  (options.deleteHome && options.expectedCreatedAt !== undefined && options.expectedUpdatedAt !== undefined),
+  'A reviewed private home requires deleteHome and the reviewed Bot timestamps');
 export type BotRemoveOptions = z.input<typeof botRemoveOptionsSchema>;
 
 export const memoryFields = z.strictObject({

@@ -10,7 +10,8 @@ export function protectOnboarding(agent: Agent, bot: BotKey, registry: DshBotReg
       const messages = payload.messages.filter(m => m.source.kind === 'dsh-bot-onboarding');
       if (messages.length) {
         const service = registry.onboarding, [message] = messages;
-        if (messages.length !== 1 || !message || !service?.owns(agent, bot, message)) {
+        const state = message && service?.inputState(agent, bot, message);
+        if (messages.length !== 1 || !message || !service || !state) {
           active = false; return { kind: 'reject' };
         }
         if (payload.messages.some(m => m.source.kind === 'user')) {
@@ -29,6 +30,7 @@ export function protectOnboarding(agent: Agent, bot: BotKey, registry: DshBotReg
           if (agent.inbox.remove(pending.id)) agent.send(pending, pendingStep ? 'next-step' : 'next-turn', true);
           return { kind: 'reject' };
         }
+        if (state === 'settled') { active = false; return { kind: 'reject' }; }
         active = true;
       } else if (payload.messages.some(m => m.source.kind === 'user')) { active = false; registry.onboarding?.userWon(agent, bot); }
       return next();

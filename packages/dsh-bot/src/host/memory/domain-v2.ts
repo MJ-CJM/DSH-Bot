@@ -1,6 +1,7 @@
 import { consolidationRunSchema } from '../../shared/memory-consolidation.js';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
 import { z } from 'zod';
+import { botKeySchema } from '../../shared/identity.js';
 import { flowRecordSchema, flowSessionSchema } from '../../shared/managed-flow.js';
 import { barrierSchema, metaSchema, migrationSchema, opSchema, migrationItemSchema } from '../../shared/memory-ops.js';
 import { payloadSchema } from '../../shared/memory-v2.js';
@@ -19,5 +20,10 @@ export const memoryDomain = defineDomain({ name: 'dsh_bot_memory', version: 3, c
   flows: domainTable(flowRecordSchema), flow_sessions: domainTable(flowSessionSchema),
   consolidation_runs: domainTable(consolidationRunSchema),
   recall_reads: domainTable(groupRecallReadsSchema),
+  // Optional proof of the last native text request admitted during a private stop.
+  // Loss of this table cannot grant access to an existing conversation.
+  chat_checkpoints: domainTable(z.strictObject({ owner: botKeySchema, epoch: z.number().int().nonnegative(),
+    createdAt: z.number().int().nonnegative(), nextSeq: z.number().int().nonnegative(),
+    turn: z.number().int().nonnegative(), step: z.number().int().nonnegative() })),
 } });
 export type MemoryDomain = Domain<Omit<typeof memoryDomain, 'layout'>>;

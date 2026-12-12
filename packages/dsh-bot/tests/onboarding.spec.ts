@@ -7,7 +7,7 @@ import * as storageJson from '@deepseek-ai/dsh-storage-json';
 import * as storageDomain from '@deepseek-ai/dsh-storage-domain';
 import { describe, expect, it, vi } from 'vitest';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { Onboarding, onboardingDomain, onboardingPrompt } from '../src/host/onboarding/coordinator.js';
+import { Onboarding, onboardingDomain, onboardingEvidence, onboardingPrompt } from '../src/host/onboarding/coordinator.js';
 import { botCreateSchema, botPatchSchema, botSchema } from '../src/shared/schema.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
@@ -63,12 +63,23 @@ describe('onboarding durable eligibility and conservative recovery', () => {
     const row = {botId:'alpha',botCreatedAt:10,operationId:f.operationId,sessionId:'main',state:'submitted' as const,updatedAt:1,input:message};
     await f.table.put(JSON.stringify(['alpha',10]),row); bindings.set(f.agent as unknown as Agent,{botId:'alpha',botCreatedAt:10});
     const owns = (input: Parameters<Onboarding['owns']>[2] = message) => f.service.owns(f.agent as unknown as Agent,{botId:'alpha',botCreatedAt:10},input);
+    const state = (input: Parameters<Onboarding['owns']>[2] = message) => f.service.inputState(f.agent as unknown as Agent,{botId:'alpha',botCreatedAt:10},input);
+    expect(state()).toBe('active');
     expect(owns()).toBe(true); expect(owns({...message,source:{...message.source,inputId:'forged'}})).toBe(false);
     expect(owns({...message,source:{...message.source,sessionId:'other'}})).toBe(false);
     expect(owns({...message,source:{...message.source,botCreatedAt:11}})).toBe(false);
     await f.table.put(JSON.stringify(['alpha',10]),{...row,state:'uncertain'}); expect(owns()).toBe(false);
+    expect(state()).toBe('settled');
+    expect(state({...message,content:[{type:'text',text:'different introduction'}]})).toBeUndefined();
     expect(onboardingPrompt(f.bot,'zh')).toContain(JSON.stringify({ name:f.bot.name,responsibility:'' }));
   }));
+  it('attributes a rejected opening only to the turn that claimed its exact input', () => {
+    const msg = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: { kind: 'user' } });
+    const events = [{ type: 'turn/end', data: { turn: 2, reason: { kind: 'blocked' } } }] as unknown as Parameters<typeof onboardingEvidence>[0];
+    expect(onboardingEvidence(events, msg, 2)).toMatchObject({ state: 'failed', ended: true, turn: 2 });
+    expect(onboardingEvidence(events, msg, 1)).toMatchObject({ state: 'uncertain', ended: false });
+    expect(onboardingEvidence(events, msg)).toMatchObject({ state: 'uncertain', ended: false });
+  });
   it('retries restoration after an aborted request and keeps an independent budget on the same model', async () => fixture(async f => {
     const { resolveConfig, header, add, id, controls } = await completeWelcome(f, 8192);
     expect((await resolveConfig(welcomeRoute)).maxTokens).toBe(8192);

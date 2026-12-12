@@ -1,7 +1,7 @@
 import { pageNavigation, type BotsSection, type PageIdentity } from './page-navigation.js';
 import { matchesCreation } from './recent-conversations.js';
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import type { BotCreateInput, BotPatch } from '../../shared/schema.js';
+import { absoluteDirectorySchema, homeRemovalReviewSchema, type BotCreateInput, type BotPatch } from '../../shared/schema.js';
 import { botSessionRows, sortBotEntries } from '../activity-view.js';
 import type { BotDetailRequest } from '../detail-state.js';
 import { requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
@@ -110,7 +110,7 @@ export function useBotsPage({
     navigation.current = undefined;
     setNavigating(false);
   }, []);
-  const [toast, setToast] = useState<{ text: string; error: boolean; inline?: boolean }>();
+  const [toast, setToast] = useState<{ text: string; error: boolean; inline?: boolean; recoveryPath?: string }>();
   const [copyId, setCopyId] = useState('');
   const [copyInvalid, setCopyInvalid] = useState(false);
   const copyInput = useId();
@@ -283,16 +283,23 @@ export function useBotsPage({
         setDialog(undefined);
       }
     } catch (error: unknown) {
-      if (
-        alive() &&
-        errorKey === 'errors.delete' &&
-        typeof error === 'object' &&
-        error !== null &&
-        'code' in error &&
-        error.code === 'bot/home-cleanup-failed'
-      )
-        setDialog(undefined);
-      if (alive()) setToast({ text: `${t(errorKey)} ${detail(error)}`.trim(), error: true });
+      if (alive()) {
+        const deleteCode = errorKey === 'errors.delete' && typeof error === 'object' && error !== null && 'code' in error
+          ? error.code : undefined;
+        const details = deleteCode && error && typeof error === 'object' && 'details' in error ? error.details : undefined;
+        if (deleteCode === 'bot/home-cleanup-failed') {
+          const recovery = absoluteDirectorySchema.safeParse(details && typeof details === 'object' && 'recoveryPath' in details ? details.recoveryPath : undefined);
+          setDialog(undefined);
+          setToast({ text: t('delete.homeCleanupFailed'), error: true, recoveryPath: recovery.success ? recovery.data : undefined });
+        } else if (dialog?.kind === 'delete' && (deleteCode === 'bot/home-removal-blocked' || deleteCode === 'bot/home-removal-review')) {
+          const review = homeRemovalReviewSchema.safeParse(deleteCode === 'bot/home-removal-review' ? details : undefined);
+          const homeReview = review.success ? review.data : 'blocked';
+          setDialog(current => current === dialog ? { ...dialog, homeReview } : current);
+        } else {
+          if (dialog?.kind === 'delete' && dialog.homeReview) setDialog(current => current === dialog ? { ...dialog, homeReview: undefined } : current);
+          setToast({ text: `${t(errorKey)} ${detail(error)}`.trim(), error: true });
+        }
+      }
       throw error;
     } finally {
       busyRef.current = false;
