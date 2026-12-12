@@ -68,16 +68,17 @@ async function write(path: string, content: string, previous: string | undefined
 }
 
 function instructionsOverview(bot: BotRecord): string {
-  return `# ${bot.name}\n\nBot ID: ${bot.id}\n\nSOUL.md contains the role used by DSH. MEMORY.md indexes topic notes and references saved from Files. DSH chat obtains its authorized long-term memories from the memory service. Open this Bot → Files → Manage memory in DSH to review them.\n\nEngine: DSH\nMemory: ${bot.memory.enabled ? 'enabled' : 'disabled'}\nTemplate: ${bot.template}\n\nThis directory belongs to this Bot. Project instructions apply separately in the conversation working directory.\n`;
+  return `# ${bot.name}\n\nBot ID: ${bot.id}\n\nSOUL.md contains the role used by DSH. MEMORY.md indexes topic notes and references saved from Files. DSH chat obtains its authorized long-term memories from the memory service. Open this Bot → Files → Manage memory in DSH to review them.\n\nDefault engine: DSH\nMemory: ${bot.memory.enabled ? 'enabled' : 'disabled'}\nTemplate: ${bot.template}\n\nSee Bot settings for the active main chat engine and permissions. Saved instructions apply on the next DSH turn. Codex receives the role and work instructions only when selected for the first turn of a new connection. Project instructions apply separately in the conversation working directory.\n`;
 }
 
 function sources(bot: BotRecord): Record<string, string> {
   return {
     [agents]: instructionsOverview(bot) + '\n## 自定义工作指令 / Custom work instructions\n\n' + (bot.workInstructions ?? ''),
     'CLAUDE.md': '@AGENTS.md\n',
-    'bot.json': JSON.stringify({ schemaVersion: 1, id: bot.id, createdAt: bot.createdAt, name: bot.name,
+    'bot.json': JSON.stringify({ schemaVersion: 2, id: bot.id, createdAt: bot.createdAt, name: bot.name,
       description: bot.description, avatar: bot.avatar?.startsWith('data:image/') ? { source: 'bot-profile' } : bot.avatar, avatarColor: bot.avatarColor, avatarVariant: bot.avatarVariant,
-      engine: 'DSH', model: bot.model ?? null, skills: bot.skills, memory: bot.memory, template: bot.template }, null, 2) + '\n',
+      defaultEngine: 'DSH', dshDefaultModel: bot.model ?? null, allowedExecutors: bot.allowedExecutors ?? [],
+      skills: { extraDirectoryCount: bot.skills.extraDirs.length }, memory: bot.memory, template: bot.template }, null, 2) + '\n',
     [role]: bot.persona.prefix,
   };
 }

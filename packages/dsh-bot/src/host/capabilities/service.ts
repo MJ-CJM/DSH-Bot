@@ -25,7 +25,10 @@ export class Capabilities {
   async close() { await this.queue.close(); await this.dispatch.close(); }
   async request(input: z.input<typeof capabilityRequest>) {
     const r = parse(capabilityRequest, input);
+    if (r.action === 'dispatchSummary') return this.dispatch.summary(r);
     if (r.action === 'dispatch') return this.dispatch.request(r.bot, r.operation);
+    if (r.action === 'dispatchOwner') return capabilityResult.parse({ kind: 'dispatchOwner',
+      bot: await this.dispatch.historyOwner(r.sessionId, r.commandId, r.messageId) });
     return this.queue.run(async () => {
       const llm = this.ctx.get('llm');
       if (r.action === 'models') {
@@ -62,7 +65,8 @@ export class Capabilities {
       }
       if (r.action === 'freshConversation') {
         const mains = this.registry.mainSessions; if (!mains) throw new OperationError('unavailable');
-        const result = await mains.fresh(bot.id, bot.createdAt, r.expectedSessionId);
+        const result = await this.dispatch.switchMain(r.bot, r.expectedSessionId,
+          () => mains.fresh(bot.id, bot.createdAt, r.expectedSessionId));
         return capabilityResult.parse({ kind: 'conversation', sessionId: result.sessionId });
       }
       const root = botSkillsDirectory(bot.id, this.registry.config); await safeDirectory(root);

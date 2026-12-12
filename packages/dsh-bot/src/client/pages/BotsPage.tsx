@@ -111,9 +111,9 @@ export function BotsPage(page: BotsPageProps) {
             </SettingsDrafts.Provider>
           </>)}
           <div hidden={tab === 'management' || model.showDetail}>
-          {model.directoryVisible && !creatingGroup && groups && <DirectoryPending groups={groups} t={t} />}
+          {model.directoryVisible && !creatingGroup && groups && !page.pendingWork && <DirectoryPending groups={groups} t={t} />}
           {model.directoryVisible && !creatingGroup && page.taskSupport && page.openPendingTask && <PendingTaskSupport actions={page.taskSupport} open={page.openPendingTask} t={t} />}
-          {model.directoryVisible && !creatingGroup && page.pendingWork && <PendingWork source={page.pendingWork} useSessionStatus={page.useSessionStatus} t={t} />}
+          {model.directoryVisible && !creatingGroup && page.pendingWork && <PendingWork source={page.pendingWork} groups={groups} useSessionStatus={page.useSessionStatus} t={t} />}
           {section === 'bots' && page.onInstallBuiltin && snapshot.loaded &&
             <BuiltinPicker bots={entries.map(entry => entry.bot)} install={page.onInstallBuiltin} t={t} />}
           {(section === 'bots' || section === 'recent') && <RecentConversations key={section} page={page} model={model} mode={section} />}

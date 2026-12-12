@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useTurnOwner } from './main-chat-owner.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
@@ -18,7 +18,9 @@ const definition: ConversationNodeDefinition<Draft> = {
     ? { id: String(e.data.id), role: 'start' } : null,
   start: (_, { event }) => {
     if (event.type !== 'user/message') throw new Error('Expected a human message');
-    return { messageId: String(event.data.id), task: codexChatTask(event.data)! };
+    const task = codexChatTask(event.data);
+    if (!task) throw new Error('Missing Codex task');
+    return { messageId: String(event.data.id), task };
   },
   update: context => context.state,
   buildViewNode: c => !c.state ? null : {
@@ -32,11 +34,10 @@ export function registerDispatchChatCard(ctx: Context, bots: BotCatalog, actions
     scope.effect(() => scope.slots.inject('conversation.chat.node', () => scope.effect(function* () {
       yield scope.slots.register({ name: 'conversation.chat.node', key: 'bot-codex-dispatch', locale: 'dsh-bot' },
         function Card({ sessionId, node, t }: PropsRuntime<'conversation.chat.node', 'bot-codex-dispatch'> & PropsLocale<'dsh-bot'>) {
-          const catalog = useSyncExternalStore(bots.observe, bots.getSnapshot);
-          const bot = catalog.entries.find(row => row.status?.mainSessionId === sessionId)?.bot;
+          const { bot, historical } = useTurnOwner(bots, actions, sessionId, undefined, node.data.messageId);
           if (!bot) return null;
           return <ExternalDispatchPanel key={JSON.stringify([bot.id,bot.createdAt,sessionId,node.data.messageId])}
-            bot={bot} sessionId={sessionId} initialTask={node.data.task} messageId={node.data.messageId} actions={actions} t={t} />;
+            bot={bot} historical={historical} sessionId={sessionId} initialTask={node.data.task} messageId={node.data.messageId} actions={actions} t={t} />;
         });
       yield scope.uiConversation.events.register(definition);
     }, 'dsh-bot: dispatch message card')), 'dsh-bot: dispatch chat slot');

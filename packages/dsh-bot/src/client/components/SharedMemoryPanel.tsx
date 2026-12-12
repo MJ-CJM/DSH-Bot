@@ -1,4 +1,5 @@
 import { useSettingsDraft } from './SettingsNavigation.js';
+import { invalidateMainChats } from '../main-chat-state.js';
 import { SegmentedTabs, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives';
 import { useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { DshBotMemoryRemoteMethods } from '../../shared/remote-contract.js';
@@ -78,10 +79,12 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
     },
     async choose(choice) {
       const result = await binding.remote().chooseForget(choice); if (!result.ok) throw result.error;
+      invalidateMainChats();
       setCleanups(old => [...old.filter(r => r.id !== result.value.id), result.value]); await binding.refresh(); return result.value;
     },
     async retry(id) {
       const result = await binding.remote().retryCleanup(id); if (!result.ok) throw result.error;
+      invalidateMainChats();
       setCleanups(old => [...old.filter(r => r.id !== id), result.value]); await binding.refresh();
     },
   };

@@ -7,28 +7,41 @@ export type ProviderVerification = (id: Executor, provider: SubagentProvider) =>
 
 export class DispatchProviders {
   private bindings = new Map<Executor, OfficialBinding>();
-  private releases: (() => unknown)[] = [];
+  private releases = new Map<Executor, () => unknown>();
   private mounting?: Promise<void>;
   private closed = false;
   constructor(private native: () => SubagentRuntime | undefined,
     private verification: ProviderVerification = () => undefined) {}
-  mount(ctx: Context, config: { codexModel?: string; claudeCodeModel?: string }) {
-    this.mounting ??= Promise.all(executorIds.map(async id => {
+  mount(ctx: Context, config: { codexModel?: string; claudeCodeModel?: string }, refresh = false) {
+    if (refresh && !this.closed) {
+      // Retry missing registrations without disturbing a live, attested object.
+      const previous = this.mounting;
+      this.mounting = previous?.then(() => this.mountMissing(ctx, config)) ?? this.mountMissing(ctx, config);
+    }
+    this.mounting ??= this.mountMissing(ctx, config);
+    return this.mounting;
+  }
+  private mountMissing(ctx: Context, config: { codexModel?: string; claudeCodeModel?: string }) {
+    return Promise.all(executorIds.map(async id => {
+      if (this.closed || this.bindings.has(id)) return;
       try {
+        const releasePrevious = this.releases.get(id);
+        if (releasePrevious) { await releasePrevious(); this.releases.delete(id); }
+        if (this.closed) return;
         const release = await mountOfficial(ctx, id, (id === 'codex' ? config.codexModel : config.claudeCodeModel)?.trim() || undefined, value => {
           if (value && !this.closed) this.bindings.set(id, value);
           else this.bindings.delete(id);
         });
-        if (release) this.releases.push(release);
+        if (release) this.releases.set(id, release);
       } catch { ctx.logger.warn('[dsh-bot] Official dispatch connector unavailable', { id }); }
     })).then(() => {});
-    return this.mounting;
   }
   async close() {
     this.closed = true;
     this.bindings.clear();
     await this.mounting;
-    await Promise.allSettled(this.releases.splice(0).map(release => release()));
+    await Promise.allSettled([...this.releases.values()].map(release => release()));
+    this.releases.clear();
   }
   lookup(id: Executor) {
     const official = this.bindings.get(id);

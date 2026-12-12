@@ -32,9 +32,11 @@ export class ForgetRunner {
       expectedRevision: preview.revision, forgetEpoch: this.kernel.epoch + 1 }, async () => {
       if (this.stopped) throw new Error('Memory cleanup is stopping');
       await this.previews.validate(input.previewRevision);
+      const blockedHeads = await this.io.captureHeads?.(preview);
+      if (this.io.captureHeads) this.previews.validateExternal(input.previewRevision);
       await this.save({ id, targets: preview.targets, sessionIds: preview.sessionIds, epoch: this.kernel.epoch + 1,
         revision: preview.revision, choice: input.choice, phase: 'intent', reasons: [], historyVerified: [], copiesVerified: false,
-        blockedHeads: await this.io.captureHeads?.(preview), pendingInbox: preview.pendingMessages > 0 });
+        blockedHeads, pendingInbox: preview.pendingMessages > 0 });
     });
     this.previews.clear();
     await this.phase(id, 'stopped');

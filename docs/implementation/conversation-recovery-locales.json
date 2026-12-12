@@ -7,7 +7,8 @@
     "capabilities.freshConversation": "Start a new main conversation",
     "capabilities.freshConfirm": "Start a new main conversation? Your Bot, memories, and old conversation are kept. Existing background tasks and schedules still belong to the old conversation. No history or data is moved automatically.",
     "capabilities.freshHint": "A new conversation can separate new work from an old conversation's unclassified sources. Tool restrictions following memory forgetting still apply. The old conversation remains available.",
-    "capabilities.freshError": "Could not start a new main conversation. Refresh its status and try again; your current draft is kept."
+    "capabilities.freshError": "Could not start a new main conversation. Refresh its status and try again; your current draft is kept.",
+    "capabilities.freshBusy": "A task is still running or unconfirmed. Stop it in the current chat, wait for it to finish, or check its status in the task panel before starting a new chat."
   },
   "zh": {
     "capabilities.dataFlow": "对话数据范围",
@@ -17,6 +18,7 @@
     "capabilities.freshConversation": "开启新的主对话",
     "capabilities.freshConfirm": "开启新的主对话？将保留 Bot、记忆及旧会话。现有后台任务和定时任务仍属于旧会话，不会自动搬移历史或数据。",
     "capabilities.freshHint": "旧对话含未分类来源时，可开启新主对话处理新工作。记忆遗忘后的整体工具限制仍然保留，旧会话仍可访问。",
-    "capabilities.freshError": "暂时无法开启新主对话，请刷新状态后重试。当前草稿已保留。"
+    "capabilities.freshError": "暂时无法开启新主对话，请刷新状态后重试。当前草稿已保留。",
+    "capabilities.freshBusy": "还有任务在执行或等待核对。请先在当前主聊停止任务、等它完成，或在任务面板核对状态，再新建主对话。"
   }
 }

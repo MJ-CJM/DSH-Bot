@@ -4,11 +4,12 @@ import { describe, expect, it, vi } from 'vitest';
 import { CodexThread } from '../src/host/external-dispatch/codex-thread.js';
 
 const projectPolicy = { type: 'workspaceWrite', writableRoots: [], networkAccess: false, excludeTmpdirEnvVar: true, excludeSlashTmp: true };
-function fixture(sandbox: object = { type: 'readOnly', networkAccess: false }, cwd = '/project') {
+function fixture(sandbox: object = { type: 'readOnly', networkAccess: false }, cwd = '/project',
+  timing: { chatMaxDurationMs?: number; chatInterruptTimeoutMs?: number } = {}) {
   const id = '9117a193-a63e-49b3-ba82-60c462adde09';
   let notify!: (method: string, params: Record<string, unknown>) => void;
   let ask!: (method: string, params: Record<string, unknown>) => Promise<unknown>;
-  let email = 'first@example.invalid';
+  let email: string | undefined = 'first@example.invalid';
   let tools: unknown[] = [];
   const calls: string[] = [];
   const params = new Map<string, object>();
@@ -18,7 +19,7 @@ function fixture(sandbox: object = { type: 'readOnly', networkAccess: false }, c
     async request(method: string, requestParams: object) {
       calls.push(method);
       params.set(method, requestParams);
-      if (method === 'account/read') return { account: { type: 'chatgpt', email } };
+      if (method === 'account/read') return { account: email ? { type: 'chatgpt', email } : null };
       if (method === 'config/read') return { config: {} };
       if (method === 'mcpServerStatus/list') return { data: tools };
       if (method === 'thread/start') return { cwd, model: 'test', modelProvider: 'openai', approvalPolicy: 'never',
@@ -28,12 +29,63 @@ function fixture(sandbox: object = { type: 'readOnly', networkAccess: false }, c
     },
   };
   const child = { stdout: new PassThrough(), done: new Promise(() => {}), terminate: vi.fn() };
-  const session = new CodexThread(child as unknown as SubprocessHandle, wire, 5000);
+  const session = new CodexThread(child as unknown as SubprocessHandle, wire, 5000, timing);
   return { session, calls, params, child, id, ask: (method: string, data: Record<string, unknown>) => ask(method, data),
     notify: (method: string, data: Record<string, unknown>) => notify(method, data), account: () => { email = 'other@example.invalid'; },
+    logout: () => { email = undefined; },
     enableTool: () => { tools = [{ runtimeStatus: 'connected', tools: { send: {} } }]; } };
 }
 describe('live Codex thread', () => {
+  it('reports a signed-out account distinctly, including loss of the account after binding', async () => {
+    const first = fixture(), second = fixture();
+    try {
+      first.logout();
+      await expect(first.session.open('/project', 'test')).rejects.toMatchObject({ code: 'dsh-bot/codex-sign-in-required' });
+      expect(first.calls).not.toContain('thread/start');
+      await second.session.open('/project', 'test');
+      second.logout();
+      await expect(second.session.validate()).rejects.toMatchObject({ code: 'dsh-bot/codex-sign-in-required' });
+      expect(second.child.terminate).toHaveBeenCalledOnce();
+      expect(second.calls).not.toContain('turn/start');
+    } finally { first.session.close(); second.session.close(); }
+  });
+  it('counts only matching progress, interrupts idle work once and waits for a terminal receipt', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    try {
+      await f.session.open('/project', 'test');
+      const progress = vi.fn();
+      const turn = f.session.send('test', new AbortController().signal, () => {}, progress);
+      await vi.advanceTimersByTimeAsync(4000);
+      f.notify('item/started', { threadId: f.id, turnId: 'round', item: { type: 'fileChange', path: 'private' } });
+      expect(progress.mock.calls).toEqual([['thinking'], ['editing']]);
+      await vi.advanceTimersByTimeAsync(4000);
+      expect(f.calls).not.toContain('turn/interrupt');
+      f.notify('item/commandExecution/outputDelta', { threadId: f.id, turnId: 'old', delta: 'secret' });
+      await vi.advanceTimersByTimeAsync(1100);
+      expect(f.calls.filter(name => name === 'turn/interrupt')).toHaveLength(1);
+      expect(f.child.terminate).not.toHaveBeenCalled();
+      f.notify('turn/completed', { threadId: f.id, turn: { id: 'round', status: 'interrupted' } });
+      expect(await turn).toMatchObject({ state: 'stopped', output: '' });
+    } finally { f.session.close(); vi.useRealTimers(); }
+  });
+  it('bounds an active turn and closes an unacknowledged interrupt without faking success', async () => {
+    vi.useFakeTimers();
+    const f = fixture(undefined, '/project', { chatMaxDurationMs: 6000, chatInterruptTimeoutMs: 1000 });
+    try {
+      await f.session.open('/project', 'test');
+      const turn = f.session.send('test', new AbortController().signal, () => {});
+      const rejected = expect(turn).rejects.toThrow('unavailable');
+      await vi.advanceTimersByTimeAsync(4000);
+      f.notify('item/commandExecution/outputDelta', { threadId: f.id, turnId: 'round', delta: 'private' });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(f.calls).toContain('turn/interrupt');
+      expect(f.child.terminate).not.toHaveBeenCalled();
+      await vi.advanceTimersByTimeAsync(1000);
+      await rejected;
+      expect(f.child.terminate).toHaveBeenCalledOnce();
+    } finally { f.session.close(); vi.useRealTimers(); }
+  });
   it('checks the approved project, disables additional roots and keeps write scope on its live thread', async () => {
     const f = fixture(projectPolicy);
     await f.session.open('/project', 'test', 'workspace-write');

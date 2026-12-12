@@ -1,4 +1,5 @@
 import { dispatchOperation, dispatchPage } from './external-dispatch.js';
+import { dispatchSummaryPage, dispatchSummaryRequest } from './dispatch-summary.js';
 import { fileOperation, filePage } from './bot-files.js';
 import { z } from 'zod';
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info';
@@ -7,7 +8,11 @@ import { rootInstructionsSchema } from './memory-forget.js';
 import { botKeySchema } from './identity.js';
 export const skillName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 export const capabilityRequest = z.discriminatedUnion('action', [
+  dispatchSummaryRequest,
   z.strictObject({ action: z.literal('dispatch'), bot: botKeySchema, operation: dispatchOperation }),
+  z.strictObject({ action: z.literal('dispatchOwner'), sessionId: z.string().min(1),
+    commandId: z.string().min(1).optional(), messageId: z.string().min(1).optional() })
+    .refine(r => !!r.commandId !== !!r.messageId),
   z.strictObject({ action: z.literal('fileLocations'), bot: botKeySchema }),
   z.strictObject({ action: z.literal('files'), bot: botKeySchema, operation: fileOperation }),
   z.strictObject({ action: z.literal('models') }),
@@ -36,7 +41,8 @@ export type WorkspaceSummary = z.output<typeof workspaceSummary>;
 const fileLocations = z.object({ kind: z.literal('fileLocations'), home: z.string().nullable(), files: z.string().nullable() });
 export type BotFileLocations = z.output<typeof fileLocations>;
 export const capabilityResult = z.discriminatedUnion('kind', [
-  dispatchPage, workspaceSummary, filePage, fileLocations,
+  dispatchPage, dispatchSummaryPage, workspaceSummary, filePage, fileLocations,
+  z.object({ kind: z.literal('dispatchOwner'), bot: botKeySchema }),
   z.object({ kind: z.literal('models'), providers: z.array(z.object({ id: z.string(), name: z.string(), available: z.boolean(), models: z.array(model) })) }),
   z.object({ kind: z.literal('modelInfo'), model: model.extend({ reasoning: z.object({ efforts: z.array(z.object({ id: z.string(), name: z.string() })) }).optional() }) }),
   z.object({ kind: z.literal('conversation'), sessionId: z.string().min(1) }),

@@ -1,16 +1,25 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
+import {
+  Button,
+  IconFolderOpenOutlineRegular,
+  IconSendOutlineRegular,
+  IconStopFillRegular,
+} from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { InputState, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { BotCatalog, BotCatalogEntry } from './state.js';
 import type { DispatchActions } from './components/ExternalDispatch.js';
-import { MainChatActions, type Quotation } from './components/MainChatActions.js';
-import { MainChatEngine } from './components/MainChatEngine.js';
+import { MainChatToolbarMenu } from './components/MainChatActions.js';
+import { Recovery } from './components/ChatReceipt.js';
+import { EngineDialog } from './components/MainChatEngine.js';
 import { mainChatState, useMainChatState } from './main-chat-state.js';
-import { draftKey, knownMain, lastOperation, payloadFingerprint, readDraft, rememberMain, reserveOperation, writeDraft } from './main-chat-draft.js';
+import { codexSetupError, draftBudget, draftKey, quotationSource, knownMain, lastOperation, payloadFingerprint, readDraft,
+  rememberMain, reserveOperation, sendDisposition, writeDraft, type Quotation } from './main-chat-draft.js';
+import { watchMainChatQuote } from './main-chat-handoff.js';
+import { hasOperationCode } from '../shared/operation-errors.js';
 import { useStyleSheet } from './use-style-sheet.js';
 import css from './styles/main-chat.module.css?inline';
 import styles from './styles/main-chat.module.css';
@@ -30,98 +39,257 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
   const input = inputFor(ctx, sessionId);
   const editor = useSyncExternalStore<InputState | undefined>(input?.state.subscribe ?? idleSubscribe, input?.state.getSnapshot ?? emptySnapshot);
   const text = editor?.draft ?? '';
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const key = draftKey(entry.bot, sessionId);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(false);
+  const budgetId = useId();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<'engine.sendError' | 'engine.sendRejected' | 'engine.quoteChanged' |
+    'engine.sendFailed' | ReturnType<typeof codexSetupError>>();
+  const [checked, setChecked] = useState<{ id: string; retry: boolean }>();
+  const [projectDialog, setProjectDialog] = useState<string>();
   const [, redraw] = useState(0);
-  const [quote, setQuote] = useState<{ target: string; value: Quotation }>();
-  const chat = entry.bot.allowedExecutors?.includes('codex') ? page?.chat : undefined;
+  const [quote, setQuote] = useState<{ target: string; value: Quotation; epoch: number }>();
+  const chat = entry.bot.allowedExecutors?.includes('codex') && page?.chat?.id === page?.preference?.id ? page?.chat : undefined;
   const target = page?.preference ? chat?.id : page ? 'dsh' : undefined;
   const visibleQuote = quote && quote.target === chat?.id &&
-    page?.rows.some(r => !r.chatId && r.id === quote.value.id && r.state === 'completed' && r.output?.includes(quote.value.excerpt)) ? quote.value : undefined;
+    page && quotationSource(page, entry.bot, sessionId, quote.value)?.memoryEpoch === quote.epoch ? quote.value : undefined;
+  const budget = draftBudget(page, text, visibleQuote);
+  useEffect(() => { if (projectDialog !== page?.preference?.id) setProjectDialog(undefined); }, [projectDialog, page?.preference?.id]);
+  useEffect(() => quote ? store.pin(`id:${quote.value.id}`) : undefined, [store, quote]);
   useEffect(() => { if (quote && !visibleQuote) setQuote(undefined); }, [quote, visibleQuote]);
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(Math.max(text ? el.scrollHeight : 44, 44), 180)}px`;
+  }, [text]);
   const locked = useRef(false);
   let draft: ReturnType<typeof readDraft>;
   try { draft = readDraft(key); } catch { /* Gate adopted drafts and submits when storage is unavailable. */ }
   const held = !!text && draft?.target !== target;
-  const active = page?.rows.find(row => chat && row.chatId === chat.id && ['accepted','running','stopping'].includes(row.state));
+  const pending = !held && draft?.pending;
+  const recovery = pending && pending.id === checked?.id ? checked : undefined;
+  const quoteTarget = held || busy || pending ? undefined : chat?.id;
+  const attach = useCallback((destination: string, value: Quotation) => {
+    const latest = store.get().page;
+    if (locked.current || destination !== quoteTarget || latest?.chat?.id !== destination ||
+        latest.preference?.id !== destination) return false;
+    const source = quotationSource(latest, entry.bot, sessionId, value);
+    if (!source) return false;
+    setQuote({ target: destination, value, epoch: source.memoryEpoch });
+    return true;
+  }, [quoteTarget, store, entry.bot, sessionId]);
+  useEffect(() => {
+    if (!quoteTarget) return;
+    return watchMainChatQuote(sessionId, (destination, value) => {
+      if (!attach(destination, value)) return false;
+      textareaRef.current?.focus();
+      return true;
+    });
+  }, [sessionId, quoteTarget, attach]);
+  const active = page?.rows.find(row => chat && row.chatId === chat.id && ['accepted', 'running', 'stopping'].includes(row.state));
   function bindDraft() {
-    if (!target || !page) return;
+    if (!target || !page || busy) return;
     try {
       writeDraft(key, { target, after: lastOperation(page.rows, target) });
-      setQuote(undefined); setError(false); redraw(n => n + 1); routeChanged();
-    } catch { setError(true); }
+      if (held) setQuote(undefined);
+      setError(undefined); setChecked(undefined); redraw(n => n + 1); routeChanged();
+      textareaRef.current?.focus();
+    } catch { setError('engine.sendError'); }
   }
   function edit(value: string) {
-    if (!input || !chat || !page || held || busy) return;
+    if (!input || !chat || !page || held || busy || pending) return;
     try {
       if (value && !text) writeDraft(key, { target: chat.id, after: lastOperation(page.rows, chat.id) });
-      if (!value && !draft?.pending) writeDraft(key);
+      if (!value) writeDraft(key);
+      setError(undefined); setChecked(undefined);
       input.setDraft(value);
-    } catch { setError(true); }
+    } catch { setError('engine.sendError'); }
   }
-  async function submit(stop: boolean) {
+  async function submit(intent: 'stop' | 'send' | 'check' | 'retry') {
     if (locked.current || !chat || !input || !editor) return;
-    if (!stop && (!text.trim() || held || editor.attachmentIds.length || editor.phase !== 'plain')) return;
-    locked.current = true; setBusy(true); setError(false);
+    if (intent !== 'stop' && (!text.trim() || held || editor.attachmentIds.length || editor.phase !== 'plain')) return;
+    if (intent === 'retry' && !recovery?.retry) return;
+    locked.current = true; setBusy(true); setError(undefined); setChecked(undefined);
     try {
-      if (stop) { if (active) await store.request({ op: 'cancel', id: active.id }); return; }
+      if (intent === 'stop') { if (active) await store.request({ op: 'cancel', id: active.id }); return; }
       const origin = readDraft(key);
-      if (!origin || origin.target !== chat.id) throw new Error('Draft belongs to another engine');
-      const fresh = await store.request({ op: 'list' });
+      if (!origin || origin.target !== chat.id) return;
+      if (intent === 'send' ? origin.pending : !origin.pending) return;
+      const fresh = await store.request({ op: 'list', sessionId,
+        visible: origin.pending ? ['operation:' + origin.pending.id] : [] });
       if (fresh.chat?.id !== chat.id || fresh.preference?.id !== chat.id) throw new Error('Binding changed');
-      const accepted = (id: string, rows: typeof fresh.rows) => rows.some(row =>
-        row.operationId === id && row.chatId === chat.id && row.state !== 'review');
-      const clear = () => {
-        if (readDraft(key)?.target !== chat.id || input.state.getSnapshot().draft !== text) return;
-        input.setDraft(''); writeDraft(key); setQuote(undefined);
-      };
-      // Reading an existing receipt is sufficient after a lost response, even
-      // if its optional quotation did not survive the window restart.
       const textFingerprint = await payloadFingerprint(text);
-      if (origin.pending && accepted(origin.pending.id, fresh.rows)) {
-        if (origin.pending.textFingerprint === textFingerprint) clear();
-        else { writeDraft(key); redraw(n => n + 1); }
+      const fingerprint = visibleQuote ? await payloadFingerprint(text, visibleQuote) : textFingerprint;
+      const operationId = origin.pending?.id ?? await reserveOperation(key, origin, fingerprint);
+      const stillEditing = () => {
+        const current = readDraft(key);
+        return current?.target === chat.id && current.after === origin.after && input.state.getSnapshot().draft === text &&
+          (!current.pending || current.pending.id === operationId);
+      };
+      if (!stillEditing()) return;
+      const reconcile = (rows: typeof fresh.rows) => {
+        const disposition = sendDisposition(rows.find(row => row.operationId === operationId && row.chatId === chat.id));
+        if (disposition === 'missing') return false;
+        if (!stillEditing()) return true;
+        if (disposition === 'unresolved') {
+          setError('engine.sendError');
+        } else if (disposition === 'rejected') {
+          // Retain the draft. A corrected send must not reuse the rejected operation.
+          writeDraft(key, { target: chat.id, after: lastOperation(rows, chat.id) });
+          setError('engine.sendFailed');
+        } else {
+          if (!origin.pending || origin.pending.textFingerprint === textFingerprint) {
+            input.setDraft(''); setQuote(undefined);
+          }
+          writeDraft(key); redraw(n => n + 1);
+        }
+        return true;
+      };
+      // Checking a lost reply must never dispatch, even if the first request was never admitted.
+      if (reconcile(fresh.rows)) return;
+      const validQuote = !quote || (visibleQuote && quotationSource(fresh, entry.bot, sessionId, visibleQuote)?.memoryEpoch === quote.epoch);
+      if (intent === 'check') {
+        setChecked({ id: operationId, retry: !!validQuote && origin.pending?.fingerprint === fingerprint });
         return;
       }
-      if (quote && (!visibleQuote || !fresh.rows.some(r => !r.chatId && r.id === quote.value.id && r.output?.includes(quote.value.excerpt))))
-        throw new Error('Quotation changed');
-      const fingerprint = await payloadFingerprint(text, visibleQuote);
-      const operationId = await reserveOperation(key, origin, fingerprint);
-      if (input.state.getSnapshot().draft !== text || readDraft(key)?.target !== chat.id) throw new Error('Draft changed');
+      if (!validQuote) { setError('engine.quoteChanged'); return; }
+      if (draftBudget(fresh, text, visibleQuote).over) return;
+      if (origin.pending && (origin.pending.fingerprint !== fingerprint || origin.pending.id !== recovery?.id)) return;
       writeDraft(key, { ...origin, pending: { id: operationId, fingerprint, textFingerprint } });
-      if (accepted(operationId, fresh.rows)) { clear(); return; }
-      const result = await store.request({ op: 'sendChat', sessionId, chatId: chat.id, operationId, text, receipt: visibleQuote });
-      if (!accepted(operationId, result.rows)) throw new Error('Awaiting receipt');
-      clear();
-    } catch { setError(true); }
+      try {
+        const result = await store.request({ op: 'sendChat', sessionId, chatId: chat.id, operationId, text, receipt: visibleQuote });
+        if (!reconcile(result.rows)) setError('engine.sendError');
+      } catch (reason) {
+        // Only a definite refusal may release a pending send without reading the receipt.
+        const setupError = codexSetupError(reason);
+        if (!setupError && !hasOperationCode(reason, 'invalid') && !hasOperationCode(reason, 'message-too-large')) throw reason;
+        if (stillEditing()) {
+          writeDraft(key, { target: chat.id, after: origin.after });
+          setError(setupError ?? 'engine.sendRejected');
+        }
+      }
+    } catch (reason) { setError(codexSetupError(reason) ?? 'engine.sendError'); }
     finally { locked.current = false; setBusy(false); }
   }
-  if (!page) return <div className={styles.composer} role="status">{failed ? t('engine.connectError') : t('bots.loading')}
-    {failed && <Button size="sm" onClick={() => void store.refresh()}>{t('bots.refresh')}</Button>}</div>;
-  const blocked = !input || !chat || held || !!editor?.attachmentIds.length || editor?.phase !== 'plain';
+  if (!page) {
+    return <div className={styles.composer} role="status">
+      <div className={styles.composerBanner}>
+        <p>{failed ? t('engine.connectError') : t('bots.loading')}</p>
+        {failed && <Button size="sm" variant="outline" onClick={() => void store.refresh()}>{t('bots.refresh')}</Button>}
+      </div>
+    </div>;
+  }
+  const blocked = !input || !chat || held || !!editor?.attachmentIds.length || editor?.phase !== 'plain' || (!pending && budget.over);
+  const showBudget = !!chat && !held && budget.max !== undefined && (!!text || !!visibleQuote);
+  const canReconnect = page.chatAvailable && entry.bot.allowedExecutors?.includes('codex');
+  const folderName = chat?.directory.split(/[\\/]/).filter(Boolean).at(-1) ?? chat?.directory;
+  const accessLabel = chat ? t(chat.access === 'workspace-write' ? 'engine.canWrite' : 'engine.readOnly') : undefined;
   return <section className={styles.composer} data-main-chat-composer="" aria-label={t('engine.composer', { name: entry.bot.name })}>
-    <textarea value={text} rows={2} disabled={!input} readOnly={held || !!draft?.pending || busy} placeholder={t('engine.composer', { name: entry.bot.name })}
-      aria-label={t('engine.composer', { name: entry.bot.name })} onChange={e => edit(e.target.value)}
+    {!!page.unresolved?.length && <Recovery bot={entry.bot} sessionId={sessionId} actions={actions} page={page} t={t} />}
+    <textarea
+      ref={textareaRef}
+      value={text}
+      rows={1}
+      disabled={!input}
+      readOnly={!chat || held || !!pending || busy}
+      aria-describedby={showBudget ? budgetId : undefined}
+      aria-invalid={showBudget && budget.over || undefined}
+      placeholder={t('engine.composer', { name: entry.bot.name })}
+      aria-label={t('engine.composer', { name: entry.bot.name })}
+      onChange={e => edit(e.target.value)}
       onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
-          e.preventDefault(); if (!active && !busy && !blocked) void submit(false);
+          e.preventDefault(); if (!active && !busy && !blocked && !e.repeat) void submit(pending ? 'check' : 'send');
         }
-      }} />
-    {held && target && <div role="status"><p>{t('engine.heldDraft')}</p>
-      <Button size="sm" onClick={bindDraft}>{t('engine.adoptDraft', { name: target === 'dsh' ? 'DSH' : 'Codex' })}</Button></div>}
-    {error && <p role="alert">{t('engine.sendError')}</p>}
-    {!chat && page.preference && <p className={styles.hint}>{t(page.chatAvailable && entry.bot.allowedExecutors?.includes('codex') ? 'engine.reconnect' : 'engine.codexUnavailable')}</p>}
+      }}
+    />
+    {held && target && (
+      <div className={styles.composerBanner} role="status">
+        <p>{t('engine.heldDraft')}</p>
+        <Button size="sm" variant="outline" onClick={bindDraft}>{t('engine.adoptDraft', { name: target === 'dsh' ? 'DSH' : 'Codex' })}</Button>
+      </div>
+    )}
+    {error && <p className={styles.errorBanner} role="alert">{t(error)}</p>}
+    {recovery && chat && !active && <div className={styles.composerBanner} role="status">
+      <p>{t(recovery.retry ? 'engine.noReceipt' : 'engine.changedPayload')}</p>
+      <Button size="sm" disabled={busy} onClick={bindDraft}>{t('engine.editDraft')}</Button>
+      {recovery.retry && <Button size="sm" variant="outline" disabled={busy || blocked || budget.over}
+        onClick={() => void submit('retry')}>{t('engine.retrySend')}</Button>}
+    </div>}
+    {!chat && page.preference && <div className={styles.composerBanner} role="status">
+      <p>{t(canReconnect ? 'engine.reconnect' : 'engine.codexUnavailable')}</p>
+      {canReconnect && <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setProjectDialog(page.preference?.id)}>
+        {t('engine.reconnectAction')}
+      </Button>}
+    </div>}
     {!!editor?.attachmentIds.length && <p className={styles.hint}>{t('engine.textOnly')}</p>}
-    {visibleQuote && <details><summary>{t('mainChat.receipt')}</summary><pre className={styles.excerpt}>{visibleQuote.excerpt}</pre>
-      <Button size="sm" onClick={() => setQuote(undefined)}>{t('engine.removeQuote')}</Button></details>}
+    {visibleQuote && (
+      <details className={styles.quoteChip}>
+        <summary>{t('mainChat.receipt')}</summary>
+        <pre className={styles.quotePreview}>{visibleQuote.excerpt}</pre>
+        <div className={styles.quoteChipHeader}>
+          <Button size="sm" variant="outline" disabled={!!pending || busy} onClick={() => setQuote(undefined)}>{t('engine.removeQuote')}</Button>
+        </div>
+      </details>
+    )}
+    {showBudget && <div id={budgetId} className={styles.budget} data-over={budget.over || undefined}>
+      {budget.shared > 0 && <span>{t('engine.sharedCost', { count: budget.shared })}</span>}
+      <span>{t('engine.charCount', { used: budget.used, max: budget.max })}</span>
+      {budget.over && <strong role="alert">{t('engine.overLimit', { count: budget.used - (budget.max ?? 0) })}</strong>}
+    </div>}
     <div className={styles.toolbar}>
-      {!!entry.bot.allowedExecutors?.length && <MainChatActions key={target ?? ''} bot={entry.bot} actions={actions} page={page} sessionId={sessionId}
-        onQuote={chat ? value => setQuote({target: chat.id, value}) : undefined} t={t} />}
-      <MainChatEngine bot={entry.bot} sessionId={sessionId} actions={actions} t={t} />
-      {chat && <span className={styles.hint} title={chat.directory}>{chat.directory.split(/[\\/]/).filter(Boolean).at(-1)} · {t(chat.access === 'workspace-write' ? 'engine.canWrite' : 'engine.readOnly')}</span>}
-      <Button size="sm" disabled={busy || (active ? active.state === 'stopping' : blocked || !text.trim())}
-        onClick={() => void submit(!!active)}>{t(active ? (active.state === 'stopping' ? 'engine.stopping' : 'engine.stop') : draft?.pending ? 'engine.checkSend' : 'engine.send')}</Button>
+      <div className={styles.toolbarLeading}>
+        <MainChatToolbarMenu
+          key={target ?? ''}
+          busy={busy}
+          bot={entry.bot}
+          sessionId={sessionId}
+          actions={actions}
+          page={page}
+          onQuote={quoteTarget ? value => attach(quoteTarget, value) : undefined}
+          t={t}
+        />
+        {chat && (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            className={styles.contextChip}
+            disabled={!!active || busy}
+            title={`${chat.directory} · ${accessLabel}`}
+            onClick={() => setProjectDialog(chat.id)}
+          >
+            <IconFolderOpenOutlineRegular size={13} />
+            <span className={styles.contextChipText}>{folderName} · {accessLabel}</span>
+          </button>
+        )}
+      </div>
+      <div className={styles.toolbarTrailing}>
+        <Button
+          size="sm"
+          variant="primary"
+          className={styles.sendButton}
+          icon={active ? <IconStopFillRegular size={12} /> : <IconSendOutlineRegular size={14} />}
+          disabled={busy || (active ? active.state === 'stopping' : blocked || !text.trim())}
+          onClick={() => void submit(active ? 'stop' : pending ? 'check' : 'send')}
+        >
+          {t(active ? (active.state === 'stopping' ? 'engine.stopping' : 'engine.stop') : pending ? 'engine.checkSend' : 'engine.send')}
+        </Button>
+      </div>
     </div>
+    {projectDialog && projectDialog === page.preference?.id && (
+      <EngineDialog
+        bot={entry.bot}
+        sessionId={sessionId}
+        actions={actions}
+        store={store}
+        page={page}
+        failed={failed}
+        initialTarget="codex"
+        onClose={() => setProjectDialog(undefined)}
+        t={t}
+      />
+    )}
   </section>;
 }
 const idleSubscribe = () => () => {};
@@ -216,6 +384,6 @@ export function registerCodexMainChat(ctx: Context, catalog: BotCatalog, actions
   }, function Engine({ sessionId, t }: PropsRuntime<'conversation.input.left'> & Locale) {
     useSyncExternalStore(catalog.observe, catalog.getSnapshot);
     const row = owner(sessionId);
-    return row ? <>{!!row.bot.allowedExecutors?.length && <MainChatActions bot={row.bot} sessionId={sessionId} actions={actions} t={t} />}<MainChatEngine bot={row.bot} actions={actions} sessionId={sessionId} t={t} /></> : null;
+    return row ? <MainChatToolbarMenu bot={row.bot} sessionId={sessionId} actions={actions} t={t} /> : null;
   })), 'dsh-bot: native composer engine settings');
 }

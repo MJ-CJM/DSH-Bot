@@ -6,6 +6,10 @@ import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 import { BOT_PANEL_ID, BOT_PANEL_KIND, BotRightPanel, panelEntry, type BotRightPanelProps } from '../../src/client/components/BotRightPanel.js';
 import type { SessionBotBadgeProps } from '../../src/client/components/SessionBotBadge.js';
+import { ChatEngineProfile } from '../../src/client/components/BotMaterialsWorkspace.js';
+import { mainChatState } from '../../src/client/main-chat-state.js';
+import type { DispatchActions } from '../../src/client/components/ExternalDispatch.js';
+import type { DispatchPage } from '../../src/shared/external-dispatch.js';
 import type { BotCatalogEntry } from '../../src/client/state.js';
 import { capabilityRequest } from '../../src/shared/capabilities-contract.js';
 import { botKeySchema } from '../../src/shared/identity.js';
@@ -52,6 +56,44 @@ afterEach(async () => {
 });
 
 describe('Compact Bot details preview', () => {
+  it.each(['en', 'zh'] as const)('distinguishes the current Codex grants, stale preference and DSH defaults (%s)', async language => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const labels = language === 'zh' ? zh.ui : en.ui;
+    const record = bot({ id: 'researcher', name: 'Researcher', allowedExecutors: ['codex'],
+      persona: { prefix: 'role details' }, workInstructions: 'work details' });
+    const container = document.createElement('div'), root = createRoot(container);
+    cleanups.push(async () => { await act(async () => root.unmount()); });
+    const chat = { id: 'codex-1', account: 'owner@example.invalid', model: 'connected-model', directory: '/chosen-project',
+      sources: [], access: 'workspace-write' as const, includeRole: true, includeInstructions: false, contextSent: false };
+    let page: DispatchPage = { kind: 'dispatch', enabled: true, online: true, previewChars: 50, connections: [], rows: [], sessionId: 'main',
+      chatAvailable: true, chat, preference: { id: chat.id, directory: chat.directory, bot: { botId: record.id, botCreatedAt: record.createdAt } } };
+    const actions: DispatchActions = { request: async () => page, watch: () => () => {}, allow: async () => {} };
+    const store = mainChatState(actions, record, 'main');
+    await act(async () => { root.render(<ChatEngineProfile bot={record} sessionId="main" actions={actions}
+      t={key => (labels as Record<string, string>)[key] ?? key} />); });
+    expect(container.textContent).toContain(chat.model);
+    expect(container.textContent).toContain(chat.directory);
+    expect(container.textContent).toContain(labels['dispatch.workspace-write']);
+    expect(container.textContent).toContain(labels['profile.shareOnFirstTurn']);
+    expect(container.textContent).toContain(labels['profile.notShared']);
+    expect(container.textContent).not.toContain(chat.account);
+    page = { ...page, chat: { ...chat, contextSent: true } };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain(labels['profile.sharedOnFirstTurn']);
+    page = { ...page, chat: undefined };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain(labels['engine.reconnect']);
+    expect(container.textContent).not.toContain(chat.directory);
+    expect(container.textContent).not.toContain(labels['dispatch.workspace-write']);
+    page = { ...page, chatAvailable: false };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain(labels['engine.codexUnavailable']);
+    expect(container.querySelector('button')).not.toBeNull();
+    page = { ...page, preference: undefined };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain('DSH');
+    expect(container.textContent).not.toContain('Codex');
+  });
   it.each(['en', 'zh'] as const)('opens native details for its own Bot from history and the blank composer (%s)', async language => {
     const dictionary = language === 'zh' ? zh.ui : en.ui;
     const app = await mount(language);
@@ -343,16 +385,18 @@ describe('Bot details in the native right sidebar', () => {
     suggestions = [suggestion];
     await tick();
     expect(panel.container.textContent).toContain(suggestion.title);
-    expect(panel.container.textContent).toContain(en.ui['botPanel.taskGroup.decide']);
+    expect(panel.container.textContent).toContain(en.ui['workReview.pending']);
     await click(button(panel.container, en.ui['botPanel.overview']));
     const overview = panel.container.querySelector('[data-bot-panel-overview]');
-    expect(overview?.textContent).toContain(en.ui['botPanel.taskGroup.decide']);
+    expect(overview?.textContent).toContain(en.ui['workReview.pending']);
     expect(overview?.querySelector('details')?.open).toBe(false);
-    await click(button(panel.container, en.ui['botPanel.viewTasks']));
+    await click(button(panel.container, en.ui['workReview.focus'] + ' ›'));
     expect(selectedTab(panel.container)).toBe(en.ui['botPanel.tasks']);
     expect(status).toHaveBeenCalledTimes(2);
 
-    await click(button(panel.container, `${suggestion.title}${en.ui['botPanel.taskSuggestion']}`));
+    const decisionRow = panel.container.querySelector<HTMLButtonElement>('[data-bot-work-row="alpha-decision"]');
+    if (!decisionRow) throw new Error('Missing alpha-decision');
+    await click(decisionRow);
     await app.remountPage();
     expect(app.container.querySelector('[data-bot-detail]')?.getAttribute('data-bot-detail')).toBe(alpha.botId);
     expect(selectedTab(app.container)).toBe(en.ui['detail.work']);
@@ -378,19 +422,24 @@ describe('Bot details in the native right sidebar', () => {
     expect(app.container.querySelector('[data-proactive-ci-feed]')?.textContent).toContain(en.ui['proactive.feed.revoked']);
     expect(panel.container.textContent).toContain(delivery.title);
     expect(panel.container.textContent).not.toContain('Other Bot private work');
-    await click(button(panel.container, `${delivery.title}${en.ui['proactive.state.delivered']}`));
+    const deliveryRow = panel.container.querySelector<HTMLButtonElement>('[data-bot-work-row="alpha-assignment"]');
+    if (!deliveryRow) throw new Error('Missing alpha-assignment');
+    await click(deliveryRow);
+    await click(button(panel.container, en.ui['workReview.origin']));
     expect(document.activeElement?.getAttribute('data-proactive-ticket')).toBe(delivery.ticketId);
+    await click(button(panel.container, '‹ ' + en.ui['workReview.back']));
 
     unavailable = true;
     await tick();
-    expect(panel.container.textContent).toContain(delivery.title);
-    expect(panel.container.textContent).toContain('Refresh failed.');
+    expect(panel.container.textContent).not.toContain(delivery.title);
+    expect(panel.container.textContent).toContain(en.ui['workReview.partial']);
+    expect(panel.container.querySelector('[data-work-pending-count]')).toBeNull();
     const reads = status.mock.calls.length;
     await panel.rerender(runtime(alpha.botId, 1, false));
     await click(button(app.container, en.ui['detail.overview']));
     await tick();
     expect(status).toHaveBeenCalledTimes(reads);
-    expect(panel.container.textContent).toContain(delivery.title); // retained DOM with no active lease
+    expect(panel.container.querySelector('[data-bot-work-list]')).toBeNull(); // release hidden summary
 
     unavailable = false;
     let complete!: (value: Awaited<ReturnType<typeof proactive.status>>) => void;
@@ -398,7 +447,7 @@ describe('Bot details in the native right sidebar', () => {
     await panel.rerender(runtime(alpha.botId, 1));
     await panel.rerender(runtime(beta.botId, 2));
     expect(panel.container.textContent).toContain('Other Bot private work');
-    expect(panel.container.textContent).toContain(en.ui['botPanel.taskGroup.check']);
+    expect(panel.container.textContent).toContain(en.ui['workReview.unknown']);
     expect(panel.container.textContent).not.toContain(delivery.title);
     const suggestionsReads = suggestionsRead.mock.calls.length;
     await act(async () => complete({ ok: true, value: { state: 'ready', capabilities } }));

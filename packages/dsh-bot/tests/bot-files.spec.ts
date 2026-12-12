@@ -19,6 +19,23 @@ async function fixture(test: (home: string, bot: BotRecord, files: BotFiles) => 
 }
 
 describe('generation-owned Bot files', () => {
+  it('exports defaults and configured executors without live authorization, directory paths or credentials', () => fixture(async (_home, bot, files) => {
+    bot.allowedExecutors = ['codex'];
+    bot.defaultCwd = '/PRIVATE_PROJECT';
+    bot.skills.extraDirs = ['/PRIVATE_SKILLS'];
+    bot.model = { provider: 'dsh-provider', model: 'native-model' };
+    bot.channels = [{ kind: 'desktop', target: 'not-exported@example.invalid', credentialRef: 'PRIVATE_CREDENTIAL',
+      policy: { dailyLimit: 0, cooldownSec: 0 } }];
+    const read = async (path: string) => (await files.run(bot, { op: 'read', path }, async () => bot)).file!.content;
+    const config = await read('bot.json');
+    expect(JSON.parse(config)).toMatchObject({ schemaVersion: 2, defaultEngine: 'DSH', dshDefaultModel: bot.model,
+      allowedExecutors: ['codex'], skills: { extraDirectoryCount: 1 } });
+    expect(JSON.parse(config)).not.toHaveProperty('engine');
+    const instructions = await read('AGENTS.md');
+    expect(instructions).toContain('Default engine: DSH');
+    expect(instructions).toContain('first turn of a new connection');
+    expect(config + instructions).not.toMatch(/PRIVATE_|@example\.invalid/);
+  }));
   it('upgrades a managed legacy AGENTS.md and requires explicit recovery of external changes', () => fixture(async (home, bot, files) => {
     const commit = async (text: string, path: 'AGENTS.md' | 'SOUL.md') => {
       expect(path).toBe('AGENTS.md');

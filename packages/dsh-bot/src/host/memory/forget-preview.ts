@@ -1,10 +1,11 @@
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { sameBot } from '../../shared/identity.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { ForgetPreview, ForgetSelection } from '../../shared/memory-forget.js';
 import { forgetSelectionSchema } from '../../shared/memory-forget.js';
 import type { MemoryVersion } from '../../shared/memory-v2.js';
 import type { MemoryKernel } from './op-log.js';
+import { retiresExternalText } from './projection.js';
 
 export interface ForgetInventory {
   sessionIds: string[]; historyNodes: number; summaries: number; copies: number; pendingMessages: number;
@@ -13,7 +14,8 @@ export interface ForgetInventory {
   stamp: unknown; bots?: number;
 }
 export class ForgetPreviews {
-  private readonly pending = new Map<string, { selection: ForgetSelection; preview: ForgetPreview; stamp: unknown; shard?: boolean }>();
+  private readonly pending = new Map<string, { selection: ForgetSelection; preview: ForgetPreview; stamp: unknown; externalStamp: string; shard?: boolean }>();
+  private readonly stampKey = randomBytes(32);
   constructor(private readonly kernel: MemoryKernel, private readonly inventory: () => Promise<ForgetInventory>) {}
   async contribution(memoryId: string): Promise<ForgetPreview> {
     return this.createPreview({ memoryId, mode: 'related' }, true);
@@ -24,10 +26,10 @@ export class ForgetPreviews {
   private async createPreview(selection: ForgetSelection, shard: boolean): Promise<ForgetPreview> {
     const input = forgetSelectionSchema.parse(selection);
     return this.kernel.serial(async () => {
-      const { preview, stamp } = await this.build(input, shard);
+      const { preview, stamp, externalStamp } = await this.build(input, shard);
       // Preview data lives only in the owning Host. Bounded even when callers abandon dialogs.
       if (this.pending.size >= 128) this.pending.delete(this.pending.keys().next().value ?? '');
-      this.pending.set(preview.previewRevision, { selection: input, preview, stamp, shard });
+      this.pending.set(preview.previewRevision, { selection: input, preview, stamp, externalStamp, shard });
       return structuredClone(preview);
     });
   }
@@ -38,9 +40,34 @@ export class ForgetPreviews {
     const next = await this.build(old.selection, old.shard);
     const { previewRevision: _before, ...before } = old.preview;
     const { previewRevision: _after, ...after } = next.preview;
-    if (!isDeepStrictEqual(before, after) || !isDeepStrictEqual(old.stamp, next.stamp))
+    if (!isDeepStrictEqual(before, after) || !isDeepStrictEqual(old.stamp, next.stamp) || old.externalStamp !== next.externalStamp)
       throw new Error('Forget preview changed; preview again');
     return structuredClone(old.preview);
+  }
+  /** Native head capture may await I/O while a dispatch receipt changes. Recheck just before intent. */
+  validateExternal(revision: string): void {
+    if (this.pending.get(revision)?.externalStamp !== this.externalInventory().stamp)
+      throw new Error('External conversation changed; preview again');
+  }
+  private externalInventory() {
+    const epoch = this.kernel.epoch + 1, flows = this.kernel.domain.table('flows');
+    const bots = new Set<string>(), sessions = new Set<string>();
+    const stamp = createHmac('sha256', this.stampKey);
+    let turns = 0, dispatches = 0;
+    for (const [id, row] of this.kernel.domain.table('external_dispatches').entries()) {
+      // A pending review may have only a flow body. Count each dispatch at most once.
+      const envelope = flows.get(row.grantId ?? id)?.envelope;
+      const body = envelope && envelope.binding.epoch < epoch ? envelope.content : undefined;
+      if (!retiresExternalText(row, epoch) && body === undefined) continue;
+      if (row.chatId) turns++;
+      else dispatches++;
+      bots.add(JSON.stringify([row.bot.botId, row.bot.botCreatedAt]));
+      sessions.add(row.sessionId);
+      // Keep only an ephemeral Host-side stamp, including changes that preserve all four counts.
+      stamp.update(JSON.stringify([id, row.bot, row.sessionId, row.chatId, row.memoryEpoch, row.state,
+        row.userText, row.sentText, row.output, row.receiptFingerprint, body]));
+    }
+    return { counts: { turns, dispatches, bots: bots.size, sessions: sessions.size }, stamp: stamp.digest('hex') };
   }
   clear(): void { this.pending.clear(); }
   private async build(selection: ForgetSelection, shard = false) {
@@ -70,14 +97,15 @@ export class ForgetPreviews {
       }
     }
     const inventory = await this.inventory();
+    const external = this.externalInventory();
     return { preview: {
       previewRevision: randomUUID(), ...selection, revision: state.seq,
       targets: [...targets].sort(), sessionIds: [...new Set(inventory.sessionIds)].sort(),
-      affectedBots: inventory.bots, derivatives: targets.size - seedCount,
+      affectedBots: inventory.bots, derivatives: targets.size - seedCount, external: external.counts,
       versions: versions.filter(v => targets.has(v.memoryId)).length,
       historyNodes: inventory.historyNodes, summaries: inventory.summaries, copies: inventory.copies,
       pendingMessages: inventory.pendingMessages, conservative: inventory.conservative, rootInstructions: inventory.rootInstructions,
-    } satisfies ForgetPreview, stamp: structuredClone(inventory.stamp) };
+    } satisfies ForgetPreview, stamp: structuredClone(inventory.stamp), externalStamp: external.stamp };
   }
   private duplicate(seed: MemoryVersion, other: MemoryVersion): boolean {
     // Exact duplicates/structured keys within the same permission domain only; never infer semantic equivalence.

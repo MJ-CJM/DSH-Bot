@@ -24,6 +24,16 @@ export async function requestBotFiles(ctx: Context, bot: import('../shared/ident
   if (result.kind !== 'files') throw new Error('Unexpected Bot files');
   return result;
 }
+export async function readDispatchSummary(ctx: Context, input: import('../shared/dispatch-summary.js').DispatchSummaryRequest) {
+  const result = await requestCapability(ctx, input);
+  if (result.kind !== 'dispatchSummary') throw new Error('Unexpected work summary');
+  return result;
+}
+export async function dispatchOwner(ctx: Context, sessionId: string, anchor: { commandId?: string; messageId?: string }) {
+  const result = await requestCapability(ctx, { action: 'dispatchOwner', sessionId, ...anchor });
+  if (result.kind !== 'dispatchOwner') throw new Error('Missing historical Bot');
+  return result.bot;
+}
 export async function requestDispatch(ctx: Context, bot: import('../shared/identity.js').BotKey, operation: import('../shared/external-dispatch.js').DispatchOperation) {
   const result = await requestCapability(ctx, { action: 'dispatch', bot, operation });
   if (result.kind !== 'dispatch') throw new Error('Unexpected dispatch receipt');

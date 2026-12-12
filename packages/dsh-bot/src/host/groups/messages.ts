@@ -37,7 +37,9 @@ export class GroupMessages {
       const uploadSource = s.kind === 'user' ? s as typeof s & { group?: GroupKey; turnId?: string; rpcId?: string } : undefined;
       const legacyUpload = turnId !== undefined && uploadSource?.rpcId === turnId && uploadSource.turnId === turnId &&
         uploadSource.group?.groupId === g.id && uploadSource.group.groupCreatedAt === g.createdAt;
-      const attachments = e.data.content.flatMap(block => {
+      // The directory only needs the latest sequence, time and speaker.
+      const content = latestOnly ? [] : e.data.content;
+      const attachments = content.flatMap(block => {
         if (block.type !== 'image' && block.type !== 'file') return [];
         const attachment = groupMessageAttachment(block, legacyUpload);
         return attachment ? [attachment] : [];
@@ -54,9 +56,9 @@ export class GroupMessages {
             id: e.data.id,
             seq: Number(e.seq),
             at: e.time,
-            text: textOf(e.data.content),
+            text: textOf(content),
             ...(attachments.length ? { attachments } : {}),
-            ...(e.data.content.some((b) => b.type !== 'text') ? { hasNonText: true } : {}),
+            ...(content.some((b) => b.type !== 'text') ? { hasNonText: true } : {}),
             turnId: s.turnId,
             speaker: s.speaker,
             authorKind: 'bot' as const,
@@ -70,14 +72,14 @@ export class GroupMessages {
         ];
       }
       if (s.kind === 'dsh-bot-group-followup' && s.group.groupId === g.id && s.group.groupCreatedAt === g.createdAt)
-        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId: s.turnId, authorKind: 'user' as const, replyTo: s.replyTo }];
+        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId: s.turnId, authorKind: 'user' as const, replyTo: s.replyTo }];
       if ((s.kind === 'dsh-bot-group-proactive' || s.kind === 'dsh-bot-group-owner-followup' || s.kind === 'dsh-bot-supergroup') &&
         s.group.groupId === g.id && s.group.groupCreatedAt === g.createdAt)
-        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId: s.turnId, authorKind: 'proactive' as const }];
+        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId: s.turnId, authorKind: 'proactive' as const }];
       if (g.supergroup && s.kind === 'user' && (s as { supergroupWorkId?: string }).supergroupWorkId === g.supergroup.workId &&
         (s as { group?: GroupKey }).group?.groupId === g.id && (s as { group?: GroupKey }).group?.groupCreatedAt === g.createdAt)
-        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId: turnId ?? '', authorKind: 'user' as const }];
-      return turnId ? [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId, ...(attachments.length ? { attachments, hasNonText: true } : {}), authorKind: 'user' as const, replyTo: turn?.replyTo }] : [];
+        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId: turnId ?? '', authorKind: 'user' as const }];
+      return turnId ? [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId, ...(attachments.length ? { attachments, hasNonText: true } : {}), authorKind: 'user' as const, replyTo: turn?.replyTo }] : [];
     };
     if (latestOnly) {
       for (let index = events.length - 1; index >= 0; index--) {
@@ -121,8 +123,9 @@ export class GroupMessages {
     }
     const latest = (messages ?? this.messages(g, turns, true)).at(-1),
       read = this.state.table('read_state').get(g.id);
+    const exportPendingCount = countPendingGroupExports(this.state, g, turns);
     return {
-      exportPendingCount: countPendingGroupExports(this.state, g, turns),
+      ...(exportPendingCount === undefined ? {} : { exportPendingCount }),
       group: g,
       members,
       unread: Boolean(latest && latest.seq > (read?.throughSeq ?? -1)),

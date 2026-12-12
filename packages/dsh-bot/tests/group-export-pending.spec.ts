@@ -14,7 +14,8 @@ it('counts actionable pending metadata without reading any private body or invok
   const deliveries = ['held', 'rejected', 'sent', 'uncertain', 'missing'].map(exportFlowId => ({ ...base, exportFlowId }));
   deliveries.push({ ...base, exportFlowId: 'held', reasonCode: 'export-rejected' },
     { ...base, exportFlowId: 'held', revision: 0 }, { ...base, exportFlowId: 'held', turnId: 'another' });
-  const state = { registry: { memoryKernel: {}, memoryOutlets: { kernel: { domain: { table: () => flows } } } },
+  const kernel = { assertReadable() {}, assertOwnership() {}, domain: { table: () => flows } };
+  const state = { registry: { memoryKernel: {}, memoryOutlets: { kernel } },
     turns: () => [{ id: 'turn', group: { groupId: 'group', groupCreatedAt: 1 }, membershipRevision: 2 },
       { id: 'old-turn', group: { groupId: 'group', groupCreatedAt: 1 }, membershipRevision: 1 }],
     deliveries: (turnId: string) => turnId === 'old-turn' ? [{ ...base, turnId, exportFlowId: 'held' }] : deliveries } as unknown as GroupState;
@@ -22,8 +23,14 @@ it('counts actionable pending metadata without reading any private body or invok
   expect(countPendingGroupExports(state, { ...group, archived: true })).toBe(0);
   expect(countPendingGroupExports(state, { ...group, createdAt: 2 })).toBe(0);
   expect(countPendingGroupExports(state, { ...group, membershipRevision: 3 })).toBe(0);
+  // A genuinely absent row in a readable table can still be skipped. A
+  // failed lookup must invalidate even a partially accumulated count.
+  const original = flows.get.bind(flows);
+  flows.get = id => { if (id === 'missing') throw Error('offline'); return original(id); };
+  expect(countPendingGroupExports(state, group)).toBeUndefined();
   Object.assign(state.registry, { memoryOutlets: undefined });
-  expect(countPendingGroupExports(state, group)).toBe(0);
+  expect(countPendingGroupExports(state, group)).toBeUndefined();
+  expect(countPendingGroupExports(state, group, [])).toBe(0);
 });
 
 it('keeps an unreadable held reply counted while safe owner discard remains available', async () => {

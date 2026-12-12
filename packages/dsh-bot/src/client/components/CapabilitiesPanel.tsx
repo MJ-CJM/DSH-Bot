@@ -1,4 +1,5 @@
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
+import { hasOperationCode } from '../../shared/operation-errors.js';
 import { Modal } from './Modal.js';
 import { useSettingsDraft, useSettingsLeave } from './SettingsNavigation.js';
 import { platformSchema } from '../../shared/capabilities-contract.js';
@@ -9,7 +10,7 @@ import dialogStyles from '../styles/bots.module.css';
 import { useStyleSheet } from '../use-style-sheet.js';
 import styles from '../styles/capabilities.module.css';
 import css from '../styles/capabilities.module.css?inline';
-export type CapabilityKey = `capabilities.${'title' | 'refresh' | 'online' | 'offline' | 'loadedSkills' | 'ownSkills' | 'configuredDirs' | 'tools' | 'toolsHint' | 'unavailable' | 'empty' | 'new' | 'edit' | 'remove' | 'removeConfirm' | 'name' | 'content' | 'save' | 'cancel' | 'error' | 'saved' | 'modelCatalog' | 'modelManual' | 'modelUnavailable' | 'modelUnknown' | 'modelLoaded' | 'modelDefault' | 'chooseDirectory' | 'catalogModel' | 'reasoningDefault' | 'skillHint' | 'skillDescription' | 'browser' | 'browserBlocked' | 'browserConnector' | 'voice' | 'voiceSetup' | 'voiceReady' | 'voiceNotReady' | 'dataFlow' | 'flowRestricted' | 'flowScoped' | 'flowUnavailable' | 'freshConversation' | 'freshConfirm' | 'freshHint' | 'freshError'}`;
+export type CapabilityKey = `capabilities.${'title' | 'refresh' | 'online' | 'offline' | 'loadedSkills' | 'ownSkills' | 'configuredDirs' | 'tools' | 'toolsHint' | 'unavailable' | 'empty' | 'new' | 'edit' | 'remove' | 'removeConfirm' | 'name' | 'content' | 'save' | 'cancel' | 'error' | 'saved' | 'modelCatalog' | 'modelManual' | 'modelUnavailable' | 'modelUnknown' | 'modelLoaded' | 'modelDefault' | 'chooseDirectory' | 'catalogModel' | 'reasoningDefault' | 'skillHint' | 'skillDescription' | 'browser' | 'browserBlocked' | 'browserConnector' | 'voice' | 'voiceSetup' | 'voiceReady' | 'voiceNotReady' | 'dataFlow' | 'flowRestricted' | 'flowScoped' | 'flowUnavailable' | 'freshConversation' | 'freshConfirm' | 'freshHint' | 'freshError' | 'freshBusy'}`;
 export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expanded?: boolean; bot: BotRecord; actions: ModelActions; t: (key: CapabilityKey) => string }) {
   useStyleSheet('capabilities', css);
   const identity = `${bot.id}/${bot.createdAt}`;
@@ -18,7 +19,7 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
   const isCurrent = () => epoch.live;
   const [data, setData] = useState<Awaited<ReturnType<ModelActions['inspect']>>>();
   const [busy, setBusy] = useState(false), [error, setError] = useState(false), [saved, setSaved] = useState(false);
-  const [freshError, setFreshError] = useState(false);
+  const [freshError, setFreshError] = useState<'capabilities.freshBusy' | 'capabilities.freshError'>();
   const [confirmAction, setConfirmAction] = useState<'fresh' | 'remove-skill'>();
   const [edit, setEdit] = useState<{ name: string; content: string; hash: string | null }>();
   const leave = useSettingsLeave();
@@ -28,7 +29,7 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
     return value && value !== key ? value : t(fallback);
   };
   useSettingsDraft((!!edit && JSON.stringify([edit.name, edit.content]) !== savedSkill) || busy);
-  useEffect(() => { if (!epoch.live) return; setData(undefined); setEdit(undefined); setConfirmAction(undefined); setError(false); setBusy(false); setSaved(false); setFreshError(false); }, [epoch]);
+  useEffect(() => { if (!epoch.live) return; setData(undefined); setEdit(undefined); setConfirmAction(undefined); setError(false); setBusy(false); setSaved(false); setFreshError(undefined); }, [epoch]);
   useEffect(() => { let active = true;
     void actions.inspect({ id: bot.id, createdAt: bot.createdAt }).then(value => { if (active) setData(value); }, () => { if (active) setError(true); });
     return () => { active = false; };
@@ -39,13 +40,13 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
   const startFreshConversation = () => {
     if (!data) return;
     setConfirmAction(undefined);
-    setFreshError(false); setBusy(true);
+    setFreshError(undefined); setBusy(true);
     const expected = data.mainSessionId ?? null;
     void actions.freshConversation(bot, expected).then(async sessionId => {
       if (!isCurrent()) return;
       actions.openConversation(sessionId);
       const value = await actions.inspect(bot); if (isCurrent()) setData(value);
-    }).catch(() => { if (isCurrent()) setFreshError(true); }).finally(() => { if (isCurrent()) setBusy(false); });
+    }).catch(reason => { if (isCurrent()) setFreshError(hasOperationCode(reason, 'busy') ? 'capabilities.freshBusy' : 'capabilities.freshError'); }).finally(() => { if (isCurrent()) setBusy(false); });
   };
   const removeCurrentSkill = () => {
     if (!edit || edit.hash === null) return;
@@ -69,7 +70,7 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
             ? 'capabilities.flowRestricted' : 'capabilities.flowUnavailable')}</p>
         <p>{t('capabilities.freshHint')}</p>
         <Button type="button" disabled={busy} onClick={() => setConfirmAction('fresh')}>{t('capabilities.freshConversation')}</Button>
-        {freshError && <p role="alert">{t('capabilities.freshError')}</p>}
+        {freshError && <p role="alert">{t(freshError)}</p>}
       </section>
       <h4>{t('capabilities.loadedSkills')}</h4>
       {!data.skillsAvailable ? <p>{t('capabilities.unavailable')}</p> : <ul>{data.skills.length ? data.skills.map(skill => <li key={skill.name}><strong>{skill.name}</strong> · {skill.description} ({skill.provider})</li>) : <li>{t('capabilities.empty')}</li>}</ul>}

@@ -79,6 +79,24 @@ export class MemoryForgetting {
     const query = this.ctx.get('sessionQuery');
     const corpus = query ? await query.listSessions() : [];
     const known = new Set([...mainIds, ...agents.map(a => a.session.id)]);
+    const reads = [...kernel.domain.table('receipts').entries()].filter(([, r]) => r.state === 'read');
+    // Group input projections inherit an audience, but have no native history.
+    // Keep every receipt in the inventory stamp and keep all outlet erasure.
+    // Without the native inventory or durable group proof, fail closed.
+    const native = new Set<string>(corpus.map(row => row.header.id));
+    const candidates = new Map<string, readonly string[]>();
+    if (query) for (const [, receipt] of reads) {
+      const id = receipt.sessionId;
+      if (!/^group-context-[a-f0-9]{64}$/.test(id) || receipt.versionIds.length || native.has(id) || known.has(id)) continue;
+      const flow = kernel.domain.table('flow_sessions').get(id);
+      if (!flow || flow.sessionId !== id) continue;
+      const label = flow.label;
+      if (label.originTrust === 'candidate' && label.readers !== 'shared' && label.readers.length &&
+          !label.grants.length && !label.sourceVersions.length && label.restrictions.length === 1 &&
+          label.restrictions[0] === 'no-egress') candidates.set(id, label.groupCopies ?? []);
+    }
+    const virtual = candidates.size ? this.ctx.get('dshBotGroups')?.groupContextIds(candidates) : undefined;
+    for (const [, receipt] of reads) if (receipt.versionIds.length || !virtual?.has(receipt.sessionId)) known.add(receipt.sessionId);
     for (const row of corpus) if (row.header.agentPreset?.startsWith(this.registry.config.presetIdPrefix)) known.add(row.header.id);
     let added = true;
     while (added) {
@@ -87,8 +105,7 @@ export class MemoryForgetting {
         known.add(row.header.id); added = true;
       }
     }
-    const reads = [...kernel.domain.table('receipts').entries()].filter(([, r]) => r.state === 'read');
-    const sessionIds = [...new Set([...known, ...reads.map(([, r]) => r.sessionId)])].sort();
+    const sessionIds = [...known].sort();
     const roots = await this.roots(), graph = this.ctx.get('dshBotReferenceMemory');
     const copies = graph ? await graph.forgetInventory() : undefined;
     const outlets = outletInventory(this.ctx);

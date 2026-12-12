@@ -4,10 +4,63 @@ import { ForgetPreviews, type ForgetInventory } from '../../src/host/memory/forg
 import { ForgetRunner } from '../../src/host/memory/forget-runner.js';
 import { forgetChoiceSchema } from '../../src/shared/memory-forget.js';
 import { command, v2Fixture } from './v2-fixtures.js';
+import { alpha, beta, flowFixture } from './managed-flow-fixture.js';
 
 export const inventory = (): ForgetInventory => ({ sessionIds: ['alpha-session', 'beta-session', 'gamma-session'],
   historyNodes: 10, summaries: 1, copies: 3, pendingMessages: 1, conservative: true, rootInstructions: false, stamp: 1 });
 describe('I15 preview closure and atomic CAS', () => {
+  it.each(['stop', 'clean'] as const)('counts and retires private external turns and reviews across Bots on %s', async choice => {
+    const fixture = await flowFixture();
+    try {
+      const { f, flow, privateId } = fixture;
+      const table = f.kernel.domain.table('external_dispatches');
+      const reviewId = await flow.holdForReview(flow.draft('external-dispatch', alpha, 'clean', randomUUID(),
+        { kind: 'external', destination: 'codex' }, 'EXTERNAL_PREVIEW_CANARY'));
+      const row = { bot: alpha, executor: 'codex' as const, sessionId: 'clean', directory: '/DO_NOT_RETURN',
+        digest: 'synthetic', generation: 'synthetic', memoryEpoch: f.kernel.epoch, createdAt: 1 };
+      const turn = randomUUID(), task = randomUUID(), empty = randomUUID(), oldBot = randomUUID();
+      await table.put(reviewId, { ...row, id: reviewId, state: 'review' });
+      await table.put(task, { ...row, id: task, bot: beta, sessionId: 'beta-session', state: 'completed', output: 'EXTERNAL_RESULT' });
+      await table.put(turn, { ...row, id: turn, chatId: randomUUID(), state: 'running', userText: 'EXTERNAL_DRAFT' });
+      await table.put(oldBot, { ...row, id: oldBot, bot: { ...alpha, botCreatedAt: 99 }, sessionId: 'previous-main',
+        chatId: randomUUID(), state: 'completed', sentText: 'EXTERNAL_CONTEXT', output: 'EXTERNAL_TURN' });
+      await table.put(empty, { ...row, id: empty, sessionId: 'already-redacted', state: 'stopped' });
+      const previews = new ForgetPreviews(f.kernel, async () => inventory());
+      const preview = await previews.create({ memoryId: privateId, mode: 'version' });
+      expect(preview.external).toEqual({ bots: 3, sessions: 3, turns: 2, dispatches: 2 });
+      expect(JSON.stringify(preview)).not.toMatch(/EXTERNAL_|DO_NOT_RETURN|previous-main/);
+      const runner = new ForgetRunner(f.kernel, previews, { drain: async () => {}, history: async () => [],
+        copies: async () => {}, verifyInventory: async () => [] });
+      await runner.choose({ previewRevision: preview.previewRevision, choice });
+      expect(table.size).toBe(5);
+      expect(JSON.stringify([...table.entries()])).not.toContain('EXTERNAL_');
+      expect(flow.get(reviewId).envelope).toBeUndefined();
+      expect(table.get(turn)?.state).toBe('running');
+      await runner.close();
+    } finally { await fixture.close(); }
+  });
+  it.each(['before-choice', 'during-head-capture'])('requires another preview after a same-count receipt change %s', async when => {
+    const f = await v2Fixture();
+    try {
+      const id = randomUUID(), table = f.kernel.domain.table('external_dispatches');
+      const change = (output: string) => table.put(id, { id, bot: beta, sessionId: 'beta', directory: '/synthetic',
+        executor: 'codex', digest: 'synthetic', generation: 'synthetic', memoryEpoch: 0, createdAt: 1, state: 'completed', output });
+      await change('before');
+      const saved = await f.alpha.save({ content: 'KEEP_ME' });
+      const previews = new ForgetPreviews(f.kernel, async () => inventory());
+      const preview = await previews.create({ memoryId: saved.id, mode: 'version' });
+      if (when === 'before-choice') await change('after');
+      const runner = new ForgetRunner(f.kernel, previews, {
+        captureHeads: async () => { if (when === 'during-head-capture') await change('after'); return []; },
+        drain: async () => {}, history: async () => [], copies: async () => {}, verifyInventory: async () => [],
+      });
+      await expect(runner.choose({ previewRevision: preview.previewRevision, choice: 'stop' })).rejects.toThrow(/preview/);
+      expect(f.kernel.epoch).toBe(0);
+      expect(f.kernel.domain.table('forget_jobs').size).toBe(0);
+      expect(table.get(id)?.output).toBe('after');
+      await runner.close();
+    } finally { await f.close(); }
+  });
   it('finds exact duplicates and transitive derived versions but keeps private Bot boundaries', async () => {
     const f = await v2Fixture();
     try {

@@ -1,4 +1,4 @@
-import { digest } from '../common/operations.js';
+import { groupContextId } from './context-flow.js';
 import { getGroupWorkerBinding, installWorkerTools, isLiveGroupWorker, workerReservations } from './worker-tool.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionSeq } from '@deepseek-ai/dsh-session';
@@ -80,6 +80,41 @@ export class Groups {
   /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
   isRoot(sessionId: string): boolean {
     return [...this.state.table('groups').entries()].some(([, group]) => group.rootSessionId === sessionId);
+  }
+  /** Host-only, synchronous: forgetting already owns the memory queue. Input
+   * flow envelopes are erased before verification, so use durable references. */
+  groupContextIds(candidates: ReadonlyMap<string, readonly string[]>) {
+    const pending = new Map(candidates), verified = new Set<string>();
+    const check = (turn: GroupTurn, ref: GroupTurn | GroupDelivery) => {
+      const session = ref.inputFlowSessionId;
+      const copies = session && pending.get(session);
+      if (!session || !copies || !ref.inputFlowId) return;
+      const group = this.state.table('groups').get(turn.group.groupId);
+      if (!group || group.supergroup || group.createdAt !== turn.group.groupCreatedAt ||
+          session !== groupContextId(group.id, group.createdAt, turn.membershipRevision, copies)) return;
+      verified.add(session);
+      pending.delete(session);
+    };
+    for (const [, turn] of this.state.table('turns').entries()) {
+      check(turn, turn);
+      for (const delivery of this.state.deliveries(turn.id)) check(turn, delivery);
+      if (!pending.size) break;
+    }
+    // Deletion removes turns and deliveries. Its durable group generation and
+    // final revision still bound every prior membership revision from above.
+    for (const [, deletion] of this.state.table('deletions').entries()) {
+      if (!pending.size) break;
+      const { groupId, groupCreatedAt } = deletion.group;
+      for (const [session, copies] of pending) {
+        for (let rev = 1; rev <= deletion.revision; rev++) {
+          if (session !== groupContextId(groupId, groupCreatedAt, rev, copies)) continue;
+          verified.add(session);
+          pending.delete(session);
+          break;
+        }
+      }
+    }
+    return verified;
   }
   deleteGroup(key: GroupKey, expectedRevision: number) { return this.deletion.remove(key, expectedRevision); }
   create(value: unknown) { return this.membership.create(value); }
@@ -276,7 +311,7 @@ export class Groups {
       const session = e.binding.invocation.split('/')[0];
       if (session === group.rootSessionId) return [{ flowId: id, sessionId: session, outlet: 'group-input' as const }];
       // Old projected records predate stored flow IDs. Reconstruct the exact context identity and bind the original input.
-      if (session !== `group-context-${digest([group.id, group.createdAt, turn.membershipRevision, e.label.groupCopies ?? []])}`) return [];
+      if (session !== groupContextId(group.id, group.createdAt, turn.membershipRevision, e.label.groupCopies ?? [])) return [];
       try {
         if (bot) {
           if (e.binding.target.kind !== 'bot' || JSON.stringify(e.binding.target.bot) !== JSON.stringify(bot) || !e.content.startsWith('Group: ')) return [];

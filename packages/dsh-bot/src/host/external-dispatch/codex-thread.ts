@@ -1,11 +1,11 @@
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
+import { access as checkFile, readFile } from 'node:fs/promises';
 import { STATUS_CODES } from 'node:http';
 import { dirname, join } from 'node:path';
 import type { Readable, Writable } from 'node:stream';
 import { z } from 'zod';
 import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess';
-import type { DispatchAccess } from '../../shared/external-dispatch.js';
+import type { DispatchAccess, DispatchRow } from '../../shared/external-dispatch.js';
 import { OperationError, need } from '../common/operations.js';
 
 interface Wire {
@@ -52,7 +52,10 @@ function completion() {
   void promise.catch(() => {});
   return { promise, resolve, reject };
 }
+type Progress = NonNullable<DispatchRow['progress']>;
+interface Timeouts { chatMaxDurationMs?: number; chatInterruptTimeoutMs?: number }
 interface Pending {
+  progress(stage: Progress): void;
   id?: string;
   observed?: string;
   answer: string;
@@ -60,24 +63,51 @@ interface Pending {
   completion: ReturnType<typeof completion>;
 }
 
+function requiresLogin(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const { code, status, statusCode, httpStatusCode } = error as Record<string, unknown>;
+  return [code, status, statusCode, httpStatusCode].some(value => value === 401 || value === '401') ||
+    code === 'unauthorized' || code === 'token_expired';
+}
+
+async function codexExecutable(require: NodeRequire) {
+  try {
+    const manifestPath = require.resolve('@openai/codex/package.json');
+    const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
+    if (manifest?.version !== '0.153.4' || manifest.bin?.codex !== 'bin/codex.js')
+      throw new OperationError('codex-unsupported');
+    const path = join(dirname(manifestPath), manifest.bin.codex);
+    await checkFile(path);
+    return path;
+  } catch (error) {
+    if (error instanceof OperationError) throw error;
+    const code = (error as NodeJS.ErrnoException)?.code;
+    if (code === 'MODULE_NOT_FOUND' || code === 'ENOENT') throw new OperationError('codex-not-installed');
+    if (code === 'ERR_PACKAGE_PATH_NOT_EXPORTED' || error instanceof SyntaxError) throw new OperationError('codex-unsupported');
+    throw new OperationError('unavailable');
+  }
+}
+
 /** Opens only from the already verified DSH Codex package and its own pinned dependencies. */
 export async function openCodexThread(entry: string, subprocess: SubprocessRuntime, cwd: string, model: string | undefined,
-  timeoutMs: number, access: DispatchAccess = 'read-only') {
+  timeoutMs: number, access: DispatchAccess = 'read-only', timeouts: Timeouts = {}) {
   const require = createRequire(entry);
-  const manifestPath = require.resolve('@openai/codex/package.json');
-  const manifest = JSON.parse(await readFile(manifestPath, 'utf8'));
-  if (manifest.version !== '0.153.4' || manifest.bin?.codex !== 'bin/codex.js') throw new OperationError('unavailable');
+  const executable = await codexExecutable(require);
   const { JsonRpcLineTransport } = require('@deepseek-ai/dsh-sdk-protocol') as {
     JsonRpcLineTransport: new (input: Readable, output: Writable) => Wire;
   };
-  const child = subprocess.spawn({ argv: [process.execPath, join(dirname(manifestPath), manifest.bin.codex), 'app-server', '--stdio'],
+  const child = subprocess.spawn({ argv: [process.execPath, executable, 'app-server', '--stdio'],
     cwd, stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' }, graceMs: 1500 });
   try {
     child.stderr?.resume();
-    const session = new CodexThread(child, new JsonRpcLineTransport(need(child.stdout), need(child.stdin)), timeoutMs);
+    const session = new CodexThread(child, new JsonRpcLineTransport(need(child.stdout), need(child.stdin)), timeoutMs, timeouts);
     await session.open(cwd, model, access);
     return session;
-  } catch (error) { child.terminate(); throw error; }
+  } catch (error) {
+    child.terminate();
+    if (requiresLogin(error)) throw new OperationError('codex-sign-in-required');
+    throw error;
+  }
 }
 
 /** One local Bot binding owns one live ephemeral thread. Its ID cannot be supplied by a Remote caller. */
@@ -88,7 +118,8 @@ export class CodexThread {
   instructionSources: string[] = [];
   closed = false;
   private pending?: Pending;
-  constructor(private child: SubprocessHandle, private wire: Wire, private timeoutMs: number) {
+  private finished = new Set<string>();
+  constructor(private child: SubprocessHandle, private wire: Wire, private timeoutMs: number, private timeouts: Timeouts = {}) {
     const close = () => this.close();
     void child.done.then(close, close);
     child.stdout?.once('end', close);
@@ -102,6 +133,18 @@ export class CodexThread {
       if (method === 'account/updated' && this.email) { this.close(); return; }
       const pending = this.pending;
       if (!pending || params.threadId !== this.id) return;
+      // Never expose command arguments, partial answers or the reasoning stream.
+      // Only progress attributed to the confirmed turn can extend the idle clock.
+      if (pending.id && params.turnId === pending.id && !this.finished.has(pending.id)) {
+        if (method === 'item/started') {
+          const item = z.object({ type: z.string() }).safeParse(params.item);
+          if (item.success) pending.progress(item.data.type === 'fileChange' ? 'editing' :
+            item.data.type === 'commandExecution' ? 'command' : 'thinking');
+        } else if (method === 'item/commandExecution/outputDelta') pending.progress('command');
+        else if (method === 'item/fileChange/outputDelta') pending.progress('editing');
+        else if (['item/completed', 'item/agentMessage/delta', 'item/reasoning/summaryTextDelta'].includes(method))
+          pending.progress('thinking');
+      }
       if (method === 'item/completed' && this.matchTurn(params.turnId)) {
         const item = z.object({ type: z.literal('agentMessage'), text: z.string(), phase: z.string().nullish() }).safeParse(params.item);
         if (item.success && item.data.phase !== 'commentary') {
@@ -112,6 +155,7 @@ export class CodexThread {
       if (method === 'turn/completed') {
         const value = turn.safeParse(params.turn);
         if (!value.success || !this.matchTurn(value.data.id)) return;
+        if (pending.id) this.finished.add(value.data.id);
         const state = value.data.status === 'completed' ? 'completed' : value.data.status === 'interrupted' ? 'stopped' : 'failed';
         const answer = pending.final || pending.answer;
         const diagnostic = state === 'failed' ? failureDescription(value.data.error) : '';
@@ -122,7 +166,8 @@ export class CodexThread {
   }
   private matchTurn(id: unknown) {
     const pending = this.pending;
-    if (!pending || typeof id !== 'string' || !id || (pending.id && pending.id !== id) || (pending.observed && pending.observed !== id)) return false;
+    if (!pending || typeof id !== 'string' || !id || this.finished.has(id) ||
+        (pending.id && pending.id !== id) || (pending.observed && pending.observed !== id)) return false;
     pending.observed = id;
     return true;
   }
@@ -151,7 +196,17 @@ export class CodexThread {
     await this.checkTools(signal);
   }
   private async account(signal: AbortSignal) {
-    return account.parse(await this.wire.request('account/read', { refreshToken: false }, signal)).account.email;
+    let reply: unknown;
+    try { reply = await this.wire.request('account/read', { refreshToken: false }, signal); }
+    catch (error) {
+      if (requiresLogin(error)) throw new OperationError('codex-sign-in-required');
+      throw error;
+    }
+    const parsed = account.safeParse(reply);
+    if (parsed.success) return parsed.data.account.email;
+    // Never return account payloads or provider error strings to the UI.
+    if (z.object({ account: z.null() }).safeParse(reply).success) throw new OperationError('codex-sign-in-required');
+    throw new OperationError('codex-unsupported');
   }
   private async checkTools(signal: AbortSignal) {
     const inventory = z.object({ nextCursor: z.string().nullish(), data: z.array(z.object({
@@ -161,35 +216,55 @@ export class CodexThread {
   }
   async validate() {
     const signal = AbortSignal.timeout(this.timeoutMs);
-    await this.checkTools(signal);
-    if (this.closed || await this.account(signal) !== this.email) {
+    try {
+      await this.checkTools(signal);
+      if (this.closed || await this.account(signal) !== this.email) throw new OperationError('conflict');
+    } catch (error) {
       this.close();
-      throw new OperationError('conflict');
+      throw error;
     }
   }
-  async send(text: string, signal: AbortSignal, beforeSend: () => void): Promise<Result> {
+  async send(text: string, signal: AbortSignal, beforeSend: () => void, onProgress?: (stage: Progress) => void): Promise<Result> {
     if (this.closed || this.pending) throw new OperationError('conflict');
     signal.throwIfAborted();
     beforeSend();
-    const pending: Pending = { answer: '', final: '', completion: completion() };
+    let stopping = false;
+    let interruptDeadline: ReturnType<typeof setTimeout> | undefined;
+    const pending: Pending = { answer: '', final: '', completion: completion(), progress(stage) {
+      if (!stopping) { idle.refresh(); onProgress?.(stage); }
+    } };
     this.pending = pending;
-    const stop = () => {
-      if (!pending.id || this.pending !== pending) return;
-      void this.wire.request('turn/interrupt', { threadId: this.id, turnId: pending.id }, AbortSignal.timeout(this.timeoutMs))
+    const grace = this.timeouts.chatInterruptTimeoutMs ?? 10000;
+    const interrupt = () => {
+      if (!pending.id || this.pending !== pending || this.closed || this.finished.has(pending.id)) return;
+      void this.wire.request('turn/interrupt', { threadId: this.id, turnId: pending.id }, AbortSignal.timeout(grace))
         .catch(() => this.close());
     };
+    const stop = () => {
+      if (stopping || this.pending !== pending) return;
+      stopping = true;
+      interruptDeadline = setTimeout(() => this.close(), grace);
+      interrupt();
+    };
     signal.addEventListener('abort', stop, { once: true });
-    const deadline = setTimeout(() => this.close(), this.timeoutMs);
+    const idle = setTimeout(stop, this.timeoutMs);
+    const deadline = setTimeout(stop, this.timeouts.chatMaxDurationMs ?? 1800000);
     try {
       const response = z.object({ turn }).parse(await this.wire.request('turn/start', {
         threadId: this.id, input: [{ type: 'text', text, text_elements: [] }],
       }, AbortSignal.timeout(this.timeoutMs)));
       if (!this.matchTurn(response.turn.id)) throw new OperationError('conflict');
       pending.id = response.turn.id;
-      if (signal.aborted) stop();
-      return await pending.completion.promise;
+      if (stopping) interrupt();
+      else pending.progress('thinking');
+      const result = await pending.completion.promise;
+      this.finished.add(result.turnId);
+      return result;
     } catch (error) { this.close(); throw error; }
-    finally { clearTimeout(deadline); signal.removeEventListener('abort', stop); this.pending = undefined; }
+    finally {
+      clearTimeout(deadline); clearTimeout(idle); clearTimeout(interruptDeadline);
+      signal.removeEventListener('abort', stop); this.pending = undefined;
+    }
   }
   close() {
     if (this.closed) return;

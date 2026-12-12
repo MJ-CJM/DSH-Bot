@@ -1,10 +1,15 @@
+import { locateReceipt, revealForm } from './receipt-locator.js';
+import { proactiveStatusSchema } from '../shared/proactive/protocol.js';
+import { invalidateMainChats, mainChatState, onReceiptInvalidated, watchMainChatInvalidations } from './main-chat-state.js';
+import { insertNativeQuote } from './main-chat-handoff.js';
+import { dispatchOwner } from './model-catalog-state.js';
 import { registerCodexMainChat } from './codex-main-chat.js';
 import { registerMainChatTimeline } from './main-chat-timeline.js';
 import { registerDispatchChatCard } from './dispatch-chat.js';
 import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
 import { CAPABILITIES_REMOTE } from '../shared/capabilities-contract.js';
-import { createModelCatalog, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles } from './model-catalog-state.js';
+import { createModelCatalog, readDispatchSummary, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles } from './model-catalog-state.js';
 import { sharedPollingScheduler } from './polling-scheduler.js';
 import { createBackgroundActions } from './background-work-state.js';
 import NATIVE_SUBAGENTS_REMOTE from '@deepseek-ai/dsh-subagent/remote';
@@ -306,13 +311,61 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     await openSession(target.originSessionId, () => taskFocus.set(target));
   };
   const supergroupSettings = await registerSupergroupSettings(ctx);
+  let clearLocation: (() => void) | undefined;
+  ctx.effect(() => () => clearLocation?.(), 'dsh-bot: pending work navigation');
   const page: BotsPageInjected = {
     taskSupport,
     openPendingTask,
     pendingWork: createPendingWorkSource(ctx, catalog, followUp, {
+      ownerWork: proactiveWork,
+      suggestions: async (owner, cursor) => unwrap(await proactiveRemote().activityPage({ owner, collection: 'suggestions', ...(cursor ? { cursor } : {}) })),
+      openSuggestion: (owner, id) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target: { kind: 'suggestion', id } }),
+      status: async () => proactiveStatusSchema.parse(unwrap(await proactiveRemote().status())).state,
+      dispatch: request => readDispatchSummary(ctx, request),
+      watchInvalidation: onReceiptInvalidated,
+      async openReceipt({ receipt }, signal) {
+        if (!receipt || !active || signal?.aborted) return;
+        clearLocation?.();
+        const { bot, sessionId, id, historical } = receipt;
+        const panel = !receipt.chat && !receipt.messageId && !historical;
+        const surface = panel ? 'panel' : 'conversation';
+        if (locateReceipt(bot, sessionId, id, surface)) return;
+        const mounted = () => ctx.get('sidebarRight')?.mounted.getSnapshot();
+        if (mounted() !== sessionId) ctx.uiWorkspace.openSession(sessionId as SessionId);
+        // Pin older form-only rows through the existing authorized history
+        // window. Do not request a second transcript or replay the operation.
+        const release = panel && materialsWorkspace.dispatch
+          ? mainChatState(materialsWorkspace.dispatch, { id: bot.botId, createdAt: bot.botCreatedAt }, sessionId).pin('id:' + id)
+          : undefined;
+        let opened = false, arrived = false;
+        const locate = () => {
+          if (!active || !catalog.getSnapshot().entries.some(({ bot: b }) =>
+            b.id === bot.botId && b.createdAt === bot.botCreatedAt)) return true;
+          if (arrived && mounted() !== sessionId) return true;
+          if (mounted() === sessionId) {
+            arrived = true;
+            if (panel && !revealForm(bot, sessionId) && !opened) {
+              opened = true;
+              botPanel.open(bot.botId, 'tasks');
+            }
+          }
+          return locateReceipt(bot, sessionId, id, surface);
+        };
+        if (locate()) { release?.(); return; }
+        // The originating page may unmount during navigation. Keep a single
+        // bounded observer for the destination, disposed on supersession.
+        const observer = new MutationObserver(() => { if (locate()) clear(); });
+        const timeout = setTimeout(() => clear(), config.pollIntervalMs);
+        const clear = () => {
+          observer.disconnect(); clearTimeout(timeout); release?.();
+          if (clearLocation === clear) clearLocation = undefined;
+        };
+        clearLocation = clear;
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert'] });
+      },
       work: async (owner, cursor) => unwrap(await proactiveRemote().activityPage({ owner, collection: 'work', ...(cursor ? { cursor } : {}) })),
       openSession: id => openSession(id),
-      openBot: (owner, id) => detail.open(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work',
+      openBot: (owner, id) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work',
         ...(id ? { target: { kind: 'work', id } } : {}) }),
     }, config),
     proactiveWork,
@@ -491,12 +544,19 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       await openSession(originSessionId);
     },
   });
+  ctx.effect(watchMainChatInvalidations, 'dsh-bot: retire external results across windows');
   const materialsWorkspace: NonNullable<BotsPageInjected['materialsWorkspace']> = {
     dispatch: {
       request: (owner, op) => requestDispatch(ctx, owner, op),
+      owner: (session, anchor) => dispatchOwner(ctx, session, anchor),
+      insertQuote: (bot, session, excerpt) => {
+        if (!catalog.getSnapshot().entries.some(row => row.bot.id === bot.id &&
+          row.bot.createdAt === bot.createdAt && row.status?.mainSessionId === session)) return false;
+        return insertNativeQuote(ctx, bot, session, excerpt);
+      },
       allow: async (bot, allowedExecutors) => { await mutate(() => remote().update(bot.id, {
         expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt, allowedExecutors,
-      })); },
+      })); invalidateMainChats(); },
       pickDirectory: page.onPickDirectory,
       watch: refresh => ctx.effect(() => sharedPollingScheduler(ctx, config).register({
         polling: true, refresh: async () => { await refresh(); return undefined; },
@@ -536,6 +596,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     registerMainChatTimeline(ctx, catalog, materialsWorkspace.dispatch);
   }
   const botPanel = registerBotPanel(ctx, {
+    pendingWork: page.pendingWork,
     hooks: { catalog },
     proactiveWork,
     followUp,

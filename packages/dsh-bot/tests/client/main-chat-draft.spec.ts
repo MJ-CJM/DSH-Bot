@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { z } from 'zod';
-import { draftKey, lastOperation, payloadFingerprint, reserveOperation } from '../../src/client/main-chat-draft.js';
+import { codexSetupError, draftBudget, draftKey, lastOperation, payloadFingerprint, reserveOperation, sendDisposition } from '../../src/client/main-chat-draft.js';
 
 const bot = { id: 'researcher', createdAt: 10 };
 const key = draftKey(bot, 'main');
@@ -38,4 +38,31 @@ it('pins an outstanding send to its exact original receipt excerpt', async () =>
   const pending = { id: await reserveOperation(key, draft, quoted), fingerprint: quoted, textFingerprint: plain };
   await expect(reserveOperation(key, { ...draft, pending }, plain)).rejects.toThrow();
   await expect(reserveOperation(key, { ...draft, pending }, different)).rejects.toThrow();
+});
+
+it('counts code points and exactly one extra separator for the quoted passage', () => {
+  const page = { maxTaskChars: 12, chat: { remainingTaskChars: 7 } };
+  const quote = { id: 'result', excerpt: '🌎中' };
+  expect(draftBudget(page, '🌿12', quote)).toEqual({ max: 12, used: 12, shared: 9, over: false });
+  expect(draftBudget(page, '🌿123', quote).over).toBe(true);
+  expect(draftBudget(page, '1234567')).toEqual({ max: 12, used: 12, shared: 5, over: false });
+  expect(draftBudget({ maxTaskChars: 7 }, '12345678').over).toBe(true);
+  expect(draftBudget(undefined, 'anything').over).toBe(false);
+});
+it('distinguishes an unprojected send from an accepted turn whose executor failed', () => {
+  expect(sendDisposition(undefined)).toBe('missing');
+  expect(sendDisposition({ state: 'review' })).toBe('unresolved');
+  expect(sendDisposition({ state: 'unknown' })).toBe('unresolved');
+  expect(sendDisposition({ state: 'expired' })).toBe('rejected');
+  expect(sendDisposition({ state: 'failed' })).toBe('rejected');
+  expect(sendDisposition({ state: 'failed', timelineCommandId: 'projected' })).toBe('received');
+  expect(sendDisposition({ state: 'failed', turnId: 'accepted' })).toBe('received');
+  expect(sendDisposition({ state: 'unknown', timelineCommandId: 'projected' })).toBe('received');
+});
+
+it('only identifies typed Codex setup refusals, never an ambiguous transport message', () => {
+  expect(codexSetupError({ code: 'dsh-bot/codex-not-installed' })).toBe('engine.codexNotInstalled');
+  expect(codexSetupError({ code: 'dsh-bot/codex-unsupported' })).toBe('engine.codexUnsupported');
+  expect(codexSetupError({ code: 'dsh-bot/codex-sign-in-required' })).toBe('engine.codexSignInRequired');
+  expect(codexSetupError(new Error('dsh-bot/codex-sign-in-required'))).toBeUndefined();
 });

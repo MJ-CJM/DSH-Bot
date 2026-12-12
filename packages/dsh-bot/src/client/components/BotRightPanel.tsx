@@ -1,3 +1,5 @@
+import { receiptForm } from '../receipt-locator.js';
+import { PendingWork, type PendingWorkSource } from '../pending-work.js';
 import { ExternalDispatchPanel } from './ExternalDispatch.js';
 import { RoleSection } from './RoleSection.js';
 import { BotMaterialsWorkspace, WorkspaceDiagnostics, type MaterialsWorkspaceActions } from './BotMaterialsWorkspace.js';
@@ -33,6 +35,7 @@ export const BOT_PANEL_KIND = 'dsh-bot-bot';
 
 export interface BotRightPanelInjected {
   hooks: { catalog: Pick<BotCatalog, 'getSnapshot' | 'subscribe'> };
+  pendingWork?: PendingWorkSource;
   proactiveWork?: ProactiveWorkSource;
   followUp?: FollowUpSource;
   messages?: MessageActions;
@@ -104,7 +107,7 @@ type BotPanelContentProps = Omit<BotRightPanelProps, 'useTabInfo'> & {
   compact?: boolean;
   onOpenInSidebar?(section: BotPanelSection): void;
 };
-function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSidebar, useCatalog, proactiveWork, followUp, materialsWorkspace, onOpenSkills, workMaterials, messages, onOpenSession, onStart, onOpenSettings, onOpenMemory, onOpenWork, onSaveRole, onDismissUnsavedRole, t }: BotPanelContentProps) {
+function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSidebar, useCatalog, pendingWork, proactiveWork, followUp, materialsWorkspace, onOpenSkills, workMaterials, messages, onOpenSession, onStart, onOpenSettings, onOpenMemory, onOpenWork, onSaveRole, onDismissUnsavedRole, t }: BotPanelContentProps) {
   useStyleSheet('bot-panel', css);
   const snapshot = useCatalog(value => value);
   const entry = panelEntry(snapshot.entries, sessionId, navigation.params);
@@ -138,6 +141,8 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
   };
   const tabs = BOT_PANEL_SECTIONS.filter(value => value !== 'materials' || workMaterials).map(value => ({ value, label: t(value === 'materials' ? 'detail.materials' : `botPanel.${value}`), id: `${uid}-${value}`, panelId: `${uid}-${value}-panel` })) as [SegmentedTab<BotPanelSection>, ...SegmentedTab<BotPanelSection>[]];
   const state = status?.preset.state;
+  const review = visible && (section === 'overview' || section === 'tasks') ? pendingWork?.forOwner(owner) : undefined;
+  const showTasks = () => { setSection('tasks'); document.getElementById(`${uid}-tasks`)?.focus(); };
   const tasks = summarizeWork(work, t);
   const categories = taskGroups.filter(kind => tasks[kind].length > 0);
   const subject = { kind: 'bot' as const, bot: owner };
@@ -169,12 +174,13 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
     <div className={styles.tabs}><SegmentedTabs label={t('botPanel.title')} value={section} onChange={setSection} items={tabs} /></div>
     <RetainedPanel active={section === 'overview'} id={`${uid}-overview-panel`} labelledBy={`${uid}-overview`}>
       <section className={styles.section} data-bot-panel-overview="">
+        {review && section === 'overview' && <PendingWork key={JSON.stringify([bot.id,bot.createdAt])} source={review} mode="overview" t={t} onShowAll={showTasks} />}
         <RoleSection key={`${bot.id}:${bot.createdAt}`} bot={bot} unsaved={status?.unsavedRole}
           onSave={onSaveRole && ((prefix, seenAt) => onSaveRole(bot, prefix, seenAt))}
           onDismiss={onDismissUnsavedRole && (at => onDismissUnsavedRole(owner, at))} t={t} />
-        {followUp && <FollowUpPanel source={followUp} subject={subject} mode="summary" active={visible && section === 'overview'}
+        {!pendingWork && followUp && <FollowUpPanel source={followUp} subject={subject} mode="summary" active={visible && section === 'overview'}
           onShowAll={() => { setSection('tasks'); document.getElementById(`${uid}-tasks`)?.focus(); }} t={t} />}
-        <div className={styles.taskOverview}>
+        {!pendingWork && <div className={styles.taskOverview}>
           <div>
             <h3>{t('botPanel.taskSummary')}</h3>
             <WorkStatus snapshot={work} hasSource={!!proactiveWork} t={t} />
@@ -187,15 +193,16 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
             setSection('tasks');
             document.getElementById(`${uid}-tasks`)?.focus();
           }}>{t('botPanel.viewTasks')}</Button>
-        </div>
-        <section>
+        </div>}
+        <details className={styles.role} open={!pendingWork || undefined}>
+          <summary>{t('workReview.help')}</summary>
           <h3>{t('botPanel.duties')}</h3>
           {(work.responsibilities ?? []).filter(row => !row.responsibility.deleted).slice(0, 2).map(({ responsibility: duty }) =>
             <p key={duty.id} className={styles.notice}>{duty.name} · {t(`responsibility.mode.${duty.mode}`)}</p>)}
           {work.loaded && !work.error && !work.responsibilities?.some(row => !row.responsibility.deleted) &&
             <p className={styles.notice}>{t('botPanel.noDuties')}</p>}
           <Button variant="ghost" size="sm" onClick={() => onOpenWork(owner)}>{t('botPanel.manageDuties')}</Button>
-        </section>
+        </details>
         {onOpenMemory && <Button variant="ghost" size="sm" onClick={() => onOpenMemory(owner)}>{t('botPanel.personalContext')}</Button>}
         <details className={styles.role} onToggle={e => setDiagnostics(e.currentTarget.open)}>
           <summary>{t('botPanel.moreInfo')}</summary>
@@ -209,14 +216,19 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
       </section>
     </RetainedPanel>
     <RetainedPanel active={section === 'tasks'} id={`${uid}-tasks-panel`} labelledBy={`${uid}-tasks`}>
-      {followUp && <div className={styles.section}><FollowUpPanel source={followUp} subject={subject} mode="detail"
-        active={visible && section === 'tasks'} navigation={openFollowUp} t={t} /></div>}
-      {visible && section === 'tasks' && current && materialsWorkspace?.dispatch &&
-        <details key={JSON.stringify([bot.id, bot.createdAt, sessionId])} className={styles.section}><summary>{t('engine.newTask')}</summary>
-          <ExternalDispatchPanel bot={bot} sessionId={sessionId} actions={materialsWorkspace.dispatch} t={t} /></details>}
+      {review && section === 'tasks' && <PendingWork key={JSON.stringify([bot.id,bot.createdAt])} source={review} mode="tasks" t={t} />}
+      {followUp && <details className={styles.role} open={!pendingWork || undefined}><summary>{t('workReview.controls')}</summary><div className={styles.section}><FollowUpPanel source={followUp} subject={subject} mode="detail"
+        active={visible && section === 'tasks'} navigation={openFollowUp} t={t} /></div></details>}
+      {current && materialsWorkspace?.dispatch &&
+        <ManualTask key={JSON.stringify([bot.id, bot.createdAt, sessionId])}
+          bot={bot} sessionId={sessionId} actions={materialsWorkspace.dispatch} t={t} />}
       {visible && section === 'tasks' && workMaterials && status?.mainSessionId && <WorkMaterials scope={{ bot: owner }}
         sessionId={status.mainSessionId} actions={workMaterials} bots={[bot]} t={t} />}
-      <BotTaskSummary snapshot={work} hasSource={!!proactiveWork} groups={tasks} onOpen={target => onOpenWork(owner, target)} t={t} />
+      {review && <div className={styles.actions}>
+          <Button variant="ghost" size="sm" onClick={() => onOpenWork(owner)}>{t('botPanel.openWork')}</Button>
+          <Button variant="ghost" size="sm" onClick={() => onOpenWork(owner, { kind: 'other-work' })}>{t('botPanel.otherWork')}</Button>
+      </div>}
+      {!pendingWork && <BotTaskSummary snapshot={work} hasSource={!!proactiveWork} groups={tasks} onOpen={target => onOpenWork(owner, target)} t={t} />}
     </RetainedPanel>
     {workMaterials && visible && section === 'materials' && <RetainedPanel active id={`${uid}-materials-panel`} labelledBy={`${uid}-materials`}>
       {materialsWorkspace?.files && !current ? <Button variant="ghost" onClick={() => onOpenSettings(owner)}>{t('files.personal')}</Button>
@@ -236,6 +248,20 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
       <Button variant="ghost" size="sm" onClick={() => onOpenInSidebar(section)}>{t('botPanel.openSidebar')}</Button>
     </div>}
   </section>;
+}
+
+// The summary never needs the full dispatch payload. Only opening the
+// original form acquires it. Retain its fields when switching tabs.
+function ManualTask({ bot, sessionId, actions, t }: PropsLocale<'dsh-bot'> & {
+  bot: BotRecord; sessionId: string; actions: NonNullable<MaterialsWorkspaceActions['dispatch']>;
+}) {
+  const [visited, setVisited] = useState(false);
+  return <details data-bot-work-form="" className={styles.role}
+    ref={receiptForm({ botId: bot.id, botCreatedAt: bot.createdAt }, sessionId)}
+    onToggle={e => { if (e.currentTarget.open) setVisited(true); }}>
+    <summary>{t('engine.newTask')}</summary>
+    {visited && <ExternalDispatchPanel bot={bot} sessionId={sessionId} actions={actions} t={t} />}
+  </details>;
 }
 
 const taskGroups = ['decide', 'running', 'check', 'done'] as const;

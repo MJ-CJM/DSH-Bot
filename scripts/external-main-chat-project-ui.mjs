@@ -43,8 +43,11 @@ try {
   await openSidebarSession(page, sessionId);
   const content = page.locator('[data-conversation-content][data-conversation-session="' + sessionId + '"]:visible');
   await content.getByRole('button', {name:'Chat engine',exact:true}).click();
+  const codexMenu = page.getByRole('menuitem', {name:'Codex',exact:true});
+  if (await codexMenu.isVisible().catch(() => false)) await codexMenu.click();
   const dialog = page.getByRole('dialog', {name:'Chat engine',exact:true});
-  await dialog.getByRole('combobox').selectOption('codex');
+  const codexTab = dialog.getByRole('tab', {name:'Codex',exact:true});
+  if ((await codexTab.getAttribute('aria-selected')) !== 'true') await codexTab.click();
   await dialog.getByLabel('Working directory',{exact:true}).fill(directory);
   await dialog.getByRole('checkbox',{name:'Allow changes in this project'}).check();
   await dialog.getByRole('button',{name:'Check Codex connection'}).click();

@@ -46,7 +46,6 @@ export async function acquireMemoryOwner(directory: string) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
       if ((await lstat(path)).isSymbolicLink()) throw new Error('Invalid owner symlink');
       const previous = recordSchema.parse(JSON.parse(await readFile(path, 'utf8')));
-      if (previous.host !== hostname()) throw new Error('Memory writer identity unknown');
       const releasedPath = join(root, `released-${previous.token}`);
       let released = false;
       try {
@@ -54,6 +53,9 @@ export async function acquireMemoryOwner(directory: string) {
         released = (await readFile(releasedPath, 'utf8')) === previous.token;
       } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
       if (!released) {
+        // An exact release receipt is final even if the machine was renamed.
+        // Only an unreleased writer needs a local PID check.
+        if (previous.host !== hostname()) throw new Error('Memory writer identity unknown');
         try { process.kill(previous.pid, 0); }
         catch (e) { if ((e as NodeJS.ErrnoException).code === 'ESRCH') { path = join(root, `after-${previous.token}.json`); continue; } }
         throw new Error('Memory owner is alive or cannot be verified');

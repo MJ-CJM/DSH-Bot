@@ -6,6 +6,8 @@ export const forgetPreviewSchema = z.strictObject({
   previewRevision: randomId, memoryId: randomId, mode: forgetSelectionSchema.shape.mode,
   revision: safeCounter, targets: z.array(randomId), sessionIds: z.array(z.string()),
   affectedBots: safeCounter.optional(), derivatives: safeCounter.optional(),
+  // Optional for clients connected to an older Host. Never send other Bots' identities or text.
+  external: z.strictObject({ turns: safeCounter, dispatches: safeCounter, bots: safeCounter, sessions: safeCounter }).optional(),
   versions: safeCounter, historyNodes: safeCounter, summaries: safeCounter,
   copies: safeCounter, pendingMessages: safeCounter, conservative: z.boolean(), rootInstructions: z.boolean(),
 });

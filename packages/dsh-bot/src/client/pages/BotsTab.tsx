@@ -1,7 +1,6 @@
-import { MainChatEngine } from '../components/MainChatEngine.js';
 import { ExternalDispatchPanel } from '../components/ExternalDispatch.js';
 import { WorkMaterials } from '../work-materials.js';
-import { BotMaterialsWorkspace, WorkspaceDiagnostics } from '../components/BotMaterialsWorkspace.js';
+import { BotMaterialsWorkspace, ChatEngineProfile, WorkspaceDiagnostics } from '../components/BotMaterialsWorkspace.js';
 import { builtinDescription, builtinPersona } from '../builtin-cards.js';
 import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
 import {ResponsibilityWorkspace} from "../proactive/ResponsibilityWorkspace.js";
@@ -245,8 +244,8 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
             <div className={detailStyles.section} data-bot-profile-editor="">
               <h2>{t('detail.profile')}</h2>
               <p className={detailStyles.notice}>{t('bots.newSessionsNotice')}</p>
-              {profileActive && selected.status?.mainSessionId && page.materialsWorkspace?.dispatch && bot.allowedExecutors?.includes('codex') &&
-                <div><strong>{t('engine.settings')}</strong> <MainChatEngine bot={bot} sessionId={selected.status.mainSessionId} actions={page.materialsWorkspace.dispatch} t={t} /></div>}
+              {profileActive && selected.status?.mainSessionId && page.materialsWorkspace?.dispatch &&
+                <ChatEngineProfile bot={bot} sessionId={selected.status.mainSessionId} actions={page.materialsWorkspace.dispatch} t={t} />}
               {profileActive && page.materialsWorkspace?.dispatch && <ExternalDispatchPanel key={JSON.stringify([bot.id, bot.createdAt])} settings bot={bot} actions={page.materialsWorkspace.dispatch} t={t} />}
               <BotEditor key={`${bot.id}:${bot.createdAt}`} embedded bot={bot} avatarWarning={selected.status?.warnings?.includes('avatar/invalid')} models={page.models} busy={busy}
                 onEnsureHome={page.onEnsureHome} onEnsureBotsWorkspace={page.onEnsureBotsWorkspace} onPickDirectory={page.onPickDirectory}

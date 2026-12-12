@@ -1,5 +1,13 @@
 # DSH API 核实记录
 
+## 2026-12-12 研究员主聊的回执、草稿和旧会话
+
+- 在已注册的原生命令返回预期 `commandId` 后，Host 还要等 `ctx.sessions.flush(agent.session)` 返回真。没有持久化监听者或持久化失败时中止派工，保留草稿。客户端核对只用查询操作。主聊替换和派工在同一个 Bot 代内串行判定，仍使用宿主的主聊创建和持久化接口。
+- 在 rc.2 和 rc.5 的隔离 Web 客户端，插件用公开的 `sessions.binding(sessionId).ctx` 找到当前会话，再通过 `conversation.input.for(scope)` 读取输入状态并调用 `setDraft`。只有用户二次确认时才把选段写入 DSH 输入框，保留原有同目标草稿。取消时保持原文。这个调用本身不会提交消息。DSH 原生稿件中的副本由用户管理。
+- 以下是插件自己的 owner Remote 扩展。历史消息先通过 `dispatchOwner` 将会话和命令或消息引用对应到原 Bot 代，再用 `dispatch.list` 读取该会话的已授权只读投影。分页参数 `visible`、`cursor` 和 `known` 只影响返回范围，不授予权限。未变的页省略正文。旧调用方不传分页参数时仍返回完整的授权列表。
+- 当前会话的时间线、输入区和派工卡共享同一订阅。浏览器同源窗口间用 `BroadcastChannel` 发送无内容的失效通知，收到后清空再读。Host 侧变动也会在轮询时重新检查。后台页可能受宿主节流。卸载时通过 `ctx.effect` 释放订阅和通道。
+- 继续使用 `llm/stream` 扩展点。只在已验证的主聊识别纯文本、单一用户来源的明确状态问题，按执行器授权、Bot 代、当前会话和记忆版本读取本地回执。回复仅给出时间、任务类型和记录状态。详情见[本轮验证](verification/main-chat-hardening.md)。
+
 ## 2026-12-10 Bots 工作区的原生「新会话」（#90）
 
 在隔离的官方 `0.2.2-rc.5` Web 宿主里，先让一个 Bot 主会话保持空白，再从 Bots 工作区的另一个会话点侧栏「新会话」。主分支 `393b1ee` 上，原生工作区复用了这个空白 ID，将当前 preset 从 Bot 改成 `standard`。Bot 的持久绑定仍指向原 ID，输入区随即显示身份保护提示。#92 的「其他会话切到 Bot 模式」处理的是另一个 ID。
@@ -2275,3 +2283,10 @@ DSH 的公开 `commands.register` 与 `commands.execute(agent, line, [], signal)
 在 0.2.1-rc.2 和 0.2.2-rc.5，仅替换 `conversation.chat.commandview` 时，只有命令的空白会话仍会显示欢迎页。因此 Client 按本插件的准确命令名及完成标记，使用 `uiConversation.events.register` claim 当前 chat target，成对建立独立 kind 的 `conversation.chat.node`。节点按原生事件序号定位，仅以服务端返回的 command ID、当前 Bot 代、主聊和获授权回执取正文。真实隔离宿主均验证 DSH、Codex、DSH 三轮同一个滚动区域、单次受理和浏览器刷新保持顺序；空白会话的专属节点可在无模型 surface 的条件下离开欢迎页。[Client 时间线](../packages/dsh-bot/src/client/main-chat-timeline.tsx) · [真实混合时间线 UI 检查](../scripts/external-main-chat-timeline-ui.mjs)
 
 升级前 2b 回执缺少原生锚点，原主聊的「此前的 Codex 对话」为仅所有者可读的旧记录入口。两版隔离宿主均验证跨代、跨主聊、单次派工和未完成锚定的新格式记录不会出现在旧视图中，打开与刷新没有外部执行。对合成旧记录执行真实的记忆遗忘后，存储域已清除 `sentText` 和 `output`，已打开的对话框随受保护读模型刷新而移除正文。[历史兼容与遗忘验证](../scripts/external-main-chat-history-ui.mjs)
+
+## 2026-12-13　M0 / M1 工作概览与执行回执
+
+- 本插件沿用 owner 的 `dshBot.capabilities.request`，增加严格校验的 `dispatchSummary`。只读投影按 Bot 代、执行器授权、主聊绑定和记忆 epoch 限定范围。按 ID 精查必须附 Bot 代。窗口默认 30 条，摘要版本变化时放弃旧游标。它不调用原始 `list`、不刷新连接、不回传模型输入、输出、目录或执行凭据。群队列的 `exportPendingCount` 缺失表示无法核实，返回 0 才表示确认没有待处理项。
+- DSH 客户端全局页复用 `useSessionStatus`，右栏读 `uiSession.sessionStatus`。只将已归属的 `pendingInteraction` 投影成一个待答会话。公开状态不保证具体问题数量，用户在原生控件决策。隔离测试通过真实 `approval.request` 与 `userQuestions.ask` 构造原生待答，产品汇总不主动调用它们。
+- 右栏复用同代 Bot 原有的主动工作首屏，跟进、工单、原生交互和外部回执可独立降级。原派工表单首次打开时才挂载。跳转先重读授权摘要，按 Bot 代、会话、回执 ID 和原控件的 ref 匹配。冷历史复用已有 `id:` 可见窗口。没有已挂载的消息时只能回会话核对来源和时间。
+- 两版宿主在原生群成员子会话仍归 subagent 路由所有时，普通 `sessionController.resolveAgent` 会返回 `session/agent-busy`。保持提交前拒绝。仅对已验证的非原生群输入投影排除历史接管，保留原读回执和副本清理。不可仅按名称前缀跳过历史，也不可用再发一条消息唤醒 worker。实测范围见[本批验收](verification/bot-work-review-m01.md)。

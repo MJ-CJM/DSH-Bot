@@ -141,6 +141,16 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     return bot ? structuredClone(bot) : undefined;
   }
 
+  /** Host-only. A synchronous access check for a whole dispatch page must not
+   * enumerate and clone the Bot directory again for every receipt owner. */
+  dispatchAccessSnapshot(botId?: string) {
+    this.assertReady();
+    if (this.failed) throw new DshBotError('bot/unavailable', 'Bot registry needs recovery');
+    const records = botId === undefined ? this.stores.bots.list() : [this.stores.bots.get(botId)];
+    return new Map(records.map(({ id, createdAt, updatedAt, allowedExecutors }) =>
+      [id, { createdAt, updatedAt, allowedExecutors }]));
+  }
+
   /** Synchronous final onboarding admission after its durable dispatch receipt. */
   onboardingSnapshot(botId: string, createdAt: number): BotRecord | undefined {
     return this.botSnapshot(botId, createdAt);
