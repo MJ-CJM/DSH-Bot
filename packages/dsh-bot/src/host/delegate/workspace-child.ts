@@ -1,6 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { realpathSync, statSync } from 'node:fs';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolResultMessage, UserMessage } from '@deepseek-ai/dsh-llm';
@@ -11,26 +10,35 @@ import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js'
 import { confirmationsOff } from '../common/confirmations.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { ownsWorkspaceTool } from '../data-flow/native-policy.js';
+import { WORKSPACE_CHILD_FIELDS, WORKSPACE_TOOL_NAMES } from '../data-flow/native-tools.js';
+import { directoryRevision } from '../common/workspace-write-root.js';
+import { isWorkspaceChildJobNotice } from '../common/workspace-job-notice.js';
+import type { MainSessions } from '../main-session.js';
 
-const readers = ['read', 'glob', 'grep', 'read_image'] as const;
-const denied = 'This project research task can only read files in its assigned directory.';
-const toolDenied = `${denied} Use read, glob or grep inside the project. For truncated searches, narrow the pattern or search directory.`;
-const denialContents = [denied, toolDenied].map(text => [{ type: 'text', text: `Error: ${text}` }]);
+const denied = 'This workspace subagent is no longer authorized for this task.';
+const toolDenied = 'This tool is unavailable to the current Bot workspace task.';
+// Recognize exact historical guard results without rewriting old conversations.
+const legacy = 'This project research task can only read files in its assigned directory.';
+const denialContents = [denied, toolDenied, legacy,
+  `${legacy} Use read, glob or grep inside the project. For truncated searches, narrow the pattern or search directory.`]
+  .map(text => [{ type: 'text', text: `Error: ${text}` }]);
+const fields = new Set<string>(WORKSPACE_CHILD_FIELDS);
 interface TaskArgs { prompt: string; description?: string; name?: string; cwd?: '.' }
 export function isWorkspaceChildRequest(value: unknown): value is TaskArgs {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   const args = value as Record<string, unknown>;
   return typeof args.prompt === 'string' && args.prompt.trim().length > 0 &&
-    Object.keys(args).every(key => ['prompt', 'description', 'name', 'cwd'].includes(key)) &&
+    Object.keys(args).every(key => fields.has(key) || key === 'cwd') &&
     (args.cwd === undefined || args.cwd === '.') && (args.description === undefined || typeof args.description === 'string') &&
     (args.name === undefined || typeof args.name === 'string');
 }
 interface Launch {
-  parent: Agent; owner: BotKey; callId: string; root: string; prompt: string; directory: string;
+  parent: Agent; owner: BotKey; callId: string; prompt: string; directory: string;
+  revision: number; grant: ReturnType<MainSessions['captureWritableDirectory']>;
   mode: string; workspaceRoot: string; active: boolean; child?: Agent;
 }
-export interface WorkspaceChild { readonly parent: Agent; readonly agent: Agent; readonly owner: BotKey; readonly callId: string; readonly root: string }
-interface ChildState extends WorkspaceChild { launch: Launch; reads: Map<string, ToolDefinition>; initial?: UserMessage; turn?: number; active: boolean }
+export interface WorkspaceChild { readonly parent: Agent; readonly agent: Agent; readonly owner: BotKey; readonly callId: string }
+interface ChildState extends WorkspaceChild { launch: Launch; definitions: Map<string, ToolDefinition>; initial?: UserMessage; turn?: number; active: boolean }
 const launching = new AsyncLocalStorage<Launch>();
 const children = new WeakMap<Agent, ChildState>();
 
@@ -39,6 +47,7 @@ function liveParent(launch: Launch): boolean {
   const policy = parent.ctx.get('sandboxPolicy')?.resolve({ session: parent.session });
   return !!bound && sameBot(bound, launch.owner) && parent.ctx.get('agents')?.get(parent.id) === parent &&
     parent.ctx.get('workingDirectory')?.get(parent.session) === launch.directory &&
+    directoryRevision(parent.session) === launch.revision && (!launch.grant || launch.grant.current()) &&
     policy?.mode === launch.mode && policy.workspaceRoot === launch.workspaceRoot;
 }
 
@@ -51,8 +60,9 @@ export async function runWorkspaceChildCall<T>(exec: ToolExecution, owner: BotKe
   const policy = parent.ctx.get('sandboxPolicy')?.resolve({ session: parent.session });
   const provider = parent.ctx.get('subagents')?.getProvider('spawn');
   if (!directory || !isAbsolute(directory) || !policy || !provider || provider.inheritsParentContext ||
-      !readers.some(name => ownsWorkspaceTool(parent, name))) throw new Error(denied);
-  const launch: Launch = { parent, owner, callId: exec.callId, prompt: args.prompt, root: realpathSync(directory), directory,
+      !WORKSPACE_TOOL_NAMES.some(name => ownsWorkspaceTool(parent, name))) throw new Error(denied);
+  const launch: Launch = { parent, owner, callId: exec.callId, prompt: args.prompt, directory,
+    revision: directoryRevision(parent.session), grant: parent.ctx.get('dshBots')?.mainSessions?.captureWritableDirectory(parent, owner),
     mode: policy.mode, workspaceRoot: policy.workspaceRoot, active: true };
   if (!liveParent(launch)) throw new Error(denied);
   try { return await launching.run(launch, next); } finally { launch.active = false; }
@@ -68,7 +78,7 @@ export function workspaceChildIsLive(agent: Agent): boolean {
   return sandbox?.mode === s.launch.mode && sandbox.workspaceRoot === s.launch.workspaceRoot;
 }
 export function allowsWorkspaceChildTool(agent: Agent, name: string): boolean {
-  const state = children.get(agent), definition = state?.reads.get(name);
+  const state = children.get(agent), definition = state?.definitions.get(name);
   return !!state && !!definition && workspaceChildIsLive(agent) && agent.ctx.tools.get(name, agent) === definition &&
     ownsWorkspaceTool(state.parent, name);
 }
@@ -79,24 +89,6 @@ export function workspaceChildInput(agent: Agent, message: UserMessage): boolean
 
 export function isWorkspaceChildScopeDenial(agent: Agent, result: ToolResultMessage): boolean {
   return result.isError === true && workspaceChildIsLive(agent) && denialContents.some(content => isDeepStrictEqual(result.content, content));
-}
-
-function targetFor(agent: Agent, exec: ToolExecution): string | undefined {
-  if (exec.agent !== agent || exec.parent !== undefined || !allowsWorkspaceChildTool(agent, exec.name)) return;
-  const state = children.get(agent);
-  if (!state || !exec.arguments || typeof exec.arguments !== 'object') return;
-  const search = exec.name === 'glob' || exec.name === 'grep', args = exec.arguments as Record<string, unknown>;
-  const path = search ? args.path ?? '.' : args.file_path;
-  if (typeof path !== 'string' || !path.trim() || /^~(?:[/\\]|$)/.test(path) || path.split(/[/\\]/).includes('..')) return;
-  try {
-    // The desktop file and ripgrep services resolve native paths from this directory.
-    // Check the canonical search root too, since ripgrep follows an explicit symlink argument.
-    if (realpathSync(state.launch.directory) !== state.root) return;
-    const target = realpathSync(resolve(state.root, path)), rel = relative(state.root, target);
-    if (isAbsolute(rel) || rel === '..' || rel.startsWith(`..${sep}`)) return;
-    const stat = statSync(target);
-    if (stat.isFile() && exec.name !== 'glob' || stat.isDirectory() && exec.name !== 'read_image') return target;
-  } catch { /* Unavailable or unresolvable targets carry no authority. */ }
 }
 
 /** Native preparation appends the descriptor, sets cwd/sandbox and publishes the child
@@ -113,16 +105,16 @@ export function claimWorkspaceChild(agent: Agent, source: string): WorkspaceChil
       header.cwd !== launch.parent.session.header.cwd || header.delegationDepth !== 1 ||
       descriptor?.type !== 'subagent/descriptor' || descriptor.data.provider !== 'spawn' || descriptor.data.mode !== 'continuable') throw new Error(denied);
   launch.child = agent;
-  const state: ChildState = { parent: launch.parent, agent, owner: launch.owner, callId: launch.callId, root: launch.root,
-    launch, active: true, reads: new Map() };
+  const state: ChildState = { parent: launch.parent, agent, owner: launch.owner, callId: launch.callId,
+    launch, active: true, definitions: new Map() };
   children.set(agent, state);
   if (!workspaceChildIsLive(agent)) { state.active = false; throw new Error(denied); }
   agent.ctx.effect(() => {
-    for (const name of readers) {
+    for (const name of WORKSPACE_TOOL_NAMES) {
       const def = agent.ctx.tools.get(name, agent);
-      if (def && ownsWorkspaceTool(launch.parent, name)) state.reads.set(name, def);
+      if (def && ownsWorkspaceTool(launch.parent, name)) state.definitions.set(name, def);
     }
-    const mask = agent.ctx.tools.restrict({ allow: [...state.reads.keys()] });
+    const mask = agent.ctx.tools.restrict({ allow: [...state.definitions.keys()] });
     const presentation = agent.ctx.tools.presentAs?.('native');
     const inserted = agent.ctx.on('agent/inbox/inserted', ({ agent: recipient, message }) => {
       if (recipient !== agent || state.initial || !launch.active || launching.getStore() !== launch || message.source.kind !== 'user') return;
@@ -135,31 +127,35 @@ export function claimWorkspaceChild(agent: Agent, source: string): WorkspaceChil
       const first = state.turn === undefined;
       if (!workspaceChildIsLive(agent) || !state.initial || (!first && state.turn !== payload.turn) ||
           (first && !decision.messages.some(m => workspaceChildInput(agent, m))) || !decision.messages.every(m =>
-            (first && workspaceChildInput(agent, m)) || isNativeAmbientSource(m.source.kind) || isWorkingDirectoryNotice(agent, m)))
+            (first && workspaceChildInput(agent, m)) || isNativeAmbientSource(m.source.kind) ||
+            isWorkingDirectoryNotice(agent, m) || isWorkspaceChildJobNotice(agent, m)))
         return { kind: 'reject', reason: denied };
       state.turn = payload.turn;
       return decision;
     }, { prepend: true });
+    // DSH owns path resolution, sandbox decisions, job ownership and native error details.
+    const allowed = (exec: ToolExecution) => exec.agent === agent && exec.parent === undefined && allowsWorkspaceChildTool(agent, exec.name);
     const prepare = agent.ctx.on('tools/pre-execute', async (exec, next) =>
-      targetFor(agent, exec) ? next() : { kind: 'deny', reason: toolDenied }, { prepend: true });
-    const guard = agent.ctx.tools.guard(exec => targetFor(agent, exec) ? undefined : toolDenied);
+      allowed(exec) ? next() : { kind: 'deny', reason: toolDenied }, { prepend: true });
+    const guard = agent.ctx.tools.guard(exec => allowed(exec) ? undefined : toolDenied);
     const execute = agent.ctx.on('tools/execute', async (exec, next) => {
-      const target = targetFor(agent, exec);
-      if (!target) throw new Error(toolDenied);
-      if (exec.name === 'read' || exec.name === 'read_image') {
-        const fs = agent.ctx.get('fs');
-        if (!fs) throw new Error(toolDenied);
-        const { file_path } = exec.arguments as { file_path: string };
-        const native = await fs.resolve(file_path, { cwd: launch.directory, signal: exec.signal });
-        if (fs.processPath(native) !== fs.processPathFromHostPath(target) || targetFor(agent, exec) !== target) throw new Error(toolDenied);
-      }
+      if (!allowed(exec)) throw new Error(toolDenied);
       return next();
     }, { prepend: true });
     const prompt = agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
       const result = await next();
       return Array.isArray(result.tools) ? { ...result, tools: result.tools.filter(t => allowsWorkspaceChildTool(agent, t.name)) } : result;
     }, { prepend: true });
-    return () => { state.active = false; prompt(); execute(); guard(); prepare(); step(); inserted(); presentation?.(); mask(); };
-  }, 'dsh-bot: read-only workspace subagent');
+    const release = launch.grant?.attach(agent);
+    const retire = () => {
+      if (!state.active) return;
+      state.active = false;
+      release?.();
+    };
+    const settled = agent.ctx.on('session/event', (session, event) => {
+      if (session === agent.session && (event.type === 'turn/end' || event.type === 'working-directory/change')) retire();
+    });
+    return () => { retire(); settled(); prompt(); execute(); guard(); prepare(); step(); inserted(); presentation?.(); mask(); };
+  }, 'dsh-bot: native workspace subagent');
   return state;
 }

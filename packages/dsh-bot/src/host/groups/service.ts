@@ -11,6 +11,7 @@ import type { DshBotRegistry } from '../registry.js';
 import { groupExportReviewsDomain, type groupsDomain } from './model.js';
 import type { RelayDetailsRequest } from '../../shared/group-relay-details.js';
 import { readRelayDetails } from './relay-details.js';
+import { guestDeliveryKey } from './guest-question.js';
 import { GroupState } from './state.js';
 import { GroupRoots } from './roots.js';
 import { GroupDeletionService } from './deletion.js';
@@ -86,12 +87,26 @@ export class Groups {
   /** A worker's receipt identifies its isolated destination, even after the worker has exited. */
   isWorkerInput(flowId: string, source: string, call: string, bot: BotKey, sessions: ReadonlySet<string>) {
     const row = this.state.table('deliveries').get(call);
-    if (!row?.childSessionId || sessions.has(row.childSessionId) || row.inputFlowId !== flowId ||
+    if (!row?.childSessionId || row.id !== call || sessions.has(source) || sessions.has(row.childSessionId) || row.inputFlowId !== flowId ||
         row.inputFlowSessionId !== source || !sameBot(row.bot, bot)) return false;
     const turn = this.state.table('turns').get(row.turnId);
     const group = turn && this.state.table('groups').get(turn.group.groupId);
-    return !!turn && !!group && group.createdAt === turn.group.groupCreatedAt && !group.supergroup &&
-      !sessions.has(group.rootSessionId) && !turn.proactive && !turn.ownerFollowUp && !turn.guestQuestion;
+    if (!turn || turn.id !== row.turnId || !group || group.id !== turn.group.groupId || group.createdAt !== turn.group.groupCreatedAt ||
+        group.supergroup || sessions.has(group.rootSessionId) || row.childSessionId === group.rootSessionId ||
+        turn.proactive || turn.ownerFollowUp) return false;
+    const guest = turn.guestQuestion;
+    if (!guest) return true;
+    // Only the second leg consumes group context. Prove its destination from the
+    // original handoff, even if the member has since left or the worker stopped.
+    const via = guest.via;
+    if (!via || row.ordinal !== 1 || call !== turn.id + ':1' || row.memberId !== via.memberId ||
+        !sameBot(row.bot, via.bot) || sameBot(row.bot, guest.bot) || row.botRevision !== via.botRevision ||
+        row.presetId !== via.presetId || turn.orderedMemberIds.length !== 2 || turn.orderedMemberIds[1] !== row.memberId) return false;
+    const first = this.state.table('deliveries').get(turn.id + ':0');
+    return !!first?.childSessionId && first.id === turn.id + ':0' && first.turnId === turn.id && first.ordinal === 0 &&
+      first.memberId === turn.orderedMemberIds[0] && first.memberId === guestDeliveryKey(guest.bot) && sameBot(first.bot, guest.bot) &&
+      first.state === 'completed' && first.answeredAt !== undefined && !!first.relayAnswerFlowId && !first.outputMessageId &&
+      first.childSessionId !== row.childSessionId && first.childSessionId !== group.rootSessionId && !sessions.has(first.childSessionId);
   }
   deleteGroup(key: GroupKey, expectedRevision: number) { return this.deletion.remove(key, expectedRevision); }
   create(value: unknown) { return this.membership.create(value); }

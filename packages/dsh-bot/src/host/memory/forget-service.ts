@@ -71,7 +71,7 @@ export class MemoryForgetting {
     const result = await this.ctx.sessionController.resolveAgent(sid);
     return 'agent' in result && result.agent.session.id === sid ? result.agent : undefined;
   }
-  /** The session controller opens interactive roots. A recorded research child
+  /** The session controller opens interactive roots. A recorded workspace child
    * can instead be restored for the duration of one guarded maintenance pass. */
   private async withMaintenanceAgent(id: string, maintain: (agent: Agent) => Promise<CleanupReason[]>): Promise<CleanupReason[]> {
     const sid = SessionId(id), live = this.ctx.get('agents')?.get(sid);

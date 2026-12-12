@@ -11,16 +11,16 @@ import type { ForgetJob } from '../../shared/memory-forget.js';
 import { isWorkspaceSourceTool, WORKSPACE_CHILD_REQUIRED } from '../data-flow/native-policy.js';
 import type { MemoryVersion } from '../../shared/memory-v2.js';
 import { isNativeAmbientSource } from '../common/native-ambient-source.js';
-import { hasJobSource, isWorkspaceJobNotice } from '../common/workspace-job-notice.js';
+import { hasJobSource, isWorkspaceChildJobNotice, isWorkspaceJobNotice } from '../common/workspace-job-notice.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { allowsWorkspaceChildTool, isWorkspaceChildScopeDenial, workspaceChildInput, workspaceChildIsLive, workspaceChildOf } from '../delegate/workspace-child.js';
-import { matchesWorkspaceChildReceipt, workspaceChildCallResult, workspaceChildNotice } from '../delegate/workspace-child-proof.js';
+import { matchesWorkspaceChildReceipt, workspaceChildCallResult, workspaceChildNameConflict, workspaceChildNotice } from '../delegate/workspace-child-proof.js';
 import type { MemoryKernel } from './op-log.js';
 
 export const MEMORY_TOOL_BLOCKED = 'Memory cleanup pending; tool access blocked';
 const memoryDenial = [{ type: 'text', text: `Error: ${MEMORY_TOOL_BLOCKED}` }];
-const subagentDenials = [WORKSPACE_CHILD_REQUIRED, 'Data export blocked: unaudited tool boundary']
+const subagentDenials = [WORKSPACE_CHILD_REQUIRED, 'This Bot can start a fresh reader in its current workspace only', 'Data export blocked: unaudited tool boundary']
   .map(reason => [{ type: 'text', text: `Error: ${reason}` }]);
 
 export function boundMemoryOwner(ctx: Context, agent: Agent, kernel: MemoryKernel, prefix: string): BotKey | undefined {
@@ -34,7 +34,8 @@ export function boundMemoryOwner(ctx: Context, agent: Agent, kernel: MemoryKerne
 
 function ownInput(ctx: Context, agent: Agent, owner: BotKey, message: UserMessage, historical: boolean, kernel?: MemoryKernel) {
   if (isNativeAmbientSource(message.source.kind) || isWorkingDirectoryNotice(agent, message)) return true;
-  if (workspaceChildOf(agent)) return workspaceChildInput(agent, message);
+  if (workspaceChildOf(agent)) return workspaceChildInput(agent, message) ||
+    (hasJobSource(message) && workspaceChildIsLive(agent) && isWorkspaceChildJobNotice(agent, message));
   if (message.source.kind === 'user' || isWorkspaceJobNotice(agent, message)) return true;
   if (kernel && workspaceChildNotice(kernel, agent, message)) return true;
   if (message.source.kind !== 'dsh-bot-onboarding') return false;
@@ -267,7 +268,9 @@ export function independentSurface(ctx: Context, agent: Agent, owner: BotKey, in
       const reviewedResult = !child && (['bot_memory_search', 'bot_memory_list'].includes(call.block.name) ||
         (kernel && only?.type === 'text' && reviewedLocalResult(call.block.name, call.block.arguments,
           only.text, !!result.isError, owner, kernel, agent.session.id)) ||
-        (kernel && call.block.name === 'subagent' && workspaceChildCallResult(kernel, agent, call.block.id, result)));
+        (kernel && call.block.name === 'subagent' && (result.isError
+          ? workspaceChildNameConflict(kernel, agent, call.event, ev)
+          : workspaceChildCallResult(kernel, agent, call.block.id, result))));
       if (!workspaceTool(call.block.name) && !knownDenial && !reviewedResult) {
         const [block] = result.content;
         if (child || !kernel || result.isError || result.content.length !== 1 || block?.type !== 'text' ||

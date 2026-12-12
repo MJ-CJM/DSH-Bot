@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupDelivery, GroupTurn, GroupMessage, GroupView } from '../../src/shared/groups.js';
@@ -39,7 +40,12 @@ async function fixture(language: 'en' | 'zh' = 'en', denials?: string[], firstDe
     if (options.beforeSeq !== undefined) page.messages = [questions[0] as GroupMessage];
     return { ok: true, value: page };
   }), open: vi.fn(async () => ({ ok: true, value: { sessionId: data.group.rootSessionId, workspaceId: 'bots' } })),
-    list: vi.fn(async () => ({ ok: true, value: [summary()] })), cancel: vi.fn(async () => ({ ok: true, value: true })),
+    list: vi.fn(async () => ({ ok: true, value: [summary()] })),
+    cancel: vi.fn<GroupMethods['cancel']>(async (_group, id) => {
+      const turn = data.turns.find(row => row.id === id);
+      if (!turn) throw new Error('Missing turn');
+      return { ok: true, value: structuredClone(turn) };
+    }),
     stopMember: vi.fn(async () => ({ ok: true, value: true })), continueTurn: vi.fn(async () => ({ ok: true, value: true })) };
   ctx.provide('remote.dshBot.groups', remote as unknown as GroupMethods);
   ctx.provide('uiWorkspace', { openSession: vi.fn() } as never);
@@ -175,6 +181,70 @@ it('keeps native details, supplement focus, member stop and task cancellation bo
     expect(f.question('first').querySelector('[data-group-turn] > button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
   } finally { await f.close(); }
 });
+
+async function wholeTurnStop(f: Awaited<ReturnType<typeof fixture>>, displayed: GroupTurn['state'] = 'running') {
+  const turn = f.data.turns[1] as GroupTurn;
+  turn.state = displayed;
+  await f.refresh();
+  const question = f.question('second');
+  await click(question.querySelector('[data-group-turn] > button[aria-expanded]') as HTMLButtonElement);
+  return { turn, question, stop: () => click(button(question, f.t('execution.stopTurn'))) };
+}
+
+it('stops the displayed discussion across startup and one confirmed revision conflict', async () => {
+  const f = await fixture();
+  try {
+    const { turn, question, stop } = await wholeTurnStop(f, 'accepted');
+    turn.state = 'running';
+    turn.revision = 7;
+    f.remote.cancel.mockImplementationOnce(async () => {
+      turn.revision = 8;
+      return { ok: false, error: new RemoteError('dsh-bot/conflict', 'stale revision', {}) };
+    });
+    await stop();
+    expect(f.remote.cancel.mock.calls).toEqual([[f.key, 'second', 7], [f.key, 'second', 8]]);
+    expect(question.querySelector('[role=alert]')).toBeNull();
+    expect(f.remote.stopMember).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it.each(['root', 'generation', 'membership', 'question', 'pause', 'resume', 'allowance', 'completed'] as const)(
+  'never redirects a discussion stop after a %s change', async change => {
+    const f = await fixture();
+    try {
+      const { turn, question, stop } = await wholeTurnStop(f, change === 'resume' ? 'paused' : 'running');
+      turn.revision++;
+      if (change === 'root') f.data.group.rootSessionId = 'new-root';
+      if (change === 'generation') f.data.group.createdAt++;
+      if (change === 'membership') f.data.group.membershipRevision++;
+      if (change === 'question') turn.inputMessageId = 'replacement';
+      if (change === 'pause') turn.state = 'paused';
+      if (change === 'resume') turn.state = 'accepted';
+      if (change === 'allowance') turn.continuationAllowance = 64;
+      if (change === 'completed') turn.state = 'completed';
+      await stop();
+      expect(f.remote.cancel).not.toHaveBeenCalled();
+      expect(!!question.querySelector('[role=alert]')).toBe(change !== 'completed');
+    } finally { await f.close(); }
+  });
+
+it.each(['transport', 'text', 'unchanged', 'replaced', 'second-conflict'] as const)(
+  'bounds discussion cancellation retries on %s', async failure => {
+    const f = await fixture();
+    try {
+      const { turn, question, stop } = await wholeTurnStop(f);
+      f.remote.cancel.mockImplementation(async () => {
+        if (failure !== 'unchanged') turn.revision++;
+        if (failure === 'transport') throw new Error('disconnected');
+        if (failure === 'text') throw new Error('dsh-bot/conflict');
+        if (failure === 'replaced') turn.operationId = 'replacement';
+        return { ok: false, error: new RemoteError('dsh-bot/conflict', 'stale revision', {}) };
+      });
+      await stop();
+      expect(f.remote.cancel).toHaveBeenCalledTimes(failure === 'second-conflict' ? 2 : 1);
+      expect(question.querySelector('[role=alert]')).not.toBeNull();
+    } finally { await f.close(); }
+  });
 
 it.each(['delivery', 'child', 'duplicate', 'member', 'settled', 'conflict'])('does not redirect or replay a stop after a %s change', async change => {
   const f = await fixture();

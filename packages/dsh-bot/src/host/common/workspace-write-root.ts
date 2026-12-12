@@ -29,6 +29,14 @@ export function writableRootPolicy(agent: Agent): WritableRootPolicy | undefined
   if (typeof policy?.registerWritableRoot === 'function') return policy as WritableRootPolicy;
 }
 
+// A child rechecks its parent on every tool call. Identical immutable native
+// snapshots share the lookup even when many child tools run in parallel.
+const directoryRevisions = new WeakMap<readonly unknown[], number>();
 export function directoryRevision(session: Agent['session']): number {
-  return session.snapshotEvents().findLast(event => event.type === 'working-directory/change')?.seq ?? -1;
+  const events = session.snapshotEvents();
+  const cached = directoryRevisions.get(events);
+  if (cached !== undefined) return cached;
+  const revision = events.findLast(event => event.type === 'working-directory/change')?.seq ?? -1;
+  directoryRevisions.set(events, revision);
+  return revision;
 }

@@ -2248,7 +2248,14 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 
 ### Bot 工作区内的原生子任务
 
+同一 Bot 新建的工作区子任务复用父会话和子会话原生工具定义的交集。文件、搜索、命令和作业的参数、路径解析、错误及沙箱判定交给 DSH。子任务保留原生的 `never` 审批策略。宿主可以在只读模式展示写入工具，具体写入由宿主拒绝。Bot 禁用项、跨主体通信和私有记忆准入仍然独立校验。
+
+桌面 0.2.2-rc.5 的 `workingDirectory.set` 和 `sandboxPolicy.registerWritableRoot(session, path)` 分别设置工作目录与单会话可写授权。实测父会话切换目录并授权后，原生 `spawn` 只继承目录和沙箱模式。插件仅在同一 Bot、同代主会话、同一目录变更事件、当前有效的用户授权和工作区写入模式下，为同目录子会话调用同一公开注册方法。子任务结束、会话释放、主会话切换目录或撤销授权时注销。不会复制宿主汇总的其他路径或临时审批。后台命令通知按子会话自身的作业和投递记录核验。
+
+
 在桌面宿主 0.2.2-rc.5 上，原生 `subagent` 先创建一个独立的本地 `spawn`，工具调用立即返回子任务名称。子任务初始输入的公开来源是 `user`。插件在当前父工具调用的异步作用域内绑定新 Agent，并对照父 Bot 代际、原生描述符、实际工作目录、沙箱和首次输入。已归档的子任务无法凭历史调用重新获得工具权限。
+
+桌面宿主 0.2.2-rc.5 在原会话再次使用历史子任务名时，会在 `tool/result.data.error` 记录 `SubagentError` 和 `DUPLICATE_AGENT_NAME`，不创建新子任务。回放时核对原调用、错误来源、精确错误内容、同一父会话的早期具名 `subagent/catalog` 和原子任务登记。通过核对后允许父会话继续处理该失败，失败调用没有启动回执，也不获得原子任务的权限。
 
 DSH 将子任务结果作为 `subagent-settled` 送到父收件箱，随后发出 `subagent/end`。当父会话空闲时，首条通知可能在结束回调之前就已被父会话取走。插件按父会话本次启动之后的 `agent/inbox/spliced` 核对投递，比较子任务、激活编号、结束状态和实际关闭消息。持久凭据只记录身份、调用和消息摘要。冷启动后可用同一凭据验证原通知。
 
@@ -2256,7 +2263,7 @@ DSH 将子任务结果作为 `subagent-settled` 送到父收件箱，随后发�
 
 记忆清理通过 `agents.get(id)` 读取活动会话，通过 `sessionQuery.readSurface(id)` 检查未加载会话的首条系统消息。桌面宿主对原生子任务的 `sessionController.resolveAgent(id)` 返回 `session/agent-busy`。执行强清理时，插件只为有创建凭据的工作区子任务调用 `agents.resume`，在 `setup` 中核对会话、创建时间和父子关系，用返回的 handle 做原生维护、持久化重读和请求验证，完成后调用 `dispose()`。隔离桌面实测，三个已归档子任务未涉及目标时，两个主会话和三个子会话全部通过强清理。一个子任务的系统头含目标时，只有该子会话被标记为阻断。两种情景均未启动新子任务或调用模型。
 
-桌面 0.2.2-rc.5 会在 `system-prompt/assemble` 返回后填入工具列表。普通 Bot 主会话通过 `ToolRuntime.setExecutor` 的 `describe` 提供当前可用工具，执行复用 `@deepseek-ai/dsh-tools/pipeline` 的原生调度。借助 Cordis `Fiber.getEffects()` 和 `@deepseek-ai/dsh-scope` 的公开作用域判断保留自定义执行器。宿主在工具发生变化时可用 `system/message` 更新原系统提示，准入核对实际步骤、更新范围及原始事件引用，仅接纳对单个原生系统提示节点的替换。
+桌面 0.2.2-rc.5 会在 `system-prompt/assemble` 返回后填入工具列表。普通 Bot 主会话通过 `ToolRuntime.setExecutor` 的 `describe` 提供当前可用工具，通过宿主公开包 `@deepseek-ai/dsh-tool-executor-native` 的 `NativeToolExecutor` 继承原生执行与调度，只在原生 `describe` 结果中按权限筛选工具和参数，保留宿主描述及元数据。没有 `setExecutor` 的 0.2.1 继续使用原生组装钩子。借助 Cordis `Fiber.getEffects()` 和 `@deepseek-ai/dsh-scope` 的公开作用域判断保留自定义执行器。宿主在工具发生变化时可用 `system/message` 更新原系统提示，准入核对实际步骤、更新范围及原始事件引用，仅接纳对单个原生系统提示节点的替换。
 
 桌面宿主的后台 shell 通知使用 `tool-jobs` 和 `form: notice`，消息来源没有 jobId。与工作区目录变更一样，插件检查原生投递事件。它在同一父会话内关联 assistant 工具调用、`job/registered`、后台或超时转后台的工具返回、`job/settled` 和紧随其后的首次入队。再次领取同一通知时核对原消息 ID 和全部内容。宿主仍保有完整的输出时，使用公开的非消费读取 `jobs.readAt(jobId, 0, sessionId)` 核对内联正文。重启后以内存之外的原生会话归档为准。历史 rc.9 会话曾在 pre-step 对这个输入写入空读者并把它退回队列；遇到这种归档，工作区准入另外检查拒绝记录、历次输入、工具返回和现有记忆依赖。持久化的 no-egress 限制继续用于对外发送。
 

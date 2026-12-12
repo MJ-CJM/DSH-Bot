@@ -1,11 +1,11 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import { describe, expect, it } from 'vitest';
-import { isWorkspaceJobNotice } from '../src/host/common/workspace-job-notice.js';
+import { isWorkspaceChildJobNotice, isWorkspaceJobNotice } from '../src/host/common/workspace-job-notice.js';
 
-function fixture(kind = 'bash', background = true) {
+function fixture(kind = 'bash', background = true, owner = 'main') {
   const call = { turn: 1, step: 2, callId: 'call', name: kind, arguments: JSON.stringify({ command: 'echo ok', run_in_background: background }) };
-  const job = { jobId: 'job-1', owner: 'main', kind, label: 'echo ok', startedAt: 10, toolCall: { callId: 'call', rootCallId: 'call' } };
+  const job = { jobId: 'job-1', owner, kind, label: 'echo ok', startedAt: 10, toolCall: { callId: 'call', rootCallId: 'call' } };
   const status = '[status: completed, exit code: 0]';
   const notice = { id: 'notice', role: 'user', source: { kind: 'tool-jobs', form: 'notice', summary: `${kind} echo ok ${status}` },
     content: [{ type: 'text', text: `background job job-1 (${kind}: echo ok) finished ${status}. Output:\nok` }] } as unknown as UserMessage;
@@ -21,11 +21,41 @@ function fixture(kind = 'bash', background = true) {
     { type: 'job/settled', seq: 5, data: { ...job, finishedAt: 12, status: 'completed', detail: 'exit code: 0', cause: 'producer' } },
     insertion,
   ];
-  const agent = { session: { id: 'main', header: {}, snapshotEvents: () => events } } as unknown as Agent;
+  const header = owner === 'main' ? {} : { parentSession: 'main', origin: 'subagent' };
+  const agent = { session: { id: owner, header, snapshotEvents: () => events } } as unknown as Agent;
   return { agent, notice, events, resultText, insertion, job };
 }
 
 describe('receipts for native workspace job notifications', () => {
+  it.each(['bash', 'pwsh'])('limits %s child receipts to the explicit child route and exact delivery', kind => {
+    const { agent, notice } = fixture(kind, true, 'child');
+    expect(isWorkspaceJobNotice(agent, notice)).toBe(false);
+    expect(isWorkspaceChildJobNotice(agent, structuredClone(notice))).toBe(true);
+    expect(isWorkspaceChildJobNotice(agent, { ...notice, content: [{ type: 'text', text: 'changed' }] })).toBe(false);
+    Object.assign(agent.session, { id: 'sibling' });
+    expect(isWorkspaceChildJobNotice(agent, notice)).toBe(false);
+  });
+
+  it('requires a native child shell job, including when a command is promoted on timeout', () => {
+    const { agent, notice, resultText } = fixture('bash', false, 'child');
+    expect(isWorkspaceChildJobNotice(agent, notice)).toBe(false);
+    resultText.text = '[still running after 5000ms; moved to background job job-1]';
+    expect(isWorkspaceChildJobNotice(agent, notice)).toBe(true);
+    Object.assign(notice.source, { kind: 'schedule' });
+    expect(isWorkspaceChildJobNotice(agent, notice)).toBe(false);
+    const scheduled = fixture('schedule', true, 'child');
+    expect(isWorkspaceChildJobNotice(scheduled.agent, scheduled.notice)).toBe(false);
+  });
+
+  it('does not accept a main-session job as a child receipt or a scheduled session as a child', () => {
+    const { agent, notice } = fixture();
+    expect(isWorkspaceChildJobNotice(agent, notice)).toBe(false);
+    Object.assign(agent.session.header, { parentSession: 'other', origin: 'schedule' });
+    expect(isWorkspaceChildJobNotice(agent, notice)).toBe(false);
+    Object.assign(agent.session, { id: 'child', header: { parentSession: 'main', origin: 'subagent' } });
+    expect(isWorkspaceChildJobNotice(agent, notice)).toBe(false);
+  });
+
   it.each(['bash', 'pwsh'])('keeps the original output and authenticates the same %s message on retry', kind => {
     const { agent, events, notice, insertion } = fixture(kind);
     events.push({ ...insertion, seq: 10 });

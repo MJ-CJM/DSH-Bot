@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 import { SessionId, type SessionHeader } from '@deepseek-ai/dsh-session';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
-import type { BotKey } from '../shared/identity.js';
+import { sameBot, type BotKey } from '../shared/identity.js';
 import { directoryAccess, writableRootPolicy, directoryRevision } from './common/workspace-write-root.js';
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace';
 import { z } from 'zod';
@@ -36,7 +36,7 @@ export class MainSessions {
   private tail: Promise<unknown> = Promise.resolve();
   private stopped = false;
   private closing?: Promise<void>;
-  private readonly writableRoots = new Map<Agent['session'], () => void>();
+  private readonly writableRoots = new Map<Agent['session'], { dispose: () => void; children: Set<() => void> }>();
   private readonly pinned = new Map<string, { botId: string; name: string; title: string }>();
   private readonly naming = new Set<string>();
   private off?: () => void;
@@ -76,18 +76,48 @@ export class MainSessions {
     return true;
   }
   releaseWritableDirectory(session: Agent['session']): void {
-    this.writableRoots.get(session)?.();
+    const active = this.writableRoots.get(session);
     this.writableRoots.delete(session);
+    if (!active) return;
+    for (const release of active.children) release();
+    active.dispose();
+  }
+  private selectedDirectory(agent: Agent, owner: BotKey) {
+    const { session } = agent;
+    const grant = this.domain?.table('bindings').get(JSON.stringify([owner.botId, owner.botCreatedAt]))?.writableDirectory;
+    if (grant && grant.sessionCreatedAt === session.header.createdAt && this.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent) &&
+        grant.path === agent.ctx.get('workingDirectory')?.get(session) && grant.directorySeq === directoryRevision(session)) return grant.path;
   }
   /** Restore only a folder chosen by the owner for this incarnation and this exact native cd. */
   restoreWritableDirectory(agent: Agent, owner: BotKey): void {
     const { session } = agent;
     if (this.writableRoots.has(session)) return;
-    const grant = this.domain?.table('bindings').get(JSON.stringify([owner.botId, owner.botCreatedAt]))?.writableDirectory;
-    if (!grant || grant.sessionCreatedAt !== session.header.createdAt || !this.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent) ||
-        grant.path !== agent.ctx.get('workingDirectory')?.get(session) || grant.directorySeq !== directoryRevision(session)) return;
-    const policy = writableRootPolicy(agent);
-    if (policy) this.writableRoots.set(session, policy.registerWritableRoot(session, grant.path));
+    const path = this.selectedDirectory(agent, owner), policy = writableRootPolicy(agent);
+    if (path && policy) this.writableRoots.set(session, { dispose: policy.registerWritableRoot(session, path), children: new Set() });
+  }
+  /** DSH registers additional roots per Session. Forward only this owner's explicit
+   * project selection, never the sandbox's aggregate roots or one-shot approvals. */
+  captureWritableDirectory(agent: Agent, owner: BotKey) {
+    const { session } = agent, active = this.writableRoots.get(session);
+    if (!active) return;
+    const path = this.selectedDirectory(agent, owner);
+    if (!path) return;
+    const authorized = () => {
+      const binding = getBotBinding(agent);
+      return !!binding && sameBot(binding, owner) && agent.ctx.get('sandboxPolicy')?.resolve({ session }).mode === 'workspace-write';
+    };
+    if (!authorized()) return;
+    const current = () => this.writableRoots.get(session) === active && authorized() && this.selectedDirectory(agent, owner) === path;
+    return { current, attach(child: Agent) {
+      if (!current() || child.session.header.parentSession !== session.id ||
+          child.ctx.get('workingDirectory')?.get(child.session) !== path) throw new OperationError('conflict');
+      if (directoryAccess(child, path) !== 'needsGrant') return () => {};
+      const dispose = writableRootPolicy(child)?.registerWritableRoot(child.session, path);
+      if (!dispose) throw new OperationError('unavailable');
+      const release = () => { if (active.children.delete(release)) dispose(); };
+      active.children.add(release);
+      return release;
+    } };
   }
   workingDirectoryAccess(agent: Agent, owner: BotKey, expectedCwd: string) {
     return this.serialize(async () => {
@@ -127,7 +157,7 @@ export class MainSessions {
       if (!grant && !row.writableDirectory) return cwd;
       // While maintenance excludes new model operations, stage the grant and commit the owner selection.
       // A failed store write must not leave the newly selected path writable.
-      if (grant && policy) this.writableRoots.set(session, policy.registerWritableRoot(session, cwd));
+      if (grant && policy) this.writableRoots.set(session, { dispose: policy.registerWritableRoot(session, cwd), children: new Set() });
       try { await table.put(key, { ...row, writableDirectory: grant }); }
       catch (error) { this.releaseWritableDirectory(session); throw error; }
       return cwd;

@@ -114,6 +114,22 @@ export function cleanGroupEnvelope(kernel: MemoryKernel, envelope: unknown, perm
   const proof = permit && permits.get(permit);
   return !!proof && proof.kernel === kernel && isDeepStrictEqual(envelope, proof.envelope) && proof.valid(grant);
 }
+
+/** The messaging bridge has already built both display copies of a fixed receipt.
+ * Bind this one envelope, never the relay's text, a private Agent or a delegate. */
+export function permitRelayMarker(state: GroupState, group: GroupRecord, envelope: FlowEnvelope,
+  source: string, invocation: string, readers: BotKey[], current: () => boolean) {
+  const kernel = state.registry.memoryKernel;
+  if (!kernel?.blocked || envelope.outlet !== 'message' || envelope.binding.invocation !== `${source}/${invocation}` ||
+      envelope.binding.sourceRefs.length || envelope.binding.sourceVersions.length ||
+      !isDeepStrictEqual(envelope.label, { readers, originTrust: 'candidate', restrictions: [], sourceVersions: [], grants: [] })) return;
+  const permit = Object.freeze({ privateResult: false });
+  permits.set(permit, { kernel, envelope: structuredClone(envelope), valid: grant =>
+    !grant && state.registry.memoryKernel === kernel && current() &&
+    !kernel.domain.table('recall_reads').get(source) &&
+    !!independentPrivateCleanups(kernel, new Set(readers.map(key => key.botId)), new Set([group.rootSessionId, source])) });
+  return permit;
+}
 type Review = { id: string; deliveryId: string; relayReadback?: true };
 function reviewedResult(kernel: MemoryKernel, delivery: GroupDelivery, envelope: FlowEnvelope, review: Review, grant: boolean) {
   const held = kernel.domain.table('flows').get(review.id);

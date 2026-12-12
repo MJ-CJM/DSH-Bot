@@ -1387,3 +1387,27 @@ test('a reference back to the teammate\'s last answer brings that answer into th
       .toBe('把上述内容写到 md 文件里');
   } finally { await f.service.close(); }
 });
+
+test.each([false, true])('a peer receives the exact response constraint even when a clean draft drops it (cleanup %s)', async blocked => {
+  const f = await realCollaborationFixture({ peerMessaging: true });
+  const args = { action: 'send', to: 'beta', mode: 'ask', priority: 'normal', content: 'PRIVATE_DRAFT' };
+  try {
+    if (blocked) {
+      Object.assign(need(f.registry.memoryKernel), { blocked: true, epoch: 1 });
+      Object.assign(need(f.registry.memoryOutlets), { kernel: f.registry.memoryKernel });
+      Object.assign(f.registry, { memoryAdmission: { canServeExchange: () => true } });
+    }
+    const directive = '请只回复 确认，不用其他工具。';
+    f.human('peer-input', '请问 beta：' + directive);
+    const prepared = need(await f.channel.preparePeer(f.agent, 'beta', 'format', args, signal()));
+    const result = await f.channel.execute(prepared, args, signal());
+    const packets = f.startActivation.mock.calls.map(([spec]) => JSON.parse(need(spec.request.prompt[0]).text));
+    expect(packets).toMatchObject([
+      { kind: 'dsh-bot-message-draft', userTask: directive },
+      { kind: 'dsh-bot-message-request', question: directive },
+    ]);
+    expect(JSON.stringify(packets)).not.toContain('PRIVATE_DRAFT');
+    expect(f.projectScoped).toHaveBeenNthCalledWith(1, expect.objectContaining({ kind: 'request', content: directive }));
+    expect(result).toMatchObject({ actualRequest: directive, result: 'Clean answer from beta', status: 'completed' });
+  } finally { await f.service.close(); }
+});

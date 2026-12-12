@@ -7,7 +7,7 @@ import { sameBot } from '../../shared/identity.js';
 import { digest } from '../common/operations.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import type { MemoryKernel } from '../memory/op-log.js';
-import { workspaceChildOf, type WorkspaceChild } from './workspace-child.js';
+import { isWorkspaceChildRequest, workspaceChildOf, type WorkspaceChild } from './workspace-child.js';
 
 export function recordWorkspaceChild(kernel: MemoryKernel, child: Agent, lease: WorkspaceChild): Promise<void> {
   return kernel.serial(async () => {
@@ -54,6 +54,28 @@ export function workspaceChildCallResult(kernel: MemoryKernel, parent: Agent, ca
     if (row?.callId !== callId || row.childCreatedAt !== data.childCreatedAt) continue;
     const identity = catalogIdentity(data);
     return !!identity && isDeepStrictEqual(result.content, [{ type: 'text', text: `started subagent ${identity}` }]);
+  }
+  return false;
+}
+/** A duplicate name creates no child. Verify the native rejection against the
+ * earlier child in this parent without granting the failed call a receipt. */
+export function workspaceChildNameConflict(kernel: MemoryKernel, parent: Agent,
+  call: SessionEvent<'tool/call'>, result: SessionEvent<'tool/result'>): boolean {
+  const { error, message } = result.data;
+  if (call.data.name !== 'subagent' || error?.name !== 'SubagentError' || error.code !== 'DUPLICATE_AGENT_NAME' ||
+      message.isError !== true || message.source?.kind !== 'tool' || message.source.callId !== call.data.callId ||
+      message.toolCallId !== call.data.callId) return false;
+  let args: unknown;
+  try { args = JSON.parse(call.data.arguments); } catch { return false; }
+  if (!isWorkspaceChildRequest(args) || !args.name?.trim()) return false;
+  const text = `Error: agent name ${JSON.stringify(args.name)} is already used by another subagent you created; choose another name`;
+  if (!isDeepStrictEqual(message.content, [{ type: 'text', text }])) return false;
+  for (const event of parent.session.snapshotEvents()) {
+    if (event.type !== 'subagent/catalog' || !(event.seq < call.seq)) continue;
+    const data = event.data;
+    if (!('name' in data) || catalogIdentity(data) !== args.name) continue;
+    const row = lookup(kernel, parent, data.childId);
+    if (row && row.callId !== call.data.callId && row.childCreatedAt === data.childCreatedAt) return true;
   }
   return false;
 }
@@ -109,7 +131,7 @@ export function observeWorkspaceChildResults(parent: Agent, kernel: MemoryKernel
     const [message] = messages.values();
     if (message?.source.kind !== 'subagent-settled' || ('stopReason' in message.source && message.source.stopReason !== info.stopReason)) return;
     const output = (info.lastAssistantMessage ?? []).filter(b => b.type === 'text' && b.text.length > 0);
-    // A read-only child cannot send a separate message, nor does it have a structured output contract.
+    // A workspace child cannot send a separate message, nor does it have a structured output contract.
     const [header, explanation, ...body] = message.content;
     if (header?.type !== 'text' || header.text !== `Background subagent ${name} ${endings[info.stopReason]}` || !Object.hasOwn(endings, info.stopReason) || header.text !== message.source.summary ||
         explanation?.type !== 'text' || explanation.text !== (output.length ? 'Its closing message:' : 'It left no closing message.') ||

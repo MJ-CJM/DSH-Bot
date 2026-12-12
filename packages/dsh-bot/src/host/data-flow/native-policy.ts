@@ -14,19 +14,19 @@ import { isWorkspaceChildRequest, runWorkspaceChildCall } from '../delegate/work
  */
 
 /** Closed catalog verified against the rc.2 preset's public tools. No namespace/prefix admission.
- * A fresh same-Bot project reader is bound during the native subagent call. Cross-Bot
+ * A fresh same-Bot workspace child is bound during the native subagent call. Cross-Bot
  * delegation uses bot_delegate, which records its audience before startup.
  * run_code remains closed: its transport and all nested dispatches need a separate audit.
  */
 export { NATIVE_TOOL_NAMES } from './native-tools.js';
-import { NATIVE_TOOL_NAMES } from './native-tools.js';
+import { NATIVE_TOOL_NAMES, WORKSPACE_TOOL_NAMES } from './native-tools.js';
 
 /** Host registration is trusted, not third-party plugin isolation. rc.2 exposes exact definitions
  * via tools.get, but no public publisher identity. Pin all visible definitions once after preset
  * initialization (first pre-step, or first direct dispatch); reject subsequent shadow/replacements.
  */
-const privateSourceTools = new Set(['write', 'edit', 'read', 'read_image', 'glob', 'grep', 'bash', 'pwsh', 'job_output']);
-export const WORKSPACE_CHILD_REQUIRED = 'This Bot can start a fresh reader in its current workspace only';
+const privateSourceTools = new Set<string>(WORKSPACE_TOOL_NAMES);
+export const WORKSPACE_CHILD_REQUIRED = 'This Bot can start a fresh subagent in its current workspace only';
 
 const workspaceOwners = new WeakMap<Agent, (name: string) => boolean>();
 export const isWorkspaceSourceTool = (name: string): boolean => privateSourceTools.has(name);
@@ -68,8 +68,10 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
   return {
     capture, owns,
     registerWorkspaceTools() {
-      workspaceOwners.set(agent, owns);
-      return () => { if (workspaceOwners.get(agent) === owns) workspaceOwners.delete(agent); };
+      // A new child shares the parent's preset, but not its Agent-local deny guard.
+      const permitted = (name: string) => owns(name) && !registry.botSnapshot?.(bot.botId, bot.botCreatedAt)?.tools?.deny.includes(name);
+      workspaceOwners.set(agent, permitted);
+      return () => { if (workspaceOwners.get(agent) === permitted) workspaceOwners.delete(agent); };
     },
     candidate: (name: string) => name === 'subagent' || (NATIVE_TOOL_NAMES as readonly string[]).includes(name),
     reason(exec: ToolExecution): string | undefined {

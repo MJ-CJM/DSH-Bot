@@ -5,7 +5,6 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope';
 import type { ToolSchema } from '@deepseek-ai/dsh-llm';
-import * as hostTools from '@deepseek-ai/dsh-tools';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import type { BotKey } from '../../shared/identity.js';
 import { BOT_ID_PATTERN } from '../../shared/ids.js';
@@ -14,6 +13,7 @@ import { getGroupWorkerBinding, groupWorkerMode, isLiveGroupWorker, isOwnedGroup
 import { connectorDestination } from './connector-boundary.js';
 import { getBotBinding } from './agent-binding.js';
 import { ownsNativeTool } from './native-policy.js';
+import { WORKSPACE_CHILD_FIELDS } from './native-tools.js';
 
 export const localBotTools = new Set(['bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
   'bot_message', 'bot_delegate', 'bot_notify', 'bot_follow_up', 'bot_group_recall', 'bot_supergroup']);
@@ -48,10 +48,10 @@ export function workspaceToolCatalog(tools: readonly ToolSchema[], permits: (nam
         parameters: { ...tool.parameters, properties: { ...properties, task: { type: 'string' } } } };
     }
     if (tool.name !== 'subagent') return tool;
-    const allowed = new Set(['prompt', 'name', 'description']);
+    const allowed = new Set<string>(WORKSPACE_CHILD_FIELDS);
     const properties = Object.entries(tool.parameters.properties ?? {}).filter(([key]) => allowed.has(key));
     const required = Array.isArray(tool.parameters.required) ? tool.parameters.required.filter(key => allowed.has(key)) : undefined;
-    return { ...tool, description: 'Start a fresh read-only research assistant in the current working directory. Its final findings return to this conversation automatically.',
+    return { ...tool,
       parameters: { ...tool.parameters, properties: Object.fromEntries(properties), ...(required ? { required } : {}), additionalProperties: false } };
   });
 }
@@ -62,11 +62,9 @@ interface Executor {
   execute(input: unknown): Promise<unknown>;
 }
 interface ExecutorRegistry { setExecutor?(executor: Executor): () => void }
-const pipelineModule = '@deepseek-ai/dsh-tools/pipeline';
-interface NativePipeline {
-  ToolExecutionPipeline: new (ctx: Context) => object;
-  executeToolBatch(input: unknown, pipeline: object, maxParallel: () => number): Promise<unknown>;
-}
+// This public host package is only present on releases with pluggable executors.
+const executorModule = '@deepseek-ai/dsh-tool-executor-native';
+interface NativeExecutorModule { NativeToolExecutor: new (ctx: Context) => Executor }
 interface EffectLabel { label: string; children: EffectLabel[] }
 function contributesExecutor(effects: readonly EffectLabel[]): boolean {
   return effects.some(effect => effect.label === 'tools.setExecutor()' || contributesExecutor(effect.children));
@@ -105,25 +103,24 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
     previous.registry = registry;
     return () => { if (previous.registry === registry) delete previous.registry; };
   }
-  const project = (hostTools as typeof hostTools & { projectToolSchema?: (tool: ToolDefinition, detach: boolean) => ToolSchema }).projectToolSchema;
-  if (!project || !usesStockNativeExecutor(agent)) return noop;
+  if (!usesStockNativeExecutor(agent)) return noop;
   const projection = agent.ctx.tools.schemas(agent);
   const current = await agent.ctx.systemPrompt.assemble({ scope: agent });
   const ordered = (schemas: readonly ToolSchema[]) => [...schemas].sort((a, b) => a.name.localeCompare(b.name));
   // A PTC transport, preset-owned catalog or deployment-specific tool provider keeps its presentation and execution.
   if (!isDeepStrictEqual(ordered(current.tools), ordered(projection))) return noop;
-  const { ToolExecutionPipeline, executeToolBatch } = await import(pipelineModule) as NativePipeline;
-  const pipeline = new ToolExecutionPipeline(agent.ctx);
-  // The stock NativeToolExecutor uses this public batch scheduler with a fallback
-  // of ten; native per-batch concurrency overrides still take precedence.
+  const { NativeToolExecutor } = await import(executorModule) as NativeExecutorModule;
   const session: SessionCatalog = { registry };
-  const executor: Executor = {
-    describe: tools => {
-      const raw = tools.map(tool => project(tool, false));
-      return { schemas: session.registry ? workspaceToolCatalog(raw, catalogFilter(agent, session.registry), requiresScopedExchange(session.registry.memoryKernel)) : raw };
-    },
-    execute: input => executeToolBatch(input, pipeline, () => 10),
-  };
+  // Only narrow the advertised schemas. The host owns scheduling, execution and settlement.
+  class WorkspaceExecutor extends NativeToolExecutor {
+    override describe(tools: readonly ToolDefinition[]) {
+      const raw = super.describe(tools);
+      if (!session.registry) return raw;
+      return { ...raw, schemas: workspaceToolCatalog(raw.schemas, catalogFilter(agent, session.registry),
+        requiresScopedExchange(session.registry.memoryKernel)) };
+    }
+  }
+  const executor = new WorkspaceExecutor(agent.ctx);
   // A bare agent.ctx shares the factory's Cordis fiber. Give the registration its own
   // fiber so its effect and its executor carry the same Agent scope when inspected.
   let installed = false;

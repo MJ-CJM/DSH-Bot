@@ -1,4 +1,4 @@
-import { addressedPeerMaterial } from './peer-task.js';
+import { addressedPeerMaterial, asksForSpecificReply } from './peer-task.js';
 import { requiresScopedExchange, EXCHANGE_FAILED, reserveExchangeSource } from '../memory/exchange-lease.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -332,16 +332,17 @@ export class ScopedCollaboration {
     const sender = await this.registry.get(from.botId), recipient = await this.registry.get(target.botId);
     const identities = { sender: { id: sender.id, name: sender.name }, recipient: { id: recipient.id, name: recipient.name } };
     let exactQuestion: string | undefined;
-    if (requiresScopedExchange(this.registry.memoryKernel)) {
+    const restricted = requiresScopedExchange(this.registry.memoryKernel);
+    const peer = scope.workId.startsWith('peer:');
+    if (restricted || (peer && prepared.mode === 'ask' && asksForSpecificReply(scope.text))) {
       const human = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && e.data.source.kind === 'user');
       if (scope.origin !== agent || prepared.userAnswers?.length || human?.type !== 'user/message' ||
-          human.data.id !== scope.messageId || !this.registry.memoryAdmission?.canServeExchange(agent, target)) {
+          human.data.id !== scope.messageId || (restricted && !this.registry.memoryAdmission?.canServeExchange(agent, target))) {
         throw new Error(EXCHANGE_FAILED);
       }
       const humanText = human.data.content.map(b => b.type === 'text' ? b.text : '').join('\n');
-      const directed = scope.workId.startsWith('peer:')
-        ? addressedPeerMaterial(humanText, target.botId, await this.registry.list()) : undefined;
-      if (scope.text !== humanText && scope.text !== directed?.text) throw new Error(EXCHANGE_FAILED);
+      const directed = peer ? addressedPeerMaterial(humanText, target.botId, await this.registry.list()) : undefined;
+      if (restricted && scope.text !== humanText && scope.text !== directed?.text) throw new Error(EXCHANGE_FAILED);
       if ((directed?.quoted || directed?.directQuestion) && scope.text === directed.text && prepared.mode === 'ask') {
         exactQuestion = directed.text;
       }

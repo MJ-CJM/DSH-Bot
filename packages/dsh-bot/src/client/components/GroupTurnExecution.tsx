@@ -1,5 +1,5 @@
 import { defaultStatisticsTurn, statisticsDeliveries } from '../group-statistics.js';
-import { stopDisplayedMember } from '../group-member-stop.js';
+import { stopDisplayedMember, stopDisplayedTurn } from '../group-member-stop.js';
 import { RelayDetails } from './RelayDetails.js';
 import { GroupMemberStatistics } from './GroupStatistics.js';
 import { Button, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -174,7 +174,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
           readyToRead={!['pending', 'starting'].includes(delivery.state)} bridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
       </div>})}
       {active && onStopTurn !== null && <button type="button" disabled={disabled} onClick={() => {
-        void perform(async () => onStopTurn ? onStopTurn() : unwrapGroup(await actions.remote().cancel(key, turn.id, turn.revision)));
+        void perform(async () => onStopTurn ? onStopTurn() : stopDisplayedTurn(actions, view, turn));
       }}>{t('execution.stopTurn')}</button>}
       {!turn.guestQuestion && turn.protocol === 2 && <details className={styles.executionMeta}><summary>{t('execution.advanced')}</summary><p>{t('execution.allowance')} · {turn.automaticExecutions ?? 0} / {turn.continuationAllowance ?? 0}</p></details>}
       {failed && <p role="alert">{t('groups.conflict')}</p>}

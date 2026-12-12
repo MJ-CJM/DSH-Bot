@@ -2,10 +2,10 @@ import { Context } from '@deepseek-ai/cordis';
 import { createScope } from '@deepseek-ai/dsh-scope';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolSchema } from '@deepseek-ai/dsh-llm';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
 import { nativePolicy } from '../src/host/data-flow/native-policy.js';
-import { offersCatalogTool, usesStockNativeExecutor, workspaceToolCatalog } from '../src/host/data-flow/tool-catalog.js';
+import { installWorkspaceCatalog, offersCatalogTool, usesStockNativeExecutor, workspaceToolCatalog } from '../src/host/data-flow/tool-catalog.js';
 import type { DshBotRegistry } from '../src/host/registry.js';
 
 it('offers only a scoped question during cleanup and keeps the unrestricted definitions intact', () => {
@@ -31,10 +31,52 @@ it('projects only the callable schema and leaves native declarations and logged 
   const result = workspaceToolCatalog(tools, name => name === 'read' || name === 'subagent');
   expect(result.map(tool => tool.name)).toEqual(['read', 'subagent']);
   expect(result[0]).toBe(tools[0]);
-  expect(result[1]?.description).toContain('read-only');
+  expect(result[1]?.description).toBe(tools[1]?.description);
   expect(result[1]?.parameters).toMatchObject({ required: ['description', 'prompt'], additionalProperties: false });
   expect(Object.keys(result[1]?.parameters.properties ?? {})).toEqual(['prompt', 'name', 'description']);
   expect(tools).toEqual(history);
+});
+
+it('keeps the assembly-only host compatible without loading an executor package', async () => {
+  const agent = { ctx: { tools: {} } } as Agent;
+  bindings.set(agent, { botId: 'legacy', botCreatedAt: 1 });
+  const release = await installWorkspaceCatalog(agent, {} as DshBotRegistry);
+  release();
+});
+
+it('delegates the complete batch to the host and only narrows its advertised schemas', async () => {
+  const host = new Context(), main = createScope(host, {});
+  const agent = { ctx: main.ctx, session: { id: 'main', header: {}, snapshotEvents: () => [{ type: 'turn/start' }] } } as unknown as Agent;
+  const registry = { mainSessions: { boundSessionIds: () => ['main'] } } as unknown as DshBotRegistry;
+  bindings.set(agent, { botId: 'alpha', botCreatedAt: 1 });
+  const schemas = ['bot_notify', 'unknown'].map(name => ({ name, description: 'Host schema', parameters: {} }));
+  const raw = { schemas, knownNames: ['host'] };
+  const batch = Promise.resolve({ fromHost: true });
+  const execute = vi.fn((_input: unknown) => batch);
+  class HostExecutor {
+    constructor(ctx: Context) { expect(ctx).toBe(agent.ctx); }
+    describe() { return raw; }
+    execute(input: unknown) { return execute(input); }
+  }
+  const executorPackage = '@deepseek-ai/dsh-tool-executor-native';
+  vi.doMock(executorPackage, () => ({ NativeToolExecutor: HostExecutor }));
+  let registered: HostExecutor | undefined;
+  try {
+    host.provide('tools', { schemas: () => schemas, get: () => ({}), setExecutor: (executor: HostExecutor) => { registered = executor; } });
+    host.provide('systemPrompt', { assemble: async () => ({ tools: schemas }) });
+    await host.plugin({ name: 'native-tool-executor', apply(ctx: Context) { ctx.effect(() => () => {}, 'tools.setExecutor()'); } }).await();
+    const release = await installWorkspaceCatalog(agent, registry);
+    expect(registered).toBeInstanceOf(HostExecutor);
+    expect(registered?.describe()).toEqual({ ...raw, schemas: [schemas[0]] });
+    const input = { maxParallel: 3, signal: new AbortController().signal };
+    expect(registered?.execute(input)).toBe(batch);
+    expect(execute).toHaveBeenCalledExactlyOnceWith(input);
+    release();
+    expect(registered?.describe()).toBe(raw);
+  } finally {
+    vi.doUnmock(executorPackage);
+    await host.fiber.dispose();
+  }
 });
 
 it('two Agents sharing definitions get separate policy, and an unreviewed name never becomes a model tool', () => {

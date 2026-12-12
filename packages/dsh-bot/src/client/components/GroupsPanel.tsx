@@ -13,6 +13,7 @@ import { Button, IconDatabaseOutlineRegular, IconDataOutlineRegular, IconDownloa
 import { availableGroupCommands, bareGroupCommand, GROUP_COMMANDS, type GroupCommandName, type GroupCommandServices } from '../group-commands.js';
 import type { GroupCommandSource } from '../group-trigger.js';
 import type { ModelActions } from '../model-catalog-state.js';
+import { stopDisplayedTurn } from '../group-member-stop.js';
 import { GroupTimeline, groupMessagePreview } from './GroupTimeline.js';
 import { GroupDirectory } from './GroupDirectory.js';
 import { GroupDeleteDialog } from './GroupDeleteDialog.js';
@@ -1266,9 +1267,7 @@ export function GroupConversation({
         onExpand={onExpandTurn}
         busy={busy}
         onCancel={(turn) => {
-          void perform(async () =>
-            unwrapGroup(await actions.remote().cancel(groupKey(view.group), turn.id, turn.revision)),
-          );
+          void perform(() => stopDisplayedTurn(actions, view, turn));
         }}
         onOpenSession={onOpenSession}
         onOpenAttachment={async (messageId, attachmentId) => {

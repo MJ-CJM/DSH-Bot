@@ -127,7 +127,8 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
     } finally { await s.close(); }
   }));
   it('A asks B through the registered tool, B replies, A resumes, without a user impersonation or deadlock', () => withIntegrations(async f => {
-    const s = await fixture(f); const scopes: Array<{ dispose(): void }> = [];
+    // The three activations share a deadline across durable writes. Test the handoff without expiring it mid-flight.
+    const s = await fixture(f, 30_000); const scopes: Array<{ dispose(): void }> = [];
     try {
       const g = await s.createGroup(), members = (await s.groups.view(groupKey(g))).members;
       const selected = { provider: 'alternate', model: 'second', reasoningEffort: 'high' };
@@ -212,7 +213,7 @@ describe('natural group safety and bounded continuation', () => {
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
   it('limits recursive requests, rejects nonmembers and removes owned-tool capability after completion', () => withIntegrations(async f => {
-    const s = await fixture(f); const workers: ReturnType<typeof f.createAgent>[] = [];
+    const s = await fixture(f, 30_000); const workers: ReturnType<typeof f.createAgent>[] = [];
     f.registry.config.groupMaxContinuations = 2;
     try {
       const g = await s.createGroup(), members = (await s.groups.view(groupKey(g))).members;
@@ -232,7 +233,10 @@ describe('natural group safety and bounded continuation', () => {
         return answer(`answer-${index}`);
       });
       await s.groups.send(groupKey(g), { operationId: 'bounded', text: 'start', memberIds: [need(members[0]).id], expectedMembershipRevision: 1 });
-      await s.settle(g); expect(s.calls).toHaveLength(3);
+      const view = await s.settle(g);
+      expect(s.calls).toHaveLength(3);
+      // A cancelled third worker also loses its tools. Require its actual answer before checking revocation.
+      expect(view.messages.some(m => m.text === 'answer-3')).toBe(true);
       expect(workers.every(w => !isOwnedGroupTool(w.agent, 'group_message'))).toBe(true);
     } finally { await s.close(); for (const worker of workers) worker.scope.dispose(); }
   }));

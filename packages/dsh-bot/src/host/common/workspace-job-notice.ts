@@ -70,10 +70,21 @@ function matchesRetainedOutput(agent: Agent, job: SessionEvent<'job/settled'>['d
   return false;
 }
 
+export function isWorkspaceJobNotice(agent: Agent, message: UserMessage): boolean {
+  return !agent.session.header.parentSession && authenticJobNotice(agent, message);
+}
+
+/** Only for callers that have already verified the live, same-Bot workspace child.
+ * A parent's shell job cannot supply input to the child. */
+export function isWorkspaceChildJobNotice(agent: Agent, message: UserMessage): boolean {
+  const { parentSession, origin } = agent.session.header;
+  return !!parentSession && origin === 'subagent' && authenticJobNotice(agent, message);
+}
+
 /** Authenticate the original native delivery. Its source has no job ID. A queue retry
  * must match that first insertion in full, including the ID and any inline output. */
-export function isWorkspaceJobNotice(agent: Agent, message: UserMessage): boolean {
-  if (!hasJobSource(message) || message.role !== 'user' || agent.session.header.parentSession) return false;
+function authenticJobNotice(agent: Agent, message: UserMessage): boolean {
+  if (!hasJobSource(message) || message.role !== 'user') return false;
   const events = agent.session.snapshotEvents();
   const at = events.findIndex(e => e.type === 'agent/inbox/spliced' && e.data.inserted.some(m => m.id === message.id));
   const insertion = events[at], settled = events[at - 1];

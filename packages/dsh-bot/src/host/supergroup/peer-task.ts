@@ -4,6 +4,13 @@ import { hasCredential } from '../../shared/secrets.js';
 type Directory = readonly { id: string; name: string; builtinRole?: BuiltinRole }[];
 type PeerMaterial = { text: string; quoted: boolean; directQuestion?: true };
 
+/** A request for a particular reply is itself the question. The requested words alone would change its meaning. */
+export const asksForSpecificReply = (text: string) =>
+  /^(?:请?(?:只|仅)(?:回复|回答|答复|答|输出|返回)|(?:please\s+)?(?:only\s+(?:reply|respond|answer|return|output)|(?:reply|respond|answer|return|output)\s+only)\b)/iu.test(text);
+
+// Only a fixed negative tool constraint may cross a clause boundary. Do not authorize arbitrary trailing prose.
+const noToolsSuffix = /^[，,][ \t]*(?:请?(?:不用|不(?:要)?(?:调用|使用)|无需(?:调用|使用)?)(?:任何|其他|其它)?工具|(?:do not use|without(?: using)?|no)(?: any| other)? tools?)[。.!！]?$/iu;
+
 export function addressedPeerTask(raw: string, targetId: string, directory: Directory, completeBody = false) {
   return addressedPeerMaterial(raw, targetId, directory, completeBody)?.text;
 }
@@ -55,9 +62,16 @@ export function addressedPeerMaterial(raw: string, targetId: string, directory: 
   if (!text || hasCredential(text)) return;
   // A single complete, explicitly addressed question needs no rewriting. A
   // fragment of a longer task or a request to choose a peer is still a draft.
-  if (match && !quoted && /(?:问(?:问|下|一下)?|ask)\s*[@＠]?$/iu.test(prefix[0]) &&
-      text === body.trim() && /[?？]$/u.test(text) && text.length > 1) {
-    return { text, quoted: false, directQuestion: true };
+  if (match && !quoted && /(?:问(?:问|下|一下)?|ask)\s*[@＠]?$/iu.test(prefix[0])) {
+    const whole = body.trim(), specific = asksForSpecificReply(text);
+    if (text === whole && (specific || (/[?？]$/u.test(text) && text.length > 1))) {
+      return { text, quoted: false, directQuestion: true };
+    }
+    // A multi-clause dispatch to Sidekick retains the existing review of the complete body.
+    if (specific && noToolsSuffix.test(whole.slice(text.length)) &&
+        !directory.some(bot => bot.id === targetId && bot.builtinRole === 'sidekick')) {
+      return { text: whole, quoted: false, directQuestion: true };
+    }
   }
   return { text, quoted: !!quoted && !!match };
 }

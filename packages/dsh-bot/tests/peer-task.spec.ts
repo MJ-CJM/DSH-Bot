@@ -27,7 +27,7 @@ describe('user-directed peer text', () => {
   it.each(['连通性复验。', '通信复测：', '复测！'])('keeps only the quoted question after %s', prefix => {
     const directory = [...bots, { name: 'demo-plugin', id: 'plugin' }];
     const question = '请只回复 OK，不调用工具';
-    const input = prefix + '请用 bot_message 向 demo-plugin 提问“' + question + '”。只发一次。我的私人备注。';
+    const input = `${prefix}请用 bot_message 向 demo-plugin 提问“${question}”。只发一次。我的私人备注。`;
     for (const full of [false, true]) {
       expect(addressedPeerMaterial(input, 'plugin', directory, full)).toEqual({ text: question, quoted: true });
       expect(addressedPeerMaterial(input, 'bot-a', directory, full)).toBeUndefined();
@@ -101,4 +101,30 @@ it('accepts a task verb right after the name (desktop 2026-12-03)', () => {
   // The longer name still wins, and an ordinary word after a name is not a directive.
   expect(addressedPeerTask('交给杂活哥翻译 loop transformer', 'other', directory)).toBeUndefined();
   expect(addressedPeerTask('交给杂活哥们翻译 loop transformer', 'helper', directory)).toBeUndefined();
+});
+
+describe('explicit answer constraints in a named ask', () => {
+  it.each([
+    ['请问 总管 Bot：请只回复 收到，不用其他工具。', '请只回复 收到，不用其他工具。'],
+    ['问总管 Bot：仅回答是或否，不要调用任何工具。', '仅回答是或否，不要调用任何工具。'],
+    ['问 @总管 Bot：只输出数字', '只输出数字'],
+    ['Ask chief: Reply only with green, do not use any tools.', 'Reply only with green, do not use any tools.'],
+  ])('preserves the complete directed request in %s', (input, text) => {
+    expect(addressedPeerMaterial(input, 'chief', [{ id: 'chief', name: '总管 Bot' }]))
+      .toMatchObject({ text, directQuestion: true });
+  });
+  it('keeps private clauses out, including those resembling a restriction', () => {
+    for (const tail of ['另外我私下告诉你一件事', '不用其他工具查看我的密码', '不用工具。PRIVATE_NOTE', '不用工具\nPRIVATE_NOTE']) {
+      expect(addressedPeerTask('请问 craft：只回复 确认，' + tail, 'bot-a', bots)).toBe('只回复 确认');
+    }
+    expect(addressedPeerTask('请问 craft：只回复 ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ，不用工具。', 'bot-a', bots)).toBeUndefined();
+    expect(addressedPeerTask('请问 craft：只回复 确认，不用工具。', 'bot-b', bots)).toBeUndefined();
+    expect(addressedPeerMaterial('请问一个 Bot：只回复 确认，不用工具。', 'bot-a', bots)?.directQuestion).toBeUndefined();
+  });
+  it('preserves the existing review boundary for multi-clause dispatch to Sidekick', () => {
+    const directory = [{ id: 'helper', name: '杂活哥', builtinRole: 'sidekick' as const }];
+    const request = '问杂活哥：请只回复 确认，不用其他工具。';
+    expect(addressedPeerTask(request, 'helper', directory)).toBe('请只回复 确认');
+    expect(addressedPeerTask(request, 'helper', directory, true)).toBe('请只回复 确认，不用其他工具。');
+  });
 });
