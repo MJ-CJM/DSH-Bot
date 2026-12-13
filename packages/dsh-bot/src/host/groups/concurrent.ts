@@ -1,3 +1,4 @@
+import { guestActivity } from './guest-activity.js';
 import { markRelay, readRelayAnswer, assertRelayMember } from './relay-answer.js';
 import { bindRelayPrompt } from './cleanup-admission.js';
 import { workerResult } from './worker-result.js';
@@ -237,10 +238,13 @@ export class ConcurrentGroups {
       childId = prior?.childSessionId ?? input?.childId ?? SessionId(randomUUID());
       // The original Bot's readers and source versions still constrain A's answer to the group.
       if (prepared.relayAnswer) await need(flow).inherit(childId, prepared.relayAnswer.label);
+      const ownWork = t.guestQuestion && d0.ordinal === 0 && 'ownWork' in prepared.context && prepared.context.ownWork;
+      const recentActivity = ownWork ? await guestActivity(this.state, d0, childId, g.rootSessionId, controller.signal) : undefined;
       const previous = this.state.workers.get(childId);
       const binding: WorkerBinding = previous ?? { turnId: t.id, deliveryId: d0.id, childId, rootId: g.rootSessionId, presetId: prepared.d.presetId, audience: [] };
       if (prepared.relayAnswer) bindRelayPrompt(binding, prepared.relayAnswer.id, prepared.context.text);
       Object.assign(binding, { deliveryId: d0.id, guestQuestion: t.guestQuestion ? true : undefined,
+        ownWork: ownWork ? true : undefined, recentActivity,
         guestIdentity: t.guestQuestion ? { bot: d0.bot, revision: d0.botRevision } : undefined, modelSelection: prepared.modelSelection, audience: groupReaders(this.state, g),
         resumeAllowed: Boolean(prior), isActive: () => !this.state.stopped && !this.state.cancelledTurns.has(t.id) && !controller.signal.aborted &&
           !admission.signal.aborted && this.state.workers.get(need(childId)) === binding });
@@ -262,13 +266,22 @@ export class ConcurrentGroups {
         return () => { offStart(); offEnd(); controller.signal.removeEventListener('abort', abortEnd); };
       }, 'dsh-bot: exact group activation result');
       if (controller.signal.aborted) abortEnd();
-      await this.state.queue.run(async () => this.state.putDelivery({ ...need(this.state.table('deliveries').get(d0.id)), childSessionId: childId }));
+      await this.state.queue.run(async () => this.state.putDelivery({ ...need(this.state.table('deliveries').get(d0.id)),
+        childSessionId: childId, ...(recentActivity ? { privateActivity: true as const } : {}) }));
       if (prior) {
         acceptedMessageId = await followupInput(this.state, g, prepared.root.agent, prepared.d.bot, childId, prepared.context.text, d0.id, controller.signal,
           () => { const content = [...blocks(prepared.context.text), ...prepared.attachmentBlocks]; admitGroupInput(binding, content, prepared.root.agent); nativeDispatchStarted = true; return this.state.ctx.subagents.sendMessage(prepared.root.agent, SessionId(need(childId)), content, { signal: controller.signal }); }, prepared.context.messageIds, prepared.messageDigests, false);
       } else {
-        const start = (signal = controller.signal) => { nativeDispatchStarted = true; return this.state.ctx.subagents.startActivation(compatibleActivationSpec({ childId: SessionId(need(childId)), provider: 'spawn', delivery: 'caller', label: prepared.bot.name, signal,
-          request: { parent: prepared.root.agent, agentPreset: prepared.d.presetId, agentOptions: prepared.route, prompt: [...blocks(prepared.context.text), ...prepared.attachmentBlocks], maxDepth: this.state.registry.config.groupMaxDepth } })); };
+        const start = (signal = controller.signal) => {
+          const prompt = [...blocks(prepared.context.text), ...prepared.attachmentBlocks];
+          admitGroupInput(binding, prompt, prepared.root.agent);
+          nativeDispatchStarted = true;
+          return this.state.ctx.subagents.startActivation(compatibleActivationSpec({
+            childId: SessionId(need(childId)), provider: 'spawn', delivery: 'caller', label: prepared.bot.name, signal,
+            request: { parent: prepared.root.agent, agentPreset: prepared.d.presetId, agentOptions: prepared.route,
+              prompt, maxDepth: this.state.registry.config.groupMaxDepth },
+          }));
+        };
         activation = input ? await need(flow).dispatch(input.id, (_e, signal) => start(signal), controller.signal,
           async () => {
             await checkGroupDispatch(this.state, g);

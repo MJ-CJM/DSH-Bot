@@ -171,15 +171,15 @@ function Control({ group, members = [], bots = [], actions, models, disabled, op
     handled.current = openRequest;
     if (openRequest !== undefined && !disabled && !busy && !locked.current && !open) openRoot();
   });
-  return <span className={styles.modelControl}>
+  return <span className={`${styles.modelControl} ${styles.modelChoice}`}>
     <Menu key={`${pane}:${target ?? ''}`} open={open} onClose={() => setOpen(false)} side="top" portal compact autoFocus
       className={styles.modelMenuAnchor} listClassName={styles.modelMenu} items={items}
       selectedIds={[selection ? modelId(selection.provider, selection.model) : 'reset', selection?.reasoningEffort ? effortId(selection.reasoningEffort) : 'effort-default']}
       anchor={<Button variant="ghost" size="sm" className={styles.modelTrigger} disabled={disabled || busy} title={t('groups.modelScope')}
         aria-label={`${t('groups.model')}: ${triggerLabel}${triggerEffort ? ` · ${triggerEffort}` : ''}`} aria-haspopup="menu" aria-expanded={open} aria-busy={busy}
         onClick={() => { if (locked.current) return; if (open) setOpen(false); else openRoot(); }}>
-        <IconDataOutlineRegular size={16} /><span className={styles.modelTriggerLabel}>{triggerLabel}</span>
-        {triggerEffort && <span className={styles.modelEffort}>{triggerEffort}</span>}<IconChevronDownOutlineRegular size={12} />
+        <IconDataOutlineRegular className={styles.modelIcon} size={16} /><span className={styles.modelTriggerLabel}>{triggerLabel}</span>
+        {triggerEffort && <span className={styles.modelEffort}>{triggerEffort}</span>}<IconChevronDownOutlineRegular size={14} />
       </Button>}
       onSelect={id => {
         if (busy || disabled || (target && !activeRef.current.some(row => row.id === target))) return;

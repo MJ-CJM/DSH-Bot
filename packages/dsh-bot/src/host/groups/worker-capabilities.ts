@@ -1,3 +1,4 @@
+import { registeredTool } from '../data-flow/tool-definition.js';
 import { NATIVE_TOOL_NAMES } from '../data-flow/native-tools.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools';
@@ -38,7 +39,7 @@ export function registerWorkerCapability(agent: Agent, definition: ToolDefinitio
   return () => { owned.delete(definition); unregister(); };
 }
 export function ownsWorkerCapability(agent: Agent, name: string): boolean {
-  const definition = agent.ctx.tools.get(name, agent);
+  const definition = registeredTool(agent, name);
   return definition !== undefined && definitions.get(agent)?.has(definition) === true;
 }
 
@@ -47,13 +48,15 @@ export function protectWorkerCapabilities(agent: Agent, currentMode: () => Group
   executionPermitted: (name: string) => boolean = () => true) {
   if (protectedAgents.has(agent)) return;
   const permits = (name: string) => {
+    // Native parent messages would bypass the group's result and approval path.
+    if (name === 'send_message') return false;
     const mode = currentMode();
     if (groupWorkerPermits(mode, name) && ownsWorkerCapability(agent, name)) return true;
     return executionWorkerMode(mode) && executionPermitted(name) && externalCapabilities.get(agent)?.(name) === true;
   };
   agent.ctx.effect(() => {
     const mask = agent.ctx.tools.restrict({ allow: executionWorkerMode(initialMode)
-      ? NATIVE_TOOL_NAMES.filter(name => agent.ctx.tools.get(name, agent) !== undefined) : [] });
+      ? NATIVE_TOOL_NAMES.filter(name => name !== 'send_message' && registeredTool(agent, name) !== undefined) : [] });
     // rc.2 has selectable PTC presentation. rc.5 moved presentation off ToolRuntime.
     // Dispatch and nested-call isolation are enforced independently on both hosts.
     const presentation = agent.ctx.tools.presentAs?.('native');

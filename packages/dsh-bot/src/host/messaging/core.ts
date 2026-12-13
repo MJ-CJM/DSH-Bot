@@ -14,7 +14,7 @@ import type { DshBotRegistry } from '../registry.js';
 import { committedBot, isCommittedLiveMain } from '../registry/snapshot.js';
 import { getBotBinding } from '../bot-context.js';
 import { OperationError, Serial } from '../common/operations.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { MessageStore, } from './store.js';
 export interface MessagingAuthorization {
@@ -92,7 +92,7 @@ export abstract class MessagingCore {
     const turn = events.findLast((e) => e.type === 'turn/start');
     const current = events.filter(
       (e) => e.type === 'user/message' && (!turn || e.seq > turn.seq) &&
-        !isNativeAmbientSource(e.data.source.kind) && !isWorkingDirectoryNotice(agent, e.data) &&
+        !isNativeAmbientMessage(e.data) && !isWorkingDirectoryNotice(agent, e.data) &&
         !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage?.(agent, e.data),
     );
     const incoming = current.filter(

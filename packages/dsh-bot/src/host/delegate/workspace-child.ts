@@ -1,3 +1,4 @@
+import en from '../../../locale/en.json' with { type: 'json' };
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isAbsolute } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -5,8 +6,9 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolResultMessage, UserMessage } from '@deepseek-ai/dsh-llm';
 import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools';
 import { sameBot, type BotKey } from '../../shared/identity.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
-import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
+import { nativeRelayContent } from '../common/subagent-activation.js';
+import { isDirectoryChange, isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { confirmationsOff } from '../common/confirmations.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { ownsWorkspaceTool } from '../data-flow/native-policy.js';
@@ -41,6 +43,19 @@ export interface WorkspaceChild { readonly parent: Agent; readonly agent: Agent;
 interface ChildState extends WorkspaceChild { launch: Launch; definitions: Map<string, ToolDefinition>; initial?: UserMessage; turn?: number; active: boolean }
 const launching = new AsyncLocalStorage<Launch>();
 const children = new WeakMap<Agent, ChildState>();
+
+// DSH 0.3 appends one native instruction to parent-delivered workspace tasks.
+// It is checked only against the arriving message and never sent by the plugin.
+const resultGuidance = 'Your final answer is delivered automatically if your parent is still online. Include the result and relevant evidence in that answer; the parent does not receive your full transcript, tool output, or reasoning. If your last action is a message to your parent, the completion notice omits your final answer; include the result and relevant evidence in that message.';
+function matchesInitialTask(launch: Launch, message: UserMessage) {
+  const { source, content } = message;
+  if (source.kind === 'user') return content[0]?.type === 'text' && content[0].text === launch.prompt;
+  if (source.kind !== 'agent-message' || source.form !== 'relay' || source.senderSessionId !== launch.parent.session.id ||
+      launch.parent.id !== source.senderSessionId || !liveParent(launch)) return false;
+  return isDeepStrictEqual(content, nativeRelayContent(launch.parent, [
+    { type: 'text', text: launch.prompt }, { type: 'text', text: resultGuidance },
+  ]));
+}
 
 function liveParent(launch: Launch): boolean {
   const { parent } = launch, bound = getBotBinding(parent);
@@ -116,9 +131,13 @@ export function claimWorkspaceChild(agent: Agent, source: string): WorkspaceChil
     }
     const mask = agent.ctx.tools.restrict({ allow: [...state.definitions.keys()] });
     const presentation = agent.ctx.tools.presentAs?.('native');
+    // The host collects the final answer. It does not grant this child tree messaging.
+    const identity = typeof (agent.ctx.tools as { setRoot?: unknown }).setRoot === 'function'
+      ? agent.ctx.systemPrompt.context({ name: 'subagent:identity', order: agent.ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
+        required: true, interpolate: false, text: en.tools['subagent.callerGuidance'] }) : undefined;
     const inserted = agent.ctx.on('agent/inbox/inserted', ({ agent: recipient, message }) => {
-      if (recipient !== agent || state.initial || !launch.active || launching.getStore() !== launch || message.source.kind !== 'user') return;
-      if (message.content[0]?.type === 'text' && message.content[0].text === launch.prompt) state.initial = structuredClone(message);
+      if (recipient !== agent || state.initial || !launch.active || launching.getStore() !== launch || !message.id) return;
+      if (matchesInitialTask(launch, message)) state.initial = structuredClone(message);
     });
     const step = agent.ctx.on('agent/pre-step', async (payload, next) => {
       if (payload.agent !== agent) return next();
@@ -127,7 +146,7 @@ export function claimWorkspaceChild(agent: Agent, source: string): WorkspaceChil
       const first = state.turn === undefined;
       if (!workspaceChildIsLive(agent) || !state.initial || (!first && state.turn !== payload.turn) ||
           (first && !decision.messages.some(m => workspaceChildInput(agent, m))) || !decision.messages.every(m =>
-            (first && workspaceChildInput(agent, m)) || isNativeAmbientSource(m.source.kind) ||
+            (first && workspaceChildInput(agent, m)) || isNativeAmbientMessage(m) ||
             isWorkingDirectoryNotice(agent, m) || isWorkspaceChildJobNotice(agent, m)))
         return { kind: 'reject', reason: denied };
       state.turn = payload.turn;
@@ -153,9 +172,9 @@ export function claimWorkspaceChild(agent: Agent, source: string): WorkspaceChil
       release?.();
     };
     const settled = agent.ctx.on('session/event', (session, event) => {
-      if (session === agent.session && (event.type === 'turn/end' || event.type === 'working-directory/change')) retire();
+      if (session === agent.session && (event.type === 'turn/end' || isDirectoryChange(event.type))) retire();
     });
-    return () => { retire(); settled(); prompt(); execute(); guard(); prepare(); step(); inserted(); presentation?.(); mask(); };
+    return () => { retire(); settled(); prompt(); execute(); guard(); prepare(); step(); inserted(); identity?.(); presentation?.(); mask(); };
   }, 'dsh-bot: native workspace subagent');
   return state;
 }

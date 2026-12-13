@@ -3,7 +3,7 @@ import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import type { MessageRecord } from '../../shared/messaging.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { DshBotRegistry } from '../registry.js';
 import type { Messaging } from './service.js';
@@ -21,7 +21,7 @@ function visibleEvents(agent: Agent) {
 
 function previousRequests(agent: Agent, messaging: Messaging, currentMessageId: string, peerId?: string) {
   const inputs = visibleEvents(agent).filter(event => event.type === 'user/message' &&
-    !isNativeAmbientSource(event.data.source.kind) && !isWorkingDirectoryNotice(agent, event.data) &&
+    !isNativeAmbientMessage(event.data) && !isWorkingDirectoryNotice(agent, event.data) &&
     !messaging.isDisplayMessage(agent, event.data));
   const current = inputs.at(-1), previous = inputs.at(-2);
   if (current?.type !== 'user/message' || current.data.source.kind !== 'user' || current.data.id !== currentMessageId ||
@@ -49,7 +49,7 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
     if (options.sessionId === agent.id && !options.purpose && isAgentLoopRequest(options)) {
       const messaging = agent.ctx.get('dshBotMessaging');
       const events = visibleEvents(agent);
-      const last = events.findLast(e => e.type === 'user/message' && !isNativeAmbientSource(e.data.source.kind));
+      const last = events.findLast(e => e.type === 'user/message' && !isNativeAmbientMessage(e.data));
       const binding = getBotBinding(agent);
       const bot = binding && registry.botSnapshot(binding.botId, binding.botCreatedAt);
       if (messaging && binding && bot && (bot.builtinRole === 'tally' || bot.builtinRole === 'chief') &&

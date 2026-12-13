@@ -1,5 +1,29 @@
 # DSH API 核实记录
 
+## 2026-12-13 记忆清理期间的后台请求与子代理目录
+
+- 0.3.0-rc.1 的主循环使用 `isAgentLoopRequest`。Timeline 的 `purpose=timeline-report` 另走 `llm/stream`，`plugin:timeline/request` 的 v1 记录只保留请求尾部及 `contextSeq`、`prefixLength`。插件只保存本次已准入的主请求坐标，按同一 Agent、会话、代次、路由和仍可见的消息逐一比对，在发出前复核并消费记录。汇总与格式重试可能没有历史前缀。新一步开始前已登记的汇总允许交叉完成，不能借旧记录补发。遇到历史擦除、已失效来源或取消仍阻断。辅助请求不产生工具授权，也不替换前台步骤凭据。
+- `session-title` 要核对 `session/title-llm-request` 与仍可见的人类输入。原生 `compaction` 要核对当前压缩事务、路由、连续历史、工具配对和原生固定指令。仅核实 0.2.1-rc.2 与 0.3.0-rc.1 默认指令。未知模板、未核实路由及其他缺乏来源证明的后台请求不能用 purpose 自行放行。这两条路径有 Session 和请求结构测试，不能据此认定桌面已实际触发压缩。
+- 0.3 在 `system-prompt/assemble` 之前固定本步工具。通过公开的 `tools.setRoot` 与 `@deepseek-ai/dsh-tools/pipeline` 的 `NativeToolRegistry` 在原生解析后投影工具，继续由宿主调度，并使用 `ToolExecution.definition` 复验调用身份。保留 0.2 的组装及执行器路径。受限时 `list_agents` 仅返回当前工作区内有完整启动回执的直属子代理，使用 `subagents.capacityOf` 和 `agents.get(id).status` 显示原生容量与活动状态。切换目录后不再列出此前子任务。inactive 仅表示未运行，验收要独立核实结果。受限角色用公开的 `systemPrompt.context` 覆盖 `subagent:identity` 中不适用的工具指引。
+- 隔离实测使用原生 0.2.1-rc.2 / 0.3.0-rc.1 宿主和本地测试适配器。覆盖三名写入者、历史回放、0.3 列表与跨回合摘要、格式重试，以及已受影响会话保持阻断。没有修改宿主或全局清理标记。
+
+## 2026-12-13 工作区切换与群聊转问
+
+- DSH 0.2 的目录事件为 `working-directory/change`，0.3.0-rc.1 的工作区根目录事件为 `workspace-root/change`。新版从会话头重新计算工作区，回放混合版本归档时分别记录两种事件的前一个目录。两者后续的原生通知仍使用 `working-directory` 来源。插件核对相邻的 `next-step` 入队记录、消息身份和完整正文。任一目录事件都会使旧目录的附加写授权及子代理委派失效。新目录的可写性仍由宿主沙箱决定。
+- 旧版插件曾把新版通知记为未知输入。复用原生 inbox 事件和当前会话投影核对通知的领取、按原样退回或按顺序写入步骤的记录。恢复仅用于判断当前操作是否与待清理记忆无关，不修改历史读者、队列或导出权限。
+- 群外转问继续使用隔离的原生子会话。仅对从群主原始输入重新核验、明确询问受托 Bot 本人近况的问题，首段记忆工具默认查询本人可读记忆和已发布的共享事实。`includePrivate: false` 仍限定共享事实，转述方和一般问题保持原有默认范围。
+- 活动摘要复用 `sessions.get` 和 `sessionPersistence.stat/open` 的只读会话以及已有的群聊回忆预算。仅取该 Bot 绑定主会话当前仍可见、由用户发起且正常完成的回合，最多三条。若最近三次都只是对话，保留最近两次和此前最近一次可核实的操作。只提供时间和固定操作类别，工具调用只证明尝试过。无法确认身份、来源或清理范围时跳过摘要。未知读者的旧记录须由在线主会话通过原生收件箱和记忆来源校验。主会话读过的记忆若已被修订，跳过依赖旧版的活动摘要，允许受托 Bot 独立查询现有记忆。在交给模型前再次检查主会话的归档状态。
+- 活动摘要按私有来源处理，两段转发均核验审批。历史授权和只允许本地工具的授权均不覆盖新增的活动范围。新授权明确说明范围，持久记录只有范围标志，不包含私聊原文。
+
+## 2026-12-12 DSH 0.3.0-rc.1 的会话与群聊兼容
+
+- 在桌面自带 CLI 上复现旧包启动失败。0.2 系列从 `@deepseek-ai/dsh-session` 提供 `Session.create` 与 `foldSurface`。新宿主只在读取归档时按需加载公开的 `@deepseek-ai/dsh-session-store`（`Session.fromData`、`foldSurface`）和 `@deepseek-ai/dsh-session-data`（`ArraySessionData`）。用 `checkSessionLog` 校验快照，使用宿主的 `sessionData` 与消息投影恢复只在内存中使用的会话。缺少服务时中止该次读取。插件启动无需预先加载另一版的模块。
+- 新版原生子任务的首条消息也可能是 `agent-message`，其 `form` 为 `relay`。插件按原生 `subagents.namesOf` 生成预期的发送者前缀，验证父会话、任务和正文块，保留旧宿主的首条 `user` 输入。群回忆依赖持久化的子消息回执，仍按参与范围、发布状态和记忆来源控制可读性。
+- 群任务和受限协作由宿主收取最终回答并按接收范围转交。通过任务自身的 `systemPrompt.context` 覆盖新版 `subagent:identity` 中要求另发消息的指引，卸载时释放。群任务不提供原生 `send_message` 旁路。普通托管 Bot 只有在原生工具明确使用 `agent_id` 指向会话时才继承其数据权限，新版按名称解析的 `agent` 不能当成会话 ID 授权。跨 Bot 的投递继续走已绑定收件人的工具和审批流程。
+- 新版原生 `spawn` 提供者以 `continuable === true` 声明续接能力。旧宿主用 `prepareContinuable` 函数声明这一能力。优先检查新版字段，同时保留提供者隔离、预设和深度条件。若 `subagent-settled` 附带失败或手动停止说明，核对该次原生激活的子会话、唯一已消费回合和 `turn/end`，逐字验证附加说明。
+- 新宿主的客户端原语表移除了 `rankByName`。群目录在旧宿主继续复用该函数，缺失时仅对可见列表做名称匹配。群输入框沿用群成员提及和审批控件，以宿主提供的 `--dsh-chat-end-inset` 样式适配新版按钮与内边距，旧版沿用原有尺寸。
+- 上述适配针对实测的候选宿主。保留原有开发依赖锁定和宿主版本声明。
+
 ## 2026-12-12 群外转问的持续授权
 
 DSH 的执行权限管理工具调用和工作目录访问。群外 Bot、受托成员和群内读者的关系由插件管理。继续使用原生任务、收发回执与既有数据出口，每段投递仍按实际正文和接收方独立校验。群内只发布受托成员的回报，原文读取沿用原有权限。
@@ -1863,6 +1887,7 @@ V051 setup 最终真实 Host 通过：`.dsh-dev/groups-workspace/1793260808752-2
 均为公开入口，rc.2 已安装包只读核实；rc.2 / rc.5 隔离真实 Host + 浏览器各 35 项检查通过，详见 [验收记录](verification/bot-message-presence.md#后续群聊输入框的--指令与添加按钮)。
 
 - **原生 composer 无法保留：** 原生 `/` 菜单、popupSelect 与反馈对话框都挂在原生 composer bar 的子 slot（`conversation.input.overlay` 等）里；普通消息的发送由 hub 私有的 `defaultSink` 完成，没有公开钩子把它改投给群调度。因此群聊仍以 `conversation.composer` chain 接管（V061 结论不变），在自有输入框里补齐菜单。
+- **群聊输入框与普通会话对齐（rc.2 / rc.5）**　公开的 `ComposerBarOwnerProps` 没有发送回调，`InputActions.submit()` 仍走默认会话。群聊沿用群根的 `conversation.composer` 插槽与 `actions.send`，复用平台的 `Button`、`Menu`、`PermissionIcon*`、`IconPlusOutlineMedium`、`IconSendOutlineMedium` 和触发器。输入框优先继承宿主列宽、边距和文本区上限（`--dsh-composer-card-max-width`、`--dsh-composer-side-clearance`、`--dsh-composer-text-max-height`），这些布局值缺失时分别回退到 712、16、336 CSS 像素。主题颜色采用两个版本都有的 `--dsw-alias-*`，无需访问宿主 DOM 或引入内部组件。
 - **群根会话的原生指令目录：** 公开 Remote `commands/list(rootSessionId)` 只返回 `export`、`feedback`、`permission`（rc.2 / rc.5 实测）。`compact`、`goal`、`plan`、`model` 属于带模型 Agent 的 preset 组合，无模型的群根没有，所以群聊菜单不提供，也不自造替代。
   - 本包按此目录过滤原生行，并缓存到 `commands/change` Remote 事件或连接代际变化为止；读取失败不缓存，只隐藏原生行。
 - **菜单：** 复用群聊已有的私有 `InputTriggerController`（`@deepseek-ai/dsh-client-ui-input-trigger/client`）。
@@ -2294,3 +2319,15 @@ Bot 主会话的目录权限显示取自宿主公开接口 `sandboxPolicy.resolv
 ### 私有记忆停用后的主会话历史
 
 原生会话以 `assistant/message`、`tool/call` 和带 `sourceEventSeqs` 的 `tool/result` 关联已执行的调用。当前调用权限由工具目录和执行守卫决定。检查旧历史时，Host 可核验只读 Bot 列表、空群召回、原生网页结果，以及带收发回执的已完成委派。协作消息还须匹配保存的消息摘要、会话和事件位置，并核验产出它的子会话的读取记录、数据标签和清理范围。旧历史通过核验后，当前输入仍须独立通过消息来源检查。
+
+### 恢复会话时的 PTC 环境提醒
+
+DSH 0.3.0-rc.1 在恢复会话或工具运行环境重置时，可能在 `agent/pre-step` 的 `next()` 返回后追加一条 `user/message`。其 `source.kind` 为 `ptc-mode`，正文提示 `run_code` 或 `cua_run_code` 的变量已经清空。插件先记录的本轮输入可能还没有这条提醒。0.2.2-rc.3 的重置提醒使用另一段固定文本。
+
+同一来源也可以承载工具结果和图片。插件按完整来源和单文本块精确识别已核对的提醒，保留原生消息供模型读取。记忆校验、历史回放、转问、委派及群协作统一使用这项判断。仅有提醒不能沿用上一轮的委派授权，额外内容、未知模板和实际工具调用仍按原有规则检查。
+
+### 群转问的历史回执和冷启动
+
+群成员向访客转问时，成员回群的结果可能同时引用原问题的群副本和访客的私有记忆。记忆的来源会话只说明出处。只有在两段 worker 的投递记录、已消费的授权、原群受众、版本引用和副本都核对一致后，才允许将已结束的回群结果作为独立的历史投递处理。该检查只返回布尔值，不会授予新的读写或分享权限。
+
+旧版私聊曾把原生目录或后台任务通知标成未知来源。仅在转问访客自己的工作时，按绑定、创建时间、预设、归档状态、清理范围及读取预算检查同一份主会话。没有活跃 Agent 时使用公开的 sessionPersistence 只读接口和原生 Session 快照。按原始事件、收件箱和工具回执逐一核实，关闭读取句柄后再次确认绑定和版本。没有证据时省略活动信息，不启动 Agent 或消费队列。只向被问的 Bot 提供完成时间与活动类别，向其他 Bot 或群分享仍须符合各自的授权范围。

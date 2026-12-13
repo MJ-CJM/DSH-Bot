@@ -43,7 +43,7 @@ export function addressedPeerMaterial(raw: string, targetId: string, directory: 
     if (directed) return /^\s*(?:提问|询问)\s*[:：]?\s*[「“"]/u.test(after);
     if (/^[「“"]/u.test(after)) return true;
     // The name must end at a separator or a task verb. Desktop 2026-12-03: "交给杂活哥翻译 …" was missed.
-    return /^(?:\s|[：:,，]|把|查|调研|研究|分析|解释|比较|总结|核对|给|看看|帮|再|搜|为什么|如何|怎么|能否|是否|翻译|翻成|译成|译|写|改写|改|润色|校对|检查|整理|起草|拟|处理|做|计算|算|统计|列|找|生成|准备|回答|回复|答|画|设计|规划|安排|汇总|评估|估算|介绍|讲|说明|想)/u.test(after);
+    return /^(?:\s|[：:,，]|把|查|调研|研究|分析|解释|比较|总结|核对|给|看看|帮|再|搜|为什么|有啥|有什么|有哪些|有没有|如何|怎么|能否|是否|翻译|翻成|译成|译|写|改写|改|润色|校对|检查|整理|起草|拟|处理|做|计算|算|统计|列|找|生成|准备|回答|回复|答|画|设计|规划|安排|汇总|评估|估算|介绍|讲|说明|想)/u.test(after);
   }).map(alias => ({ id: bot.id, length: alias.length }))).sort((a, b) => b.length - a.length);
   const match = matches[0];
   // A user may also delegate the choice of teammate to their Bot.

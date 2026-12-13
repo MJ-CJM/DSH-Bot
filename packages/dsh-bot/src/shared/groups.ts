@@ -39,7 +39,7 @@ export const groupExportApprovalInputSchema = z.strictObject({
   expectedRevision: rev,
   expectedMembershipRevision: rev,
 });
-const relayPairSchema = z.strictObject({ guest: botKeySchema, via: botKeySchema, toolsOnly: z.literal(true).optional() });
+const relayPairSchema = z.strictObject({ guest: botKeySchema, via: botKeySchema, toolsOnly: z.literal(true).optional(), includeActivity: z.literal(true).optional() });
 export const groupExportApprovalSettingsSchema = z.strictObject({
   groupRevision: rev,
   membershipRevision: rev,
@@ -190,6 +190,7 @@ export const groupDeliverySchema = z.strictObject({
   acceptedAt: z.number().optional(),
   answeredAt: z.number().optional(),
   relayAnswerFlowId: z.uuid().optional(),
+  privateActivity: z.literal(true).optional(),
   startedAt: z.number().optional(),
   endedAt: z.number().optional(),
   nativeRunId: z.string().optional(),

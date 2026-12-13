@@ -1,7 +1,8 @@
 import { outletInventory, eraseOutletCopies } from '../data-flow/managed-copies.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { isDeepStrictEqual } from 'node:util';
-import { Session, SessionId } from '@deepseek-ai/dsh-session';
+import { SessionId } from '@deepseek-ai/dsh-session';
+import { Session } from '../common/session-store.js';
 import { contaminatedHeads } from './history-proof.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { join } from 'node:path';
@@ -178,8 +179,11 @@ export class MemoryForgetting {
     if (!persistence) return ['unavailable'];
     const raw = await persistence.open(agent.session.id, 'read');
     try {
+      const header = agent.session.header;
+      if (raw.id !== agent.session.id || raw.header.id !== header.id || raw.header.createdAt !== header.createdAt ||
+          raw.header.parentSession !== header.parentSession || raw.header.agentPreset !== header.agentPreset) return ['history'];
       const data = await raw.read();
-      const cold = Session.create(raw.id, data.events, raw.header, raw.inheritedEventCount);
+      const cold = await Session.create(this.ctx, agent.session.id, data.events, raw.header, raw.inheritedEventCount);
       if (!isDeepStrictEqual(cold.deriveMessages(), agent.session.deriveMessages()) ||
         !isDeepStrictEqual(cold.toolHistory(), agent.session.toolHistory())) return ['history'];
     } finally { await raw.close(); }

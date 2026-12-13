@@ -8,7 +8,7 @@ import { taskMaterialInputSchema, taskResumeInputSchema, taskSupportSchema, type
 import { hasCredential } from '../../shared/secrets.js';
 import { Config } from './config.js';
 import { ciSourceId } from '../proactive/sources/ci.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { OperationError, redactedErrorMetadata } from '../common/operations.js';
 import type { DshBotRegistry } from '../registry.js';
 import { committedBot } from '../registry/snapshot.js';
@@ -78,7 +78,7 @@ export class TaskSupport {
     if (start < 0) return false;
     const calls = new Map<string, { prefix: string; turn: number }>(), failed = new Map<string, boolean>();
     for (const event of events.slice(start + 1)) {
-      if (event.type === 'user/message' && !isNativeAmbientSource(event.data.source.kind)
+      if (event.type === 'user/message' && !isNativeAmbientMessage(event.data)
         && !this.ctx.get('dshBotMessaging')?.isDisplayMessage(agent, event.data)) return false;
       if (event.type === 'assistant/message') for (const block of event.data.message.content) {
         if (block.type !== 'tool-call') continue;
@@ -258,7 +258,7 @@ export class TaskSupport {
       || agent.status !== 'idle' || (work.resumes?.length ?? 0) >= 32 || work.resumes?.some(row => row.state !== 'queued' || !work.inputMessageIds.includes(row.messageId))) throw new OperationError('conflict');
     if (hasCredential(input.text)) throw new OperationError('invalid');
     const messaging = this.ctx.get('dshBotMessaging');
-    const latest = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind) && !messaging?.isDisplayMessage(agent, row.data));
+    const latest = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data) && !messaging?.isDisplayMessage(agent, row.data));
     if (latest?.type !== 'user/message' || latest.data.source.kind !== 'user' || !work.inputMessageIds.includes(latest.data.id)) throw new OperationError('conflict');
     await this.ctx.get('dshBotConnectors')?.applyIdle(work.owner);
     const view = await this.view(work.id); work = this.owner.read(work.id);
@@ -277,7 +277,7 @@ export class TaskSupport {
       work = await this.owner.change(work.id, undefined, current => {
         const prior = current.resumes?.find(row => row.operationId === input.operationId);
         if (prior) { if (prior.digest !== requestDigest) throw new OperationError('conflict'); return current; }
-        const currentLatest = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind) && !messaging?.isDisplayMessage(agent, row.data));
+        const currentLatest = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data) && !messaging?.isDisplayMessage(agent, row.data));
         if (currentLatest?.type !== 'user/message' || currentLatest.data.id !== latest.data.id || hash(currentLatest.data.content) !== hash(latest.data.content)) throw new OperationError('conflict');
         if (current.revision !== acceptedRevision || current.resumes?.some(row => row.state !== 'queued' || !current.inputMessageIds.includes(row.messageId))) throw new OperationError('conflict');
         return { ...current, expiresAt: Date.now() + Config(this.registry.config.supergroup).timeoutMs, resumes: [...current.resumes ?? [], receipt] };

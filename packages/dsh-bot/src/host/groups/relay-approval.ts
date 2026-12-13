@@ -47,9 +47,13 @@ export async function rememberRelay(state: GroupState, reviewed: GroupRecord, t:
   const at = Date.now();
   const others = (current.relayApprovals ?? []).filter(row => !sameBot(row.guest, target.guest) || !sameBot(row.via, target.via));
   await state.putGroup({ ...current, revision: current.revision + 1, updatedAt: at, relayApprovals: [...others, {
-    ...target, ...(toolsOnly ? { toolsOnly: true as const } : {}), id: randomUUID(), group: t.group,
+    ...target, ...(toolsOnly ? { toolsOnly: true as const } : { includeActivity: true as const }), id: randomUUID(), group: t.group,
     membershipRevision: t.membershipRevision, approvedTurnId: t.id, enabledAt: at,
   }] });
+}
+
+export function usesPrivateActivity(state: GroupState, turn: GroupTurn) {
+  return !!turn.guestQuestion && state.table('deliveries').get(turn.id + ':0')?.privateActivity === true;
 }
 
 /** Snapshot the preference at turn creation and recheck it at both deliveries. The only
@@ -59,6 +63,9 @@ export function activeRelayApproval(state: GroupState, t: GroupTurn, d: GroupDel
   const row = relayPreference(state, current, t.guestQuestion);
   // Check the actual source lineage on each leg, including memory added by the intermediary.
   if (!row || d.state !== 'running' || (row.toolsOnly && sourceVersions.length > 0)) return;
+  // Neither tools-only consent nor a legacy memory preference covered the
+  // guest's main-session activity. This applies to both hops, even after restart.
+  if ((row.toolsOnly || !row.includeActivity) && usesPrivateActivity(state, t)) return;
   const approvedHandoff = row.approvedTurnId === t.id && d.ordinal === 1;
   if ((!approvedHandoff && row.id !== t.relayApprovalId) || !route(state, current, t, d)) return;
   return row.id;

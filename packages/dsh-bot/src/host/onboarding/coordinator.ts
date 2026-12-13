@@ -11,7 +11,7 @@ import type { BotKey } from '../../shared/identity.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { DshBotError } from '../errors.js';
 import type { DshBotRegistry } from '../registry.js';
-import { getBotBinding } from '../data-flow/agent-binding.js';
+import { historyBinding, MainHistory, type HistorySubject } from '../memory/history-subject.js';
 
 const nativeInputSchema = z.strictObject({ id: z.string().min(1).transform(MessageId), role: z.literal('user'),
   content: z.array(z.strictObject({ type: z.literal('text'), text: z.string() })).length(1), source: onboardingSourceSchema });
@@ -131,12 +131,12 @@ export class Onboarding {
     return this.statusOf(bot, this.domain.table('receipts').get(key(bot)));
   }
   /** No async gap: this exact persisted receipt is checked again at native pre-step. */
-  inputState(agent: Agent, bot: BotKey, message: UserMessage): 'active' | 'settled' | undefined {
+  inputState(agent: HistorySubject, bot: BotKey, message: UserMessage): 'active' | 'settled' | undefined {
     if (this.stopped) return;
     const parsed = onboardingSourceSchema.safeParse(message.source); if (!parsed.success) return;
     const s = parsed.data;
     const row = this.domain?.table('receipts').get(JSON.stringify([bot.botId, bot.botCreatedAt]));
-    const binding = getBotBinding(agent);
+    const binding = historyBinding(agent);
     const matches = !!row &&
       s.botId === bot.botId && s.botCreatedAt === bot.botCreatedAt && s.sessionId === agent.id && s.inputId === message.id &&
       binding?.botId === bot.botId && binding.botCreatedAt === bot.botCreatedAt &&
@@ -145,7 +145,7 @@ export class Onboarding {
       this.registry.personaSnapshot(bot.botId, bot.botCreatedAt) !== undefined &&
       !agent.session.header.parentSession && agent.session.header.origin !== 'subagent' && (agent.session.header.delegationDepth ?? 0) === 0;
     if (!matches) return;
-    if (row.state === 'dispatching' || row.state === 'submitted') return 'active';
+    if (row.state === 'dispatching' || row.state === 'submitted') return agent instanceof MainHistory ? undefined : 'active';
     if (row.state !== 'pending' && row.state !== 'unavailable') return 'settled';
   }
   owns(agent: Agent, bot: BotKey, message: UserMessage): boolean {

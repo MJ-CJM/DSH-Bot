@@ -79,7 +79,8 @@ describe('workspace group composer and management', () => {
       expect(f.send.mock.calls[0]?.[1]).not.toHaveProperty('expectedRelay');
     } finally { await f.close(); }
   });
-  it.each(['你问下 Jarvis 最近有和这个相关的吗？', '@Beta 问下 Jarvis 最近有和这个相关的吗？'])('submits the named relay and only the human-supplied topic: %s', async text => {
+  it.each(['你问下 Jarvis 最近有和这个相关的吗？', '@Beta 问下 Jarvis 最近有和这个相关的吗？',
+    '@Beta 请帮我转问 Jarvis 最近有和这个相关的吗？'])('submits the named relay and only the human-supplied topic: %s', async text => {
     const jarvis = bot({ id: 'outside', name: 'Jarvis' });
     const f = await composer('zh', true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' }), jarvis]);
     try {
@@ -99,6 +100,18 @@ describe('workspace group composer and management', () => {
         expectedRelay: { botId: 'beta', botCreatedAt: 1 }, relayTopic: 'HarmonyOS migration', memberIds: ['member:beta'] });
       expect(request?.replyTo).toBe(text.startsWith('@') ? undefined : quoted.id);
       expect(JSON.stringify(request)).not.toContain(quoted.text);
+    } finally { await f.close(); }
+  });
+  it('keeps an unresolved relay in the draft instead of sending a normal member task', async () => {
+    const f = await composer('zh', true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' })]);
+    try {
+      const input = field(f.element, f.t('groups.message'));
+      const text = '@Beta 请帮我转问 Missing，进展如何？';
+      await fill(input, text);
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send).not.toHaveBeenCalled();
+      expect(input.value).toBe(text);
+      expect(f.element.textContent).toContain(f.t('groups.guest.ambiguous'));
     } finally { await f.close(); }
   });
   it.each([true, false])('only lists everyone and available group members in the @ menu (workspace=%s)', async workspace => {

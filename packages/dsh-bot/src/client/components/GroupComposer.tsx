@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode, type RefObject } from 'react';
 import type { MenuState } from '@deepseek-ai/dsh-client-ui-input-trigger/client';
 import { MenuSurface, observeComposition } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -59,8 +59,14 @@ export function GroupComposerInput({ sessionId, text, bindings, targets, inputRe
     };
     return () => { commandLauncher.current = undefined; };
   }, [bridge, commandLauncher, inputRef]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Text changes require measuring the controlled textarea after render.
-  useEffect(() => { const input = inputRef.current; if (input) { input.style.height = 'auto'; input.style.height = `${Math.min(144, Math.max(56, input.scrollHeight))}px`; } }, [text, inputRef]);
+  // Older Web hosts lack field-sizing. CSS owns the same min/max in both paths.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Re-measure the controlled draft after changes.
+  useLayoutEffect(() => {
+    const input = inputRef.current;
+    if (!input || input.ownerDocument.defaultView?.CSS?.supports('field-sizing', 'content')) return;
+    input.style.height = 'auto';
+    input.style.height = `${input.scrollHeight}px`;
+  }, [text, inputRef]);
   const menu = useSyncExternalStore(bridge?.controller.menu.subscribe ?? subscribeEmptyMenu, bridge?.controller.menu.getSnapshot ?? getEmptyMenu, bridge?.controller.menu.getSnapshot ?? getEmptyMenu);
   const rosterKey = JSON.stringify(targets);
   const lastRoster = useRef(rosterKey);
@@ -106,7 +112,7 @@ export function GroupComposerInput({ sessionId, text, bindings, targets, inputRe
   }, [commandMenuOpen, onCommandMenuOpenChange]);
   useEffect(() => () => { onCommandMenuOpenChange?.(false); }, [onCommandMenuOpenChange]);
   return <div ref={containerRef} className={styles.mentionInput}>
-    <label><span className={styles.srOnly}>{t('groups.message')}</span><textarea ref={inputRef} value={text} placeholder={t(commands ? 'groups.pickCommands' : 'groups.pick')}
+    <label><span className={styles.srOnly}>{t('groups.message')}</span><textarea ref={inputRef} rows={1} value={text} placeholder={t(commands ? 'groups.pickCommands' : 'groups.pick')}
       role="combobox" aria-expanded={menuVisible} aria-haspopup="listbox"
       aria-controls={menuVisible ? menuId : undefined} aria-autocomplete="list" aria-activedescendant={menuVisible && menu.highlight ? `${menuId}-${menu.highlight.source}-${menu.highlight.index}` : undefined}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; track(); }}

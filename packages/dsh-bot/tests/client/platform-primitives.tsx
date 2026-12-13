@@ -18,6 +18,12 @@ function Icon({ size = 16, className }: { size?: number; className?: string }) {
   return <svg aria-hidden="true" width={size} height={size} className={className} />;
 }
 export const IconPlusOutlineRegular = Icon;
+export const IconPlusOutlineMedium = Icon;
+export const IconSendOutlineMedium = Icon;
+export const PermissionIconAutoReviewRegular = Icon;
+export const PermissionIconFullAccessRegular = Icon;
+export const PermissionIconReadOnlyRegular = Icon;
+export const PermissionIconWorkspaceWriteRegular = Icon;
 export const IconRefreshOutlineRegular = Icon;
 export const IconSearchOutlineRegular = Icon;
 export const IconCloseOutlineRegular = Icon;

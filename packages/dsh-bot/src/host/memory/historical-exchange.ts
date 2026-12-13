@@ -5,7 +5,6 @@ import zh from '../../../locale/zh.json' with { type: 'json' };
 import { EXCHANGE_FAILED } from './exchange-lease.js';
 import { isDeepStrictEqual } from 'node:util';
 import type { Context } from '@deepseek-ai/cordis';
-import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { z } from 'zod';
 import { sameBot, type BotKey } from '../../shared/identity.js';
@@ -14,6 +13,7 @@ import type { FlowEnvelope } from '../../shared/managed-flow.js';
 import { botRecordFields } from '../../shared/schema.js';
 import { digest } from '../common/operations.js';
 import type { MemoryKernel } from './op-log.js';
+import type { HistorySubject } from './history-subject.js';
 
 const listedBot = botRecordFields.omit({ builtinRole: true, onboarding: true, townCardId: true, starterPrompt: true })
   .extend({ avatar: z.union([botRecordFields.shape.avatar, z.literal('[data-url avatar]')]), persona: botRecordFields.shape.persona.extend({ truncated: z.boolean().optional() }) });
@@ -135,7 +135,7 @@ export function isolatedWorkerInput(kernel: MemoryKernel, owner: BotKey, session
 
 /** A scoped delivery records the clean worker that supplied its bytes. Its label and read
  * receipts survive removal of an old flow envelope. Never infer provenance from the displayed text. */
-export function historicalDisplay(ctx: Context, agent: Agent, owner: BotKey, kernel: MemoryKernel,
+export function historicalDisplay(ctx: Context, agent: HistorySubject, owner: BotKey, kernel: MemoryKernel,
   event: SessionEvent<'user/message'>): MessageRecord | undefined {
   const message = event.data;
   const incoming = message.source.kind === 'dsh-bot-message';

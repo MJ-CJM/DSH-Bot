@@ -39,3 +39,20 @@ it('only allows current members as @ addressees while retaining outside question
   const sameName = { id: 'member', name: 'Jarvis' };
   expect(matchGroupAddress('@Jarvis 进展', [jarvis, sameName], undefined, [sameName])).toMatchObject({ bot: sameName });
 });
+
+const hm = { name: 'HMBot' }, rea = { name: 'REA' };
+const relay = (text: string) => matchGroupAddress(text, [hm, rea, jarvis], undefined, [hm]);
+it.each(['请帮我转问', '麻烦你帮我问一下', '你帮忙去问下', '帮我问问', '转问一下', '请你去问', '请帮我 转问'])(
+  'routes a polite request through the mentioned member and preserves the question: %s', verb => {
+    const question = '编号 HM26K7 的验算题 137 × 23 + 6 等于多少？拿到 REA 的回复后，请把它的计算过程和结果回到群里。';
+    expect(relay(`@HMBot ${verb} rea，${question}`)).toEqual({ kind: 'match', via: hm, bot: rea, question });
+  });
+it.each(['请不要转问 REA 近况', '他说“转问 REA”是什么意思', '帮我分析转问 REA 的风险', '请问 SQL 是什么'])(
+  'keeps ordinary instructions with the mentioned member: %s', text => {
+    expect(relay('@HMBot ' + text)).toEqual({ kind: 'match', bot: hm, question: text });
+  });
+it('never guesses a relay recipient or bypasses the member-only mention rule', () => {
+  for (const text of ['转问 Missing 近况', '转问 REA', '转问 REA 和 Jarvis 近况', '转问 HMBot 近况'])
+    expect(relay('@HMBot 请帮我' + text)?.kind).toBe('ambiguous');
+  expect(relay('@HMBot 请帮我转问 @REA 近况')?.kind).toBe('nonmember-mention');
+});

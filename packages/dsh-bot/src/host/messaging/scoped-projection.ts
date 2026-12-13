@@ -6,7 +6,7 @@ import type { GroupPermit } from '../groups/cleanup-admission.js';
 import { sameBot } from '../../shared/identity.js';
 import { nativeMessageSchema, type MessageEnvelope, type MessageRecord } from '../../shared/messaging.js';
 import { digest, need, OperationError } from '../common/operations.js';
-import { getBotBinding } from '../bot-context.js';
+import { historyBinding, type HistorySubject } from '../memory/history-subject.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { hasCredential } from '../../shared/secrets.js';
 import { MessagingRouting } from './reply-routing.js';
@@ -68,10 +68,10 @@ export class MessagingProjection extends MessagingRouting {
     return !!this.displayRecord(agent, message);
   }
   /** Host receipt for the exact display payload, including compacted exchanges. */
-  displayRecord(agent: Agent, message: unknown): MessageRecord | undefined {
+  displayRecord(agent: HistorySubject, message: unknown): MessageRecord | undefined {
     const parsed = nativeMessageSchema.safeParse(message);
     if (!parsed.success) return;
-    const row = this.store.get(parsed.data.source.messageId), binding = getBotBinding(agent);
+    const row = this.store.get(parsed.data.source.messageId), binding = historyBinding(agent);
     if (!row?.execution || !binding) return;
     const incoming = parsed.data.source.kind === 'dsh-bot-message';
     const key = incoming ? row.envelope.to : row.envelope.from;

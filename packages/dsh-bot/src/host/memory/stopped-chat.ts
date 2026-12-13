@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { boundMemoryOwner, independentSurface, isSystemPromptRefresh } from './cleanup-scope.js';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { MemoryKernel } from './op-log.js';
 
@@ -36,7 +36,7 @@ export function stoppedChatOwner(ctx: Context, agent: Agent, kernel: MemoryKerne
 
 export function beginStoppedChat(ctx: Context, agent: Agent, kernel: MemoryKernel, owner: BotKey,
   messages: readonly UserMessage[], turn: number, step: number): StoppedChatStep | undefined {
-  const inputs = messages.filter(m => !isNativeAmbientSource(m.source.kind) && !isWorkingDirectoryNotice(agent, m));
+  const inputs = messages.filter(m => !isNativeAmbientMessage(m) && !isWorkingDirectoryNotice(agent, m));
   if (!inputs.length || !inputs.every(m => m.content.every(block => block.type === 'text') &&
       (m.source.kind === 'user' ||
       (m.source.kind === 'dsh-bot-onboarding' && ctx.get('dshBots')?.onboarding?.owns(agent, owner, m))))) return;
@@ -53,7 +53,7 @@ export function beginStoppedChat(ctx: Context, agent: Agent, kernel: MemoryKerne
   for (const ev of session.snapshotEvents(SessionLogOffset(prior?.nextSeq ?? 0))) {
     if (unknownAudience && ev.type === 'agent/inbox/spliced') for (const queued of ev.data.inserted) {
       if (queued.source.kind === 'user' && queued.content.every(block => block.type === 'text')) continue;
-      if (isNativeAmbientSource(queued.source.kind) || isWorkingDirectoryNotice(agent, queued)) continue;
+      if (isNativeAmbientMessage(queued) || isWorkingDirectoryNotice(agent, queued)) continue;
       if (queued.source.kind !== 'dsh-bot-onboarding' || !ctx.get('dshBots')?.onboarding?.inputState(agent, owner, queued)) return;
       openingSeen = true;
     }
@@ -73,7 +73,7 @@ export function beginStoppedChat(ctx: Context, agent: Agent, kernel: MemoryKerne
 export function beginWorkspaceStep(ctx: Context, agent: Agent, kernel: MemoryKernel, owner: BotKey,
   messages: readonly UserMessage[], turn: number, step: number): StoppedChatStep | undefined {
   if (!independentSurface(ctx, agent, owner, messages, false, kernel)) return;
-  const inputs = messages.filter(m => !isNativeAmbientSource(m.source.kind) && !isWorkingDirectoryNotice(agent, m));
+  const inputs = messages.filter(m => !isNativeAmbientMessage(m) && !isWorkingDirectoryNotice(agent, m));
   if (!inputs.length) {
     const latest = agent.session.snapshotEvents().findLast(e => e.surfaceOp || e.type === 'turn/start' || e.type === 'turn/end');
     if (latest?.type !== 'tool/result' || latest.data.turn !== turn || latest.data.step + 1 !== step) return;
@@ -119,7 +119,7 @@ export function matchesStoppedStep(agent: Agent, proof: StoppedChatStep): boolea
       if (ev.type === 'user/message') {
         const input = proof.inputs.get(ev.data.id);
         if (input && isDeepStrictEqual(input, ev.data)) seen.add(ev.data.id);
-        else if (!isNativeAmbientSource(ev.data.source.kind) && !isWorkingDirectoryNotice(agent, ev.data)) return false;
+        else if (!isNativeAmbientMessage(ev.data) && !isWorkingDirectoryNotice(agent, ev.data)) return false;
       } else if (ev.type !== 'system/message' && ev.type !== 'developer/message') return false;
     }
   }

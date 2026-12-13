@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-jobs';
 import { boundContextSummary, type UserMessage } from '@deepseek-ai/dsh-llm';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { isDeepStrictEqual } from 'node:util';
+import type { HistorySubject } from '../memory/history-subject.js';
 
 // The job controller contributes this source at runtime; the pinned base union omits it.
 export function hasJobSource(message: UserMessage): boolean {
@@ -24,7 +25,7 @@ function backgroundResult(args: string, text: string, jobId: string): boolean {
   return match?.[1] === jobId;
 }
 
-function renderedNotice(agent: Agent, message: UserMessage, job: SessionEvent<'job/settled'>['data']) {
+function renderedNotice(agent: HistorySubject, message: UserMessage, job: SessionEvent<'job/settled'>['data']) {
   const status = job.detail === undefined ? `[status: ${job.status}]` : `[status: ${job.status}, ${job.detail}]`;
   const summary = boundContextSummary(`${job.kind} ${job.label} ${status}`);
   if (!isDeepStrictEqual(message.source, { kind: 'tool-jobs', form: 'notice', summary })) return false;
@@ -40,7 +41,7 @@ function renderedNotice(agent: Agent, message: UserMessage, job: SessionEvent<'j
   return matchesRetainedOutput(agent, job, block.text.slice(prefix.length));
 }
 
-function matchesRetainedOutput(agent: Agent, job: SessionEvent<'job/settled'>['data'], expected: string): boolean {
+function matchesRetainedOutput(agent: HistorySubject, job: SessionEvent<'job/settled'>['data'], expected: string): boolean {
   // A running Host can independently verify inline shell text without consuming a
   // job's cursor. After restart its in-memory ring is gone; use the original,
   // immutable delivery paired with the native events below.
@@ -70,7 +71,7 @@ function matchesRetainedOutput(agent: Agent, job: SessionEvent<'job/settled'>['d
   return false;
 }
 
-export function isWorkspaceJobNotice(agent: Agent, message: UserMessage): boolean {
+export function isWorkspaceJobNotice(agent: HistorySubject, message: UserMessage): boolean {
   return !agent.session.header.parentSession && authenticJobNotice(agent, message);
 }
 
@@ -83,7 +84,7 @@ export function isWorkspaceChildJobNotice(agent: Agent, message: UserMessage): b
 
 /** Authenticate the original native delivery. Its source has no job ID. A queue retry
  * must match that first insertion in full, including the ID and any inline output. */
-function authenticJobNotice(agent: Agent, message: UserMessage): boolean {
+function authenticJobNotice(agent: HistorySubject, message: UserMessage): boolean {
   if (!hasJobSource(message) || message.role !== 'user') return false;
   const events = agent.session.snapshotEvents();
   const at = events.findIndex(e => e.type === 'agent/inbox/spliced' && e.data.inserted.some(m => m.id === message.id));

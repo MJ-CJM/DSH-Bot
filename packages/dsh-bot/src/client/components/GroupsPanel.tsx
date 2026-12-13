@@ -9,7 +9,7 @@ import { GroupComposerInput } from './GroupComposer.js';
 import { GroupModelControl } from './GroupModelControl.js';
 import { GroupPermissionControl } from './GroupPermissionControl.js';
 import type { GroupPermissionState } from '../group-permission-state.js';
-import { Button, IconDatabaseOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconPaperclipOutlineRegular, IconPlusOutlineRegular, IconPaperPlaneOutlineRegular, IconSendOutlineRegular, IconShieldOutlineRegular, Menu, PathLabel, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, IconDatabaseOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconPaperclipOutlineRegular, IconPlusOutlineMedium, IconPlusOutlineRegular, IconPaperPlaneOutlineRegular, IconSendOutlineMedium, IconShieldOutlineRegular, Menu, PathLabel, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
 import { availableGroupCommands, bareGroupCommand, GROUP_COMMANDS, type GroupCommandName, type GroupCommandServices } from '../group-commands.js';
 import type { GroupCommandSource } from '../group-trigger.js';
 import type { ModelActions } from '../model-catalog-state.js';
@@ -983,8 +983,7 @@ export function GroupConversation({
       setGuestIssue('groups.mentionMembersOnly'); return;
     }
     if (resolved.issues.length) { setMentionIssues(resolved.issues); return; }
-    const ambiguousRelay = addressed?.kind === 'ambiguous' && (isGroupDelegation(draft) || /^[@＠].+?\s(?:问|去问|请问|ask\b)/iu.test(draft.trim()));
-    if (addressed?.kind === 'ambiguous' && (ambiguousRelay || !/^[@＠]/u.test(draft.trimStart()) && matchAddressedBot(draft, guestCandidates) &&
+    if (addressed?.kind === 'ambiguous' && (addressed.relay || isGroupDelegation(draft) || !/^[@＠]/u.test(draft.trimStart()) && matchAddressedBot(draft, guestCandidates) &&
         !picked.some(binding => mentionTargets.some(member => member.id === binding.memberId)))) {
       setGuestIssue('groups.guest.ambiguous'); return;
     }
@@ -1357,17 +1356,17 @@ export function GroupConversation({
         {!workspace && <p>{t('groups.routingHint')}</p>}
         <div className={`${styles.bar} ${styles.composerFooter}`} title={t('groups.keyboardHint')}>
           <Button variant="ghost" size="sm" className={styles.attachAction} aria-label={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} title={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} aria-haspopup="listbox" aria-expanded={commandMenuOpen}
-            data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineRegular size={18} /></Button>
-          {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}
-          {directoryControl}
+            data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineMedium size={14} /></Button>
           {permissionState && permissionState.rootSessionId === rootId && <GroupPermissionControl state={permissionState} cwd={view.group.cwd} disabled={busy || view.group.archived || view.group.state !== 'ready'} openRequest={permissionOpen || undefined} t={t} />}
+          {directoryControl}
           {!directoryControl && <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>}
+          {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}
           <div className={styles.sendActions}>
           <Button variant="primary" size="sm" className={styles.sendAction} aria-label={t('groups.send')} title={t('groups.send')}
             type="submit"
             disabled={!canSend}
           >
-            {workspace ? <IconSendOutlineRegular size={18} /> : t('groups.send')}
+            {workspace ? <IconSendOutlineMedium size={16} /> : t('groups.send')}
           </Button>
           {view.group.mode !== 'natural' && <button
             type="button"

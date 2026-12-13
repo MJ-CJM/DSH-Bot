@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { bindings } from '../../src/host/data-flow/agent-binding.js';
 import type { MemoryKernel } from '../../src/host/memory/op-log.js';
 import { beginStoppedChat, matchesStoppedStep, stoppedChatOwner } from '../../src/host/memory/stopped-chat.js';
+import { directoryRevision } from '../../src/host/common/workspace-write-root.js';
 import { isWorkingDirectoryNotice } from '../../src/host/common/working-directory-notice.js';
 
 const owner = { botId: 'new-bot', botCreatedAt: 10 };
@@ -51,6 +52,28 @@ describe('text chat admission during another Bot’s private stop', () => {
     expect(matchesStoppedStep(f.agent, proof)).toBe(true);
     f.session.append('user/message', duplicate, { surfaceOp: 'append' });
     expect(matchesStoppedStep(f.agent, proof)).toBe(false);
+  });
+  it('replays old cd and Host moves independently, including a retry and an unavailable directory', () => {
+    const f = fixture();
+    function move(type: string, cwd: string, text: string) {
+      const notice = createUserMessage({ source: { kind: 'working-directory' },
+        content: [{ type: 'text', text }] });
+      const revision = f.session.seq;
+      f.session.append(type as 'working-directory/change', { cwd });
+      f.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [notice] });
+      expect(directoryRevision(f.session)).toBe(revision);
+      return notice;
+    }
+    const old = move('working-directory/change', '/project', 'The working directory changed from "/original" to "/project".');
+    const current = move('workspace-root/change', '/project', 'The working directory changed from "/original" to "/project".');
+    const recovered = move('workspace-root/change', '/original', 'The working directory "/project" is unavailable. The working directory is now "/original".');
+    f.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, removedCount: 2, inserted: [] });
+    f.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [recovered, current] });
+    for (const message of [old, current, recovered]) expect(isWorkingDirectoryNotice(f.agent, message)).toBe(true);
+    const wrong = move('workspace-root/change', '/tmp', 'The working directory changed from "/project" to "/tmp".');
+    expect(isWorkingDirectoryNotice(f.agent, wrong)).toBe(false);
+    expect(isWorkingDirectoryNotice(f.agent, { ...current, id: wrong.id })).toBe(false);
+    expect(isWorkingDirectoryNotice(f.agent, { ...current, content: wrong.content })).toBe(false);
   });
   it('requires an empty or previously admitted surface and the exact newly claimed input', () => {
     const f = fixture();

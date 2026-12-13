@@ -15,8 +15,8 @@ import { outlets } from '../data-flow/tool-guard.js';
 import { reserveDelegate } from '../delegate/continuation.js';
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
 import { digest, OperationError, redactedErrorMetadata } from '../common/operations.js';
-import { compatibleActivationSpec } from '../common/subagent-activation.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { compatibleActivationSpec, nativeRelayContent, supportsContinuableSpawn } from '../common/subagent-activation.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { HumanAnswer } from '../common/human-answers.js';
 import en from '../../../locale/en.json' with { type: 'json' };
@@ -75,7 +75,7 @@ export interface ScopedCollaborationBinding {
   presetId: string;
   path: readonly BotKey[];
   promptDigest: string;
-  inputMessageId?: string;
+  input?: { id: string; kind: 'user' | 'agent-message' };
   phase?: 'draft' | 'reply';
   failureCode?: string;
   agent?: Agent;
@@ -121,14 +121,26 @@ export function isLiveScopedCollaboration(agent: Agent): boolean {
 }
 export async function isScopedCollaborationInput(agent: Agent, message: UserMessage): Promise<boolean> {
   const binding = getScopedCollaborationBinding(agent);
-  if (!binding || binding.agent !== agent || !message.id || message.source.kind !== 'user' || digest(message.content) !== binding.promptDigest)
-    return false;
-  if (binding.inputMessageId && binding.inputMessageId !== message.id) return false;
-  binding.inputMessageId ??= message.id;
+  if (!binding || binding.agent !== agent || !message.id) return false;
+  const { source, content } = message;
+  if (binding.input && (binding.input.id !== message.id || binding.input.kind !== source.kind)) return false;
+  if (source.kind === 'user') {
+    if (digest(content) !== binding.promptDigest) return false;
+  } else if (source.kind === 'agent-message' && source.form === 'relay' && source.senderSessionId === binding.parent.session.id) {
+    // DSH 0.3 wraps caller-delivered tasks in a separately attributed parent relay.
+    // Verify the reserved prompt and the entire native envelope before claiming the id.
+    const prompt = content.slice(1);
+    if (source.senderSessionId !== binding.parent.id || binding.parent.ctx.get('agents')?.get(binding.parent.id) !== binding.parent ||
+        digest(prompt) !== binding.promptDigest) return false;
+    try {
+      if (digest(content) !== digest(nativeRelayContent(binding.parent, prompt))) return false;
+    } catch { return false; }
+  } else return false;
+  binding.input ??= { id: message.id, kind: source.kind };
   await binding.scope.check();
   return true;
 }
-/** Host reservation is required even though the native initial prompt uses source=user. */
+/** Both native task formats require the same live Host reservation. */
 export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: string) {
   const binding = getScopedCollaborationBinding(agent);
   if (!binding) return;
@@ -142,7 +154,7 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
       let hasTask = false;
       for (const message of payload.messages) {
         if (isWorkingDirectoryNotice(agent, message)) { directoryNotices.add(message.id); continue; }
-        if (isNativeAmbientSource(message.source.kind)) continue;
+        if (isNativeAmbientMessage(message)) continue;
         if (!await isScopedCollaborationInput(agent, message))
           return { kind: 'reject' as const, reason: en.tools['bot_supergroup.unadmittedInput'] };
         hasTask = true;
@@ -258,7 +270,7 @@ export class ScopedCollaboration {
     const statuses = await this.registry.status();
     const status = statuses.find(row => row.id === target.id), senderStatus = statuses.find(row => row.id === from.botId);
     const provider = this.ctx.subagents?.getProvider('spawn');
-    if (status?.preset.state !== 'ok' || senderStatus?.preset.state !== 'ok' || !provider?.prepareContinuable || provider.inheritsParentContext ||
+    if (status?.preset.state !== 'ok' || senderStatus?.preset.state !== 'ok' || !provider || !supportsContinuableSpawn(provider) || provider.inheritsParentContext ||
       !provider.capabilities.agentPreset || !provider.capabilities.depthLimit) throw new OperationError('unavailable');
     const scope = await this.hooks.authorize(agent, targetBotId, callId, signal, digest(args), peer);
     try {

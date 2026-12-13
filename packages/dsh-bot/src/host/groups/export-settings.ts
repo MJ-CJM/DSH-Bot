@@ -28,7 +28,7 @@ export class GroupExportSettings {
       const eligibleBots = this.state.members(g).filter(m => m.enabled && m.removedAt === undefined &&
         members.some(bot => sameBot(bot, m.bot))).map(m => m.bot);
       return { groupRevision: g.revision, membershipRevision: g.membershipRevision, readers, eligibleBots,
-        ...(current.relayApprovals?.length ? { relayApprovals: current.relayApprovals.map(({ guest, via, toolsOnly }) => ({ guest, via, ...(toolsOnly ? { toolsOnly } : {}) })) } : {}),
+        ...(current.relayApprovals?.length ? { relayApprovals: current.relayApprovals.map(({ guest, via, toolsOnly, includeActivity }) => ({ guest, via, ...(toolsOnly ? { toolsOnly } : includeActivity ? { includeActivity } : {}) })) } : {}),
         enabledBots: eligibleBots.filter(bot => autoExportAllowed(this.state, current, bot)), canEnable };
     });
   }

@@ -180,6 +180,7 @@
   font-size: 12px;
 }
 .mentionInput label, .mentionInput textarea { display: block; width: 100%; }
+.mentionInput textarea { field-sizing: content; max-height: 144px; }
 .mentionMenu button { display: block; width: 100%; border: 0; }
 .quote button { border: 0; padding: 0; background: transparent; }
 .editor,
@@ -871,7 +872,6 @@
 .composerFooter { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
 .composerFooter .keyboardHint { color: var(--dsw-alias-label-tertiary); font-size: 11px; margin-inline: 4px; white-space: nowrap; }
 .sendActions { display: flex; gap: 6px; align-items: center; margin-inline-start: auto; flex: none; }
-.workspace .composerFooter .attachAction { border: 0; color: var(--dsw-alias-label-secondary); padding-inline: 0; flex: none; }
 @container group-composer (max-width: 560px) {
   .composerFooter .keyboardHint { display: none; }
 }
@@ -881,19 +881,30 @@
 }
 @media (max-width: 760px) { .composerFooter .keyboardHint { display: none; } }
 
-/* Business-owned composer, within the native workspace's composer seat. */
+/* The group owns submission. Inherit the conversation's layout, including
+   resized columns and embedded views. Older hosts may omit these dimensions. */
 .workspace {
   box-sizing: border-box;
-  width: min(100%, 720px);
+  width: 100%;
+  max-width: calc(var(--dsh-composer-card-max-width, 712px) + 2 * var(--dsh-composer-side-clearance, 16px));
   margin-inline: auto;
-  padding: 8px 12px 12px;
-  gap: 6px;
+  padding: 0 var(--dsh-composer-side-clearance, 16px) 4px;
+  gap: 4px;
   font-size: 13px;
+  background: transparent;
 }
 .workspace .composer {
-  padding: 12px;
-  gap: 8px;
+  padding: 8px 0 0;
+  gap: 12px;
+  border: 0;
+  border-radius: 28px;
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: 0 0 0 .5px var(--dsw-alias-border-l2),
+    0 4px 16px color-mix(in srgb, var(--dsw-alias-bg-mask-3) 6.5%, transparent),
+    0 0 24px color-mix(in srgb, var(--dsw-alias-bg-mask-3) 6.5%, transparent);
 }
+.workspace .composer > :not(.mentionInput, .composerFooter) { margin-inline: 14px; }
+.workspace .mentionInput { margin-inline-end: 4px; }
 .fallbackComposer {
   background: transparent;
 }
@@ -927,29 +938,23 @@
   color: var(--dsw-alias-label-tertiary);
   resize: none;
 }
-.workspace .composer:focus-within { border-color: var(--dsw-alias-state-business-primary); }
 .workspace .composer textarea {
-  min-height: 56px;
-  height: 56px;
-  max-height: 144px;
-  padding: 2px 0;
+  min-height: 36px;
+  max-height: var(--dsh-composer-text-max-height, 336px);
+  padding: 4px 8px 0 14px;
+  font-size: var(--dsh-content-font-size, 14px);
+  line-height: calc(24px + var(--dsh-content-font-delta, 0px));
   border: 0;
   border-radius: 0;
   background: transparent;
+  caret-color: var(--dsw-alias-state-business-primary);
   outline: none;
   resize: none;
+  overflow-y: auto;
 }
-.workspace .composer button {
-  padding: 3px 8px;
-  font-size: 12px;
-}
-.workspace .composer .bar {
-  gap: 6px;
-}
-.workspace .composer .keyboardHint {
-  font-size: 11px;
-  line-height: 16px;
-  margin: 0;
+.workspace .composer textarea::placeholder { color: var(--dsw-alias-label-caption); }
+@media (forced-colors: active) {
+  .workspace .composer textarea:focus-visible { outline: auto; }
 }
 .srOnly {
   position: absolute;
@@ -1010,12 +1015,75 @@
   background: var(--dsw-alias-bg-base);
   font-size: 12px;
 }
+.workspace .composerFooter {
+  padding: 2px 8px 6px;
+  gap: 12px;
+  flex-wrap: nowrap;
+}
+.workspace .modelChoice { margin-inline-start: auto; }
+.workspace .modelChoice + .sendActions { margin-inline-start: 12px; }
+.workspace .modelChoice .modelIcon { display: none; }
+.workspace .modelTrigger {
+  height: 28px;
+  padding: 0 4px 0 8px;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 20px;
+}
+.workspace .modelTrigger svg:last-child { color: var(--dsw-alias-label-caption); }
+.workspace .permissionChoice .modelTrigger { font-weight: 500; }
+.workspace .sendActions > :not(.sendAction) { padding: 3px 8px; font-size: 12px; }
+.workspace .composerFooter:has(.sendActions > :nth-child(2)) { flex-wrap: wrap; }
 .workspace .composer .attachAction,
-.workspace .composer .sendAction { display: flex; align-items: center; justify-content: center; flex: none; width: 28px; height: 28px; padding: 4px; }
-.workspace .composer .attachAction { border: 0; background: transparent; }
-.workspace .composer .sendAction { border: 0; border-radius: 50%; background: var(--dsw-alias-state-business-primary); color: var(--dsw-alias-bg-base); }
-.workspace .composer .sendAction:disabled { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-tertiary); }
-.workspace .composer .sendAction:hover:enabled { background: var(--dsw-alias-state-business-primary); }
+.workspace .composer .sendAction {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  corner-shape: round;
+}
+.workspace .composer .attachAction {
+  width: 28px;
+  height: 28px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-module-platform);
+}
+.workspace .attachAction:hover:enabled, .workspace .modelTrigger:hover:enabled { background: var(--dsw-alias-interactive-bg-hover); }
+.workspace .composer .sendAction {
+  width: 34px;
+  height: 34px;
+  transform: translateY(-2px);
+  background: var(--dsw-alias-button-info-fill);
+  color: var(--dsw-alias-toast-label);
+}
+.workspace .composer .sendAction:disabled { opacity: .4; }
+.workspace .composer .sendAction:hover:enabled { background: var(--dsw-alias-button-info-hover); }
+/* DSH 0.3 introduced the conversation end inset and equal-sized actions.
+   The composer resets the inset to zero, even beside a docked panel. */
+@container style(--dsh-chat-end-inset: 0px) {
+  .workspace .composerFooter { padding: 4px 8px 8px; }
+  .workspace .composer .attachAction,
+  .workspace .composer .sendAction {
+    width: 32px;
+    height: 32px;
+    transform: none;
+  }
+}
+@container group-composer (max-width: 576px) {
+  .workspace .composerFooter { gap: 8px; }
+  .workspace .modelChoice + .sendActions { margin-inline-start: 8px; }
+}
+@container group-composer (max-width: 476px) {
+  .workspace .permissionChoice .modelTriggerLabel { display: none; }
+}
+@container group-composer (max-width: 320px) {
+  .workspace .modelChoice .modelIcon { display: block; }
+  .workspace .modelChoice .modelTriggerLabel { display: none; }
+  .workspace .composerFooter { flex-wrap: wrap; }
+}
 @media (max-width: 440px) {
   .modelControl { max-width: 100%; }
   .modelEffort { display: none; }
@@ -1142,6 +1210,21 @@
 .statItem,
 .statisticsStatus { padding-inline: 4px; }
 .statisticsStatus { color: var(--dsw-alias-label-secondary); }
+/* Shrink the question preview before pushing the composer up a line. */
+.workspace .statisticsBar {
+  container: group-statistics / inline-size;
+  padding: 0;
+  justify-content: center;
+  flex-wrap: nowrap;
+}
+.workspace .statisticsBar > .statPill { flex-shrink: 0; }
+.workspace .statisticsBar > .statItem { overflow: hidden; }
+@container group-statistics (max-width: 600px) {
+  .workspace .statisticsBar .statisticsWide { display: none; }
+}
+@container group-statistics (max-width: 420px) {
+  .workspace .statisticsBar > .statItem:not([data-group-usage]) { display: none; }
+}
 /* The native Menu anchor wrapper: lets a long question shrink to an ellipsis. */
 .questionAnchor { min-width: 0; max-width: min(220px, 32%); }
 .questionMenu { width: min(360px, calc(100vw - 24px)); }

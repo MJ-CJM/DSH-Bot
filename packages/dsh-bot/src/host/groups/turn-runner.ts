@@ -10,7 +10,7 @@ import en from '../../../locale/en.json' with { type: 'json' };
 import { verifyOwnerFollowUpChoice } from './owner-follow-up.js';
 import { ConcurrentGroups } from './concurrent.js';
 import { workerResult } from './worker-result.js';
-import { workerReservations } from './worker-tool.js';
+import { admitGroupInput, workerReservations } from './worker-tool.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy';
@@ -584,7 +584,10 @@ export class GroupTurnRunner {
       const childId = input?.childId ?? SessionId(randomUUID());
       reservedChild = childId;
       this.state.workers.set(childId, { turnId: t.id, deliveryId: d0.id, childId, rootId: g.rootSessionId, presetId: prepared.d.presetId, modelSelection: prepared.modelSelection, isActive: () => !this.state.stopped && !this.state.cancelledTurns.has(t.id) && !controller.signal.aborted && this.state.workers.get(childId)?.deliveryId === d0.id, audience: groupReaders(this.state, g) });
-      workerReservations.set(childId, need(this.state.workers.get(childId)));
+      const binding = need(this.state.workers.get(childId));
+      workerReservations.set(childId, binding);
+      const prompt = [...blocks(prepared.context.text), ...prepared.attachmentBlocks];
+      admitGroupInput(binding, prompt, prepared.root.agent);
       const start = (dispatchSignal = controller.signal) => this.state.ctx.subagents.startActivation(compatibleActivationSpec({
         childId,
         provider: 'spawn',
@@ -595,7 +598,7 @@ export class GroupTurnRunner {
           parent: prepared.root.agent,
           agentPreset: prepared.d.presetId,
           agentOptions: prepared.route,
-          prompt: [...blocks(prepared.context.text), ...prepared.attachmentBlocks],
+          prompt,
           maxDepth: this.state.registry.config.groupMaxDepth,
         },
       }));
@@ -616,6 +619,7 @@ export class GroupTurnRunner {
           ...need(this.state.table('deliveries').get(d0.id)),
           state: 'running',
           childSessionId: activation?.childId,
+          childMessageId: activation?.messageId,
         });
       });
       const result = await workerResult(this.state, activation.childId, activation.messageId, activation.result, controller.signal, inputAdmission);

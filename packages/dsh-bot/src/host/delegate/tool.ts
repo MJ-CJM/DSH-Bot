@@ -11,6 +11,7 @@ import { delegateToolInputSchema } from '../../shared/delegate.js';
 import { getBotBinding } from '../bot-context.js';
 import { assertInteractiveOrigin } from './guard.js';
 import { confirmationsOff, fullAccess } from '../common/confirmations.js';
+import { supportsContinuableSpawn } from '../common/subagent-activation.js';
 import type {} from '../automation/coordinator.js';
 import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
 
@@ -41,7 +42,7 @@ export function registerDelegateTool(owner: Agent): () => void {
       provider.inheritsParentContext ||
       !provider.capabilities.agentPreset ||
       !provider.capabilities.depthLimit ||
-      !provider.prepareContinuable
+      !supportsContinuableSpawn(provider)
     ) {
       throw new HarnessError('Native spawn is unavailable', 'automation/unavailable');
     }

@@ -1,3 +1,4 @@
+import { matchesRegistration, registeredTool } from './tool-definition.js';
 import { assertWorkerExecution } from '../groups/worker-capabilities.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolDefinition, ToolExecution } from '@deepseek-ai/dsh-tools';
@@ -43,7 +44,7 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
     definitions = new Map();
     // Keep subagent separate from the catalog inherited by group workers.
     for (const name of [...NATIVE_TOOL_NAMES, 'subagent']) {
-      const definition = agent.ctx.tools.get(name, agent);
+      const definition = registeredTool(agent, name);
       if (definition) definitions.set(name, definition);
     }
   };
@@ -51,7 +52,13 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
     if (!enabled()) return false;
     capture();
     const definition = definitions?.get(name);
-    return definition !== undefined && agent.ctx.tools.get(name, agent) === definition;
+    // The 0.3 tool resolves a name within the agent tree. Its "agent" is not a
+    // session ID, so an audience checked against agent_id cannot authorize it.
+    if (name === 'send_message') {
+      const fields = definition?.parameters.properties;
+      if (!fields || !Object.hasOwn(fields, 'agent_id') || Object.hasOwn(fields, 'agent')) return false;
+    }
+    return definition !== undefined && matchesRegistration(agent, name, definition);
   };
   const assertAllowed = (exec: ToolExecution) => {
     exec.signal.throwIfAborted();
@@ -77,20 +84,26 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
     reason(exec: ToolExecution): string | undefined {
       try { assertAllowed(exec); } catch (error) { return error instanceof Error ? error.message : 'Native execution unavailable'; }
     },
-    async dispatch<T>(exec: ToolExecution, next: () => Promise<T>): Promise<T> {
+    async dispatch<T>(exec: ToolExecution, next: () => Promise<T>, groupWorker = false): Promise<T> {
       const label = assertAllowed(exec);
       // File, shell and job results can contain the Bot's private data. Narrow before
       // execution so group return must pass the existing exact-content approval boundary.
-      await flow.inherit(agent.session.id, { ...label, readers: privateSourceTools.has(exec.name) || label.readers === 'shared' ? [bot] : label.readers,
+      // Keep the worker's inherited input distinct from its own memory reads.
+      // flow.label still includes every durable receipt on both dispatch and export.
+      const input = groupWorker && flow.kernel.blocked
+        ? flow.kernel.domain.table('flow_sessions').get(agent.session.id)?.label : undefined;
+      await flow.inherit(agent.session.id, { ...(input ?? label), readers: privateSourceTools.has(exec.name) || label.readers === 'shared' ? [bot] : label.readers,
         originTrust: 'candidate' });
       if (exec.name === 'send_message') {
         const args = exec.arguments as { agent_id?: unknown };
-        if (typeof args?.agent_id !== 'string') throw new Error('Missing native message target');
-        const source = flow.label(agent.session.id), target = flow.label(args.agent_id);
+        const id = args?.agent_id;
+        if (typeof id !== 'string' || !id || 'agent' in args) throw new Error('Missing or ambiguous native message target');
+        const source = flow.label(agent.session.id), target = flow.label(id);
         if (target.readers === 'shared' ? source.readers !== 'shared' :
           !target.readers.length || !target.readers.every(reader => canReadLabel(source, reader)))
           throw new Error('Native message audience exceeds current data scope');
-        await flow.inherit(args.agent_id, source);
+        await flow.inherit(id, source);
+        if (exec.arguments !== args || args.agent_id !== id || 'agent' in args) throw new Error('Native message target changed');
       }
       assertAllowed(exec); // asynchronous persistence must not permit policy/definition changes
       if (exec.name === 'subagent') return runWorkspaceChildCall(exec, bot, next);

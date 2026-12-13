@@ -38,6 +38,39 @@ function host(root: string, deny: string[] = []) {
 }
 
 describe('same-workspace native children', () => {
+  it('accepts only the checked 0.3 parent relay and native delivery guidance on the first turn', async () => {
+    const f = host(resolve('.'));
+    Object.assign(f.main.services.subagents as object, { namesOf: () => ({ self: 'lead' }) });
+    await runWorkspaceChildCall(f.exec('write docs'), owner, async () => {
+      const child = f.scope('writer', f.parent);
+      claimWorkspaceChild(child.agent, 'startup');
+      const relay = createUserMessage({
+        source: { kind: 'agent-message', form: 'relay', senderSessionId: SessionId('main') },
+        content: [
+          { type: 'text', text: 'Agent lead sent a message: ' },
+          { type: 'text', text: 'write docs' },
+          { type: 'text', text: 'Your final answer is delivered automatically if your parent is still online. Include the result and relevant evidence in that answer; the parent does not receive your full transcript, tool output, or reasoning. If your last action is a message to your parent, the completion notice omits your final answer; include the result and relevant evidence in that message.' },
+        ],
+      });
+      const step = (turn: number) => child.send('agent/pre-step', { agent: child.agent, turn },
+        async () => ({ kind: 'enter', messages: [relay] }));
+      for (const bad of [
+        { ...relay, source: { ...relay.source, senderSessionId: SessionId('stranger') } },
+        { ...relay, source: { ...relay.source, form: 'notice' } },
+        ...relay.content.map((_, index) => ({ ...relay, content: relay.content.map((b, i) => i === index ? { type: 'text', text: 'changed' } : b) })),
+        { ...relay, content: [...relay.content, { type: 'text', text: 'another request' }] },
+      ]) {
+        child.send('agent/inbox/inserted', { agent: child.agent, message: bad });
+        await expect(step(1)).resolves.toMatchObject({ kind: 'reject' });
+      }
+      child.send('agent/inbox/inserted', { agent: child.agent, message: relay });
+      expect(workspaceChildInput(child.agent, relay)).toBe(true);
+      await expect(step(1)).resolves.toMatchObject({ kind: 'enter' });
+      expect(child.guard('write', { file_path: 'docs/test.md' })).toBeUndefined();
+      await expect(step(2)).resolves.toMatchObject({ kind: 'reject' });
+      child.dispose();
+    });
+  });
   it('can continue reading after its guard refused messaging, and rejects a successful or modified result', async () => {
     const f = host(resolve('.'));
     await runWorkspaceChildCall(f.exec('inspect'), owner, async () => {

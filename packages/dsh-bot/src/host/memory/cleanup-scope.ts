@@ -8,20 +8,32 @@ import { historicalDisplay, isolatedWorkerInput, knownExchangeFailure, reviewedH
 import { reviewedLocalResult } from './historical-local-tools.js';
 import type { MessageRecord } from '../../shared/messaging.js';
 import type { ForgetJob } from '../../shared/memory-forget.js';
+import { workspaceListResult } from '../data-flow/workspace-list.js';
 import { isWorkspaceSourceTool, WORKSPACE_CHILD_REQUIRED } from '../data-flow/native-policy.js';
 import type { MemoryVersion } from '../../shared/memory-v2.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { hasJobSource, isWorkspaceChildJobNotice, isWorkspaceJobNotice } from '../common/workspace-job-notice.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { allowsWorkspaceChildTool, isWorkspaceChildScopeDenial, workspaceChildInput, workspaceChildIsLive, workspaceChildOf } from '../delegate/workspace-child.js';
 import { matchesWorkspaceChildReceipt, workspaceChildCallResult, workspaceChildNameConflict, workspaceChildNotice } from '../delegate/workspace-child-proof.js';
+import { historicalGroupPost } from './historical-group-post.js';
+import { MainHistory, type HistorySubject } from './history-subject.js';
 import type { MemoryKernel } from './op-log.js';
 
 export const MEMORY_TOOL_BLOCKED = 'Memory cleanup pending; tool access blocked';
 const memoryDenial = [{ type: 'text', text: `Error: ${MEMORY_TOOL_BLOCKED}` }];
 const subagentDenials = [WORKSPACE_CHILD_REQUIRED, 'This Bot can start a fresh reader in its current workspace only', 'Data export blocked: unaudited tool boundary']
   .map(reason => [{ type: 'text', text: `Error: ${reason}` }]);
+
+/** A provider may call a tool from an earlier, broader header. Only the
+ * native unexecuted rejection, echoing that exact name and no data, is inert. */
+function undeclaredTool(call: SessionEvent<'tool/call'>, result: SessionEvent<'tool/result'>): boolean {
+  const { message, error } = result.data;
+  return error?.code === 'UNKNOWN_TOOL' && error.name === 'ToolNotFoundError' &&
+    message.source?.kind === 'tool' && message.source.callId === call.data.callId &&
+    isDeepStrictEqual(message.content, [{ type: 'text', text: `Error: unknown tool "${call.data.name}"` }]);
+}
 
 export function boundMemoryOwner(ctx: Context, agent: Agent, kernel: MemoryKernel, prefix: string): BotKey | undefined {
   const owner = getBotBinding(agent), registry = ctx.get('dshBots');
@@ -32,9 +44,9 @@ export function boundMemoryOwner(ctx: Context, agent: Agent, kernel: MemoryKerne
       registry.mainSessions?.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent)) return owner;
 }
 
-function ownInput(ctx: Context, agent: Agent, owner: BotKey, message: UserMessage, historical: boolean, kernel?: MemoryKernel) {
-  if (isNativeAmbientSource(message.source.kind) || isWorkingDirectoryNotice(agent, message)) return true;
-  if (workspaceChildOf(agent)) return workspaceChildInput(agent, message) ||
+function ownInput(ctx: Context, agent: HistorySubject, owner: BotKey, message: UserMessage, historical: boolean, kernel?: MemoryKernel) {
+  if (isNativeAmbientMessage(message) || isWorkingDirectoryNotice(agent, message)) return true;
+  if (!(agent instanceof MainHistory) && workspaceChildOf(agent)) return workspaceChildInput(agent, message) ||
     (hasJobSource(message) && workspaceChildIsLive(agent) && isWorkspaceChildJobNotice(agent, message));
   if (message.source.kind === 'user' || isWorkspaceJobNotice(agent, message)) return true;
   if (kernel && workspaceChildNotice(kernel, agent, message)) return true;
@@ -46,25 +58,61 @@ function ownInput(ctx: Context, agent: Agent, owner: BotKey, message: UserMessag
 /** Older hosts labelled native inbox deliveries as unknown, even when a job
  * completed normally. Reconcile claims against the actual queue and the native
  * log. This never changes the persisted audience or grants export rights. */
-function verifiedLegacyInbox(ctx: Context, agent: Agent, owner: BotKey, kernel: MemoryKernel, launchCallId?: string): boolean {
+function verifiedLegacyInbox(ctx: Context, agent: HistorySubject, owner: BotKey, kernel: MemoryKernel, launchCallId?: string): boolean {
   const queues: Record<'next-step' | 'next-turn', UserMessage[]> = { 'next-step': [], 'next-turn': [] };
   const claimed = new Map<string, UserMessage>();
+  const directoryIds = new Map<string, boolean>();
+  let activeTurn: number | undefined, awaitingStep = false;
+  let directoryClaim: UserMessage[] | undefined, directoryRestored = false;
+  let committing: UserMessage[] = [];
   let restored = false, witnessed = false;
-  for (const e of agent.session.snapshotEvents()) {
+  const events = agent.session.snapshotEvents();
+  for (const e of events) {
     // A non-fork child receives the prompt at its own native launch. Later
     // messages queued for the parent cannot become inputs to that child.
     if (launchCallId && e.type === 'tool/call' && e.data.name === 'subagent' && e.data.callId === launchCallId) return witnessed;
+    if (e.type === 'turn/start') activeTurn = e.data.turn;
+    if (e.type === 'turn/start' || e.type === 'step/start' || e.type === 'step/end' || e.type === 'turn/end') {
+      if (committing.length) return false;
+      // Without a pending stop the old Host actually committed the input.
+      // Require the same ordered notice batch in the step that claimed it.
+      if (e.type === 'step/start' && activeTurn === e.data.turn)
+        committing = directoryClaim?.filter(m => directoryIds.get(m.id)) ?? [];
+    }
+    if (e.type === 'user/message' && directoryIds.get(e.data.id)) {
+      if (e.surfaceOp !== 'append' || !isDeepStrictEqual(committing.shift(), e.data)) return false;
+      if (!committing.length) witnessed = true;
+    }
+    if (e.type === 'turn/start' || e.type === 'step/start' || e.type === 'step/end' || e.surfaceOp) {
+      awaitingStep = e.type === 'turn/start' || (e.type === 'step/end' && activeTurn === e.data.turn);
+      directoryClaim = undefined;
+      directoryRestored = false;
+    }
     if (e.type === 'agent/inbox/spliced') {
       const { target, start, inserted, removedCount } = e.data;
       const queue = queues[target];
-      if (start < 0 || start > queue.length || (removedCount ?? 0) > queue.length - start) return false;
+      if (start < 0 || start > queue.length || (removedCount ?? 0) < 0 || (removedCount ?? 0) > queue.length - start) return false;
       const removed = queue.splice(start, removedCount ?? 0, ...inserted);
+      // The 0.3 workspace notice used to narrow an otherwise clean main to
+      // unknown. A rejected step instead restores the exact next-step batch.
+      const returning = target === 'next-step' && start === 0 && !removed.length && !e.data.outcome &&
+        !!directoryClaim && isDeepStrictEqual(directoryClaim, inserted);
+      if (returning) {
+        directoryRestored = inserted.some(m => directoryIds.get(m.id));
+        directoryClaim = undefined;
+      } else if (target === 'next-step' && awaitingStep && start === 0 && !queue.length &&
+          !e.data.outcome && removed.some(m => directoryIds.has(m.id))) directoryClaim = removed;
       for (const m of removed) {
         if (e.data.outcome === 'canceled') claimed.delete(m.id);
         else if (hasJobSource(m) || m.source.kind === 'dsh-bot-onboarding') claimed.set(m.id, m);
       }
       for (const m of inserted) {
         if (!ownInput(ctx, agent, owner, m, true, kernel)) return false;
+        if (m.source.kind === 'working-directory') {
+          if (target !== 'next-step' || directoryIds.has(m.id) !== returning) return false;
+          // Old 0.2 directory notices were already recognised by rc.31.
+          if (!returning) directoryIds.set(m.id, String(events[e.seq - 1]?.type) === 'workspace-root/change');
+        }
         const prior = claimed.get(m.id);
         if (prior) {
           if (!isDeepStrictEqual(prior, m)) return false;
@@ -79,12 +127,16 @@ function verifiedLegacyInbox(ctx: Context, agent: Agent, owner: BotKey, kernel: 
       witnessed = true;
     }
     if (e.type === 'turn/end') {
-      if (e.data.reason.kind === 'blocked' && restored) witnessed = true;
+      if (e.data.reason.kind === 'blocked' && (restored || (directoryRestored && activeTurn === e.data.turn))) witnessed = true;
+      activeTurn = undefined;
+      awaitingStep = false;
+      directoryClaim = undefined;
+      directoryRestored = false;
       restored = false;
       claimed.clear();
     }
   }
-  return !launchCallId && witnessed && independentSurface(ctx, agent, owner, [], true, kernel);
+  return !launchCallId && witnessed && independentSurface(ctx, agent, owner, [], !(agent instanceof MainHistory), kernel);
 }
 
 /** Host evidence of a private stop, including the original op when a historical
@@ -101,14 +153,30 @@ export function independentMemoryOwner(ctx: Context, agent: Agent, kernel: Memor
 export function independentMemoryScope(ctx: Context, agent: Agent, kernel: MemoryKernel, prefix: string,
   observed: readonly string[], prospective?: Pick<ForgetJob, 'id' | 'targets' | 'epoch' | 'revision'>,
   admittedAt: number = agent.session.seq, peer?: BotKey, purpose: 'admission' | 'catalog' = 'admission') {
-  const child = workspaceChildOf(agent);
+  return proveScope(ctx, agent, kernel, prefix, observed, prospective, admittedAt, peer, purpose);
+}
+
+/** No live execution rights are derived from a persisted Session. Only the
+ * private activity projection may ask for this boolean, never a read lease. */
+export function verifiedMainActivity(ctx: Context, session: Agent['session'], owner: BotKey, kernel: MemoryKernel): boolean {
+  const registry = ctx.get('dshBots');
+  if (registry?.memoryKernel !== kernel || !kernel.blocked || kernel.snapshot.retired.has(JSON.stringify(owner))) return false;
+  const history = MainHistory.bound(ctx, session, owner);
+  return !!history && !!proveScope(ctx, history, kernel, registry.config.presetIdPrefix, [], undefined,
+    session.seq, undefined, 'admission');
+}
+
+function proveScope(ctx: Context, agent: HistorySubject, kernel: MemoryKernel, prefix: string, observed: readonly string[],
+  prospective: Pick<ForgetJob, 'id' | 'targets' | 'epoch' | 'revision'> | undefined, admittedAt: number,
+  peer: BotKey | undefined, purpose: 'admission' | 'catalog') {
+  const child = agent instanceof MainHistory ? undefined : workspaceChildOf(agent);
   const root = child?.parent ?? agent;
-  const owner = boundMemoryOwner(ctx, root, kernel, prefix);
+  const owner = root instanceof MainHistory ? root.owner : boundMemoryOwner(ctx, root, kernel, prefix);
   if (!owner) return;
   // A fresh native child has its own Agent, transcript and tools. Its authority
   // originates in the exact parent call; both transcripts and both sets of
   // dependencies must survive a stop. A parentSession string alone is insufficient.
-  if (child && (!workspaceChildIsLive(agent) || !sameBot(owner, child.owner) ||
+  if (child && (agent instanceof MainHistory || !workspaceChildIsLive(agent) || !sameBot(owner, child.owner) ||
       !independentSurface(ctx, child.parent, owner, [], true, kernel))) return;
   const id = agent.session.id, domain = kernel.domain;
   const sessions = new Set<string>([root.session.id, id]);
@@ -177,13 +245,36 @@ export function independentMemoryScope(ctx: Context, agent: Agent, kernel: Memor
   if (!readSessions.has(id) && agent.session.snapshotEvents().some(event => event.seq < admittedAt &&
       (event.surfaceOp || event.type === 'step/start' || event.type === 'request/header'))) return;
   if (!labelled.every(independent) || !observed.every(independent)) return;
-  for (const [, flow] of domain.table('flows').entries()) {
+  for (const [flowId, flow] of domain.table('flows').entries()) {
     const envelope = flow.envelope;
     if (!envelope) continue;
     const { binding } = envelope;
     const addressed = binding.target.kind === 'bot' && sameBot(binding.target.bot, owner);
-    if (!addressed && !binding.sourceRefs.some(ref => ref.sessionId && sessions.has(ref.sessionId))) continue;
+    const fromSession = binding.sourceRefs.some(ref => ref.sessionId && sessions.has(ref.sessionId));
+    if (!addressed && !fromSession) continue;
     if (flow.state === 'cancelled') continue;
+    if (fromSession && !addressed && flow.id === flowId && envelope.label.groupCopies?.length &&
+        historicalGroupPost(ctx, kernel, owner, sessions, flow, versions, independent)) continue;
+    // A guest result carries the guest's real memory lineage to the relay
+    // worker. Keep checking all reads by the private session independently.
+    if (addressed && envelope.outlet === 'group-result' &&
+        (binding.sourceVersions.length || envelope.label.sourceVersions.length || binding.sourceRefs.length)) {
+      // A completed delivery remains historical evidence after another unrelated
+      // stop. This grants no readback or dispatch authority for the old epoch.
+      if (fromSession || flow.id !== flowId || binding.userScope !== kernel.scope.scope.id ||
+          (flow.state === 'delivered' ? binding.epoch > kernel.epoch : binding.epoch !== kernel.epoch) ||
+          envelope.label.groupCopies?.length || envelope.label.grants.length ||
+          !isDeepStrictEqual(envelope.label.restrictions, ['no-egress']) ||
+          !isDeepStrictEqual(binding.sourceVersions, envelope.label.sourceVersions) ||
+          !binding.sourceVersions.every(id => {
+            const version = versions.get(id);
+            return version && !targets.has(version.memoryId);
+          }) ||
+          !isDeepStrictEqual(binding.sourceRefs, binding.sourceVersions.flatMap(id => versions.get(id)?.sourceRefs ?? [])) ||
+          (flow.grantUse && (!kernel.snapshot.grantUses.has(flow.grantUse) || domain.table('ops').get(flow.id)?.grantUse !== flow.grantUse)) ||
+          !ctx.get('dshBotGroups')?.isWorkerRelayResult?.(flow, owner, sessions)) return;
+      continue;
+    }
     // A group child is addressed by Bot identity, but its published context is not input to the private main.
     if (addressed && envelope.outlet === 'group-input' && sameBot(binding.bot, owner) &&
         !flow.grantUse && !binding.sourceRefs.length && !binding.sourceVersions.length && !envelope.label.sourceVersions.length &&
@@ -202,13 +293,13 @@ export function independentMemoryScope(ctx: Context, agent: Agent, kernel: Memor
   return { owner, include: independent };
 }
 
-function displayHistoryOnly(ctx: Context, agent: Agent, owner: BotKey, kernel: MemoryKernel): boolean {
+function displayHistoryOnly(ctx: Context, agent: HistorySubject, owner: BotKey, kernel: MemoryKernel): boolean {
   let display = false;
   for (const event of agent.session.snapshotEvents()) {
     // The native loop persists an empty assistant message for our local stop.
     if (event.type === 'assistant/message' && event.data.message.content.length) return false;
     if (event.type === 'tool/call' || event.type === 'tool/result') return false;
-    if (event.type !== 'user/message' || isNativeAmbientSource(event.data.source.kind)) continue;
+    if (event.type !== 'user/message' || isNativeAmbientMessage(event.data)) continue;
     if (!historicalDisplay(ctx, agent, owner, kernel, event)) return false;
     display = true;
   }
@@ -217,7 +308,7 @@ function displayHistoryOnly(ctx: Context, agent: Agent, owner: BotKey, kernel: M
 
 /** A native prompt refresh replaces a single earlier system node during an
  * actual step. It cannot erase a user input, a tool result, or a range of history. */
-export function isSystemPromptRefresh(agent: Agent, event: SessionEvent, active?: { turn: number; step: number }): boolean {
+export function isSystemPromptRefresh(agent: HistorySubject, event: SessionEvent, active?: { turn: number; step: number }): boolean {
   const op = event.surfaceOp;
   if (event.type !== 'system/message' || !active || event.data.turn !== active.turn || event.data.step !== active.step ||
       event.data.message.source.kind !== 'system-prompt' || !op || op === 'append' || op.op !== 'replace' ||
@@ -230,11 +321,11 @@ export function isSystemPromptRefresh(agent: Agent, event: SessionEvent, active?
 /** Match durable results to their native assistant call and source event.
  * No model-supplied call ID, tool result or imported user message establishes
  * session ownership. Ordinary tools still execute through their owning policy. */
-export function independentSurface(ctx: Context, agent: Agent, owner: BotKey, inputs: readonly UserMessage[], allowPending = false,
+export function independentSurface(ctx: Context, agent: HistorySubject, owner: BotKey, inputs: readonly UserMessage[], allowPending = false,
   kernel?: MemoryKernel): boolean {
   if (!inputs.every(m => ownInput(ctx, agent, owner, m, false, kernel))) return false;
-  const child = workspaceChildOf(agent);
-  const workspaceTool = (name: string) => child ? allowsWorkspaceChildTool(agent, name) : isWorkspaceSourceTool(name);
+  const child = agent instanceof MainHistory ? undefined : workspaceChildOf(agent);
+  const workspaceTool = (name: string) => child && !(agent instanceof MainHistory) ? allowsWorkspaceChildTool(agent, name) : isWorkspaceSourceTool(name);
   const displays = new Map<string, MessageRecord>();
   const calls = new Map<string, { block: ToolCallBlock; turn: number; step: number; event?: SessionEvent<'tool/call'> }>();
   let active: { turn: number; step: number } | undefined;
@@ -263,11 +354,12 @@ export function independentSurface(ctx: Context, agent: Agent, owner: BotKey, in
           ev.sourceEventSeqs?.length !== 1 || ev.sourceEventSeqs[0] !== call.event.seq) return false;
       const result = ev.data.message;
       const only = result.content.length === 1 ? result.content[0] : undefined;
-      const knownDenial = result.isError && ((!child && only?.type === 'text' && knownExchangeFailure(call.block.name, call.block.arguments, only.text)) || isDeepStrictEqual(result.content, memoryDenial) || (child && isWorkspaceChildScopeDenial(agent, result)) || (call.block.name === 'subagent' &&
+      const knownDenial = result.isError && (undeclaredTool(call.event, ev) || (!child && only?.type === 'text' && knownExchangeFailure(call.block.name, call.block.arguments, only.text)) || isDeepStrictEqual(result.content, memoryDenial) || (child && !(agent instanceof MainHistory) && isWorkspaceChildScopeDenial(agent, result)) || (call.block.name === 'subagent' &&
         subagentDenials.some(content => isDeepStrictEqual(result.content, content))));
       const reviewedResult = !child && (['bot_memory_search', 'bot_memory_list'].includes(call.block.name) ||
         (kernel && only?.type === 'text' && reviewedLocalResult(call.block.name, call.block.arguments,
           only.text, !!result.isError, owner, kernel, agent.session.id)) ||
+        (kernel && call.block.name === 'list_agents' && workspaceListResult(kernel, agent, call.event, ev)) ||
         (kernel && call.block.name === 'subagent' && (result.isError
           ? workspaceChildNameConflict(kernel, agent, call.event, ev)
           : workspaceChildCallResult(kernel, agent, call.block.id, result))));

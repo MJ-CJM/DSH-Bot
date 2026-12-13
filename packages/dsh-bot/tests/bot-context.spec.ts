@@ -124,6 +124,25 @@ async function withFixture(run: (value: Awaited<ReturnType<typeof fixture>>) => 
 }
 
 describe('Bot preset context using the published scope and tool services', () => {
+  it('shadows native parent-report instructions only on reserved group callers and releases the override on unload', () => withFixture(async f => {
+    const { ctx } = f;
+    const native = 'When you finish, use send_message to send a self-contained result.';
+    const remove = ctx.systemPrompt.context({ name: 'subagent:identity', required: true,
+      order: ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'), interpolate: false, text: native });
+    const preset = await f.preset('alpha'), main = f.agent(preset.key), child = f.agent(preset.key);
+    Object.assign(child.subject.session.header, { parentSession: 'group-root', agentPreset: 'bot-alpha' });
+    workerReservations.set(child.subject.session.id, { rootId: 'group-root', presetId: 'bot-alpha', childId: child.subject.session.id,
+      turnId: 'turn', deliveryId: 'delivery', audience: [], isActive: () => true });
+    const identity = async (subject: Agent) => (await ctx.systemPrompt.assemble({ scope: subject, agent: subject }))
+      .contexts.filter(context => context.name === 'subagent:identity').map(context => context.text);
+    try {
+      await main.announce(); await child.announce();
+      expect(await identity(main.subject)).toEqual([native]);
+      expect(await identity(child.subject)).toEqual([expect.stringContaining('The caller collects it automatically')]);
+      await preset.plugin.dispose();
+      expect(await identity(child.subject)).toEqual([native]);
+    } finally { workerReservations.delete(child.subject.session.id); remove(); }
+  }));
   it('describes only available kinds of background work and honors Supergroup routing', async () => withFixture(async f => {
     const preset = await f.preset('beta'), session = f.agent(preset.key); await session.announce();
     const offered = new Set(['bot_delegate', 'subagent']);

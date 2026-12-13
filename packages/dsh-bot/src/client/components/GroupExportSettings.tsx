@@ -124,12 +124,12 @@ export function GroupExportSettings({ group, actions, bots, onSaved, t }: {
         <h4>{t('groups.relay.approvals')}</h4>
         <p>{t('groups.relay.approvalsHint')}</p>
         <ul className={styles.exportPolicyList}>
-          {settings.relayApprovals?.map(({ guest, via, toolsOnly }) => {
+          {settings.relayApprovals?.map(({ guest, via, toolsOnly, includeActivity }) => {
             const names = { guest: nameOf(guest), via: nameOf(via) };
             return <li key={JSON.stringify([guest, via])} data-relay-approval="" data-relay-guest={guest.botId} data-relay-via={via.botId}>
               <span className={styles.exportPolicyMember}>
                 <strong>{t('groups.relay.always', names)}</strong>
-                <small data-relay-scope={toolsOnly ? 'tools' : 'all'}>{t(toolsOnly ? 'groups.relay.scopeTools' : 'groups.relay.scopeAll')}</small>
+                <small data-relay-scope={toolsOnly ? 'tools' : 'all'}>{t(toolsOnly ? 'groups.relay.scopeTools' : includeActivity ? 'groups.relay.scopeAll' : 'groups.relay.scopeLegacy')}</small>
               </span>
               <Button type="button" variant="ghost" size="sm" data-revoke-relay-approval="" disabled={busy}
                 aria-label={t('groups.relay.revokeLabel', names)}

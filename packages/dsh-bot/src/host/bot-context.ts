@@ -1,7 +1,7 @@
 import { requiresScopedExchange } from './memory/exchange-lease.js';
 import { directoryAccess } from './common/workspace-write-root.js';
 import { freeRouteRequired } from '../shared/usage-query.js';
-import { isNativeAmbientSource } from './common/native-ambient-source.js';
+import { isNativeAmbientMessage } from './common/native-ambient-source.js';
 import { protectOnboarding } from './onboarding/guard.js';
 import { protectDelegateContinuation } from './delegate/continuation.js';
 import { claimWorkspaceChild } from './delegate/workspace-child.js';
@@ -145,7 +145,8 @@ export function apply(ctx: Context, config: Config): void {
       const groupChild = hasGroupParent(agent);
       const workerMode = groupBinding && groupWorkerMode(agent, groupBinding);
       const executionWorker = executionWorkerMode(workerMode);
-      const canRegister = (name: string) => !groupChild || groupWorkerPermits(workerMode, name);
+      const canRegister = (name: string) => !groupChild || (groupWorkerPermits(workerMode, name) &&
+        (!executionWorker || !ctx.dshBots.memoryKernel?.blocked || name === 'bot_memory_list' || name === 'bot_memory_search'));
       protectGroupWorker(agent);
       if (groupBinding?.guestQuestion) {
         const guest = groupBinding.guestIdentity;
@@ -177,7 +178,8 @@ export function apply(ctx: Context, config: Config): void {
       }
       if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
       const admission = ctx.dshBots.memoryAdmission;
-      const memory = !cleanTask && memoryPolicy.enabled ? ctx.dshBots.memoryFor(botId) : undefined;
+      const memory = !cleanTask && memoryPolicy.enabled ? ctx.dshBots.memoryFor(botId,
+        executionWorker && admission ? () => admission.groupReadScope(agent) : undefined) : undefined;
       let homeText = 'Private directory unavailable; use the current workspace under native permissions and approval.';
       try {
         if (cleanTask || groupChild) throw new Error('Task execution uses its inherited workspace');
@@ -193,7 +195,12 @@ export function apply(ctx: Context, config: Config): void {
         // Do not expose a guessed or unverified private path in the fallback.
         if (!cleanTask && !groupChild) ctx.logger.warn(`[dsh-bot] private home prompt unavailable bot=${botId}`);
         if (groupBinding?.guestQuestion) {
-          homeText = [
+          homeText = groupBinding.ownWork ? [
+            'The user is asking about your own previous work. You are the subject. This fresh task has no private chat transcript.',
+            'For a broad status question, first use bot_memory_list if available. It includes your own readable saved records by default. For specific topics use bot_memory_search. Respect explicit limits on tools and sources.',
+            'Use only relevant dated evidence. Distinguish earlier work from current activity. Missing evidence does not establish inactivity. Do not share private identifiers, paths or unrelated details.',
+            groupBinding.recentActivity ?? '',
+          ].join(' ') : [
             'Answer from the supplied question, topic and any answer already provided. Consult published shared facts when needed.',
             'Use a targeted private memory search only when the question depends on your own saved knowledge or experience.',
             'An empty shared search tells you nothing about private memory. If a reference is unclear, ask for the missing detail.',
@@ -229,6 +236,12 @@ export function apply(ctx: Context, config: Config): void {
                 id: current.id, name: current.name, description: current.description,
               }));
             } }));
+          // Native 0.3 names whole-tree tools even when the current step omits them.
+          const workspaceRoot = !child && typeof (agent.ctx.tools as { setRoot?: unknown }).setRoot === 'function';
+          if (groupBinding || scoped || workspaceRoot) releases.push(agent.ctx.systemPrompt.context({
+            name: 'subagent:identity', order: agent.ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
+            required: true, interpolate: false, text: en.tools[workspaceRoot ? 'subagent.rootGuidance' : 'subagent.callerGuidance'],
+          }));
           if (!cleanTask && !groupChild) {
             releases.push(protectGroupRecall(agent, binding, ctx.dshBots));
             releases.push(installLiveGroupRecall(agent, binding, ctx.dshBots, memorySectionOrder));
@@ -276,7 +289,8 @@ export function apply(ctx: Context, config: Config): void {
                 const version = kernel.snapshot.versions.get(row.id);
                 if (!version) throw new Error('Memory changed during read'); return version.versionId;
               }));
-            }, Boolean(groupBinding?.guestQuestion), async saved => {
+              if (executionWorker) admission.groupReadScope(agent);
+            }, groupBinding?.ownWork ? 'own-work' : groupBinding?.guestQuestion ? 'shared-first' : 'standard', async saved => {
               const kernel = ctx.dshBots.memoryKernel;
               if (!kernel || !admission || !saved.deduplicated) return;
               const version = kernel.snapshot.versions.get(saved.id);
@@ -358,7 +372,7 @@ export function apply(ctx: Context, config: Config): void {
             retainedGuards.push(agent.ctx.on('llm/stream', async function* (options, next) {
               if (options.sessionId !== agent.id) { yield* next(); return; }
               const input = agent.session.snapshotEvents().findLast(event =>
-                event.type === 'user/message' && !isNativeAmbientSource(event.data.source.kind));
+                event.type === 'user/message' && !isNativeAmbientMessage(event.data));
               const task = scoped?.scope.text ?? (input?.type === 'user/message' ? input.data.content.flatMap(block =>
                 block.type === 'text' ? [block.text] : []).join('\n') : '');
               const wholeTask = /(?:整单|整笔|全程|whole (?:task|job)|entire (?:task|job))/iu.test(task);

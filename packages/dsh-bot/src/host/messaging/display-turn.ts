@@ -1,7 +1,7 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { isAgentLoopRequest, type GenerateOptions, type UserMessage } from '@deepseek-ai/dsh-llm';
 import { digest, OperationError } from '../common/operations.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 
 const pendingHeads = new WeakMap<Agent, { id: string; signal: AbortSignal }>();
 
@@ -11,7 +11,7 @@ export function pendingDisplayHead(agent: Agent, messages: readonly UserMessage[
   const pending = pendingHeads.get(agent);
   if (!pending || pending.signal.aborted || agent.session.header.parentSession || agent.session.header.isSeeded ||
       agent.session.snapshotEvents().some(e => e.surfaceOp || e.type === 'step/start' || e.type === 'request/header')) return false;
-  const inputs = messages.filter(m => !isNativeAmbientSource(m.source.kind));
+  const inputs = messages.filter(m => !isNativeAmbientMessage(m));
   const message = inputs[0];
   if (inputs.length !== 1 || !message || message.id !== pending.id) return false;
   const record = agent.ctx.get('dshBotMessaging')?.displayRecord(agent, message);
@@ -25,7 +25,7 @@ export function displayOnlyRequest(agent: Agent, options: GenerateOptions): bool
   const events = agent.session.snapshotEvents();
   const step = events.findLastIndex(e => e.type === 'step/start' || e.type === 'step/end' || e.type === 'turn/end');
   if (events[step]?.type !== 'step/start') return false;
-  const input = events.slice(step + 1).filter(e => e.type === 'user/message' && !isNativeAmbientSource(e.data.source.kind));
+  const input = events.slice(step + 1).filter(e => e.type === 'user/message' && !isNativeAmbientMessage(e.data));
   const messaging = agent.ctx.get('dshBotMessaging');
   return !!input.length && !!messaging && input.every(e =>
     e.type === 'user/message' && messaging.isDisplayMessage(agent, e.data));

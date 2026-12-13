@@ -3,7 +3,8 @@ import { executeRootSetup } from '../src/host/groups/root-guard.js';
 import { describe, expect, it, vi } from 'vitest';
 import { Session, type SessionId } from '@deepseek-ai/dsh-session';
 import { scopeTarget } from '@deepseek-ai/dsh-scope';
-import { createUserMessage, createAssistantMessage } from '@deepseek-ai/dsh-llm';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import { createUserMessage, createAssistantMessage, createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent';
 import type { SubagentResult } from '@deepseek-ai/dsh-subagent';
 import { withIntegrations, alpha, beta } from './integration-support.js';
@@ -17,9 +18,14 @@ import { groupExportReviewStatus } from '../src/shared/group-export-review.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
 import { flowFixture } from './deepening/managed-flow-fixture.js';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
+import { getGroupWorkerBinding } from '../src/host/groups/worker-tool.js';
 import { beginMemberStep, cleanMember } from '../src/host/groups/cleanup-admission.js';
 import { MemoryLineage } from '../src/host/data-flow/lineage.js';
 import { createMemoryTools } from '../src/host/memory/tools.js';
+import { MemoryAdmission } from '../src/host/memory/admission.js';
+import { independentMemoryOwner } from '../src/host/memory/cleanup-scope.js';
+import { protectDataFlow } from '../src/host/data-flow/tool-guard.js';
+import { assertWorkerExecution, registerWorkerCapability } from '../src/host/groups/worker-capabilities.js';
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], verifyRoot = false) {
   const roots = new Map<string, AgentHandle>(); const persisted = new Map<string, AgentHandle>(); const sequence: string[] = [];
   const config = Config({ dataDir: f.root, seedExamples: false, groupRoundTimeoutMs: 1000, groupTaskTimeoutMs: 1000 });
@@ -1219,6 +1225,15 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
               expect(cleanMember(x.f.kernel, agent, [])?.localOnly).toBe(protect);
               expect(step(prompt + ' substituted')).toBeUndefined();
               expect(step(prompt)?.owner).toEqual(alpha);
+              const parentId = request.parent.session.id;
+              const relay = (text: string, sender = parentId, name = parentId) => beginMemberStep(x.f.kernel, agent, [], [
+                createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: sender },
+                  content: [{ type: 'text', text: `Agent ${name} sent a message: ` }, { type: 'text', text }] }),
+              ], 1, 1);
+              expect(relay(prompt + ' substituted')).toBeUndefined();
+              expect(relay(prompt, agent.session.id)).toBeUndefined();
+              expect(relay(prompt, parentId, agent.session.id)).toBeUndefined();
+              expect(relay(prompt)?.owner).toEqual(alpha);
             } finally { bindings.delete(agent); }
           }
           if (request.agentPreset === 'bot-visitor') {
@@ -1245,13 +1260,17 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
             memberIds: i === 3 ? [member.id] : [], expectedGuest: i === 0 ? guest : undefined, expectedRelay: undefined }))
             .rejects.toMatchObject({ code: 'dsh-bot/mention-not-member' });
         }
+        await expect(s.groups.sendOwner(key, { ...request, operationId: 'unknown-relay', text: '@alpha 请帮我转问 Missing 进展',
+          replyTo: undefined, memberIds: [member.id], expectedGuest: undefined, expectedRelay: undefined }))
+          .rejects.toMatchObject({ code: 'dsh-bot/guest-ambiguous' });
         const untouched = await s.groups.view(key);
         expect(untouched.turns).toHaveLength(before.turns.length);
         expect(untouched.messages).toHaveLength(before.messages.length);
         expect(untouched.deliveries).toHaveLength(before.deliveries.length);
         expect(s.start).toHaveBeenCalledTimes(callsBefore);
-        for (const [i, path] of ['quote', 'explicit', 'deny', 'deny-group'].entries()) {
+        for (const [i, path] of ['quote', 'explicit', 'polite', 'deny', 'deny-group'].entries()) {
           const input = path === 'quote' ? { ...request, relayTopic: 'toolchain' } :
+            path === 'polite' ? { ...request, operationId: path, replyTo: undefined, memberIds: [member.id], text: '@alpha 请帮我转问 Jarvis，toolchain' } :
             { ...request, operationId: path, replyTo: undefined, text: path === 'explicit' ? '@alpha 问下 Jarvis toolchain' : '让 alpha 去问 Jarvis toolchain' };
           native('JARVIS_RAW_REPLY', i > 0);
           if (!i) native('Alpha published answer using Jarvis');
@@ -1315,6 +1334,202 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
             finally { await flows.put(copy, record); }
           }
         }
+      } finally { await s.close(); }
+    });
+  } finally { await x.close(); }
+}, 20000);
+
+it.each([
+  { stopped: false, privateRead: false },
+  { stopped: false, privateRead: true },
+  { stopped: true, privateRead: false },
+  { stopped: true, privateRead: true },
+  { stopped: false, privateRead: false, activity: true },
+  { stopped: true, privateRead: false, activity: true },
+  { stopped: false, privateRead: false, revised: true },
+])('keeps both relay workers reading memory and gates exports (unrelated stop $stopped, private $privateRead, activity $activity, revised $revised)', async ({ stopped, privateRead, activity = false, revised = false }) => {
+  const restricted = privateRead || activity;
+  const x = await flowFixture(), guest = { botId: 'visitor', botCreatedAt: 5 };
+  x.current.set('beta', beta.botCreatedAt);
+  x.current.set(guest.botId, guest.botCreatedAt);
+  try {
+    await withIntegrations(async f => {
+      const s = await fixture(f);
+      try {
+        const { BotMemoryService } = await import('../src/host/memory/service.js');
+        await x.f.bots.create({ id: guest.botId, name: 'Jarvis' }, guest.botCreatedAt);
+        const memory = new BotMemoryService(x.f.store, guest.botId);
+        const own = await memory.save({ content: 'PRIVATE_GUEST' });
+        if (stopped) {
+          await x.f.bots.create({ id: 'unrelated', name: 'Other' }, 3);
+          await new BotMemoryService(x.f.store, 'unrelated').save({ content: 'Other private memory' });
+          await x.f.store.removeByBot('unrelated');
+        }
+        expect(x.f.kernel.blocked).toBe(stopped);
+        const snapshot = (id: string, generation: number) => {
+          const bot = f.bots.get(id); return bot?.createdAt === generation ? bot : undefined;
+        };
+        const admission = new MemoryAdmission(f.ctx);
+        admission.start(x.f.kernel);
+        const searchWeb = vi.fn(async () => 'fixture');
+        f.ctx.tools.register(defineTool({ name: 'web_search', description: 'lookup', parameters: {},
+          output: { schema: { type: 'string' }, render: () => [] }, execute: searchWeb }));
+        f.ctx.tools.register(defineTool({ name: 'bash', description: 'workspace lookup', parameters: {},
+          output: { schema: { type: 'string' }, render: () => [] }, execute: async () => 'workspace fixture' }));
+        Object.assign(f.registry, x.registry(), { memoryAdmission: admission, botSnapshot: snapshot, onboardingSnapshot: snapshot });
+        f.registry.config.groupTaskTimeoutMs = 10000;
+        f.bots.set(guest.botId, { ...need(f.bots.get('alpha')), id: guest.botId, name: 'Jarvis', createdAt: guest.botCreatedAt });
+        if (activity || revised) {
+          const sessionId = 'visitor-main' as SessionId;
+          const { agent } = await s.create({ sessionId, meta: { agentPreset: 'bot-visitor' } });
+          agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'PRIVATE_MAIN_INPUT' }] }));
+          await agent.whenIdle();
+          await x.flow.inherit(sessionId, { readers: [guest], originTrust: 'candidate', sourceVersions: [], grants: [], restrictions: [] });
+          if (revised) {
+            const old = need(x.f.kernel.snapshot.versions.get(own.id)).versionId;
+            await admission.recordRead(sessionId, [old]);
+            await memory.update(own.id, { content: 'REVISED_PRIVATE_GUEST' });
+            expect(x.flow.label(sessionId).sourceVersions).toContain(old);
+            expect(x.f.kernel.snapshot.versions.get(own.id)?.versionId).not.toBe(old);
+          }
+          Object.assign(f.registry, { mainSessions: { boundMainSnapshot: (id: string, at: number) =>
+            id === guest.botId && at === guest.botCreatedAt ? { sessionId } : undefined } });
+        }
+        const key = groupKey(await s.createGroup());
+        // A pre-upgrade route did not grant access to private activity, even
+        // if the owner had allowed all the then-existing memory sources.
+        const legacyId = crypto.randomUUID();
+        if (activity) {
+          const group = need(s.domain.table('groups').get(key.groupId));
+          const viaMemberId = need((await s.groups.view(key)).members[0]).id;
+          await s.domain.table('groups').put(key.groupId, { ...group, relayApprovals: [{
+            id: legacyId, group: key, guest, via: alpha, viaMemberId, members: [alpha, beta],
+            membershipRevision: group.membershipRevision, approvedTurnId: 'prior', enabledAt: Date.now(),
+            ...(stopped ? { toolsOnly: true as const } : {}),
+          }] });
+        }
+        const answer = restricted ? 'PRIVATE_ANSWER' : 'SHARED_ANSWER', report = restricted ? 'PRIVATE_REPORT' : 'SHARED_REPORT';
+        let workerError: unknown;
+        s.start.mockImplementation(async ({ childId, request }) => {
+          const outside = request.agentPreset === 'bot-visitor', owner = outside ? guest : alpha;
+          const { agent, value, scope } = f.createAgent(need(childId));
+          value.session = Session.create(agent.id, undefined, { version: 4, id: agent.id, createdAt: 6, origin: 'subagent',
+            isSeeded: false, parentSession: request.parent.session.id, agentPreset: request.agentPreset });
+          Object.assign(value, { inbox: { nextStep: [], nextTurn: [] }, inject: vi.fn(), cancel: vi.fn() });
+          await scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { value.ctx = ctx; } }).await();
+          bindings.set(agent, owner);
+          try {
+            const prompt = need(request.prompt[0]).text;
+            if (!outside) expect(prompt).toContain(answer);
+            const binding = need(getGroupWorkerBinding(agent));
+            expect(Boolean(binding.ownWork)).toBe(outside);
+            if (outside && activity) {
+              expect(binding.recentActivity).toContain('conversation');
+              expect(binding.recentActivity).not.toMatch(/PRIVATE_MAIN_INPUT|PROACTIVE_RESULT|visitor-main/);
+            } else expect(binding.recentActivity).toBeUndefined();
+            await f.ctx.serial(scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' });
+            admission.protect(agent);
+            protectDataFlow(agent, owner, f.registry);
+            for (const tool of createMemoryTools(outside ? memory : x.f.alpha, agent, rows =>
+              admission.recordRead(agent.session.id, rows.map(row => need(x.f.kernel.snapshot.versions.get(row.id)).versionId)), binding.ownWork ? 'own-work' : 'shared-first')) {
+              if (tool.name === 'bot_memory_list' || tool.name === 'bot_memory_search')
+                agent.ctx.effect(() => registerWorkerCapability(agent, tool));
+            }
+            const root = request.parent.session.id;
+            const message = createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: root },
+              content: [{ type: 'text', text: `Agent ${root} sent a message: ` }, { type: 'text', text: prompt }] });
+            const signal = new AbortController().signal;
+            const step = (messages: typeof message[], step: number) => f.ctx.waterfall(scopeTarget(agent, agent), 'agent/pre-step',
+              { agent, turn: 1, step, messages, signal }, async () => ({ kind: 'enter' as const, messages }));
+            const invoke = async (name: string, args: Record<string, unknown>, index: number, denied = false) => {
+              const input = index === 1 ? [message] : [];
+              expect((await step(input, index)).kind).toBe('enter');
+              const callId = ToolCallId(crypto.randomUUID()), encoded = JSON.stringify(args);
+              agent.session.append('step/start', { turn: 1, step: index });
+              for (const m of input) agent.session.append('user/message', m, { surfaceOp: 'append' });
+              agent.session.append('assistant/message', { turn: 1, step: index, stream: [], message: createAssistantMessage({
+                source: { provider: 'mock', model: 'mock' }, content: [{ type: 'tool-call', id: callId, name, arguments: encoded }],
+              }) }, { surfaceOp: 'append' });
+              const call = agent.session.append('tool/call', { turn: 1, step: index, name, callId, arguments: encoded });
+              const result = await agent.ctx.tools.execute({ agent, name, arguments: args, callId, signal });
+              expect(result.isError, JSON.stringify(result)).toBe(denied);
+              expect(admission.offersToolDuringCleanup(agent, name)).toBe(!denied);
+              agent.session.append('tool/result', { turn: 1, step: index, message: createToolResultMessage({ callId, isError: result.isError,
+                content: result.content }) }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+              return result.value;
+            };
+            expect(await invoke('bot_memory_list', { limit: 10, includePrivate: false }, 1)).toMatchObject([{ id: x.sharedId }]);
+            if (stopped && outside && !activity) expect(admission.offersToolDuringCleanup(agent, 'web_search')).toBe(true);
+            if (privateRead) expect(await invoke('bot_memory_search', { query: 'PRIVATE', ...(outside ? {} : { includePrivate: true }) }, 2))
+              .toMatchObject([{ id: outside ? own.id : x.privateId }]);
+            else expect(await invoke('bot_memory_search', { query: 'PRIVATE', includePrivate: false }, 2)).toEqual([]);
+            let nextStep = 3;
+            if (stopped && restricted) {
+              for (const name of ['web_search', 'group_message']) {
+                expect(admission.offersToolDuringCleanup(agent, name)).toBe(false);
+                expect(() => assertWorkerExecution(agent, name)).toThrow();
+              }
+              await invoke('web_search', {}, nextStep++, true);
+              await invoke('group_message', { action: 'send', text: 'must not publish' }, nextStep++, true);
+              expect(searchWeb).not.toHaveBeenCalled();
+            }
+            if (privateRead) expect(await invoke('bash', {}, nextStep++)).toBe('workspace fixture');
+            else if (!activity) expect(await invoke('web_search', {}, nextStep++)).toBe('fixture');
+            expect(await invoke('bot_memory_list', { limit: 10, includePrivate: false }, nextStep++)).toMatchObject([{ id: x.sharedId }]);
+            expect((await step([], nextStep)).kind).toBe('enter');
+            return { childId: need(childId), messageId: `accepted-${request.agentPreset}`, result: Promise.resolve({
+              output: [{ type: 'text', text: outside ? answer : report }], stopReason: 'completed' }),
+              dispose: vi.fn(async () => {}) };
+          } catch (error) { workerError = error; throw error; }
+          finally { bindings.delete(agent); await scope.dispose(); }
+        });
+        const turn = await s.groups.sendOwner(key, { operationId: 'relay-memory', expectedMembershipRevision: 1,
+          expectedGuest: guest, expectedRelay: alpha, text: '@alpha 问下 Jarvis 最近有在做什么吗？' });
+        if (activity) expect(s.domain.table('turns').get(turn.id)?.relayApprovalId).toBe(legacyId);
+        for (const ordinal of restricted ? [0, 1] : []) {
+          await s.groups.waitForTurn(turn.id);
+          if (workerError) throw workerError;
+          const id = `${turn.id}:${ordinal}`;
+          expect(s.domain.table('deliveries').get(id)?.reasonCode).toBe('export-approval-required');
+          const review = await s.groups.exportReview.review(key, id);
+          expect(review.sourceKind).toBe('private-memory');
+          if (activity) await expect(s.groups.exportReview.decide(key, id, review.token, 'relay-tools')).rejects.toThrow();
+          expect(review.recipients.map(r => r.bot)).toEqual(ordinal ? [alpha, beta] : [alpha]);
+          expect((await s.groups.view(key)).messages.filter(m => m.turnId === turn.id && m.speaker)).toHaveLength(0);
+          await s.groups.exportReview.decide(key, id, review.token, true);
+        }
+        await s.groups.waitForTurn(turn.id);
+        if (workerError) throw workerError;
+        expect(s.start).toHaveBeenCalledTimes(2);
+        expect((await s.groups.view(key)).messages.filter(m => m.turnId === turn.id && m.speaker)).toMatchObject([
+          { relayReply: true, text: report, speaker: { bot: alpha } },
+        ]);
+        await s.reopen();
+        const details = () => s.groups.relayDetails({ kind: 'group', group: key, turnId: turn.id });
+        expect(await details()).toMatchObject({
+          question: { state: 'readable' },
+          answer: restricted ? { state: 'restricted' } : { state: 'readable', text: answer },
+          report: { state: 'readable', text: report },
+        });
+        if (stopped) {
+          // The handoff was addressed to a task worker, never to this Bot's private main.
+          const main = f.createAgent('alpha-root'), id = main.agent.id;
+          main.value.session = Session.create(id, undefined, { id, version: 4, createdAt: 7, isSeeded: false, agentPreset: 'bot-alpha' });
+          bindings.set(main.agent, alpha);
+          try {
+            f.ctx.provide('dshBotGroups', s.groups);
+            f.ctx.provide('dshBots', f.registry);
+            Object.assign(f.ctx.agentPresets, { composedPreset: () => 'bot-alpha' });
+            Object.assign(f.registry, { mainSessions: { isBoundLiveMain: (_id: string, _at: number, agent: Agent) => agent === main.agent } });
+            await x.flow.inherit(id, { readers: [alpha], originTrust: 'candidate', sourceVersions: [], grants: [], restrictions: [] });
+            expect(independentMemoryOwner(f.ctx, main.agent, x.f.kernel, 'bot-', [])).toEqual(alpha);
+          } finally { bindings.delete(main.agent); await main.scope.dispose(); }
+          // A new receipt for a different Bot's private version cannot join an already delivered answer.
+          const first = need(s.domain.table('deliveries').get(`${turn.id}:0`));
+          await new MemoryLineage(x.f.kernel).record(need(first.childSessionId), [need(x.f.kernel.snapshot.versions.get(x.privateId)).versionId]);
+          expect((await details()).answer).toEqual({ state: 'unavailable' });
+        }
+        expect(x.f.kernel.blocked).toBe(stopped);
       } finally { await s.close(); }
     });
   } finally { await x.close(); }
@@ -1466,7 +1681,7 @@ it.each([false, true])('remembers only the approved guest → member → group r
         await delivered(await ask('after-report-approval'));
         readViaMemory = false;
         const saved = await remote.getExportApprovalSettings(key);
-        expect(saved.relayApprovals).toEqual([{ guest, via: alpha }]);
+        expect(saved.relayApprovals).toEqual([{ guest, via: alpha, includeActivity: true }]);
         currentGuest = { ...guest, botCreatedAt: guest.botCreatedAt + 1 };
         f.bots.set(guest.botId, { ...need(f.bots.get(guest.botId)), createdAt: currentGuest.botCreatedAt });
         x.current.set(guest.botId, currentGuest.botCreatedAt);
@@ -1653,7 +1868,7 @@ describe('member management — durable intent, exact audience and safe removal'
                 const versionIds = rows.map(row => need(x.f.kernel.snapshot.versions.get(row.id)).versionId);
                 await new MemoryLineage(x.f.kernel).record(sessionId, versionIds);
               },
-              false,
+              'standard',
               async saved => {
                 if (!saved.deduplicated) return;
                 const version = x.f.kernel.snapshot.versions.get(saved.id);

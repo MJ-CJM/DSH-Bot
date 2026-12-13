@@ -1,3 +1,5 @@
+import { nativeRegistry, workspaceRoot, type RootService } from './workspace-root-registry.js';
+import { registeredTool } from './tool-definition.js';
 import { requiresScopedExchange } from '../memory/exchange-lease.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import { isDeepStrictEqual } from 'node:util';
@@ -23,7 +25,7 @@ function catalogFilter(agent: Agent, registry: DshBotRegistry, owner = getBotBin
   const scoped = requiresScopedExchange(registry.memoryKernel);
   const memory = registry.memoryAdmission?.toolFilterDuringCleanup?.(agent);
   return (name: string) => {
-    if (!owner || denied?.includes(name) || memory && !memory(name) || !agent.ctx.tools.get(name, agent)) return false;
+    if (!owner || denied?.includes(name) || memory && !memory(name) || !registeredTool(agent, name)) return false;
     if (scoped && name === 'bot_delegate' && !registry.config.supergroup.enabled) return false;
     if (name === 'subagent') return ownsNativeTool(agent, name) && registry.memoryAdmission?.offersWorkspaceSubagent?.(agent) === true;
     return localBotTools.has(name) || isOwnedGroupTool(agent, name) || ownsNativeTool(agent, name) || !!connectorDestination(agent, name);
@@ -37,6 +39,7 @@ export function offersCatalogTool(agent: Agent, registry: DshBotRegistry, name: 
 /** Apply the same callable boundaries before the Host logs the request's tool header. */
 export function workspaceToolCatalog(tools: readonly ToolSchema[], permits: (name: string) => boolean, scoped = false): ToolSchema[] {
   return tools.filter(tool => permits(tool.name)).map(tool => {
+    if (scoped && tool.name === 'list_agents') return { ...tool, description: en.tools['list_agents.scopedGuidance'] };
     if (scoped && tool.name === 'bot_message') return { ...tool, description: en.tools['bot_message.scopedGuidance'],
       parameters: { type: 'object', additionalProperties: false, required: ['action', 'mode', 'to', 'content'], properties: {
         action: { type: 'string', enum: ['send'] }, mode: { type: 'string', enum: ['ask'] },
@@ -66,21 +69,21 @@ interface ExecutorRegistry { setExecutor?(executor: Executor): () => void }
 const executorModule = '@deepseek-ai/dsh-tool-executor-native';
 interface NativeExecutorModule { NativeToolExecutor: new (ctx: Context) => Executor }
 interface EffectLabel { label: string; children: EffectLabel[] }
-function contributesExecutor(effects: readonly EffectLabel[]): boolean {
-  return effects.some(effect => effect.label === 'tools.setExecutor()' || contributesExecutor(effect.children));
+function contributes(effects: readonly EffectLabel[], label: string): boolean {
+  return effects.some(effect => effect.label === label || contributes(effect.children, label));
 }
 
 /** Use the public registration diagnostics to preserve the nearest executor, including
  * a custom one presenting exactly the same tools as the deployment's native executor. */
-export function usesStockNativeExecutor(agent: Agent): boolean {
+export function usesStockNativeExecutor(agent: Agent, root = false): boolean {
   const scopes = [...scopeChainOf(scopeOf(agent.ctx)), undefined];
   let nearest = scopes.length;
   let stock = false;
   for (const runtime of agent.ctx.registry.values()) {
     for (const fiber of runtime.fibers) {
       const rank = scopes.indexOf(scopeOf(fiber.ctx));
-      if (rank < 0 || rank > nearest || !contributesExecutor(fiber.getEffects())) continue;
-      stock = rank < nearest && runtime.name === 'native-tool-executor';
+      if (rank < 0 || rank > nearest || !contributes(fiber.getEffects(), root ? 'tools.setRoot()' : 'tools.setExecutor()')) continue;
+      stock = rank < nearest && runtime.name === (root ? 'native-tool-registry' : 'native-tool-executor');
       nearest = rank;
     }
   }
@@ -91,26 +94,13 @@ const noop = () => {};
 interface SessionCatalog { registry?: DshBotRegistry }
 const sessionCatalogs = new WeakMap<Agent, SessionCatalog>();
 
-export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegistry): Promise<() => void> {
-  const runtime: ExecutorRegistry = agent.ctx.tools as typeof agent.ctx.tools & ExecutorRegistry;
-  if (!runtime.setExecutor || !getBotBinding(agent)) return noop;
-  const member = agent.session.header.parentSession && getGroupWorkerBinding(agent);
-  const mode = member && groupWorkerMode(agent, member);
-  if (agent.session.header.parentSession &&
-      ((mode !== 'member' && mode !== 'guest') || !requiresScopedExchange(registry.memoryKernel))) return noop;
-  const previous = sessionCatalogs.get(agent);
-  if (previous) {
-    previous.registry = registry;
-    return () => { if (previous.registry === registry) delete previous.registry; };
-  }
-  if (!usesStockNativeExecutor(agent)) return noop;
+async function workspaceExecutor(agent: Agent, session: SessionCatalog) {
   const projection = agent.ctx.tools.schemas(agent);
   const current = await agent.ctx.systemPrompt.assemble({ scope: agent });
   const ordered = (schemas: readonly ToolSchema[]) => [...schemas].sort((a, b) => a.name.localeCompare(b.name));
   // A PTC transport, preset-owned catalog or deployment-specific tool provider keeps its presentation and execution.
-  if (!isDeepStrictEqual(ordered(current.tools), ordered(projection))) return noop;
+  if (!isDeepStrictEqual(ordered(current.tools), ordered(projection))) return;
   const { NativeToolExecutor } = await import(executorModule) as NativeExecutorModule;
-  const session: SessionCatalog = { registry };
   // Only narrow the advertised schemas. The host owns scheduling, execution and settlement.
   class WorkspaceExecutor extends NativeToolExecutor {
     override describe(tools: readonly ToolDefinition[]) {
@@ -120,26 +110,51 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
         requiresScopedExchange(session.registry.memoryKernel)) };
     }
   }
-  const executor = new WorkspaceExecutor(agent.ctx);
+  return new WorkspaceExecutor(agent.ctx);
+}
+
+export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegistry): Promise<() => void> {
+  const runtime = agent.ctx.tools as typeof agent.ctx.tools & ExecutorRegistry & RootService;
+  const useRoot = !runtime.setExecutor && !!runtime.setRoot;
+  if ((!runtime.setExecutor && !useRoot) || !getBotBinding(agent)) return noop;
+  const member = agent.session.header.parentSession && getGroupWorkerBinding(agent);
+  const mode = member && groupWorkerMode(agent, member);
+  if (agent.session.header.parentSession &&
+      ((mode !== 'member' && mode !== 'guest') || !requiresScopedExchange(registry.memoryKernel))) return noop;
+  const previous = sessionCatalogs.get(agent);
+  if (previous) {
+    previous.registry = registry;
+    return () => { if (previous.registry === registry) delete previous.registry; };
+  }
+  if (!usesStockNativeExecutor(agent, useRoot)) return noop;
+  const session: SessionCatalog = { registry };
+  const executor = useRoot ? undefined : await workspaceExecutor(agent, session);
+  const root = useRoot ? workspaceRoot(await nativeRegistry(), agent, session, current => catalogFilter(agent, current),
+    (tool, scoped) => workspaceToolCatalog([tool], () => true, scoped)[0] ?? tool) : undefined;
+  if (!root && !executor) return noop;
   // A bare agent.ctx shares the factory's Cordis fiber. Give the registration its own
   // fiber so its effect and its executor carry the same Agent scope when inspected.
   let installed = false;
   const provider = agent.ctx.plugin({ name: 'dsh-bot-workspace-catalog', inject: ['tools'], apply(owner: Context) {
-    const ownedRuntime = owner.tools as typeof owner.tools & ExecutorRegistry;
+    const ownedRuntime = owner.tools as typeof owner.tools & ExecutorRegistry & RootService;
     let attempted = false;
     const install = () => {
       if (attempted || !session.registry) return;
       if (member ? !isLiveGroupWorker(agent) : !registry.mainSessions?.boundSessionIds().includes(agent.session.id)) return;
       attempted = true;
-      if (!usesStockNativeExecutor(agent)) return;
+      if (!usesStockNativeExecutor(agent, useRoot)) return;
       try {
-        if (!ownedRuntime.setExecutor) return;
-        ownedRuntime.setExecutor(executor);
+        if (root && ownedRuntime.setRoot) {
+          // Pin exact host definitions before the first root projection.
+          ownsNativeTool(agent, 'subagent');
+          ownedRuntime.setRoot(root);
+        } else if (executor && ownedRuntime.setExecutor) ownedRuntime.setExecutor(executor);
+        else return;
         installed = true;
         sessionCatalogs.set(agent, session);
       } catch (error) {
         // An executor already mounted directly on this Agent owns its dispatch.
-        if (!(error instanceof Error) || !error.message.includes('Only one tool executor may be registered')) throw error;
+        if (!(error instanceof Error) || !/Only one (?:tool executor may be registered|root tool registry may be installed)/.test(error.message)) throw error;
       }
     };
     owner.effect(() => {
@@ -153,7 +168,7 @@ export async function installWorkspaceCatalog(agent: Agent, registry: DshBotRegi
   await provider.await();
   return () => {
     if (session.registry === registry) delete session.registry;
-    // setExecutor leaves an unavailable scope on disposal. Once a turn has locked
+    // Both root and executor registration leave an unavailable scope on disposal. Once a turn has locked
     // the preset, the native execution fiber remains Agent-owned until Agent teardown.
     if (!installed) void provider.dispose();
   };

@@ -101,6 +101,34 @@ it('retains only 16 selected workers across 100 questions and never follows stre
   } finally { await f.close(); }
   expect(f.releases).toHaveLength(f.retain.mock.calls.length); expect(f.listeners.size).toBe(0);
 });
+it('switches from member usage to a relay receipt and back without counting private sessions', async () => {
+  const f = await fixture();
+  try {
+    const turn = f.data.turns[0], answer = f.data.deliveries[0];
+    assert.ok(turn && answer);
+    turn.guestQuestion = { name: 'REA', bot: { botId: 'outside', botCreatedAt: 2 },
+      via: { name: 'HMBot', bot: answer.bot, memberId: answer.memberId, botRevision: 1, presetId: 'alpha' } };
+    turn.orderedMemberIds = [answer.memberId];
+    answer.outputMessageId = 'reply'; answer.outputSeq = 1;
+    delete answer.childSessionId;
+    f.data.turns.splice(1, 98);
+    f.data.deliveries.splice(1, f.data.deliveries.length - 17);
+    await f.render();
+    expect(f.element.textContent).toContain('Cache hit 28.6%');
+    await f.select('Question 0');
+    expect(f.element.querySelector('[data-statistics-status]')?.textContent).toBe('HMBot reported back with the answer from REA');
+    expect(f.element.querySelector('[data-group-usage]')).toBeNull();
+    expect(f.element.textContent).not.toContain(en.ui['statistics.details']);
+    expect(f.lease.now).toBe(0);
+    await click(f.trigger());
+    const group = f.rows().find(row => row.querySelector('[data-statistics-scope="group"]'));
+    assert.ok(group); await click(group); await f.settle();
+    expect(f.element.querySelector('[data-group-usage]')?.getAttribute('title')).toBe('Whole group · 2 questions · 16/16 member sessions readable');
+    await f.select('Question 99');
+    expect(f.element.textContent).toContain(en.ui['statistics.details']);
+    expect(f.element.textContent).toContain('Cache hit 28.6%');
+  } finally { await f.close(); }
+});
 it('follows accepted native preference changes without displaying stale tokens', async () => {
   const f = await fixture();
   try {

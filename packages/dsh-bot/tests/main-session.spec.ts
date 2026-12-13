@@ -47,7 +47,7 @@ async function setup() {
 }
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) { const f = await setup(); try { await test(f); } finally { await f.close(); } }
 describe('single main mapping with real JSON store and native title service', () => {
-  async function workspace(f: Fixture) {
+  async function workspace(f: Fixture, change = 'working-directory/change') {
     const owner = { botId: 'alpha', botCreatedAt: 10 }, main = await f.mains.open('alpha', 10);
     const session = required(f.ctx.sessions.get(SessionId(main.sessionId)));
     let cwd = '/before';
@@ -57,7 +57,7 @@ describe('single main mapping with real JSON store and native title service', ()
     const policy = { mode: 'workspace-write', workspaceRoot: '/before' };
     const resolvePolicy = () => ({ ...policy, additionalWritableRoots: granted ? [granted] : [] });
     const directory = { get: () => cwd, set: (_: Agent, path: string) => {
-      if (cwd !== path) session.append('working-directory/change', { cwd: path });
+      if (cwd !== path) session.append(change as 'working-directory/change', { cwd: path });
       cwd = path;
       return cwd;
     } };
@@ -125,8 +125,8 @@ describe('single main mapping with real JSON store and native title service', ()
     expect(first.dispose).toHaveBeenCalledOnce();
     expect(second.dispose).toHaveBeenCalledOnce();
   }));
-  it('revokes all children on native cd and never revives old grants on a round trip', async () => fixture(async f => {
-    const { choose, capture, child, directory, agent, owner } = await workspace(f);
+  it.each(['working-directory/change', 'workspace-root/change'])('revokes all children on %s and never revives old grants on a round trip', async change => fixture(async f => {
+    const { choose, capture, child, directory, agent, owner } = await workspace(f, change);
     await choose('/before', '/project');
     const grant = required(capture()), first = child('writer-1'), second = child('writer-2');
     grant.attach(first.agent);

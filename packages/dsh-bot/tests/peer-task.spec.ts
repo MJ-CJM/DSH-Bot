@@ -3,6 +3,18 @@ import { addressedPeerMaterial, addressedPeerTask } from '../src/host/supergroup
 
 const bots = [{ id: 'bot-a', name: 'craft' }, { id: 'bot-b', name: '研究员' }, { id: 'bot-c', name: 'Jarvis' }];
 describe('user-directed peer text', () => {
+  it('routes a contiguous quota question only to an unambiguous tally bot', () => {
+    const directory = [{ id: 'bill', name: '额度管家', builtinRole: 'tally' as const },
+      { id: 'chief', name: '总管 Bot', builtinRole: 'chief' as const }];
+    for (const name of ['额度总管', '额度管家']) {
+      const raw = '问下' + name + '有啥要求吗？';
+      expect(addressedPeerMaterial(raw, 'bill', directory)).toEqual({ text: '有啥要求吗？', quoted: false, directQuestion: true });
+      expect(addressedPeerMaterial(raw, 'chief', directory)).toBeUndefined();
+      const ambiguous = [...directory, { id: 'other', name }];
+      for (const target of ['bill', 'other']) expect(addressedPeerTask(raw, target, ambiguous)).toBeUndefined();
+    }
+    expect(addressedPeerTask('问下额度总管们有啥要求吗？', 'bill', directory)).toBeUndefined();
+  });
   it('keeps a single natural question intact only for its unambiguous recipient', () => {
     const directory = [...bots, { name: '总管 Bot', id: 'chief-team' }, { name: 'demo-plugin', id: 'plugin' }];
     expect(addressedPeerMaterial('你问下总管 bot 现在在干嘛？', 'chief-team', directory))

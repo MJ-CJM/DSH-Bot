@@ -9,11 +9,12 @@ import { unknownLabel } from './labels.js';
 import type { ManagedOutlets } from './outlets.js';
 import { nativePolicy } from './native-policy.js';
 import { localBotTools as local, projectAgentCatalog } from './tool-catalog.js';
-import { isOwnedGroupTool, isAdmittedGroupInput } from '../groups/worker-tool.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isOwnedGroupTool, isAdmittedGroupInput, liveMemberState } from '../groups/worker-tool.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkspaceJobNotice } from '../common/workspace-job-notice.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { isScopedCollaborationInput } from '../supergroup/collaboration.js';
+import { isAdmittedDelegateInput } from '../delegate/continuation.js';
 import { observeWorkspaceChildResults, waitWorkspaceChildNotices, workspaceChildNotice } from '../delegate/workspace-child-proof.js';
 
 /** Missing real Host infrastructure fails closed; older isolated unit fixtures have no memory kernel. */
@@ -70,9 +71,9 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
           if (!await inheritOwnSchedule(agent, bot, registry, flow)) await flow.inherit(agent.session.id, unknownLabel());
         } else if (message.source.kind === 'dsh-bot-supergroup-result') {
           if (!await isAdmittedSupergroupInput(agent, message)) throw new Error('Supergroup result capability unavailable');
-        } else if (isAdmittedGroupInput(agent, message)) {
+        } else if (isAdmittedGroupInput(agent, message) || isAdmittedDelegateInput(agent, message)) {
           // Already inherited by the exact-content parent bridge before native delivery.
-        } else if (!isNativeAmbientSource(message.source.kind) && !['user', 'dsh-bot-message', 'dsh-bot-message-sent',
+        } else if (!isNativeAmbientMessage(message) && !['user', 'dsh-bot-message', 'dsh-bot-message-sent',
           'dsh-bot-message-wake', 'dsh-bot-group', 'dsh-bot-delegate'].includes(message.source.kind)) {
           await flow.inherit(agent.session.id, unknownLabel());
         }
@@ -98,7 +99,7 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
     });
     const result = agent.ctx.on('tools/execute', async (exec, next) => {
       if (connectorDestination(agent, exec.name)) return connectorDispatch(agent, bot, registry, flow, exec, next);
-      if (native.candidate(exec.name)) return native.dispatch(exec, next);
+      if (native.candidate(exec.name)) return native.dispatch(exec, next, !!liveMemberState(agent));
       if (exec.name === 'group_message' && (!isOwnedGroupTool(agent, exec.name) || exec.parent !== undefined))
         throw new Error('Group tool identity changed or unavailable');
       const value = await next();

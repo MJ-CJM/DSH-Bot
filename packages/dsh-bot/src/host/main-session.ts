@@ -7,6 +7,7 @@ import { SessionId, type SessionHeader } from '@deepseek-ai/dsh-session';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
 import { sameBot, type BotKey } from '../shared/identity.js';
 import { directoryAccess, writableRootPolicy, directoryRevision } from './common/workspace-write-root.js';
+import { isDirectoryChange } from './common/working-directory-notice.js';
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace';
 import { z } from 'zod';
 import type { BotRecord } from '../shared/schema.js';
@@ -199,7 +200,7 @@ export class MainSessions {
     this.off = this.ctx.effect(
       () =>
         this.ctx.on('session/event', (session, event) => {
-          if (event.type === 'working-directory/change') this.releaseWritableDirectory(session);
+          if (isDirectoryChange(event.type)) this.releaseWritableDirectory(session);
           const pin = this.pinned.get(session.id);
           if (
             event.type !== 'session/title' ||

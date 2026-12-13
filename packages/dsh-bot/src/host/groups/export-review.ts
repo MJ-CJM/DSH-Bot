@@ -1,4 +1,4 @@
-import { relayPreview, rememberRelay } from './relay-approval.js';
+import { relayPreview, rememberRelay, usesPrivateActivity } from './relay-approval.js';
 import { permitGroupEnvelope, type GroupPermit } from './cleanup-admission.js';
 import { assertRelayMember, releaseRelayAnswer } from './relay-answer.js';
 import { isDeepStrictEqual } from 'node:util';
@@ -74,7 +74,7 @@ export class GroupExportReview {
       const recipients = await Promise.all((p.expectedTarget.kind === 'bot' ? [p.expectedTarget.bot] : p.expectedTarget.members).map(async bot => ({ bot, name: (await this.state.bot(bot)).name })));
       // Names require async reads. Recheck revocation immediately before returning private text.
       if (p.flow.review(need(p.d.exportFlowId), signal, p.permit).digest !== p.review.digest) throw new OperationError('conflict');
-      const sourceKind = (p.review.envelope.binding.sourceVersions?.length ?? 0) > 0
+      const sourceKind = (p.review.envelope.binding.sourceVersions?.length ?? 0) > 0 || usesPrivateActivity(this.state, p.t)
         ? 'private-memory' as const
         : 'local-tool' as const;
       // Render as plain text in an owner-only panel; no Markdown, remote images or model dispatch.
@@ -168,7 +168,7 @@ export class GroupExportReview {
       const saveRelay = allow === 'relay-always' || allow === 'relay-tools';
       if (typeof allow !== 'boolean' && !(allow === 'always' && !p.t.guestQuestion) && !(saveRelay && p.relay))
         throw new OperationError('approval-denied');
-      if (allow === 'relay-tools' && p.review.envelope.binding.sourceVersions.length !== 0)
+      if (allow === 'relay-tools' && (p.review.envelope.binding.sourceVersions.length !== 0 || usesPrivateActivity(this.state, p.t)))
         throw new OperationError('approval-denied');
       if (p.token !== token) throw new OperationError('conflict');
       if (!allow) {

@@ -681,7 +681,7 @@ it.each(['en', 'zh'] as const)('%s revokes only the selected relay with exact Bo
     expect(setExportApproval).not.toHaveBeenCalled();
     expect(getExportApprovalSettings).toHaveBeenCalledTimes(2);
     expect(f.element.querySelector('[data-relay-guest="outside"]')).toBeNull();
-    expect(f.element.querySelector('[data-relay-guest="other"] [data-relay-scope="all"]')?.textContent).toBe(f.t('groups.relay.scopeAll'));
+    expect(f.element.querySelector('[data-relay-guest="other"] [data-relay-scope="all"]')?.textContent).toBe(f.t('groups.relay.scopeLegacy'));
     expect(f.element.querySelector('[data-export-policy-bot="alpha"]')?.textContent).toContain(f.t('groups.export.enabled'));
   } finally { await f.close(); }
 });

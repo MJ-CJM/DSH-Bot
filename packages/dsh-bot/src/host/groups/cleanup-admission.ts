@@ -10,9 +10,11 @@ import { mergeLabels } from '../data-flow/labels.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { ownsNativeTool, ownsWorkspaceTool } from '../data-flow/native-policy.js';
 import { independentPrivateCleanups } from '../memory/cleanup-scope.js';
+import { verifyGroupReads } from '../memory/group-reads.js';
+import { ownsWorkerCapability } from './worker-capabilities.js';
 import type { MemoryKernel } from '../memory/op-log.js';
 import type { StoppedChatStep } from '../memory/stopped-chat.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { autoExportAllowed } from './context-flow.js';
 import { digest, need, OperationError } from '../common/operations.js';
@@ -32,7 +34,8 @@ export function bindRelayPrompt(binding: WorkerBinding, flowId: string, text: st
 /** The retained root log is never the source. Only a projection created by the
  * group bridge and delivered copies for the current audience are eligible. */
 function cleanAudience(state: GroupState, group: GroupRecord, kernel: MemoryKernel, readers: readonly BotKey[], source: string,
-  privateOwner?: BotKey | 'approved-relay', guest?: BotKey) {
+  { privateOwner, guest, worker, observed, result }: { privateOwner?: BotKey | 'approved-relay'; guest?: BotKey;
+    worker?: BotKey; observed?: readonly string[]; result?: FlowEnvelope } = {}) {
   const current = state.record({ groupId: group.id, groupCreatedAt: group.createdAt });
   const audience = guest ? [...readers, guest] : readers;
   const root = state.roots.get(group.id)?.agent;
@@ -40,17 +43,19 @@ function cleanAudience(state: GroupState, group: GroupRecord, kernel: MemoryKern
       !root || root.session.id !== current.rootSessionId || root.session.header.agentPreset !== GROUP_ROOT_PRESET ||
       root.session.header.parentSession || root.session.header.isSeeded || current.rootSessionId !== group.rootSessionId ||
       current.membershipRevision !== group.membershipRevision || !readers.length ||
-      !isDeepStrictEqual(groupReaders(state, current), readers) ||
-      !independentPrivateCleanups(kernel, new Set(audience.map(r => r.botId)), new Set([current.rootSessionId, source]))) return false;
-  const label = kernel.domain.table('flow_sessions').get(source)?.label;
+      !isDeepStrictEqual(groupReaders(state, current), readers)) return false;
+  const cleanup = independentPrivateCleanups(kernel, new Set(audience.map(r => r.botId)), new Set([current.rootSessionId, source]));
+  const input = kernel.domain.table('flow_sessions').get(source)?.label;
+  if (!cleanup || !input || input.grants.length || (!worker && input.sourceVersions.length) ||
+      !verifyGroupReads(kernel, cleanup, source, worker, input.sourceVersions, observed)) return false;
+  const label = worker ? state.registry.memoryOutlets?.label(source) : input;
   const expected = privateOwner === 'approved-relay' ? [] : privateOwner ? [privateOwner] : audience;
-  if (!label || !isDeepStrictEqual(label.readers, expected) || label.sourceVersions.length || label.grants.length ||
+  if (!label || !isDeepStrictEqual(label.readers, expected) || label.grants.length ||
+      (result && !isDeepStrictEqual(result.label, label)) ||
       (guest && label.groupCopies?.length) ||
       label.originTrust !== 'candidate' || !isDeepStrictEqual(label.restrictions, ['no-egress']) ||
       kernel.domain.table('recall_reads').get(source)) return false;
-  for (const [, read] of kernel.domain.table('receipts').entries())
-    if (read.sessionId === source && (read.state !== 'read' || read.versionIds.length)) return false;
-  return true;
+  return cleanup;
 }
 
 /** A guest has no right to the member transcript. Rebuild just the addressed
@@ -71,7 +76,7 @@ function guestInput(state: GroupState, group: GroupRecord, kernel: MemoryKernel,
   const { text } = guestContext(state, group, root, turn, delivery);
   const source = guestProjectionId(turn, text);
   return e.content === text && e.binding.invocation === `${source}/${delivery.id}` &&
-    cleanAudience(state, group, kernel, readers, source, undefined, delivery.bot);
+    !!cleanAudience(state, group, kernel, readers, source, { guest: delivery.bot });
 }
 
 /** The child and the eventual result must reference the same admitted projection,
@@ -87,11 +92,13 @@ function memberInput(kernel: MemoryKernel, state: GroupState, group: GroupRecord
       e.binding.sourceVersions.length || e.binding.sourceRefs.length || e.label.sourceVersions.length ||
       e.label.grants.length || e.label.originTrust !== 'candidate' || !isDeepStrictEqual(e.label.restrictions, ['no-egress'])) return;
   const turn = state.table('turns').get(delivery.turnId);
+  const worker = kernel.domain.table('flow_sessions').get(delivery.childSessionId)?.label;
+  if (!worker || (worker.sourceVersions.length && !(turn?.guestQuestion?.via && delivery.ordinal === 1))) return;
   if (turn?.guestQuestion) {
     if (delivery.ordinal === 0) return guestInput(state, group, kernel, readers, delivery, e) ? e : undefined;
     if (!turn.guestQuestion.via || delivery.ordinal !== 1) return;
     const answer = readRelayAnswer(state, group, turn, delivery);
-    const worker = kernel.domain.table('flow_sessions').get(delivery.childSessionId)?.label;
+    if (!isDeepStrictEqual(worker.sourceVersions, answer.label.sourceVersions)) return;
     // A one-off guest → member disclosure does not make the guest's private
     // answer group-readable. Keep the empty intersection, and prove its two
     // exact inputs on every step and again when the member's draft is reviewed.
@@ -189,13 +196,15 @@ function relayInspection(state: GroupState, group: GroupRecord, turn: GroupTurn,
   }
   if (kernel.blocked) {
     const { binding, label } = e, audience = [...groupReaders(state, group), first.bot];
-    if (state.registry.memoryKernel !== kernel || binding.sourceVersions.length || binding.sourceRefs.length ||
-        label.sourceVersions.length || label.grants.length || label.groupCopies?.length || label.originTrust !== 'candidate' ||
+    const cleanup = independentPrivateCleanups(kernel, new Set(audience.map(b => b.botId)), new Set([group.rootSessionId, source]));
+    const input = kernel.domain.table('flow_sessions').get(source)?.label;
+    if (state.registry.memoryKernel !== kernel || !cleanup || !input || input.sourceVersions.length || input.grants.length ||
+        !verifyGroupReads(kernel, cleanup, source, answer ? first.bot : undefined) ||
+        (!answer && (binding.sourceVersions.length || binding.sourceRefs.length || label.sourceVersions.length)) ||
+        label.grants.length || label.groupCopies?.length || label.originTrust !== 'candidate' ||
         !isDeepStrictEqual(label.restrictions, ['no-egress']) || !isDeepStrictEqual(flow.label(source), label) ||
         (!isDeepStrictEqual(label.readers, audience) && !(answer && isDeepStrictEqual(label.readers, [first.bot]))) ||
         kernel.domain.table('recall_reads').get(source)) throw new OperationError('group-data-blocked');
-    for (const [, read] of kernel.domain.table('receipts').entries())
-      if (read.sessionId === source && (read.state !== 'read' || read.versionIds.length)) throw new OperationError('group-data-blocked');
   }
   // Only these two synchronous checks can use the proof. Never return it,
   // accept a new grant or reuse a consumed grant for a different audience.
@@ -243,7 +252,6 @@ function guestResultPermit(state: GroupState, group: GroupRecord, root: Agent, k
   const { binding, label } = envelope;
   const source = binding.invocation.split('/')[0];
   if (!source || binding.invocation !== `${source}/${deliveryId}:result` ||
-      binding.sourceVersions.length || binding.sourceRefs.length || label.sourceVersions.length ||
       label.grants.length || label.originTrust !== 'candidate' || !isDeepStrictEqual(label.restrictions, ['no-egress'])) return;
   let message: UserMessage;
   try { message = JSON.parse(envelope.content); } catch { return; }
@@ -270,7 +278,8 @@ function guestResultPermit(state: GroupState, group: GroupRecord, root: Agent, k
       : { kind: 'group', ...turn.group, members: readers };
     if (!isDeepStrictEqual(binding.target, target) || !isDeepStrictEqual(label.readers,
       relayOnly ? [] : privateResult ? [d.bot] : guest ? [...readers, guest] : readers) ||
-      !cleanAudience(state, group, kernel, readers, source, relayOnly ? 'approved-relay' : privateResult ? d.bot : undefined, guest) ||
+      !cleanAudience(state, group, kernel, readers, source, { privateOwner: relayOnly ? 'approved-relay' : privateResult ? d.bot : undefined,
+        guest, worker: d.bot, result: envelope }) ||
       !memberInput(kernel, state, group, d, readers)) return false;
     if (review?.relayReadback) {
       const row = kernel.domain.table('flows').get(review.id);
@@ -297,8 +306,9 @@ export function permitGroupEnvelope(state: GroupState, group: GroupRecord, root:
   if (review?.relayReadback) return;
   const privateResult = outlet === 'group-result' && !isDeepStrictEqual(label.readers, readers) &&
     isDeepStrictEqual(label.readers, [binding.bot]);
-  if (!source || !readers.some(r => sameBot(r, binding.bot)) || binding.sourceVersions.length || binding.sourceRefs.length ||
-      label.sourceVersions.length || label.grants.length || (!privateResult && !isDeepStrictEqual(label.readers, readers)) ||
+  if (!source || !readers.some(r => sameBot(r, binding.bot)) ||
+      (outlet === 'group-input' && (binding.sourceVersions.length || binding.sourceRefs.length || label.sourceVersions.length)) ||
+      label.grants.length || (!privateResult && !isDeepStrictEqual(label.readers, readers)) ||
       !isDeepStrictEqual(label.restrictions, ['no-egress']) ||
       (target.kind === 'bot' ? !sameBot(target.bot, binding.bot) || outlet !== 'group-input' :
         target.kind !== 'group' || target.groupId !== group.id || target.groupCreatedAt !== group.createdAt ||
@@ -319,7 +329,9 @@ export function permitGroupEnvelope(state: GroupState, group: GroupRecord, root:
   }
   const permit = Object.freeze({ privateResult });
   permits.set(permit, { kernel, envelope: structuredClone(envelope), valid: grant => {
-    if (state.roots.get(group.id)?.agent !== root || !cleanAudience(state, group, kernel, readers, source, privateResult ? binding.bot : undefined)) return false;
+    if (state.roots.get(group.id)?.agent !== root || !cleanAudience(state, group, kernel, readers, source,
+      { privateOwner: privateResult ? binding.bot : undefined, worker: outlet === 'group-result' ? binding.bot : undefined,
+        result: envelope })) return false;
     if (outlet === 'group-input') return !grant;
     const deliveryId = review?.deliveryId ?? state.workers.get(source)?.deliveryId;
     const delivery = deliveryId && state.table('deliveries').get(deliveryId);
@@ -343,12 +355,13 @@ export function permitGroupEnvelope(state: GroupState, group: GroupRecord, root:
 /** Private workspace tools narrow the label in nativePolicy before execution.
  * The same worker may continue locally but loses public lookup and messaging. */
 export function cleanMemberTool(agent: Agent, name: string, localOnly: boolean) {
-  return ownsWorkspaceTool(agent, name) || (!localOnly && (isOwnedGroupTool(agent, name) ||
+  return ((name === 'bot_memory_list' || name === 'bot_memory_search') && ownsWorkerCapability(agent, name)) ||
+    ownsWorkspaceTool(agent, name) || (!localOnly && (isOwnedGroupTool(agent, name) ||
     (name === 'web_search' || name === 'web_fetch') && ownsNativeTool(agent, name)));
 }
 export function cleanMember(kernel: MemoryKernel, agent: Agent, observed: readonly string[]) {
   const live = liveMemberState(agent), owner = getBotBinding(agent);
-  if (!live || !owner || observed.length || agent.session.header.isSeeded !== false || agent.session.header.origin !== 'subagent') return;
+  if (!live || !owner || agent.session.header.isSeeded !== false || agent.session.header.origin !== 'subagent') return;
   const { state, binding } = live;
   const turn = state.table('turns').get(binding.turnId), delivery = state.table('deliveries').get(binding.deliveryId);
   if (!turn || !delivery || !!turn.guestQuestion !== !!binding.guestQuestion || turn.memoryStatusOnly || turn.proactive || turn.ownerFollowUp ||
@@ -356,23 +369,29 @@ export function cleanMember(kernel: MemoryKernel, agent: Agent, observed: readon
       !sameBot(delivery.bot, owner) || state.registry.botSnapshot(owner.botId, owner.botCreatedAt)?.updatedAt !== delivery.botRevision ||
       delivery.presetId !== binding.presetId || !delivery.inputFlowId) return;
   const group = state.record(turn.group), readers = binding.audience;
-  const label = kernel.domain.table('flow_sessions').get(agent.session.id)?.label;
+  if (!kernel.domain.table('flow_sessions').get(agent.session.id)) return;
+  const label = state.registry.memoryOutlets?.label(agent.session.id);
   const guest = turn.guestQuestion && delivery.ordinal === 0 ? delivery.bot : undefined;
   const localOnly = !isDeepStrictEqual(label?.readers, guest ? [...readers, guest] : readers);
   const relayOnly = turn.guestQuestion?.via && delivery.ordinal === 1 && label?.readers.length === 0;
-  if (group.membershipRevision !== turn.membershipRevision || group.rootSessionId !== binding.rootId ||
-      !cleanAudience(state, group, kernel, readers, agent.session.id, relayOnly ? 'approved-relay' : localOnly ? owner : undefined, guest)) return;
+  if (group.membershipRevision !== turn.membershipRevision || group.rootSessionId !== binding.rootId) return;
+  const cleanup = cleanAudience(state, group, kernel, readers, agent.session.id,
+    { privateOwner: relayOnly ? 'approved-relay' : localOnly ? owner : undefined, guest, worker: owner, observed });
+  if (!cleanup) return;
   const input = memberInput(kernel, state, group, delivery, readers);
-  if (input) return { owner, input, localOnly, binding };
+  if (input) return { owner, input, localOnly, binding, cleanup };
 }
 // Accept only native attachments from the exact published copies selected for
 // this projection. The same file name is insufficient to identify a receipt.
-function matchesPrompt(kernel: MemoryKernel, input: FlowEnvelope, message: UserMessage, binding: WorkerBinding) {
+function matchesPrompt(kernel: MemoryKernel, input: FlowEnvelope, message: UserMessage, binding: WorkerBinding, agent: Agent) {
+  // Only unwrap a relay whose full envelope was registered for this live child.
+  const content = message.source.kind === 'user' ? message.content
+    : message.source.kind === 'agent-message' && isAdmittedGroupInput(agent, message) ? message.content.slice(1) : undefined;
   const relay = relayPrompts.get(binding);
-  if (message.source.kind !== 'user' || (relay ? message.content[0]?.type !== 'text' || digest(message.content[0].text) !== relay.hash ||
+  if (!content || (relay ? content[0]?.type !== 'text' || digest(content[0].text) !== relay.hash ||
       kernel.domain.table('flows').get(relay.flowId)?.state !== 'delivered'
-    : !isDeepStrictEqual(message.content[0], { type: 'text', text: input.content }))) return false;
-  if (message.content.length === 1) return true;
+    : !isDeepStrictEqual(content[0], { type: 'text', text: input.content }))) return false;
+  if (content.length === 1) return true;
   const files = new Map<string, unknown>();
   for (const id of input.label.groupCopies ?? []) {
     const content = kernel.domain.table('flows').get(id)?.envelope?.content;
@@ -384,7 +403,7 @@ function matchesPrompt(kernel: MemoryKernel, input: FlowEnvelope, message: UserM
       if (file) files.set(`${file.type}:${file.attachment.attachmentId}`, file);
     }
   }
-  return message.content.length === files.size + 1 && message.content.slice(1).every(block => {
+  return content.length === files.size + 1 && content.slice(1).every(block => {
     if (block.type !== 'file' && block.type !== 'image') return false;
     const key = `${block.type}:${block.attachment.attachmentId}`;
     return isDeepStrictEqual(files.get(key), block) && files.delete(key);
@@ -398,14 +417,14 @@ export function beginMemberStep(kernel: MemoryKernel, agent: Agent, observed: re
   const member = cleanMember(kernel, agent, observed);
   if (!member) return;
   const events = agent.session.snapshotEvents();
-  const inputs = messages.filter(m => !isNativeAmbientSource(m.source.kind) && !isWorkingDirectoryNotice(agent, m));
+  const inputs = messages.filter(m => !isNativeAmbientMessage(m) && !isWorkingDirectoryNotice(agent, m));
   if (!events.some(e => e.type === 'step/start' || e.surfaceOp)) {
-    if (inputs.length !== 1 || !inputs[0] || !matchesPrompt(kernel, member.input, inputs[0], member.binding)) return;
+    if (inputs.length !== 1 || !inputs[0] || !matchesPrompt(kernel, member.input, inputs[0], member.binding, agent)) return;
     starts.set(member.binding, { kernel, epoch: kernel.epoch, owner: member.owner, first: structuredClone(inputs[0]) });
   } else {
     const start = starts.get(member.binding);
     if (!start || start.kernel !== kernel || start.epoch !== kernel.epoch || !sameBot(start.owner, member.owner)) return;
-    const received = events.flatMap(e => e.type === 'user/message' && !isNativeAmbientSource(e.data.source.kind) &&
+    const received = events.flatMap(e => e.type === 'user/message' && !isNativeAmbientMessage(e.data) &&
       !isWorkingDirectoryNotice(agent, e.data) ? [e.data] : []);
     if (!isDeepStrictEqual(received[0], start.first) || !received.slice(1).concat(inputs).every(message => isAdmittedGroupInput(agent, message))) return;
     if (!inputs.length) {

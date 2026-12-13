@@ -5,7 +5,7 @@ import type { SubagentRunEndInfo } from '@deepseek-ai/dsh-subagent';
 import { isDeepStrictEqual } from 'node:util';
 import { sameBot } from '../../shared/identity.js';
 import { digest } from '../common/operations.js';
-import { getBotBinding } from '../data-flow/agent-binding.js';
+import { historyBinding, type HistorySubject } from '../memory/history-subject.js';
 import type { MemoryKernel } from '../memory/op-log.js';
 import { isWorkspaceChildRequest, workspaceChildOf, type WorkspaceChild } from './workspace-child.js';
 
@@ -22,8 +22,8 @@ export function recordWorkspaceChild(kernel: MemoryKernel, child: Agent, lease: 
 export function isRecordedWorkspaceChild(kernel: MemoryKernel, agent: Agent): boolean {
   return !!kernel.domain.table('workspace_children').get(agent.id);
 }
-function lookup(kernel: MemoryKernel, parent: Agent, childId: string) {
-  const row = kernel.domain.table('workspace_children').get(childId), owner = getBotBinding(parent);
+function lookup(kernel: MemoryKernel, parent: HistorySubject, childId: string) {
+  const row = kernel.domain.table('workspace_children').get(childId), owner = historyBinding(parent);
   if (row && owner && sameBot(row.owner, owner) && row.parentId === parent.id && row.parentCreatedAt === parent.session.header.createdAt) return row;
 }
 export function matchesWorkspaceChildReceipt(kernel: MemoryKernel, lease: WorkspaceChild): boolean {
@@ -47,7 +47,7 @@ function catalogName(parent: Agent, id: string, created: number): string | undef
 }
 /** Bind the public creation tool's receipt back to the exact call
  * and local child, including after reopening the parent conversation. */
-export function workspaceChildCallResult(kernel: MemoryKernel, parent: Agent, callId: string, result: ToolResultMessage): boolean {
+export function workspaceChildCallResult(kernel: MemoryKernel, parent: HistorySubject, callId: string, result: ToolResultMessage): boolean {
   if (result.isError || result.toolCallId !== callId) return false;
   for (const event of parent.session.snapshotEvents()) if (event.type === 'subagent/catalog') {
     const data = event.data, row = lookup(kernel, parent, data.childId);
@@ -59,7 +59,7 @@ export function workspaceChildCallResult(kernel: MemoryKernel, parent: Agent, ca
 }
 /** A duplicate name creates no child. Verify the native rejection against the
  * earlier child in this parent without granting the failed call a receipt. */
-export function workspaceChildNameConflict(kernel: MemoryKernel, parent: Agent,
+export function workspaceChildNameConflict(kernel: MemoryKernel, parent: HistorySubject,
   call: SessionEvent<'tool/call'>, result: SessionEvent<'tool/result'>): boolean {
   const { error, message } = result.data;
   if (call.data.name !== 'subagent' || error?.name !== 'SubagentError' || error.code !== 'DUPLICATE_AGENT_NAME' ||
@@ -79,7 +79,7 @@ export function workspaceChildNameConflict(kernel: MemoryKernel, parent: Agent,
   }
   return false;
 }
-export function workspaceChildNotice(kernel: MemoryKernel, parent: Agent, message: UserMessage): boolean {
+export function workspaceChildNotice(kernel: MemoryKernel, parent: HistorySubject, message: UserMessage): boolean {
   if (message.source.kind !== 'subagent-settled') return false;
   const notice = lookup(kernel, parent, message.source.senderSessionId)?.notice;
   return !!notice && notice.id === message.id && notice.digest === digest(message);
@@ -96,16 +96,41 @@ const endings: Record<string, string> = {
   aborted: 'was stopped before it finished.', 'max-tokens': 'ran out of room before it finished.',
   refusal: 'declined the task.', error: 'failed before it finished.',
 };
+interface ChildRun {
+  id: string; created: number; from: number; session: Agent['session']; childFrom: number;
+}
+
+/** DSH 0.3 appends a diagnostic to the notice but not to lastAssistantMessage.
+ * Only one closed turn consuming work in this exact activation can attest it. */
+function childDiagnostic(run: ChildRun, parent: Agent, stop: SubagentRunEndInfo['stopReason']): string | undefined {
+  const { session } = run;
+  if ((stop !== 'error' && stop !== 'aborted') || session.id !== run.id ||
+      session.header.createdAt !== run.created || session.header.parentSession !== parent.id) return;
+  const events = session.snapshotEvents(SessionLogOffset(run.childFrom));
+  const starts = events.filter(e => e.type === 'turn/start'), ends = events.filter(e => e.type === 'turn/end');
+  const start = starts[0], end = ends[0];
+  if (starts.length !== 1 || ends.length !== 1 || !start || !end || start.data.turn !== end.data.turn ||
+      !events.some(e => e.seq > start.seq && e.seq < end.seq &&
+        ((e.type === 'step/start' && e.data.turn === end.data.turn) ||
+          (e.type === 'agent/inbox/spliced' && !!e.data.removedCount && e.data.outcome !== 'canceled')))) return;
+  const { reason } = end.data;
+  if (stop === 'aborted' && reason.kind === 'aborted' && reason.reason.kind === 'user') return 'The user stopped this subagent.';
+  if (stop === 'error' && reason.kind === 'error') {
+    const { code, status } = reason.error;
+    return `Subagent failure (code: ${code}${status === undefined ? '' : `; HTTP status: ${status}`})`;
+  }
+}
 
 /** Sign only the native notice received at the end of this exact local activation.
  * Tool output and arbitrary messages bearing a child's name cannot sign themselves. */
 export function observeWorkspaceChildResults(parent: Agent, kernel: MemoryKernel): () => void {
-  const runs = new Map<string, { id: string; created: number; from: number }>();
+  const runs = new Map<string, ChildRun>();
   const start = parent.ctx.on('subagent/start', info => {
     if (!info.local || info.provider !== 'spawn' || ('parentSessionId' in info && info.parentSessionId !== parent.id)) return;
     const child = parent.ctx.get('agents')?.get(info.id), lease = child && workspaceChildOf(child);
-    if (child && lease?.parent === parent && lookup(kernel, parent, child.id)?.callId === lease.callId) {
-      runs.set(info.runId, { id: child.id, created: child.session.header.createdAt, from: parent.session.seq });
+    if (child && lease?.agent === child && lease.parent === parent && matchesWorkspaceChildReceipt(kernel, lease)) {
+      runs.set(info.runId, { id: child.id, created: child.session.header.createdAt, from: parent.session.seq,
+        session: child.session, childFrom: child.session.seq });
       active.add(parent);
     }
   });
@@ -129,13 +154,19 @@ export function observeWorkspaceChildResults(parent: Agent, kernel: MemoryKernel
     }
     if (messages.size !== 1) return;
     const [message] = messages.values();
-    if (message?.source.kind !== 'subagent-settled' || ('stopReason' in message.source && message.source.stopReason !== info.stopReason)) return;
+    if (message?.source.kind !== 'subagent-settled' || message.source.form !== 'notice' ||
+        ('stopReason' in message.source && message.source.stopReason !== info.stopReason)) return;
     const output = (info.lastAssistantMessage ?? []).filter(b => b.type === 'text' && b.text.length > 0);
     // A workspace child cannot send a separate message, nor does it have a structured output contract.
     const [header, explanation, ...body] = message.content;
     if (header?.type !== 'text' || header.text !== `Background subagent ${name} ${endings[info.stopReason]}` || !Object.hasOwn(endings, info.stopReason) || header.text !== message.source.summary ||
-        explanation?.type !== 'text' || explanation.text !== (output.length ? 'Its closing message:' : 'It left no closing message.') ||
-        !isDeepStrictEqual(body, output)) return;
+        explanation?.type !== 'text' || explanation.text !== (output.length ? 'Its closing message:' : 'It left no closing message.')) return;
+    if (body.length === output.length + 1 && 'stopReason' in message.source) {
+      const text = childDiagnostic(run, parent, info.stopReason);
+      if (!text) return;
+      output.push({ type: 'text', text });
+    }
+    if (!isDeepStrictEqual(body, output)) return;
     const notice = { id: message.id, digest: digest(message) };
     const saving = kernel.serial(async () => {
       kernel.assertReadable(); kernel.assertOwnership();

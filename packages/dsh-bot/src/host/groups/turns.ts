@@ -154,6 +154,8 @@ export class GroupTurns {
       const repliedBot = replied?.speaker && candidates.find(bot => sameBot(replied.speaker!.bot, { botId: bot.id, botCreatedAt: bot.createdAt }));
       const address = matchGroupAddress(input.text, candidates, replyMember ? repliedBot : undefined, roster.map(row => row.bot));
       if (address?.kind === 'nonmember-mention' && (addressable || checkMentions)) throw new OperationError('mention-not-member');
+      // An explicit memberId identifies the intermediary only. Never downgrade a failed relay to a member task.
+      if (addressable && address?.kind === 'ambiguous' && address.relay) throw new OperationError('guest-ambiguous');
       const addressed = addressable && (!input.memberIds.length || address?.kind === 'match' && address.via) ? address : undefined;
       if (addressed?.kind === 'ambiguous') throw new OperationError('guest-ambiguous');
       if ((input.expectedGuest || input.expectedRelay) && !addressed) throw new OperationError('guest-changed');

@@ -1,4 +1,4 @@
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import type { SupergroupWork } from '../../shared/supergroup.js';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-user-approval';
@@ -12,7 +12,7 @@ export function recoveryView(work: SupergroupWork, events: readonly SessionEvent
   let related = false;
   let inputIndex = -1;
   for (const [index, e] of events.entries()) {
-    if (e.type === 'user/message' && !isNativeAmbientSource(e.data.source.kind)) {
+    if (e.type === 'user/message' && !isNativeAmbientMessage(e.data)) {
       related = e.data.source.kind === 'user' && inputs.has(e.data.id); inputIndex = index; pending.clear();
     }
     if (related && e.type === 'approval/asked') pending.add(e.data.id);

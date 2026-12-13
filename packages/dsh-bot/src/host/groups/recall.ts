@@ -10,6 +10,7 @@ import {
   type GroupRecallInput, type GroupRecallItem, type GroupRecallPage, type GroupRecallReference, type GroupRecallSource,
 } from '../../shared/group-recall.js';
 import { digest, OperationError, parse } from '../common/operations.js';
+import { nativeRelayPrefix } from '../common/subagent-activation.js';
 import { canReadLabel } from '../data-flow/labels.js';
 import type { DshBotRegistry } from '../registry.js';
 import { sameBot, textOf } from './model.js';
@@ -71,12 +72,20 @@ function decodeCursor(cursor: string | undefined, scope: string): Position | und
 
 /** Exact prompt identity is also available on old round-robin deliveries that omitted childMessageId. */
 function promptContext(event: UserEvent, row: Candidate): Set<string> | undefined {
-  const source = event.data.source;
+  const { source, content } = event.data;
+  let block = content[0];
   if (row.turn.ownerFollowUp) {
     if (source.kind !== 'dsh-bot-group-owner-followup' || !sameGroup(source.group, row.turn.group) || source.turnId !== row.turn.id ||
         source.cardId !== row.turn.ownerFollowUp.cardId || source.predecessorTurnId !== row.turn.ownerFollowUp.predecessorTurnId) return;
-  } else if (source.kind !== 'user' && (source.kind !== 'agent-message' || source.senderSessionId !== row.group.rootSessionId)) return;
-  const block = event.data.content[0];
+  } else if (source.kind === 'agent-message') {
+    // Archived 0.2.1 relays named the root by id. New hosts name it "lead"
+    // and also relay the initial activation. Neither prefix proves authorship.
+    const root = row.group.rootSessionId;
+    if (!row.delivery.childMessageId || event.data.id !== row.delivery.childMessageId ||
+        source.senderSessionId !== root || source.form !== 'relay' || block?.type !== 'text' ||
+        (block.text !== nativeRelayPrefix('lead') && block.text !== nativeRelayPrefix(root))) return;
+    block = content[1];
+  } else if (source.kind !== 'user') return;
   if (block?.type !== 'text' || !block.text.startsWith('Group: ')) return;
   try {
     const data = JSON.parse(block.text.slice(block.text.lastIndexOf('\n') + 1)) as {
@@ -179,12 +188,9 @@ export class GroupRecall {
   }
 
   private async child(row: Candidate, signal: AbortSignal) {
-    let context: Set<string> | undefined;
-    await readChildInput(this.state.ctx, { ...row.delivery, rootSessionId: row.group.rootSessionId }, event => {
-      context = promptContext(event, row);
-      return context !== undefined;
-    }, this.state.registry.config.groupRecall, signal);
-    return context;
+    const event = await readChildInput(this.state.ctx, { ...row.delivery, rootSessionId: row.group.rootSessionId },
+      this.state.registry.config.groupRecall, signal);
+    return event && promptContext(event, row);
   }
 
   private candidateReadable(bot: BotKey, row: Candidate, publications: GroupPublicationIndex) {

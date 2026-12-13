@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { registerWorkerCapability } from '../../src/host/groups/worker-capabilities.js';
 import type { Context } from '@deepseek-ai/cordis';
-import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createAssistantMessage, createSystemMessage, createToolResultMessage, createUserMessage, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm';
 import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session';
 import { describe, expect, it, vi } from 'vitest';
 import * as jobNotices from '../../src/host/common/workspace-job-notice.js';
@@ -18,9 +18,9 @@ import { beginWorkspaceStep, matchesStoppedStep, matchesWorkspaceCall } from '..
 import { command, v2Fixture } from './v2-fixtures.js';
 
 const owner = { botId: 'alpha', botCreatedAt: 1 };
-function main() {
+function main(cwd?: string) {
   const id = SessionId('alpha-root');
-  const session = Session.create(id, [], { id, version: 4, createdAt: 3, isSeeded: false, agentPreset: 'bot-alpha' }, SessionLogOffset(0));
+  const session = Session.create(id, [], { id, version: 4, createdAt: 3, isSeeded: false, agentPreset: 'bot-alpha', ...(cwd ? { cwd } : {}) }, SessionLogOffset(0));
   let contextText: (() => string) | undefined;
   const hooks = { effect: (fn: () => unknown) => fn(), on: () => () => {} };
   const agent = { id, session, inbox: { nextStep: [], nextTurn: [] }, cancel() {},
@@ -137,6 +137,101 @@ describe('workspace calls during or after an unrelated private memory stop', () 
         expect(check()).toEqual(mode === 'committed' ? owner : undefined);
       }
     } finally { vi.restoreAllMocks(); await v.close(); }
+  });
+  it('recovers a blocked 0.3 directory switch only from the exact authenticated next-step batch', async () => {
+    const v = await v2Fixture();
+    try {
+      await v.beta.save({ content: 'unrelated stop' });
+      await v.store.removeByBot('beta');
+      const label = { readers: [], originTrust: 'candidate' as const, restrictions: ['no-egress' as const], grants: [], sourceVersions: [] };
+      const id = main().id;
+      await v.kernel.domain.table('flow_sessions').put(id, { sessionId: id, label });
+      const notice = (from: string, to: string) => createUserMessage({ source: { kind: 'working-directory' },
+        content: [{ type: 'text', text: `The working directory changed from "${from}" to "${to}".` }] });
+      const first = notice('/a', '/b'), second = notice('/b', '/c');
+      const human = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] });
+      for (const mode of ['real', 'forged', 'unclaimed', 'canceled', 'partial', 'wrong-target', 'substituted', 'reversed',
+        'new-id', 'another-turn', 'not-blocked', 'entered-step']) {
+        const f = main('/a');
+        const check = () => independentMemoryOwner(f.ctx, f.agent, v.kernel, 'bot-', []);
+        const batch = [first, second];
+        const splice = (target: 'next-step' | 'next-turn', inserted: UserMessage[], removedCount = 0, start = 0) =>
+          f.session.append('agent/inbox/spliced', { target, start, removedCount, inserted,
+            ...(mode === 'canceled' && removedCount ? { outcome: 'canceled' as const } : {}) });
+        // The pinned 0.2 SessionEventMap predates the 0.3 event name.
+        if (mode !== 'forged') f.session.append('workspace-root/change' as 'working-directory/change', { cwd: '/b' });
+        splice('next-step', [first]);
+        f.session.append('workspace-root/change' as 'working-directory/change', { cwd: '/c' });
+        splice('next-step', [second], 0, 1);
+        splice('next-turn', [human]);
+        f.session.append('turn/start', { turn: 1 });
+        if (mode !== 'unclaimed') splice('next-step', [], mode === 'partial' ? 1 : 2);
+        splice('next-turn', [], 1);
+        if (mode === 'entered-step') f.session.append('step/start', { turn: 1, step: 1 });
+        const restored = mode === 'reversed' ? [second, first] : mode === 'partial' ? [first] :
+          mode === 'substituted' ? [{ ...first, content: second.content }, second] :
+          mode === 'new-id' ? [notice('/a', '/b'), second] : batch;
+        splice(mode === 'wrong-target' ? 'next-turn' : 'next-step', restored);
+        splice('next-turn', [human]);
+        expect(check(), mode).toBeUndefined();
+        f.session.append('turn/end', { turn: mode === 'another-turn' ? 2 : 1,
+          reason: { kind: mode === 'not-blocked' ? 'completed' : 'blocked' } });
+        expect(check(), mode).toEqual(mode === 'real' ? owner : undefined);
+        if (mode === 'real') {
+          await v.reopen();
+          expect(check()).toEqual(owner);
+          const proof = beginWorkspaceStep(f.ctx, f.agent, v.kernel, owner, [...batch, human], 2, 1);
+          expect([...proof?.inputs.keys() ?? []]).toEqual([human.id]);
+          expect(v.kernel.domain.table('flow_sessions').get(id)?.label).toEqual(label);
+        }
+      }
+    } finally { await v.close(); }
+  });
+  it('recovers a completed 0.3 switch before a later stop only from its exact claimed and committed notices', async () => {
+    const v = await v2Fixture();
+    try {
+      const label = { readers: [], originTrust: 'candidate' as const, restrictions: ['no-egress' as const], grants: [], sourceVersions: [] };
+      const id = main().id, receipt = randomUUID();
+      await v.kernel.domain.table('flow_sessions').put(id, { sessionId: id, label });
+      await v.kernel.domain.table('receipts').put(receipt, { id: receipt, sessionId: id, epoch: v.kernel.epoch, state: 'read', versionIds: [] });
+      await v.beta.save({ content: 'unrelated stop' });
+      await v.store.removeByBot('beta');
+      const notices = ['/b', '/c'].map((cwd, i) => createUserMessage({ source: { kind: 'working-directory' },
+        content: [{ type: 'text', text: `The working directory changed from "${i ? '/b' : '/a'}" to "${cwd}".` }] }));
+      for (const mode of ['real', 'single', 'mid-turn', 'old-host', 'unclaimed', 'canceled', 'partial', 'wrong-turn', 'before-step',
+        'mutated', 'reversed', 'missing', 'replayed', 'another-step']) {
+        const f = main('/a');
+        const batch = notices.slice(0, mode === 'single' ? 1 : 2);
+        const check = () => independentMemoryOwner(f.ctx, f.agent, v.kernel, 'bot-', []);
+        if (mode === 'mid-turn') {
+          f.session.append('turn/start', { turn: 1 });
+          f.session.append('step/start', { turn: 1, step: 1 });
+        }
+        for (const [index, notice] of batch.entries()) {
+          f.session.append((mode === 'old-host' ? 'working-directory/change' : 'workspace-root/change') as 'working-directory/change',
+            { cwd: index ? '/c' : '/b' });
+          f.session.append('agent/inbox/spliced', { target: 'next-step', start: index, inserted: [notice] });
+        }
+        if (mode === 'mid-turn') f.session.append('step/end', { turn: 1, step: 1 });
+        else f.session.append('turn/start', { turn: 1 });
+        if (mode !== 'unclaimed') f.session.append('agent/inbox/spliced', { target: 'next-step', start: 0,
+          removedCount: mode === 'partial' ? 1 : batch.length, inserted: [], ...(mode === 'canceled' ? { outcome: 'canceled' as const } : {}) });
+        expect(check(), mode).toBeUndefined();
+        const step = { turn: mode === 'wrong-turn' ? 2 : 1, step: mode === 'mid-turn' ? 2 : 1 };
+        if (mode !== 'before-step') f.session.append('step/start', step);
+        if (mode === 'another-step') {
+          f.session.append('step/end', step);
+          f.session.append('step/start', { turn: 1, step: 2 });
+        }
+        const committed = mode === 'reversed' ? batch.reverse() : mode === 'missing' ? batch.slice(0, 1) :
+          mode === 'replayed' ? [...batch, ...batch] : batch;
+        for (const notice of committed) f.session.append('user/message',
+          mode === 'mutated' ? { ...notice, content: [{ type: 'text', text: 'injected' }] } : notice, { surfaceOp: 'append' });
+        f.session.append('step/end', step);
+        f.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
+        expect(check(), mode).toEqual(['real', 'single', 'mid-turn'].includes(mode) ? owner : undefined);
+      }
+    } finally { await v.close(); }
   });
   it('ties a new child of a recovered parent to the verified launch and its input boundary', async () => {
     const v = await v2Fixture(), f = main();
@@ -262,6 +357,30 @@ describe('workspace calls during or after an unrelated private memory stop', () 
       await v.kernel.domain.table('flow_sessions').put(f.id, { sessionId: f.id, label: { ...label, readers: [], restrictions: ['no-egress'] } });
       expect(newAdmission.isStoppedChat(f.agent)).toBe(true);
       await newAdmission.close();
+    } finally { await v.close(); }
+  });
+
+  it('accepts a late native PTC reset on a resumed main, including replay, without allowing tool payloads', async () => {
+    const v = await v2Fixture();
+    try {
+      const f = main(), human = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '问下额度总管有啥要求吗？' }] });
+      await v.beta.save({ content: 'unrelated' });
+      await v.store.removeByBot('beta');
+      expect(v.kernel.blocked).toBe(true);
+      const notice = createUserMessage({ source: { kind: 'ptc-mode' }, content: [{ type: 'text', text:
+        '<system-reminder>\nThis session has a fresh persistent PTC environment for `cua_run_code`. Recreate variables and object handles before using them. Check files and completed external actions before repeating work.\n</system-reminder>' }] });
+      const begin = (turn: number) => beginWorkspaceStep(f.ctx, f.agent, v.kernel, owner, [human], turn, 1);
+      const proof = begin(4);
+      if (!proof) throw new Error('Missing user step');
+      f.session.append('step/start', { turn: 4, step: 1 });
+      for (const message of [human, notice]) f.session.append('user/message', message, { surfaceOp: 'append' });
+      expect(matchesStoppedStep(f.agent, proof)).toBe(true);
+      expect(independentSurface(f.ctx, f.agent, owner, [])).toBe(true);
+      f.session.append('step/end', { turn: 4, step: 1 });
+      expect(begin(5)).toBeDefined();
+      const result = createUserMessage({ source: { kind: 'ptc-mode' }, content: [{ type: 'text', text: 'result' }] });
+      f.session.append('user/message', result, { surfaceOp: 'append' });
+      expect(begin(5)).toBeUndefined();
     } finally { await v.close(); }
   });
 

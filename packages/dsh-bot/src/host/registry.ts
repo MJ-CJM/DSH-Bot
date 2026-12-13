@@ -155,7 +155,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   /** Host-only, Bot-bound access to the existing domain; never open a second store.
    * Join the registry queue so unload drains accepted operations before closing it.
    */
-  memoryFor(botId: string): BotMemoryService {
+  memoryFor(botId: string, readScope?: () => ((versionId: string) => boolean) | undefined): BotMemoryService {
     this.assertReady();
     const key = parseInput(botIdSchema, botId);
     return new BotMemoryService(
@@ -167,6 +167,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
           return operation();
         }),
       this.config.memoryListLimit,
+      readScope,
     );
   }
 

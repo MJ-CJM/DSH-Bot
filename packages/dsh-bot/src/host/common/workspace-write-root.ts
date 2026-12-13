@@ -1,6 +1,7 @@
 import { isAbsolute, relative, sep } from 'node:path';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { DirectoryAccess } from '../../shared/capabilities-contract.js';
+import { isDirectoryChange } from './working-directory-notice.js';
 
 export function directoryAccess(agent: Agent, cwd: string): DirectoryAccess {
   const service = agent.ctx.get('sandboxPolicy');
@@ -36,7 +37,7 @@ export function directoryRevision(session: Agent['session']): number {
   const events = session.snapshotEvents();
   const cached = directoryRevisions.get(events);
   if (cached !== undefined) return cached;
-  const revision = events.findLast(event => event.type === 'working-directory/change')?.seq ?? -1;
+  const revision = events.findLast(event => isDirectoryChange(event.type))?.seq ?? -1;
   directoryRevisions.set(events, revision);
   return revision;
 }

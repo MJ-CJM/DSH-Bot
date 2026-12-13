@@ -23,7 +23,7 @@ import type { SupergroupAuthority, SupergroupExpertRequest } from '../groups/sup
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { OperationError, Serial, redactedErrorMetadata } from '../common/operations.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { availableRoutes } from '../common/model-routes.js';
 import { Config, type SupergroupConfig } from './config.js';
 import { ScopedCollaboration, getScopedCollaborationBinding, type CollaborationScope, type CollaborationResult, type PeerTask } from './collaboration.js';
@@ -110,7 +110,7 @@ export class Supergroup {
     for (const bot of await this.registry.list()) {
       const main = await this.registry.mainSessions?.find(bot.id);
       const agent = main && this.ctx.agents.get(SessionId(main.sessionId));
-      const event = agent?.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind));
+      const event = agent?.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data));
       if (agent && event?.type === 'user/message' && event.data.source.kind === 'user')
         await this.forSession({ sessionId: agent.id, messageId: event.data.id }).catch(() => undefined);
     }
@@ -233,7 +233,7 @@ export class Supergroup {
       if (bot.createdAt !== owner.botCreatedAt || main?.sessionId !== agent.id) throw new OperationError('approval-denied');
     }
     const messaging = this.ctx.get?.('dshBotMessaging');
-    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind) &&
+    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data) &&
       !messaging?.isDisplayMessage(agent, row.data));
     if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || event.data.content.some(block => block.type !== 'text'))
       throw new OperationError('approval-denied');
@@ -448,7 +448,7 @@ export class Supergroup {
   continuationInstruction(agent: Agent): string {
     if (this.stopped || !this.config().enabled || this.ctx.agents.get(agent.id) !== agent) return '';
     const binding = getBotBinding(agent);
-    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind)
+    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data)
       && !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage(agent, row.data));
     const proposed = this.proposedContinuations.get(agent);
     if (!binding || event?.type !== 'user/message' || event.data.source.kind !== 'user') return '';
@@ -469,9 +469,9 @@ export class Supergroup {
     return '';
   }
   async checkContinuation(agent: Agent, messages?: readonly UserMessage[]) {
-    const incoming = messages?.findLast(message => !isNativeAmbientSource(message.source.kind)
+    const incoming = messages?.findLast(message => !isNativeAmbientMessage(message)
       && !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage(agent, message));
-    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind)
+    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data)
       && !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage(agent, row.data));
     const message = incoming ?? (event?.type === 'user/message' ? event.data : undefined);
     this.proposedContinuations.delete(agent);
@@ -894,7 +894,7 @@ export class Supergroup {
           event.data.source.kind === 'dsh-bot-supergroup-result' && event.data.source.deliveryId === delivery.id && hash(event.data) === delivery.digest);
         if (!input) return row;
         const tail = events.filter(event => Number(event.seq) > Number(input.seq));
-        const nextInput = tail.find(event => event.type === 'user/message' && !['runtime-context', 'time-context', 'agent-instructions', 'tmux-context'].includes(event.data.source.kind));
+        const nextInput = tail.find(event => event.type === 'user/message' && !isNativeAmbientMessage(event.data));
         const answer = tail.find(event => event.type === 'assistant/message' && (!nextInput || Number(event.seq) < Number(nextInput.seq)));
         return { ...row, delivery: { ...delivery, state: answer ? 'delivered' as const : 'queued' as const,
           inputSeq: Number(input.seq), ...(answer?.type === 'assistant/message' ? { answerMessageId: answer.data.message.id } : {}) } };

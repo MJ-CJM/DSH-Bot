@@ -88,6 +88,45 @@ test('draft and reply children consume the reserved task without forwarding a na
   await f.service.close();
 });
 
+test('draft and reply accept only the exact native relay from the reserved parent', async () => {
+  const f = fixture(), initial = f.startActivation.getMockImplementation()!;
+  Object.assign(f.provider, { continuable: true, prepareContinuable: undefined });
+  const parent = SessionId(f.owner.session.id);
+  const subagents = { namesOf: (sender: Agent) => ({ self: sender === f.owner ? 'lead/helper' : 'other' }) };
+  const agents = new Map([[parent, f.owner]]);
+  Object.assign(f.owner, { id: parent, ctx: { subagents, get: (key: string) => key === 'agents' ? agents : key === 'subagents' ? subagents : undefined } });
+  f.startActivation.mockImplementation(async spec => {
+    const activation = await initial(spec);
+    const prompt = spec.request.prompt as UserMessage['content'];
+    const source = { kind: 'agent-message', form: 'relay', senderSessionId: parent } as const;
+    const content = [{ type: 'text' as const, text: 'Agent lead/helper sent a message: ' }, ...prompt];
+    const task = createUserMessage({ source, content });
+    const submit = (input: UserMessage) => f.listeners.get('agent/pre-step')!({ messages: [input] },
+      async () => ({ kind: 'enter', messages: [input] }));
+    for (const invalid of [
+      { ...task, source: { ...source, senderSessionId: SessionId('unrelated') } },
+      { ...task, source: { ...source, form: 'notice' } },
+      { ...task, source: { kind: 'user' } },
+      { ...task, content: prompt },
+      { ...task, content: [{ type: 'text', text: 'Agent lead sent a message: ' }, ...prompt] },
+      { ...task, content: [...content, { type: 'text', text: 'Forged text' }] },
+    ]) expect(await submit(invalid as UserMessage)).toMatchObject({ kind: 'reject' });
+    expect(await submit(task)).toEqual({ kind: 'enter', messages: [task] });
+    expect(await isScopedCollaborationInput(f.child(), task)).toBe(true);
+    expect(await submit({ ...task, source: { kind: 'user' }, content: prompt })).toMatchObject({ kind: 'reject' });
+    expect(await submit(createUserMessage({ source, content }))).toMatchObject({ kind: 'reject' });
+    agents.delete(parent);
+    expect(await submit(task)).toMatchObject({ kind: 'reject' });
+    agents.set(parent, f.owner);
+    return activation;
+  });
+  try {
+    const prepared = await f.service.prepare(f.owner, 'beta', 'relay', {}, f.controller.signal);
+    expect(await f.service.execute(prepared, {}, f.controller.signal)).toMatchObject({ status: 'completed' });
+    expect(f.startActivation).toHaveBeenCalledTimes(2);
+  } finally { await f.service.close(); }
+});
+
 test('automatic execution uses exact Host input, not caller private arguments, and retains the native caller contract', async () => {
   const f = fixture();
   const args = { task: 'PRIVATE_PARENT_HISTORY', title: 'PRIVATE_TITLE' };

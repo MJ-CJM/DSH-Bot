@@ -23,6 +23,12 @@ const labels = { en: { ...oldLabels.en, ...memberLabels.en, 'groups.modelRequire
 
 const mounted: { root: Root; element: HTMLDivElement }[] = [];
 afterEach(async () => { for (const item of mounted.splice(0)) { await act(async () => item.root.unmount()); item.element.remove(); } });
+function readOnlyPermission(rootSessionId: string): GroupPermissionState {
+  const snapshot: GroupPermissionSnapshot = { catalog: { options: [{ value: 'read-only', name: 'Read Only' }, { value: 'workspace-write', name: 'Workspace Write' }], defaultOptions: [], defaultPreset: 'read-only' },
+    currentValue: 'read-only', loading: false, saving: false, loadError: false, saveError: false, catalogVersion: 1 };
+  return { rootSessionId, store: { subscribe: () => () => {}, getSnapshot: () => snapshot },
+    select: vi.fn(async () => true), refresh: async () => {}, dispose: () => {} };
+}
 async function mount(language: 'en' | 'zh' = 'en', initial?: GroupRecord['modelSelection']) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let group: GroupRecord = { ...view().group, ...(initial ? { modelSelection: initial } : {}) };
@@ -50,7 +56,7 @@ async function mount(language: 'en' | 'zh' = 'en', initial?: GroupRecord['modelS
   const members = view().members;
   const configuredBots = bots.map((bot, index) => ({ ...bot, model: index === 0 ? { provider: 'bot-provider', model: 'Alpha bot model' } : undefined }));
   const render = async (record = group) => { await act(async () => root.render(<GroupModelControl group={record} members={members} bots={configuredBots} actions={actions} models={models} t={t} onSaved={onSaved} onBusyChange={onBusyChange} />)); };
-  const trigger = () => { const button = element.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]'); if (!button) throw new Error('Missing model trigger'); return button; };
+  const trigger = () => { const button = element.querySelector<HTMLButtonElement>(`button[aria-haspopup="menu"][aria-label^="${labels[language]['groups.model']}:"]`); if (!button) throw new Error('Missing model trigger'); return button; };
   const click = async (label: string) => { const button = [...element.querySelectorAll<HTMLButtonElement>('[role="menuitem"]'), ...element.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent === label); if (!button) throw new Error(`Missing ${label}`); await act(async () => button.click()); };
   const open = async () => { await act(async () => trigger().click()); };
   const menuAction = async (key: 'groups.model' | 'groups.reasoning') => {
@@ -282,20 +288,25 @@ describe('group model control', () => {
     expect(button(f.element, f.t('groups.modelRetry')).disabled).toBe(true);
     await click(button(f.element, f.t('groups.modelRetry'))); expect(f.setModel).toHaveBeenCalledOnce();
   });
-  it('shares one native-style footer with attachment and send, and blocks send during a model change', async () => {
+  it('keeps native toolbar order and submits the preserved draft to the group only after a model change', async () => {
     const f = await mount(), ctx = new Context(), data = view(); data.group.mode = 'natural';
-    const send = vi.fn();
+    const send = vi.fn(async () => ({ ok: true, value: { id: 'turn:sent' } }));
     let settle!: (value: Awaited<ReturnType<GroupMethods['setModel']>>) => void;
     f.setModel.mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
     ctx.provide('remote.dshBot.groups', { view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), setModel: f.setModel, send } as unknown as GroupMethods);
     const actions = createGroupActions(ctx, {});
     const t = ((key: keyof typeof en.ui) => ({ ...en.ui, ...labels.en })[key]) as PropsLocale<'dsh-bot'>['t'];
     try {
-      await act(async () => f.root.render(<GroupConversation workspace summary={summary()} actions={actions} models={f.models} bots={bots} expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
+      await act(async () => f.root.render(<GroupConversation workspace summary={summary()} actions={actions} models={f.models}
+        permissionState={readOnlyPermission(data.group.rootSessionId)} directoryControl={<button type="button" aria-label={en.ui['chat.currentDirectory']} />}
+        bots={bots} expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
       await vi.waitFor(() => expect(f.element.querySelector('textarea')).toBeTruthy());
+      expect(f.element.querySelector('textarea')?.rows).toBe(1);
       const footer = f.trigger().closest('form')?.lastElementChild;
-      expect(footer?.querySelector('button')?.getAttribute('aria-label')).toBe(en.ui['groups.addOrCommand']);
-      expect(footer?.querySelector('[aria-haspopup="menu"]')).toBe(f.trigger());
+      expect(Array.from(footer?.querySelectorAll('button') ?? [], item => item.getAttribute('aria-label'))).toEqual([
+        en.ui['groups.addOrCommand'], expect.stringMatching(`^${en.ui['groups.permission']}:`), en.ui['chat.currentDirectory'],
+        f.trigger().getAttribute('aria-label'), en.ui['groups.send'],
+      ]);
       expect(footer?.querySelector('button[type="submit"]')?.getAttribute('aria-label')).toBe(en.ui['groups.send']);
       let finishRefresh!: () => void;
       vi.spyOn(actions.catalog, 'refresh').mockImplementationOnce(() => new Promise<void>(resolve => { finishRefresh = resolve; }));
@@ -310,18 +321,16 @@ describe('group model control', () => {
       expect(button(f.element, en.ui['groups.send']).disabled).toBe(false); expect(f.trigger().disabled).toBe(false);
       expect(field(f.element, en.ui['groups.message']).value).toBe('A preserved draft');
       expect(f.element.querySelector('[role="log"]')).toBeNull();
+      await click(button(f.element, en.ui['groups.send']));
+      expect(send).toHaveBeenCalledExactlyOnceWith({ groupId: data.group.id, groupCreatedAt: data.group.createdAt }, expect.objectContaining({ text: 'A preserved draft' }));
+      expect(field(f.element, en.ui['groups.message']).value).toBe('');
     } finally { await act(async () => f.root.unmount()); mounted.splice(mounted.findIndex(item => item.root === f.root), 1); f.element.remove(); await ctx.fiber.dispose(); }
   });
   it.each(['running', 'queued'] as const)('allows native permission selection with %s group work', async phase => {
     const f = await mount(), ctx = new Context(), data = view();
     data.running = phase === 'running';
     if (phase === 'queued') data.turns = [{ id: 'queued', group: { groupId: data.group.id, groupCreatedAt: 1 }, operationId: 'queued', requestDigest: 'queued', inputMessageId: 'pending-question', createdAt: 1, updatedAt: 1, revision: 1, schemaVersion: 1, membershipRevision: 1, orderedMemberIds: [], mode: 'natural', contextThroughSeq: 0, protocol: 2, state: 'accepted', automaticExecutions: 0, continuationAllowance: 32 }];
-    const select = vi.fn(async () => true);
-    const permissionState = { rootSessionId: data.group.rootSessionId, store: {
-      subscribe: () => () => {}, getSnapshot: () => snapshot,
-    }, select, refresh: async () => {}, dispose: () => {} } as GroupPermissionState;
-    const snapshot: GroupPermissionSnapshot = { catalog: { options: [{ value: 'read-only', name: 'Read Only' }, { value: 'workspace-write', name: 'Workspace Write' }], defaultOptions: [], defaultPreset: 'read-only' },
-      currentValue: 'read-only', loading: false, saving: false, loadError: false, saveError: false, catalogVersion: 1 };
+    const permissionState = readOnlyPermission(data.group.rootSessionId);
     ctx.provide('remote.dshBot.groups', { view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }) } as unknown as GroupMethods);
     const actions = createGroupActions(ctx, {}), t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) => en.ui[key].replace(/\{(\w+)\}/g, (_match, name: string) => String(params?.[name] ?? name))) as PropsLocale<'dsh-bot'>['t'];
     try {
@@ -336,7 +345,7 @@ describe('group model control', () => {
       expect(list.querySelector('[role="note"]')).toBeNull();
       expect([...list.querySelectorAll('button')].every(row => row.getAttribute('role') === 'menuitem')).toBe(true);
       await click(button(f.element, en.ui['groups.permissionWorkspaceWrite']));
-      expect(select).toHaveBeenCalledExactlyOnceWith('workspace-write', false);
+      expect(permissionState.select).toHaveBeenCalledExactlyOnceWith('workspace-write', false);
     } finally { await act(async () => f.root.unmount()); mounted.splice(mounted.findIndex(item => item.root === f.root), 1); f.element.remove(); await ctx.fiber.dispose(); }
   });
   it.each(['accepted', 'failed', 'switched'] as const)('blocks new work and model selection while the permission command is pending, then releases after %s', async outcome => {
