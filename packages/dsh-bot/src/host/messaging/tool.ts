@@ -1,3 +1,4 @@
+import { requiresScopedExchange, EXCHANGE_FAILED } from '../memory/exchange-lease.js';
 import { addressedPeerTask } from '../supergroup/peer-task.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { registerWorkerCapability } from '../groups/worker-capabilities.js';
@@ -20,6 +21,7 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
   const registry = ctx.get('dshBots');
   if (!registry) throw new OperationError('unavailable');
   const current = () => { const service = ctx.get('dshBotMessaging'); if (!service) throw new OperationError('unavailable'); return service; };
+  const scopedOnly = new WeakSet<ToolExecution>();
   const proposals = new WeakMap<ToolExecution, { digest: string; targets: Array<{ botId: string; botCreatedAt: number }> }>();
   const owning = async () => getScopedCollaborationBinding(agent)?.bot ?? current().exact(agent);
   const stamp = async (input: MessageToolInput, exec: ToolExecution, target: unknown) => digest([input, target, invocation(agent, exec), await registry.get((await owning()).botId), agent.session.snapshotEvents().filter((e) => e.type === 'user/message').map((e) => e.type === 'user/message' ? e.data.id : '')]);
@@ -55,7 +57,10 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
   const scope = async (input: MessageToolInput) => {
     if (input.action === 'list') return 'list';
     const key = input.action === 'reply' ? current().store.get(input.replyTo)?.envelope.from : undefined;
-    const bot = await registry.get(input.action !== 'reply' ? input.to : key?.botId ?? '');
+    const bot = await registry.get(input.action !== 'reply' ? input.to : key?.botId ?? '').catch(error => {
+      if (requiresScopedExchange(registry.memoryKernel) && input.action === 'send') throw new Error(EXCHANGE_FAILED);
+      throw error;
+    });
     return { botId: bot.id, botCreatedAt: bot.createdAt, revision: bot.updatedAt };
   };
   return ctx.effect(() => {
@@ -65,6 +70,7 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
       const decision = await next();
       if (decision.kind === 'deny' || decision.kind === 'cancel') return decision;
       const targets = typeof target === 'string' ? [] : [{ botId: target.botId, botCreatedAt: target.botCreatedAt }];
+      if (requiresScopedExchange(registry.memoryKernel) && input.action === 'send') scopedOnly.add(exec);
       proposals.set(exec, { digest: await stamp(input, exec, target), targets });
       if (input.action === 'list' || input.action === 'result' || input.action === 'query') return decision;
       // Checked collaborative execution or exact managed egress handles the ordinary data permission.
@@ -134,9 +140,18 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
             ? await collaboration?.preparePeer(agent, input.to, invocation(agent, exec), input, exec.signal) : undefined;
           if (prepared) {
             if (!collaboration) throw new OperationError('unavailable');
-            return { ...await collaboration.execute(prepared, input, exec.signal) };
+            const value = await collaboration.execute(prepared, input, exec.signal);
+            if (requiresScopedExchange(registry.memoryKernel) && value.status !== 'completed') throw new Error(EXCHANGE_FAILED);
+            return { ...value };
           }
-        } catch (error) { throw exchangeEnded(error, input.action === 'send' ? input.to : ''); }
+        } catch (error) {
+          if (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel)) throw new Error(localTools()['bot_message.scopedFailed']);
+          throw exchangeEnded(error, input.action === 'send' ? input.to : '');
+        }
+        // No worker was prepared. This invocation never dispatched, so a
+        // status lookup would be both misleading and outside the scoped tool.
+        if (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel))
+          throw new Error(localTools()['bot_message.scopedNotSent']);
         // answerIds only shapes a task the Host drafts from the person's words. This send carries content as written,
         // so refuse rather than report a queued message without the chosen answers (review on #92).
         if (input.action === 'send' && input.answerIds?.length)

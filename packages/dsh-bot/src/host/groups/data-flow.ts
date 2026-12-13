@@ -1,5 +1,7 @@
-import { guestContext } from './guest-question.js';
-import { digest } from '../common/operations.js';
+import { activeRelayApproval } from './relay-approval.js';
+import { sameBot } from '../../shared/identity.js';
+import { permitGroupEnvelope, permitGuestInput, type GroupPermit } from './cleanup-admission.js';
+import { guestContext, guestProjectionId } from './guest-question.js';
 import { groupContextSession, autoExportAllowed, assertGroupAudience } from './context-flow.js';
 import { OperationError } from '../common/operations.js';
 import { randomUUID } from 'node:crypto';
@@ -34,7 +36,7 @@ export async function groupInput(state: GroupState, g: GroupRecord, root: Agent,
   // Supergroups retain their native owner-root lineage and existing admission policy.
   await flow.inherit(context, { readers: target.members, originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
   const envelope = flow.draft('group-input', bot, context, call, target, content);
-  try { return await flow.admit(envelope); }
+  try { return await flow.admit(envelope, undefined, undefined, permitGroupEnvelope(state, g, root, envelope)); }
   catch { throw new OperationError('group-data-blocked'); }
 }
 /** A guest receives a fresh projection of one explicitly addressed human question. No group copy or root history is relabelled. */
@@ -44,11 +46,16 @@ export async function guestQuestionInput(state: GroupState, group: GroupRecord, 
   if (prompt.text !== text) throw new OperationError('group-data-blocked');
   const flow = outlets(state.registry);
   if (!flow) return;
-  const context = `guest-question-${digest([turn.group, turn.id, turn.inputMessageId, turn.guestQuestion, text])}`;
+  const context = guestProjectionId(turn, text);
   await flow.inherit(context, { readers: [...groupReaders(state, group), delivery.bot], originTrust: 'candidate',
     sourceVersions: [], restrictions: ['no-egress'], grants: [] });
   const envelope = flow.draft('group-input', delivery.bot, context, delivery.id, { kind: 'bot', bot: delivery.bot }, text);
-  const id = await flow.admit(envelope, undefined, signal), childId = SessionId(randomUUID());
+  const permit = permitGuestInput(state, group, root, envelope, delivery.id);
+  const id = await flow.admit(envelope, undefined, signal, permit).catch(() => {
+    signal.throwIfAborted();
+    throw new OperationError('group-data-blocked');
+  });
+  const childId = SessionId(randomUUID());
   await flow.inherit(childId, envelope.label);
   await state.queue.run(() => persistInput(state, delivery.id, id, context, childId));
   await checkGroupDispatch(state, group);
@@ -61,38 +68,64 @@ export async function groupChild(state: GroupState, g: GroupRecord, root: Agent,
   const context = await groupContextSession(state, g, root, messageIds, messageDigests);
   const envelope = flow.draft('group-input', bot, context, call, { kind: 'bot', bot }, content);
   // Validate the full current group audience too, rather than only the next member.
-  flow.checker.check({ ...envelope, binding: { ...envelope.binding, target: audience(state, g) } });
-  const id = await flow.admit(envelope, undefined, signal), childId = SessionId(randomUUID());
+  const preview = { ...envelope, binding: { ...envelope.binding, target: audience(state, g) } };
+  flow.checker.check(preview, undefined, undefined, signal, undefined, permitGroupEnvelope(state, g, root, preview));
+  const id = await flow.admit(envelope, undefined, signal, permitGroupEnvelope(state, g, root, envelope)), childId = SessionId(randomUUID());
   await flow.inherit(childId, envelope.label);
   await state.queue.run(() => persistInput(state, call, id, context, childId));
   assertGroupAudience(state, g);
   return { id, childId };
 }
 export async function groupResult<T>(state: GroupState, g: GroupRecord, bot: BotKey, childId: string,
-  root: Agent, content: string, call: string, send: (flowId?: string) => T | Promise<T>, signal: AbortSignal, holdForReview = false, useSavedApproval = true, relayRecipient?: BotKey): Promise<T> {
+  root: Agent, content: string, call: string, send: (flowId?: string) => T | Promise<T>, signal: AbortSignal,
+  holdForReview = false, useSavedApproval = true, relayRecipient?: BotKey, relayDelivery?: GroupDelivery): Promise<T> {
   const flow = outlets(state.registry);
   if (!flow) {
     if (relayRecipient || !useSavedApproval) throw new GroupExportError('export-blocked');
     return send();
   }
   await checkSupergroup(state, g);
-  let envelope: FlowEnvelope | undefined;
+  let envelope: FlowEnvelope | undefined, group: GroupPermit | undefined;
   let id: string;
+  const relayApproval = (result: FlowEnvelope) => {
+    if (useSavedApproval || !relayDelivery || call !== relayDelivery.id + ':result') return;
+    const d = state.table('deliveries').get(relayDelivery.id), t = d && state.table('turns').get(d.turnId);
+    if (!d || !t?.guestQuestion?.via || t.group.groupId !== g.id || t.group.groupCreatedAt !== g.createdAt ||
+        d.childSessionId !== childId || !sameBot(d.bot, bot) || (d.ordinal === 0
+          ? !relayRecipient || !sameBot(relayRecipient, t.guestQuestion.via.bot) : !!relayRecipient)) return;
+    return activeRelayApproval(state, t, d, result.binding.sourceVersions);
+  };
+  let approvalId: string | undefined;
   try {
     envelope = flow.draft('group-result', bot, childId, call, relayRecipient ? { kind: 'bot', bot: relayRecipient } : audience(state, g), content);
-    const grant = useSavedApproval && autoExportAllowed(state, g, bot) ? flow.checker.grants.issue(envelope.binding, envelope.content) : undefined;
-    id = await flow.admit(envelope, grant, signal);
+    group = permitGroupEnvelope(state, g, root, envelope);
+    const eligible = !flow.kernel?.blocked || group?.privateResult;
+    // Keep public replies grant-free. Only a reviewable private result can use a saved route.
+    if (eligible && relayDelivery && g.relayApprovals?.length) {
+      try { flow.checker.check(envelope, undefined, undefined, signal, undefined, group); }
+      catch (error) {
+        if (!(error instanceof ExportAuthorizationRequired)) throw error;
+        approvalId = relayApproval(envelope);
+        if (!approvalId) throw error;
+      }
+    }
+    const grant = approvalId || (eligible && useSavedApproval && autoExportAllowed(state, g, bot))
+      ? flow.checker.grants.issue(envelope.binding, envelope.content) : undefined;
+    id = await flow.admit(envelope, grant, signal, group);
   } catch (error) {
     signal.throwIfAborted();
     if (holdForReview && envelope && error instanceof ExportAuthorizationRequired) {
-      const flowId = await flow.holdForReview(envelope, signal);
+      const flowId = await flow.holdForReview(envelope, signal, group);
       throw new GroupExportError('export-approval-required', flowId);
     }
     throw new GroupExportError('export-blocked');
   }
   try {
     if (g.supergroup) await flow.inherit(root.session.id, envelope.label);
-    return await flow.dispatch(id, () => send(id), signal, () => checkGroupDispatch(state, g));
+    return await flow.dispatch(id, () => send(id), signal, async () => {
+      await checkGroupDispatch(state, g);
+      if (approvalId && (!envelope || relayApproval(envelope) !== approvalId)) throw new OperationError('conflict');
+    });
   } catch (error) {
     signal.throwIfAborted();
     if (['admitted', 'cancelled'].includes(flow.get(id).state)) throw new GroupExportError('export-blocked');
@@ -106,8 +139,9 @@ export async function followupInput<T>(state: GroupState, g: GroupRecord, root: 
   await checkSupergroup(state, g);
   const context = await groupContextSession(state, g, root, messageIds, messageDigests);
   const envelope = flow.draft('group-input', bot, context, call, { kind: 'bot', bot }, content);
-  flow.checker.check({ ...envelope, binding: { ...envelope.binding, target: audience(state, g) } });
-  const id = await flow.admit(envelope, undefined, signal);
+  const preview = { ...envelope, binding: { ...envelope.binding, target: audience(state, g) } };
+  flow.checker.check(preview, undefined, undefined, signal, undefined, permitGroupEnvelope(state, g, root, preview));
+  const id = await flow.admit(envelope, undefined, signal, permitGroupEnvelope(state, g, root, envelope));
   await flow.inherit(childId, envelope.label);
   if (alreadyQueued) await persistInput(state, call, id, context, childId);
   else await state.queue.run(() => persistInput(state, call, id, context, childId));

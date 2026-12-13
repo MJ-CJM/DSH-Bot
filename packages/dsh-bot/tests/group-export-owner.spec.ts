@@ -11,6 +11,9 @@ it('does not expose private previews or change export work without an owner invo
   await expect(remote.reviewExport(group, 'delivery')).rejects.toThrow('Owner access required');
   await expect(remote.decideExport(group, 'delivery', '0'.repeat(64), true)).rejects.toThrow('Owner access required');
   await expect(remote.decideExport(group, 'delivery', '0'.repeat(64), 'always')).rejects.toThrow('Owner access required');
+  await expect(remote.decideExport(group, 'delivery', '0'.repeat(64), 'relay-always')).rejects.toThrow('Owner access required');
+  await expect(remote.revokeRelayApproval(group, { botId: 'guest', botCreatedAt: 1 }, { botId: 'via', botCreatedAt: 2 }, 1, 1))
+    .rejects.toThrow('Owner access required');
   await expect(remote.discardExport(group, 'delivery', 1)).rejects.toThrow('Owner access required');
   await expect(remote.closeStaleExports(group, 1)).rejects.toThrow('Owner access required');
   await expect(remote.revokeExport(group, { botId: 'alpha', botCreatedAt: 1 })).rejects.toThrow('Owner access required');

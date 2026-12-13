@@ -1,7 +1,8 @@
 import { outletInventory, eraseOutletCopies } from '../data-flow/managed-copies.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { isDeepStrictEqual } from 'node:util';
-import { Session } from '@deepseek-ai/dsh-session';
+import { SessionId } from '@deepseek-ai/dsh-session';
+import { Session } from '../common/session-store.js';
 import { contaminatedHeads } from './history-proof.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { join } from 'node:path';
@@ -10,6 +11,7 @@ import { sameBot } from '../../shared/identity.js';
 import type { ForgetSelection, ForgetChoice, ForgetJob, CleanupReason } from '../../shared/memory-forget.js';
 import type { DshBotRegistry } from '../registry.js';
 import { ForgetPreviews } from './forget-preview.js';
+import { isManagedProjection } from './forget-projections.js';
 import { ForgetRunner } from './forget-runner.js';
 import { cleanHistory } from './history.js';
 import { detectRootInstructions } from './root-instructions.js';
@@ -26,18 +28,25 @@ export class MemoryForgetting {
     this.runner = new ForgetRunner(kernel, this.previews, {
       drain: () => registry.memoryAdmission.drain(),
       captureHeads: async preview => {
-        const agents: Agent[] = [];
+        const heads = [];
         for (const id of preview.sessionIds) {
-          const result = await ctx.sessionController.resolveAgent(id as Agent['session']['id']);
-          if (!('agent' in result)) throw new Error('History unavailable');
-          registry.memoryAdmission.protect(result.agent); agents.push(result.agent);
+          const sid = SessionId(id), query = ctx.get('sessionQuery');
+          const live = ctx.get('agents')?.get(sid) ?? (!query ? await this.resolveForMaintenance(id) : undefined);
+          if (live) {
+            registry.memoryAdmission.protect(live);
+            const seq = live.session.surface.nodes[0];
+            heads.push({ header: live.session.header, head: seq === undefined ? undefined : live.session.eventAt(seq) });
+          } else {
+            // A stopped or live delegated session has history even when the
+            // interactive controller refuses to open a separate command channel.
+            const view = await query?.readSurface(sid);
+            if (view?.session.id !== sid) throw new Error('History unavailable');
+            heads.push({ header: view.session, head: view.events[0] });
+          }
         }
-        return contaminatedHeads(kernel, preview, agents, registry.config.presetIdPrefix);
+        return contaminatedHeads(kernel, preview, heads, registry.config.presetIdPrefix);
       },
-      history: async (id, job) => {
-        const result = await ctx.sessionController.resolveAgent(id as Agent['session']['id']);
-        if (!('agent' in result)) return ['unavailable'];
-        return cleanHistory(result.agent, {
+      history: (id, job) => this.withMaintenanceAgent(id, agent => cleanHistory(agent, {
           flush: s => ctx.sessions.flush(s),
           readSurface: s => {
             const query = ctx.get('sessionQuery');
@@ -47,8 +56,7 @@ export class MemoryForgetting {
           rawReadPolicyVerified: true,
           // Old unfinished jobs did not capture provenance and remain conservatively blocked.
           headBlocked: job.blockedHeads?.includes(id) ?? true,
-        });
-      },
+        })),
       copies: async () => {
         const graph = ctx.get('dshBotReferenceMemory');
         if (!graph) throw new Error('Reference memory unavailable; cleanup pending');
@@ -57,6 +65,34 @@ export class MemoryForgetting {
       },
       verifyInventory: job => this.verify(job),
     });
+  }
+  private async resolveForMaintenance(id: string): Promise<Agent | undefined> {
+    const sid = SessionId(id), live = this.ctx.get('agents')?.get(sid);
+    if (live) return live;
+    const result = await this.ctx.sessionController.resolveAgent(sid);
+    return 'agent' in result && result.agent.session.id === sid ? result.agent : undefined;
+  }
+  /** The session controller opens interactive roots. A recorded workspace child
+   * can instead be restored for the duration of one guarded maintenance pass. */
+  private async withMaintenanceAgent(id: string, maintain: (agent: Agent) => Promise<CleanupReason[]>): Promise<CleanupReason[]> {
+    const sid = SessionId(id), live = this.ctx.get('agents')?.get(sid);
+    if (live) return maintain(live);
+    const kernel = this.registry.memoryKernel, row = kernel?.domain.table('workspace_children').get(id);
+    if (!row || !kernel) {
+      const agent = await this.resolveForMaintenance(id);
+      return agent ? maintain(agent) : ['unavailable'];
+    }
+    const handle = await this.ctx.agents.resume({
+      resumeSessionId: sid, agentOptions: this.ctx.get('agentDefaultModel')?.currentSelection() ?? undefined,
+      setup: (_scope, agent) => {
+        kernel.assertOwnership();
+        const header = agent.session.header;
+        if (!kernel.blocked || header.id !== sid || header.parentSession !== row.parentId || header.createdAt !== row.childCreatedAt ||
+            header.origin !== 'subagent' || header.isSeeded !== false || header.delegationDepth !== 1)
+          throw new Error('Archived workspace child identity changed');
+      },
+    });
+    try { return await maintain(handle.agent); } finally { await handle.dispose(); }
   }
   async preview(botId: string, selection: ForgetSelection) {
     const bot = await this.registry.get(botId);
@@ -89,7 +125,23 @@ export class MemoryForgetting {
       }
     }
     const reads = [...kernel.domain.table('receipts').entries()].filter(([, r]) => r.state === 'read');
-    const sessionIds = [...new Set([...known, ...reads.map(([, r]) => r.sessionId)])].sort();
+    // A read receipt can belong to a durable data-flow projection rather than a
+    // native Session. Keep all receipts in the preview stamp and copy checks,
+    // but never ask SessionQuery to open a proven projection as history.
+    const native = new Set<string>(corpus.map(row => row.header.id));
+    for (const row of corpus) if (row.header.parentSession) native.add(row.header.parentSession);
+    for (const [, child] of kernel.domain.table('workspace_children').entries()) native.add(child.parentId);
+    const nativeVersions = new Set<string>();
+    for (const [, receipt] of reads) if (known.has(receipt.sessionId) || native.has(receipt.sessionId))
+      for (const version of receipt.versionIds) nativeVersions.add(version);
+    for (const [, receipt] of reads) {
+      const id = receipt.sessionId;
+      if (known.has(id)) continue;
+      if (query && !native.has(id) && !this.ctx.get('agents')?.get(SessionId(id)) &&
+          isManagedProjection(kernel, id, receipt.versionIds, nativeVersions)) continue;
+      known.add(id);
+    }
+    const sessionIds = [...known].sort();
     const roots = await this.roots(), graph = this.ctx.get('dshBotReferenceMemory');
     const copies = graph ? await graph.forgetInventory() : undefined;
     const outlets = outletInventory(this.ctx);
@@ -112,28 +164,32 @@ export class MemoryForgetting {
     if (job.blockedHeads === undefined || job.pendingInbox === undefined) reasons.push('inventory');
     if (reasons.length || job.sessionIds.some(id => !job.historyVerified.includes(id))) return reasons;
     for (const id of job.sessionIds) {
-      const result = await this.ctx.sessionController.resolveAgent(id as Agent['session']['id']);
-      if (!('agent' in result)) return ['unavailable'];
-      const agent = result.agent;
-      // Flush and restore from a new native persistence read handle, not the live-preferred query cache.
-      if (!await this.ctx.sessions.flush(agent.session)) return ['flush'];
-      const persistence = this.ctx.get('sessionPersistence');
-      if (!persistence) return ['unavailable'];
-      const raw = await persistence.open(agent.session.id, 'read');
-      try {
-        const data = await raw.read();
-        const cold = Session.create(raw.id, data.events, raw.header, raw.inheritedEventCount);
-        if (!isDeepStrictEqual(cold.deriveMessages(), agent.session.deriveMessages()) ||
-          !isDeepStrictEqual(cold.toolHistory(), agent.session.toolHistory())) return ['history'];
-      } finally { await raw.close(); }
-      const request = await this.registry.memoryAdmission.verifyRequest(agent);
-      if (!isDeepStrictEqual(request.messages, agent.session.deriveMessages()) ||
-        agent.inbox.nextStep.length || agent.inbox.nextTurn.length) return ['inbox'];
-      if (!await this.ctx.sessions.flush(agent.session)) return ['flush'];
+      const result = await this.withMaintenanceAgent(id, agent => this.verifySession(agent));
+      if (result.length) return result;
     }
     const after = await this.inventory();
     if (after.pendingMessages || after.rootInstructions || after.copies ||
       after.sessionIds.some(id => !job.sessionIds.includes(id))) return ['inventory'];
     return reasons;
+  }
+  private async verifySession(agent: Agent): Promise<CleanupReason[]> {
+    // Flush and restore from a new native persistence read handle, not the live-preferred query cache.
+    if (!await this.ctx.sessions.flush(agent.session)) return ['flush'];
+    const persistence = this.ctx.get('sessionPersistence');
+    if (!persistence) return ['unavailable'];
+    const raw = await persistence.open(agent.session.id, 'read');
+    try {
+      const header = agent.session.header;
+      if (raw.id !== agent.session.id || raw.header.id !== header.id || raw.header.createdAt !== header.createdAt ||
+          raw.header.parentSession !== header.parentSession || raw.header.agentPreset !== header.agentPreset) return ['history'];
+      const data = await raw.read();
+      const cold = await Session.create(this.ctx, agent.session.id, data.events, raw.header, raw.inheritedEventCount);
+      if (!isDeepStrictEqual(cold.deriveMessages(), agent.session.deriveMessages()) ||
+        !isDeepStrictEqual(cold.toolHistory(), agent.session.toolHistory())) return ['history'];
+    } finally { await raw.close(); }
+    const request = await this.registry.memoryAdmission.verifyRequest(agent);
+    if (!isDeepStrictEqual(request.messages, agent.session.deriveMessages()) ||
+      agent.inbox.nextStep.length || agent.inbox.nextTurn.length) return ['inbox'];
+    return await this.ctx.sessions.flush(agent.session) ? [] : ['flush'];
   }
 }

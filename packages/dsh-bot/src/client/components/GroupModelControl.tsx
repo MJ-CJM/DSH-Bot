@@ -34,11 +34,15 @@ function Control({ group, members = [], bots = [], actions, models, disabled, op
     ? { ...group, modelRevision: receipt.modelRevision, modelSelection: receipt.modelSelection, memberModelSelections: receipt.memberModelSelections } : group;
   const effective = (id?: string) => {
     const own = id ? current.memberModelSelections?.find(row => row.memberId === id)?.modelSelection : undefined;
-    const fallback = id ? botFor(id)?.model : undefined;
-    return { selection: own ?? current.modelSelection ?? fallback,
-      source: own ? t('groups.modelSourceMember') : current.modelSelection ? t('groups.modelSourceGroup') : fallback ? t('groups.modelSourceBot') : t('groups.modelSourceDsh') };
+    const bot = id ? botFor(id) : undefined;
+    const selection = own ?? current.modelSelection ?? bot?.model;
+    // Sidekick needs an explicit choice. The Host default is not an eligible route.
+    const required = !selection && bot?.builtinRole === 'sidekick';
+    return { selection, required,
+      source: own ? t('groups.modelSourceMember') : current.modelSelection ? t('groups.modelSourceGroup') :
+        bot?.model ? t('groups.modelSourceBot') : required ? t('groups.modelRequired') : t('groups.modelSourceDsh') };
   };
-  const selection = effective(target).selection;
+  const choice = effective(target), selection = choice.selection;
   const info = selection && infoRoute === routeKey(selection) ? metadata : undefined;
   const latest = useRef(current); latest.current = current;
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
@@ -102,7 +106,7 @@ function Control({ group, members = [], bots = [], actions, models, disabled, op
     return peers.some(row => row.bot.botId === member.bot.botId) ? `${suffix} · ${member.id.slice(-6)}` : suffix;
   };
   const labelFor = (value?: GroupModelSelection) => value ? providers.find(provider => provider.id === value.provider)?.models.find(model => model.id === value.model)?.name ?? value.model : t('groups.modelSourceDsh');
-  const modelLabel = labelFor(selection);
+  const modelLabel = choice.required ? choice.source : labelFor(selection);
   const effortLabel = selection?.reasoningEffort
     ? info?.reasoning?.efforts.find(effort => effort.id === selection.reasoningEffort)?.name ?? selection.reasoningEffort : undefined;
   const overrides = current.memberModelSelections?.some(row => active.some(member => member.id === row.memberId));
@@ -133,14 +137,14 @@ function Control({ group, members = [], bots = [], actions, models, disabled, op
       return { id: `member:${member.id}`, disabled: busy, label: <span className={styles.modelMemberRow} data-model-member-id={member.id} data-model-bot-id={member.bot.botId} data-model-source={value.source}>
         {bot && <BotAvatar bot={bot} size={24} />}<span className={styles.modelMemberText}>
           <span className={styles.modelMemberName}><span className={styles.modelMemberLabel}>{bot?.name ?? member.bot.botId}</span>{identity && <small title={member.bot.botId}>{identity}</small>}</span>
-          <span className={styles.modelMemberDetail} title={detail}>{detail}</span>
+          {!value.required && <span className={styles.modelMemberDetail} title={detail}>{detail}</span>}
           <span className={styles.modelMemberSource}>{value.source}</span>
         </span></span> };
     }),
   ];
   else if (pane === 'member') items = [
     { id: 'back', label: t('groups.modelBack') },
-    { type: 'label', id: 'member-title', text: [botFor(target ?? '')?.name ?? target, targetMember ? identityFor(targetMember) : undefined, effective(target).source].filter(Boolean).join(' · ') },
+    { type: 'label', id: 'member-title', text: [botFor(target ?? '')?.name ?? target, targetMember ? identityFor(targetMember) : undefined, !choice.required && choice.source].filter(Boolean).join(' · ') },
     ...settings,
     ...(!current.memberModelSelections?.some(row => row.memberId === target) ? [{ id: 'reset', label: resetLabel, disabled: busy }] : []),
   ];
@@ -167,15 +171,15 @@ function Control({ group, members = [], bots = [], actions, models, disabled, op
     handled.current = openRequest;
     if (openRequest !== undefined && !disabled && !busy && !locked.current && !open) openRoot();
   });
-  return <span className={styles.modelControl}>
+  return <span className={`${styles.modelControl} ${styles.modelChoice}`}>
     <Menu key={`${pane}:${target ?? ''}`} open={open} onClose={() => setOpen(false)} side="top" portal compact autoFocus
       className={styles.modelMenuAnchor} listClassName={styles.modelMenu} items={items}
       selectedIds={[selection ? modelId(selection.provider, selection.model) : 'reset', selection?.reasoningEffort ? effortId(selection.reasoningEffort) : 'effort-default']}
       anchor={<Button variant="ghost" size="sm" className={styles.modelTrigger} disabled={disabled || busy} title={t('groups.modelScope')}
         aria-label={`${t('groups.model')}: ${triggerLabel}${triggerEffort ? ` · ${triggerEffort}` : ''}`} aria-haspopup="menu" aria-expanded={open} aria-busy={busy}
         onClick={() => { if (locked.current) return; if (open) setOpen(false); else openRoot(); }}>
-        <IconDataOutlineRegular size={16} /><span className={styles.modelTriggerLabel}>{triggerLabel}</span>
-        {triggerEffort && <span className={styles.modelEffort}>{triggerEffort}</span>}<IconChevronDownOutlineRegular size={12} />
+        <IconDataOutlineRegular className={styles.modelIcon} size={16} /><span className={styles.modelTriggerLabel}>{triggerLabel}</span>
+        {triggerEffort && <span className={styles.modelEffort}>{triggerEffort}</span>}<IconChevronDownOutlineRegular size={14} />
       </Button>}
       onSelect={id => {
         if (busy || disabled || (target && !activeRef.current.some(row => row.id === target))) return;

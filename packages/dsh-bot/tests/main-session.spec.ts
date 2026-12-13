@@ -47,6 +47,128 @@ async function setup() {
 }
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) { const f = await setup(); try { await test(f); } finally { await f.close(); } }
 describe('single main mapping with real JSON store and native title service', () => {
+  async function workspace(f: Fixture, change = 'working-directory/change') {
+    const owner = { botId: 'alpha', botCreatedAt: 10 }, main = await f.mains.open('alpha', 10);
+    const session = required(f.ctx.sessions.get(SessionId(main.sessionId)));
+    let cwd = '/before';
+    let granted: string | undefined;
+    const off = vi.fn(() => { granted = undefined; });
+    const registerWritableRoot = vi.fn((_: unknown, path: string) => { granted = path; return off; });
+    const policy = { mode: 'workspace-write', workspaceRoot: '/before' };
+    const resolvePolicy = () => ({ ...policy, additionalWritableRoots: granted ? [granted] : [] });
+    const directory = { get: () => cwd, set: (_: Agent, path: string) => {
+      if (cwd !== path) session.append(change as 'working-directory/change', { cwd: path });
+      cwd = path;
+      return cwd;
+    } };
+    const inbox = { nextTurn: [{ id: 'pending' }] };
+    const agent = { session, inbox, ctx: { get: (name: string) => name === 'workingDirectory' ? directory : { registerWritableRoot, resolve: resolvePolicy } },
+      runMaintenance: (work: (signal: AbortSignal) => unknown) => work(new AbortController().signal) } as unknown as Agent;
+    bindings.set(agent, owner);
+    Object.assign(f.bots, { botSnapshot: () => owner });
+    vi.spyOn(f.ctx.agents, 'get').mockReturnValue(agent);
+    const choose = (from: string, to: string, allow = true) => f.mains.changeWorkingDirectory(agent, owner, from, to, allow);
+    const child = (id: string, path = cwd, mode = 'workspace-write', parentSession = session.id) => {
+      const childSession = f.add(id, 1, { origin: 'subagent', parentSession, cwd: '/before' });
+      const dispose = vi.fn();
+      const register = vi.fn(() => dispose);
+      const sandbox = { resolve: () => ({ mode, workspaceRoot: '/before' }), registerWritableRoot: register };
+      const childAgent = { session: childSession, ctx: { get: (name: string) =>
+        name === 'workingDirectory' ? { get: () => path } : name === 'sandboxPolicy' ? sandbox : undefined } } as unknown as Agent;
+      return { agent: childAgent, register, dispose };
+    };
+    const capture = () => f.mains.captureWritableDirectory(agent, owner);
+    return { agent, session, owner, choose, directory, inbox, registerWritableRoot, off, policy, child, capture };
+  }
+  it('grants only the selected live directory, restores it after reopen, and invalidates it on native cd', async () => fixture(async f => {
+    const { agent, session, owner, choose, directory, inbox, registerWritableRoot, off } = await workspace(f);
+    await expect(choose('/stale', '/unselected')).rejects.toThrow();
+    await choose(directory.get(), '/project', false);
+    await expect(f.mains.workingDirectoryAccess(agent, owner, '/stale')).rejects.toThrow();
+    await expect(f.mains.workingDirectoryAccess(agent, owner, directory.get())).resolves.toBe('needsGrant');
+    expect(registerWritableRoot).not.toHaveBeenCalled();
+    await choose(directory.get(), '/project');
+    await expect(f.mains.workingDirectoryAccess(agent, owner, directory.get())).resolves.toBe('writable');
+    expect(registerWritableRoot).toHaveBeenCalledExactlyOnceWith(session, '/project');
+    expect(agent.inbox).toEqual(inbox);
+    await f.reopen();
+    expect(off).toHaveBeenCalledOnce();
+    f.mains.restoreWritableDirectory(agent, owner);
+    expect(registerWritableRoot).toHaveBeenCalledTimes(2);
+    directory.set(agent, '/different'); directory.set(agent, '/project');
+    f.mains.restoreWritableDirectory(agent, owner);
+    expect(off).toHaveBeenCalledTimes(2); expect(registerWritableRoot).toHaveBeenCalledTimes(2);
+    await choose(directory.get(), '/target');
+    expect(registerWritableRoot).toHaveBeenLastCalledWith(session, '/target');
+  }));
+  it('shares only an explicit additional root and disposes completed children independently', async () => fixture(async f => {
+    const { choose, capture, child, session, off } = await workspace(f);
+    await choose('/before', '/project', false);
+    expect(capture()).toBeUndefined();
+    await choose('/project', '/project');
+    const grant = required(capture());
+    const first = child('writer-1'), second = child('writer-2');
+    const finish = grant.attach(first.agent);
+    const finishSecond = grant.attach(second.agent);
+    expect(first.register).toHaveBeenCalledExactlyOnceWith(first.agent.session, '/project');
+    expect(second.register).toHaveBeenCalledExactlyOnceWith(second.agent.session, '/project');
+    finish();
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(second.dispose).not.toHaveBeenCalled();
+    expect(off).not.toHaveBeenCalled();
+    expect(grant.current()).toBe(true);
+    f.mains.releaseWritableDirectory(session);
+    expect(grant.current()).toBe(false);
+    expect(second.dispose).toHaveBeenCalledOnce();
+    expect(off).toHaveBeenCalledOnce();
+    finishSecond();
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(second.dispose).toHaveBeenCalledOnce();
+  }));
+  it.each(['working-directory/change', 'workspace-root/change'])('revokes all children on %s and never revives old grants on a round trip', async change => fixture(async f => {
+    const { choose, capture, child, directory, agent, owner } = await workspace(f, change);
+    await choose('/before', '/project');
+    const grant = required(capture()), first = child('writer-1'), second = child('writer-2');
+    grant.attach(first.agent);
+    grant.attach(second.agent);
+    directory.set(agent, '/different');
+    expect(first.dispose).toHaveBeenCalledOnce();
+    expect(second.dispose).toHaveBeenCalledOnce();
+    expect(grant.current()).toBe(false);
+    directory.set(agent, '/project');
+    f.mains.restoreWritableDirectory(agent, owner);
+    expect(capture()).toBeUndefined();
+    await choose('/project', '/project');
+    expect(required(capture()).current()).toBe(true);
+    expect(grant.current()).toBe(false);
+    const late = child('late');
+    expect(() => grant.attach(late.agent)).toThrow();
+    expect(late.register).not.toHaveBeenCalled();
+  }));
+  it('checks parent ownership, native modes, lineage and child cwd before registration', async () => fixture(async f => {
+    const { choose, capture, child, agent, owner, policy } = await workspace(f);
+    await choose('/before', '/project');
+    expect(f.mains.captureWritableDirectory(agent, { ...owner, botCreatedAt: 9 })).toBeUndefined();
+    expect(f.mains.captureWritableDirectory(agent, { ...owner, botId: 'other' })).toBeUndefined();
+    const grant = required(capture());
+    const reader = child('reader', '/project', 'read-only');
+    grant.attach(reader.agent)();
+    expect(reader.register).not.toHaveBeenCalled();
+    for (const rejected of [
+      child('different-cwd', '/unrelated'),
+      child('different-parent', '/project', 'workspace-write', SessionId('other')),
+    ]) {
+      expect(() => grant.attach(rejected.agent)).toThrow();
+      expect(rejected.register).not.toHaveBeenCalled();
+    }
+    bindings.delete(agent);
+    expect(capture()).toBeUndefined();
+    expect(grant.current()).toBe(false);
+    bindings.set(agent, owner);
+    policy.mode = 'read-only';
+    expect(capture()).toBeUndefined();
+    expect(grant.current()).toBe(false);
+  }));
   it('preserves an exact saved main through a missing live context without creating a replacement', async () => fixture(async f => {
     const main = await f.mains.open('alpha');
     const live = { session: required(f.ctx.sessions.get(main.sessionId as SessionId)) } as Agent;

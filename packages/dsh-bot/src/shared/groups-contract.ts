@@ -4,6 +4,7 @@ import { teamRecipeSchema, savedTeamRecipeSchema, teamPreviewSchema, teamMapping
 import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-info';
 import { botKeySchema, resourceId } from './identity.js';
 import { groupRecallInputSchema, groupRecallPageSchema } from './group-recall.js';
+import { nativeDirectorySchema } from './schema.js';
 import { groupSetConcurrencySchema } from './group-concurrency.js';
 import type { RemoteResult, TypertRemoteSpec } from '@deepseek-ai/dsh-typert-protocol';
 import {
@@ -36,6 +37,7 @@ const param = <S extends z.ZodType>(name: string, schema: S) => ({
   strictCodec: codec(name, schema),
 });
 const base = { service: 'dshBotGroupsRemote', invocation: { kind: 'direct' as const } };
+const relayParty = z.strictObject({ bot: botKeySchema, name: z.string() });
 export const groupsSpec = {
   package: 'dsh-bot/groups',
   methods: {
@@ -48,13 +50,17 @@ export const groupsSpec = {
     'dshBot.groups/reviewExport': { ...base, parameters: [param('group', groupKeySchema), param('deliveryId', z.string().min(1))],
       result: codec('ExportReview', z.strictObject({ token: z.string().length(64), deliveryRevision: z.number().int().positive(), flowId: z.uuid(), groupName: z.string(),
         recipients: z.array(z.strictObject({ bot: botKeySchema, name: z.string() })), content: z.string(),
+        relay: z.strictObject({ guest: relayParty, via: relayParty, readers: z.array(relayParty).min(1) }).optional(),
         sourceKind: z.enum(['private-memory', 'local-tool']).optional() })) },
     'dshBot.groups/decideExport': { ...base, parameters: [param('group', groupKeySchema), param('deliveryId', z.string().min(1)),
-      param('token', z.string().length(64)), param('allow', z.union([z.boolean(), z.literal('always')]))], result: codec('ExportDecision', z.boolean()) },
+      param('token', z.string().length(64)), param('allow', z.union([z.boolean(), z.literal('always'), z.literal('relay-always'), z.literal('relay-tools')]))], result: codec('ExportDecision', z.boolean()) },
     'dshBot.groups/discardExport': { ...base, parameters: [param('group', groupKeySchema), param('deliveryId', z.string().min(1)),
       param('expectedRevision', z.number().int().positive())], result: codec('ExportDiscarded', z.boolean()) },
     'dshBot.groups/closeStaleExports': { ...base, parameters: [param('group', groupKeySchema), param('expectedMembershipRevision', z.number().int().positive())],
       result: codec('StaleExportsClosed', z.strictObject({ closed: z.number().int().nonnegative() })) },
+    'dshBot.groups/revokeRelayApproval': { ...base, parameters: [param('group', groupKeySchema),
+      param('guest', botKeySchema), param('via', botKeySchema), param('expectedRevision', z.number().int().positive()),
+      param('expectedMembershipRevision', z.number().int().positive())], result: codec('Group', groupRecordSchema) },
     'dshBot.groups/revokeExport': { ...base, parameters: [param('group', groupKeySchema), param('bot', botKeySchema)], result: codec('ExportRevoked', z.boolean()) },
     'dshBot.groups/teamList': { ...base, parameters: [], result: codec('TeamList', z.array(savedTeamRecipeSchema)) },
     'dshBot.groups/teamCapture': { ...base, parameters: [param('group', groupKeySchema), param('name', z.string().trim().min(1).max(64))], result: codec('TeamRecipe', teamRecipeSchema) },
@@ -75,6 +81,9 @@ export const groupsSpec = {
       ...base, parameters: [param('group', groupKeySchema)],
       result: codec('OpenedGroup', z.strictObject({ sessionId: z.string().min(1), workspaceId: z.string().min(1) })),
     },
+    'dshBot.groups/setWorkingDirectory': { ...base, parameters: [param('group', groupKeySchema),
+      param('expectedCwd', nativeDirectorySchema), param('path', nativeDirectorySchema)],
+      result: codec('WorkingDirectory', z.strictObject({ sessionId: z.string().min(1), cwd: nativeDirectorySchema })) },
     'dshBot.groups/openAttachment': {
       ...base,
       parameters: [param('group', groupKeySchema), param('messageId', z.string().min(1)), param('attachmentId', z.string().min(1))],

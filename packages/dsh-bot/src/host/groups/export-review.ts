@@ -1,3 +1,5 @@
+import { relayPreview, rememberRelay, usesPrivateActivity } from './relay-approval.js';
+import { permitGroupEnvelope, type GroupPermit } from './cleanup-admission.js';
 import { assertRelayMember, releaseRelayAnswer } from './relay-answer.js';
 import { isDeepStrictEqual } from 'node:util';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -39,7 +41,12 @@ export class GroupExportReview {
     await checkSupergroup(this.state, g);
     const flow = need(outlets(this.state.registry));
     let review: ReturnType<typeof flow.review>;
-    try { review = flow.review(d.exportFlowId, signal); }
+    let permit: GroupPermit | undefined;
+    try {
+      if (flow.kernel?.blocked) permit = permitGroupEnvelope(this.state, g, need(this.state.roots.get(g.id)).agent,
+        need(flow.get(d.exportFlowId).envelope), { id: d.exportFlowId, deliveryId });
+      review = flow.review(d.exportFlowId, signal, permit);
+    }
     catch { throw new OperationError('group-data-blocked'); }
     const e = review.envelope;
     const target = e.binding.target, via = t.guestQuestion?.via;
@@ -55,8 +62,10 @@ export class GroupExportReview {
       (t.guestQuestion ? (t.guestQuestion.via && d.ordinal === 1 ? !message.source.relayReply : !message.source.guestReply) || message.source.childSessionId !== undefined :
         message.source.childSessionId !== d.childSessionId) || !isDeepStrictEqual(message.source.group, key))
       throw new OperationError('conflict');
-    const token = digest({ flowId: d.exportFlowId, digest: review.digest, revision: d.revision, membershipRevision: g.membershipRevision });
-    return { g, d, t, flow, review, message, token, expectedTarget };
+    const relay = await relayPreview(this.state, g, t, d);
+    const token = digest({ flowId: d.exportFlowId, digest: review.digest, revision: d.revision, membershipRevision: g.membershipRevision,
+      ...(via ? { groupRevision: g.revision, relay } : {}) });
+    return { g, d, t, flow, review, message, token, expectedTarget, permit, relay };
   }
   review(key: GroupKey, deliveryId: string, signal?: AbortSignal) {
     return this.state.queue.run(async () => {
@@ -64,14 +73,14 @@ export class GroupExportReview {
       const p = await this.pending(key, deliveryId, signal);
       const recipients = await Promise.all((p.expectedTarget.kind === 'bot' ? [p.expectedTarget.bot] : p.expectedTarget.members).map(async bot => ({ bot, name: (await this.state.bot(bot)).name })));
       // Names require async reads. Recheck revocation immediately before returning private text.
-      if (p.flow.review(need(p.d.exportFlowId), signal).digest !== p.review.digest) throw new OperationError('conflict');
-      const sourceKind = (p.review.envelope.binding.sourceVersions?.length ?? 0) > 0
+      if (p.flow.review(need(p.d.exportFlowId), signal, p.permit).digest !== p.review.digest) throw new OperationError('conflict');
+      const sourceKind = (p.review.envelope.binding.sourceVersions?.length ?? 0) > 0 || usesPrivateActivity(this.state, p.t)
         ? 'private-memory' as const
         : 'local-tool' as const;
       // Render as plain text in an owner-only panel; no Markdown, remote images or model dispatch.
       return { token: p.token, deliveryRevision: p.d.revision, flowId: need(p.d.exportFlowId), groupName: p.g.name, recipients,
         content: p.message.content.map(block => block.type === 'text' ? block.text : JSON.stringify(block, null, 2)).join('\n\n'),
-        sourceKind };
+        sourceKind, ...(p.relay ? { relay: p.relay } : {}) };
     });
   }
   private async reconcileLegacy(key: GroupKey, deliveryId: string, signal: AbortSignal) {
@@ -153,10 +162,14 @@ export class GroupExportReview {
     try { await this.settle(turnId); }
     catch { this.state.ctx.logger.warn('[dsh-bot] Could not update group turn summary after export decision'); }
   }
-  decide(key: GroupKey, deliveryId: string, token: string, allow: boolean | 'always', signal?: AbortSignal) {
+  decide(key: GroupKey, deliveryId: string, token: string, allow: boolean | 'always' | 'relay-always' | 'relay-tools', signal?: AbortSignal) {
     return this.state.queue.run(async () => {
       const p = await this.pending(key, deliveryId, signal);
-      if (p.t.guestQuestion && allow === 'always') throw new OperationError('approval-denied');
+      const saveRelay = allow === 'relay-always' || allow === 'relay-tools';
+      if (typeof allow !== 'boolean' && !(allow === 'always' && !p.t.guestQuestion) && !(saveRelay && p.relay))
+        throw new OperationError('approval-denied');
+      if (allow === 'relay-tools' && (p.review.envelope.binding.sourceVersions.length !== 0 || usesPrivateActivity(this.state, p.t)))
+        throw new OperationError('approval-denied');
       if (p.token !== token) throw new OperationError('conflict');
       if (!allow) {
         await p.flow.rejectReview(need(p.d.exportFlowId));
@@ -169,8 +182,9 @@ export class GroupExportReview {
       let outputSeq: number | undefined;
       let relayFlowId: string | undefined;
       let relayReleased = false;
+      let preferenceFailed = false;
       try {
-        const id = await p.flow.approveReview(need(p.d.exportFlowId), p.review.digest, signal);
+        const id = await p.flow.approveReview(need(p.d.exportFlowId), p.review.digest, signal, p.permit);
         const root = need(this.state.roots.get(p.g.id));
         if (p.t.guestQuestion?.via && p.d.ordinal === 0) {
           relayFlowId = id;
@@ -184,7 +198,12 @@ export class GroupExportReview {
               groupId: p.g.id, turnId: p.t.id, deliveryId: p.d.id, phase: 'relay-turn-summary', ...redactedErrorMetadata(error),
             });
           }
+          if (saveRelay) {
+            try { await rememberRelay(this.state, p.g, p.t, p.d, allow === 'relay-tools'); }
+            catch { preferenceFailed = true; }
+          }
           this.resumeRelay(p.t);
+          if (preferenceFailed) throw new OperationError('group-export-preference-failed');
           return true;
         }
         if (p.g.supergroup) await p.flow.inherit(root.agent.session.id, p.review.envelope.label);
@@ -196,6 +215,7 @@ export class GroupExportReview {
         }, signal, async () => { await checkSupergroup(this.state, this.state.record(key)); });
       } catch (error) {
         if (relayReleased) {
+          if (preferenceFailed) throw new OperationError('group-export-preference-failed');
           this.state.ctx.logger?.warn?.('[dsh-bot] Group handoff answer released; post-release step failed', {
             groupId: p.g.id, turnId: p.t.id, deliveryId: p.d.id, phase: 'relay-resume', ...redactedErrorMetadata(error),
           });
@@ -235,6 +255,7 @@ export class GroupExportReview {
         throw new OperationError('group-export-sent-receipt-failed');
       }
       try {
+        if (saveRelay) await rememberRelay(this.state, p.g, p.t, p.d, allow === 'relay-tools');
         if (allow === 'always') {
           const current = this.state.record(key);
           await this.state.putGroup({ ...current, revision: current.revision + 1, updatedAt: Date.now(), exportApprovals: [

@@ -2,6 +2,9 @@
 .marker { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 6px; min-width: 0; font-size: 13px; line-height: 20px; text-align: center; }
 .direction { display: inline-flex; color: var(--dsw-alias-label-tertiary); }
 .received { transform: rotate(180deg); }
+.card[data-group-relay-receipt] { margin: 6px 0; }
+.card[data-group-relay-receipt] .marker { font-size: 12px; }
+.relayBody { min-width: 0; max-width: min(36rem, 100%); margin: 4px auto 0; }
 .chip { display: inline-flex; align-items: center; gap: 4px; max-width: 14rem; min-width: 0; padding: 1px 8px 1px 2px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 999px; background: var(--dsw-alias-bg-base); font: inherit; font-weight: 500; }
 button.chip { cursor: pointer; }
 button.chip:hover { background: var(--dsw-alias-interactive-bg-hover); }

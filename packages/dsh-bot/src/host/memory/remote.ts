@@ -125,7 +125,7 @@ export class DshBotMemoryRemote extends TypertRemoteService implements DshBotMem
   async save(botId: string, input: MemoryRemoteSaveInput): Promise<MemorySaveResult> {
     rejectMemorySecrets(input);
     const fields = parseInput(memoryRemoteSaveSchema, input);
-    return this.ctx.dshBots.memoryFor(botId).save(fields, { by: 'user', at: Date.now() });
+    return this.ctx.dshBots.memoryFor(botId).saveManual(fields);
   }
 
   @Remote

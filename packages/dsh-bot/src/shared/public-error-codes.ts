@@ -14,6 +14,7 @@ export const DSH_BOT_ERROR_CODES = [
   'bot/preset-failed',
   'bot/rollback-failed',
   'bot/unavailable',
+  'bot/home-removal-blocked',
   'bot/home-cleanup-failed',
 ] as const;
 
@@ -41,4 +42,5 @@ const HOST_CODES = [
  * free-form code, a path, a token) is never copied into a public issue draft. */
 export const PUBLIC_ERROR_CODES: ReadonlySet<string> = new Set<string>([
   ...HOST_CODES, ...DSH_BOT_ERROR_CODES, ...Object.values(OPERATION_CODES), ...PLUGIN_RUN_CODES,
+  'bot/home-removal-review',
 ]);

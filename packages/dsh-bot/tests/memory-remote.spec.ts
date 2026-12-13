@@ -94,6 +94,36 @@ async function withFacility(run: (fixture: Awaited<ReturnType<typeof facility>>)
 }
 
 describe('memory Remote methods over the T06 registry queue and actual JSON domain', () => {
+  it('admits independent private manual additions after a stop, keeping imports and dependent writes blocked', async () =>
+    withFacility(async ({ registry, remote }) => {
+      const kernel = registry.memoryKernel;
+      if (!kernel) throw new Error('Missing memory kernel');
+      const original = await remote.save('alpha', { content: 'Stopped alpha row' });
+      await remote.remove('alpha', original.id);
+      expect(kernel.blocked).toBe(true);
+      const manual = await remote.save('beta', { content: 'Independent private note' });
+      const create = (scope: 'private' | 'shared', botId = 'beta') => remote.createManaged({
+        botId, scope, content: 'Directly entered fact', kind: 'user_fact', expectedRevision: kernel.seq,
+        valid: { from: null, to: null, basis: 'unknown' },
+      });
+      const managed = await create('private');
+      const rows = await remote.list('beta', { limit: 10 });
+      expect(new Set(rows.map(r => r.id))).toEqual(new Set([manual.id, managed]));
+      expect(rows.every(r => r.source?.by === 'user')).toBe(true);
+      const seq = kernel.seq;
+      await expect(create('shared')).rejects.toThrow('cleanup pending');
+      await expect(create('private', 'alpha')).rejects.toThrow('cleanup pending');
+      await expect(remote.save('alpha', { content: 'Stopped alpha row' })).rejects.toThrow('cleanup pending');
+      await expect(remote.save('beta', { content: 'Independent private note', pinned: true })).rejects.toThrow('cleanup pending');
+      await expect(remote.update('beta', manual.id, { pinned: true })).rejects.toThrow('cleanup pending');
+      const beta = registry.memoryFor('beta');
+      await expect(beta.save({ content: 'Derived' }, { by: 'model', sessionId: 'unknown', at: 1 })).rejects.toThrow('cleanup pending');
+      await expect(beta.save({ content: 'Import' }, { by: 'user', at: 1 })).rejects.toThrow('cleanup pending');
+      await expect(beta.saveBatch([{ content: 'Imported snapshot' }], () => {})).rejects.toThrow('cleanup pending');
+      expect(kernel.seq).toBe(seq);
+      expect(kernel.blocked).toBe(true);
+      expect(await remote.count('alpha')).toBe(0);
+    }));
   it('exposes a management-only global count for orphaned quarantine rows without adding them to private reads', async () =>
     withFacility(async ({ registry, remote }) => {
       const kernel = registry.memoryKernel;

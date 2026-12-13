@@ -1,3 +1,4 @@
+import { relayPreference } from './relay-approval.js';
 import { roleKeywords } from '../../shared/builtin-team.js';
 import { followupInput, groupInput, checkGroupDispatch } from './data-flow.js';
 import { outlets } from '../data-flow/tool-guard.js';
@@ -14,6 +15,7 @@ import { guestDeliveryKey, guestPrompt } from './guest-question.js';
 import { groupContext, groupParticipantLabel, selectOnDemand } from './routing.js';
 
 import { blocks, textOf, terminal } from './model.js';
+import { settledConcurrentState } from './concurrent.js';
 import type { GroupState } from './state.js';
 import type { GroupRoots } from './roots.js';
 import type { GroupMessages } from './messages.js';
@@ -152,6 +154,8 @@ export class GroupTurns {
       const repliedBot = replied?.speaker && candidates.find(bot => sameBot(replied.speaker!.bot, { botId: bot.id, botCreatedAt: bot.createdAt }));
       const address = matchGroupAddress(input.text, candidates, replyMember ? repliedBot : undefined, roster.map(row => row.bot));
       if (address?.kind === 'nonmember-mention' && (addressable || checkMentions)) throw new OperationError('mention-not-member');
+      // An explicit memberId identifies the intermediary only. Never downgrade a failed relay to a member task.
+      if (addressable && address?.kind === 'ambiguous' && address.relay) throw new OperationError('guest-ambiguous');
       const addressed = addressable && (!input.memberIds.length || address?.kind === 'match' && address.via) ? address : undefined;
       if (addressed?.kind === 'ambiguous') throw new OperationError('guest-ambiguous');
       if ((input.expectedGuest || input.expectedRelay) && !addressed) throw new OperationError('guest-changed');
@@ -233,6 +237,7 @@ export class GroupTurns {
           // IDs came from the native root-owned receipt and retain their native identity.
           ...files as Extract<ContentBlock, { type: 'file' | 'image' }>[]] });
       const at = Date.now();
+      const relayApproval = relayPreference(this.state, g, guest);
       const turn: GroupTurn = {
         id,
         group: key,
@@ -243,6 +248,7 @@ export class GroupTurns {
         orderedMemberIds: [...selected.map(m => m.id), ...(guest?.via ? [guest.via.memberId] : [])],
         ...(!restricted && !g.supergroup && choice ? { routing: choice.routing } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
+        ...(relayApproval ? { relayApprovalId: relayApproval.id } : {}),
         mode: restricted ? 'round-robin' : g.mode,
         ...(proactive ? { proactive: proactive.review } : {}),
         ...(owner ? { ownerFollowUp: owner.binding } : {}),
@@ -426,7 +432,12 @@ export class GroupTurns {
         await this.state.queue.run(async () => {
           try {
             const t = this.state.table('turns').get(id);
-            if (t && !terminal(t)) await this.state.putTurn({ ...t, state: 'recovery_needed' });
+            if (t && !terminal(t)) {
+              await this.state.putTurn({ ...t, state: 'recovery_needed' });
+              // The runner has drained. Unstarted requests will not get another wake-up.
+              for (const d of this.state.deliveries(id)) if (d.state === 'pending')
+                await this.state.putDelivery({ ...d, state: 'cancelled', reasonCode: 'previous-result-unknown', endedAt: Date.now() });
+            }
           } catch (markError) {
             this.state.ctx.logger?.warn?.('[dsh-bot] Failed to persist recovery_needed after turn execution failure', {
               groupId: accepted.group.groupId, turnId: id, phase: 'execute', ...redactedErrorMetadata(markError),
@@ -537,10 +548,12 @@ export class GroupTurns {
       this.state.wakeTurns.get(t.id)?.();
       for (const d of this.state.deliveries(t.id)) {
         this.state.controllers.get(d.id)?.abort('user-task-stop');
-        if (d.state === 'pending') await this.state.putDelivery({ ...d, state: 'cancelled' });
+        if (d.state === 'pending') await this.state.putDelivery({ ...d, state: 'cancelled', reasonCode: 'user-task-stop', endedAt: Date.now() });
       }
       const active = this.state.deliveries(t.id).some((d) => ['starting', 'running'].includes(d.state));
-      return this.state.putTurn({ ...t, state: active ? t.state : 'cancelled' });
+      const stopped = await this.state.putTurn({ ...t, state: active ? t.state : 'cancelled' });
+      if (!this.state.chains.has(t.id)) this.state.cancelledTurns.delete(t.id);
+      return stopped;
     });
   }
   async continueTurn(key: GroupKey, turnId: string, revision: number) {
@@ -568,6 +581,10 @@ export class GroupTurns {
         if (d.state === 'pending') await this.state.putDelivery({ ...d, state: 'cancelled', endedAt: Date.now(), reasonCode: 'user-member-stop' });
       }
       this.state.wakeTurns.get(t.id)?.();
+      if (next.state === 'paused') {
+        const state = settledConcurrentState(this.state.deliveries(t.id), false);
+        if (state !== 'paused') return this.state.putTurn({ ...next, state });
+      }
       return next;
     });
   }

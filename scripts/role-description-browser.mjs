@@ -121,6 +121,24 @@ try {
   await read('dismissed');
   check('Dismiss removes the notice and keeps the saved role', (await view.text.innerText()).includes(ADDED));
 
+  phase = 'sidebar-navigation';
+  const tab = key => view.panel.getByRole('tab', { name: t[key], exact: true });
+  await tab('botPanel.messages').click();
+  // Simulate history arriving after the click without creating extra Bot messages.
+  await view.panel.locator('[data-message-overview]').evaluate(el => { el.style.minHeight = '200vh'; });
+  const scrolled = await view.panel.getByRole('tabpanel').evaluate(el => {
+    el.scrollTop = el.scrollHeight;
+    return el.scrollTop > 0 && el.scrollTop + el.clientHeight >= el.scrollHeight - 1;
+  });
+  check('long message history scrolls inside the selected section', scrolled);
+  // Check hit testing before Playwright can scroll a clipped tab back into view.
+  check('Overview stays clickable at the end of message history', await tab('botPanel.overview').evaluate(el => {
+    const box = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+  }));
+  await tab('botPanel.overview').click();
+  check('returning from Messages shows the saved role', await view.text.isVisible() && (await view.text.innerText()).includes(ADDED));
+
   phase = 'full-settings';
   await view.panel.getByRole('button', { name: t['botPanel.settings'], exact: true }).click();
   const detail = page.locator('[data-bot-detail="rea"]:visible');

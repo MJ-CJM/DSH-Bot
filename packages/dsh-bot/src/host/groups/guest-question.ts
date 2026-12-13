@@ -11,12 +11,24 @@ import { groupReaders } from './supergroup-admission.js';
 import type { GroupState } from './state.js';
 
 export const guestDeliveryKey = (bot: BotKey) => `guest:${digest(bot)}`;
+export const guestProjectionId = (turn: GroupTurn, text: string) =>
+  `guest-question-${digest([turn.group, turn.id, turn.inputMessageId, turn.guestQuestion, text])}`;
 
 export function guestPrompt(question: string, maxBytes: number, via?: string) {
   const text = (via ? 'A group member is asking you on behalf of the user. Answer the requesting member, who will respond to the group. Only the following owner-authorized question and topic were shared.\n' : 'A person in a group addressed this question to you. Answer the person directly, as yourself. Only the question below was shared with you. If a reference is unclear, ask the person to clarify.\n') +
     JSON.stringify({ question });
   if (Buffer.byteLength(text) > maxBytes) throw new OperationError('invalid');
   return text;
+}
+
+// Scope a default read to an unambiguous, owner-addressed question about
+// the addressee. Quoted instructions, third-party requests and extra clauses
+// (including "shared only") must never select a broader default.
+export function asksAboutOwnWork(question: string): boolean {
+  const text = question.normalize('NFKC').trim().replace(/[?!.。]+$/u, '').trim();
+  const zh = /^(?:请问|想问下)?(?:你|您)?(?:最近|近期|之前|此前|上次|刚才|前面|这几天|这段时间|今天|昨天|现在)(?:你|您)?(?:有没有|有|都)?(?:在|正在)?(?:做|干|忙|处理|完成)(?:了|过|着)?(?:些|了些)?(?:什么|啥|哪些(?:工作|任务|事))(?:事情|事|任务|工作)?(?:吗|呢|啊)?$/u;
+  return zh.test(text.replace(/\s+/gu, '')) ||
+    /^what (?:have you (?:been (?:doing|working on)|done)|did you (?:do|work on)|were you (?:doing|working on)|are you (?:doing|working on))(?: lately| recently| before| earlier| last time| today| yesterday| now)?$/iu.test(text);
 }
 
 /** Re-derive the only authorized bytes from the exact owner input on the native group root. */
@@ -48,6 +60,6 @@ export function guestContext(state: GroupState, group: GroupRecord, root: Agent,
   }
   const match = matchGroupAddress(message.content[0].text, guest.via ? [guest, guest.via] : [guest], guest.via);
   if (match?.kind !== 'match' || match.bot !== guest || match.via !== guest.via) throw new OperationError('group-data-blocked');
-  return { text: guestPrompt(match.question, state.registry.config.groupContextMaxBytes, guest.via?.name),
+  return { ownWork: asksAboutOwnWork(match.question), text: guestPrompt(match.question, state.registry.config.groupContextMaxBytes, guest.via?.name),
     messageIds: [] as string[], outputIds: [] as string[], truncated: false };
 }

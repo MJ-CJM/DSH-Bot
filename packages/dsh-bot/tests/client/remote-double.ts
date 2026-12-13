@@ -299,6 +299,11 @@ export function remoteDouble(initial: BotRecord[] = []) {
     getMemberEditResult: vi.fn<GroupMethods["getMemberEditResult"]>(),
     getRelayDetails: vi.fn<GroupMethods['getRelayDetails']>(),
     closeStaleExports: vi.fn<GroupMethods['closeStaleExports']>(),
+    setWorkingDirectory: vi.fn<GroupMethods['setWorkingDirectory']>(async (key, _expectedCwd, path) => {
+      const group = data.groupView?.group;
+      if (!group || key.groupId !== group.id || key.groupCreatedAt !== group.createdAt) throw new Error('No group fixture');
+      return { ok: true, value: { sessionId: group.rootSessionId, cwd: path } };
+    }),
     setConcurrency: vi.fn<GroupMethods['setConcurrency']>(async (key, input) => {
       const current = data.groupView?.group;
       if (!current || key.groupId !== current.id || key.groupCreatedAt !== current.createdAt) throw new Error('No matching group fixture');

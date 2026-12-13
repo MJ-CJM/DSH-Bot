@@ -7,7 +7,7 @@ import { sameBot, type BotKey } from '../../shared/identity.js';
 import { canReadLabel } from '../data-flow/labels.js';
 import type { DshBotRegistry } from '../registry.js';
 import type {} from './service.js';
-import { groupRecallReference } from './recall.js';
+import { groupRecallReference, recallSourceKey } from './recall.js';
 import { untilAbort } from './recall-sessions.js';
 
 export const BOT_GROUP_RECALL_TOOL_NAME = 'bot_group_recall';
@@ -198,17 +198,27 @@ export function registerGroupRecallTool(agent: Agent, bot: BotKey, registry: Dsh
       const epoch = kernel.epoch;
       const page = await groups.recall(bot, groupRecallInputSchema.parse(args), execution.signal);
       execution.signal.throwIfAborted(); current(registry, bot);
-      if (kernel.epoch !== epoch || (page.items.length && !await groups.validateRecall(bot, page.items, execution.signal)))
+      const copies = new Map<string, string>();
+      if (kernel.epoch !== epoch || (page.items.length && !await groups.validateRecall(bot, page.items, execution.signal, copies)))
         throw new Error('Group recall changed during reading');
       if (!page.items.length) return JSON.stringify(page);
       for (const item of page.items) {
-        for (const sessionId of new Set(item.sources.map(source => source.sessionId))) {
+        // Current groups label individual publications, never the entire native
+        // transcript. Only legacy and supergroup sources inherit a root label.
+        const native = new Set(item.sources.filter(source => !copies.has(recallSourceKey(source))).map(source => source.sessionId));
+        for (const sessionId of native) {
           const label = flow.label(sessionId);
           if (!canReadLabel(label, bot) || label.restrictions.some(value => value === 'revoked' || value === 'pending-cleanup' || value === 'secret'))
             throw new Error('Group source is no longer readable');
           await flow.inherit(agent.session.id, label);
           await registry.memoryAdmission.recordRead(agent.session.id, label.sourceVersions);
         }
+      }
+      if (copies.size) {
+        const groupCopies = [...new Set(copies.values())];
+        flow.checker.checkGroupCopies(groupCopies, { kind: 'bot', bot });
+        await flow.inherit(agent.session.id, { readers: [bot], originTrust: 'candidate', sourceVersions: [],
+          restrictions: ['no-egress'], grants: [], groupCopies });
       }
       const references = await kernel.serial(async () => {
         execution.signal.throwIfAborted(); current(registry, bot);

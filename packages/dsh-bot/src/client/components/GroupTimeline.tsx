@@ -7,6 +7,7 @@ import { sameBot } from '../../shared/identity.js';
 import { groupExportReviewStatus } from '../../shared/group-export-review.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { BotAvatar } from './BotAvatar.js';
+import { GroupRelayDetails } from './RelayDetails.js';
 import { ReportIssue } from './ReportIssue.js';
 import { groupFailureCode, groupStopText } from '../group-failure.js';
 import { formatBytes } from '../format-bytes.js';
@@ -65,6 +66,7 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
   const disclosure = fold;
   const partial = Boolean(m.failure || ['error', 'aborted', 'max-tokens', 'refusal'].includes(m.stopReason ?? ''));
   const collapsed = disclosure?.expanded === false;
+  const longText = isLongGroupText(m.text);
   const bodyId = useId(), headerButton = useRef<HTMLButtonElement>(null);
   const returnToHeader = useRef(false);
   const excerpt = useMemo(() => collapsed ? groupReplyPreview(m.text, quoted?.text) : '', [collapsed, m.text, quoted?.text]);
@@ -81,6 +83,7 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
   const authorOf = (message: Message) => message.speaker?.name ?? (message.authorKind === 'proactive' ? proactiveSource :
     t(message.authorKind === 'bot' ? 'groups.unknownBot' : 'groups.you'));
   const author = authorOf(m);
+  const foldLabel = t(collapsed ? 'groups.replies.expand' : 'groups.replies.collapse', { name: author });
   const identity = <>
     {m.speaker && <BotAvatar bot={{ id: m.speaker.bot.botId, avatar: m.speaker.avatar,
       avatarColor: m.speaker.avatarColor, avatarVariant: m.speaker.avatarVariant }} size={28} label={m.speaker.name} />}
@@ -92,14 +95,16 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
   return (
     <div className={`${styles.message} ${m.authorKind === 'user' ? styles.userMessage : styles.botMessage} ${collapsed ? styles.foldedReply : ''}`} data-group-message={m.id} data-group-author={m.authorKind}>
       <div className={`${styles.bar} ${styles.messageHeader}`}>
-        {disclosure ? <button type="button" ref={headerButton} className={styles.replyFoldToggle} data-group-reply-toggle={m.id}
+        {!collapsed && <>{identity}{timestamp}</>}
+        {disclosure && <button type="button" ref={headerButton} className={styles.replyFoldToggle} data-group-reply-toggle={m.id}
+          data-short-message={!longText ? '' : undefined}
           aria-expanded={disclosure.expanded} aria-controls={bodyId} aria-describedby={collapsed ? `${bodyId}-preview` : undefined}
-          aria-label={t(collapsed ? 'groups.replies.expand' : 'groups.replies.collapse', { name: author })} onClick={disclosure.toggle}>
-          {identity}
+          aria-label={foldLabel} title={foldLabel} onClick={disclosure.toggle}>
+          {collapsed && identity}
           {collapsed && partial && <small>{t('groups.partial')}</small>}
-          {collapsed ? <span id={`${bodyId}-preview`} className={styles.replyFoldPreview} data-group-reply-preview="">{excerpt || m.attachments?.[0]?.attachment.name || t(m.attachments?.length ? 'groups.attachments' : 'groups.replies.fullText')}</span> : timestamp}
+          {collapsed && <span id={`${bodyId}-preview`} className={styles.replyFoldPreview} data-group-reply-preview="">{excerpt || m.attachments?.[0]?.attachment.name || t(m.attachments?.length ? 'groups.attachments' : 'groups.replies.fullText')}</span>}
           <span className={styles.replyFoldArrow} aria-hidden="true"><IconChevronDownOutlineRegular size={14} /></span>
-        </button> : <>{identity}{timestamp}</>}
+        </button>}
         <button type="button" className={styles.replyAction} onClick={() => onReply(m)}>{t('groups.reply')}</button>
       </div>
       <div className={styles.messageContent} id={bodyId} hidden={collapsed}>
@@ -135,7 +140,7 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
           {m.failure?.requestId && <span>{t('groups.failureRequestId')} <code className={styles.failureRequestId}>{m.failure.requestId}</code></span>}
         </p>}
       {m.stopReason === 'error' && <ReportIssue feature="groups" code={m.failure?.code} status={m.failure?.status} t={t} />}
-      {disclosure && isLongGroupText(m.text) && <button type="button" className={styles.replyFoldFooter} data-group-reply-collapse={m.id} aria-controls={bodyId}
+      {disclosure && longText && <button type="button" className={styles.replyFoldFooter} data-group-reply-collapse={m.id} aria-controls={bodyId}
         onClick={() => { returnToHeader.current = true; disclosure.toggle(); }}>{t('groups.replies.collapseThis')}</button>}
       </>}
       </div>
@@ -208,6 +213,7 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
           </button>
           {turn.memoryStatusOnly && <p role="status">{t('groups.memoryStatus.summary', groupMemoryWriteCounts(deliveries))}</p>}
           <div hidden={!open}>
+            {open && actions && <GroupRelayDetails actions={actions} view={view} turn={turn} deliveries={deliveries} t={t} />}
             {deliveries.map(delivery => {
               const exportStatus = exportStatusKey(view.group, turn, delivery);
               const review = groupExportReviewStatus(view.group, turn, delivery);

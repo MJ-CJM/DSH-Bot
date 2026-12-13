@@ -197,6 +197,7 @@ function RosterEditorCore({ variant, initial, actions, bots, onClose, onCancel, 
   const persisted = actions.memberEdits?.get(JSON.stringify(groupKey(initial.group)));
   const [baseline, setBaseline] = useState(persisted?.view ?? initial);
   const [target, setTarget] = useState(() => persisted?.target ?? rosterMembers(initial).map(member => member.bot));
+  const [removedSlots, setRemovedSlots] = useState<Record<string, number>>({});
   const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>(() =>
     roleMapOf(persisted?.memberRoles ?? initial.group.memberRoles));
   const [query, setQuery] = useState('');
@@ -223,7 +224,11 @@ function RosterEditorCore({ variant, initial, actions, bots, onClose, onCancel, 
   const blocked = memberEditingReason(baseline);
   const locked = mutation.phase === 'saving' || mutation.phase === 'saved' || mutation.phase === 'unknown' || mutation.phase === 'conflict';
   const valid = target.length >= 2 && (current.length > limit ? target.length < current.length && !added.length : target.length <= limit);
-  const allKeys = [...current.map(member => member.bot), ...target.filter(key => !current.some(member => sameBot(member.bot, key)))];
+  // Keep the visible order identical to the pending save. Removed members
+  // retain their slots so undo restores the draft order, even after a move.
+  const slot = (key: BotKey) => removedSlots[botIdentity(key)] ?? Number.MAX_SAFE_INTEGER;
+  const allKeys = [...target];
+  for (const { bot } of [...removed].sort((a, b) => slot(a.bot) - slot(b.bot))) allKeys.splice(slot(bot), 0, bot);
   const name = (key: BotKey) => {
     const label = rosterMemberName(baseline, key, bots);
     return allKeys.some(other => !sameBot(other, key) && rosterMemberName(baseline, other, bots) === label) ? `${label} · ${key.botId}` : label;
@@ -243,7 +248,7 @@ function RosterEditorCore({ variant, initial, actions, bots, onClose, onCancel, 
     {blocked && <p role="status">{t(blocked)}</p>}
     {current.length > limit && <p role="status">{t('groups.memberLimitLegacy', { count: target.length, limit })}</p>}
     <ul className={styles.list} aria-label={t('groups.members')}>
-      {allKeys.map(key => {
+      {allKeys.map((key, position) => {
         const member = current.find(member => sameBot(member.bot, key));
         const bot = bots.find(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt);
         const selected = target.some(peer => sameBot(peer, key));
@@ -285,7 +290,11 @@ function RosterEditorCore({ variant, initial, actions, bots, onClose, onCancel, 
               [next[index], next[index + 1]] = [following, item]; change(next);
             }}>{t('groups.moveDown')}</Button>}
             <Button variant="ghost" size="sm" disabled={locked || !!blocked} aria-label={`${t(pendingAdd || !selected ? 'groups.roster.undo' : 'groups.roster.remove')} ${name(key)}`}
-              onClick={() => change(selected ? target.filter(peer => !sameBot(peer, key)) : [...target, key])}>{t(pendingAdd || !selected ? 'groups.roster.undo' : 'groups.roster.remove')}</Button>
+              onClick={() => {
+                if (selected && member) setRemovedSlots(previous => ({ ...previous, [keyId]: position }));
+                change(selected ? target.filter(peer => !sameBot(peer, key)) :
+                  allKeys.filter(peer => sameBot(peer, key) || target.some(active => sameBot(active, peer))));
+              }}>{t(pendingAdd || !selected ? 'groups.roster.undo' : 'groups.roster.remove')}</Button>
           </div>
         </li>;
       })}

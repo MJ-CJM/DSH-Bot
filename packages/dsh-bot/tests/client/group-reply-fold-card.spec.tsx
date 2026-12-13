@@ -100,6 +100,15 @@ it('operates the Bots timeline bulk action on its own multi-member round and lea
     if (!bulk) throw new Error('Missing bulk action on the original question');
     expect(el.querySelectorAll('[data-group-reply-toggle]')).toHaveLength(4);
     expect(expanded()).toBe(2);
+    for (const id of ['ask-1', 'short']) {
+      const card = el.querySelector(`[data-group-message="${id}"]`);
+      const toggle = card?.querySelector('button[data-group-reply-toggle][data-short-message]');
+      expect(toggle?.getAttribute('aria-expanded')).toBe('true');
+      expect(toggle?.querySelector('strong, time')).toBeNull();
+      expect(card?.querySelector('strong + time')).toBeTruthy();
+      expect(card?.querySelector('[data-group-reply-collapse]')).toBeNull();
+    }
+    expect(el.querySelector('[data-group-reply-toggle=long-a] strong')?.textContent).toBe('Migration');
     expect(el.querySelector('[data-group-message=short]')?.textContent).toContain('Short answer');
     await act(async () => el.querySelector<HTMLButtonElement>('[data-group-reply-toggle=long-a]')?.click());
     expect(expanded()).toBe(3);
@@ -117,6 +126,40 @@ it('operates the Bots timeline bulk action on its own multi-member round and lea
     expect(el.querySelector('[data-group-reply-toggle=short]')?.getAttribute('aria-expanded')).toBe('false');
     expect(el.querySelector('[data-group-message=targeted]')?.textContent).toContain('Only shown inside the full reply.');
     expect(el.querySelector('[data-group-message=short]')?.textContent).toContain('Short answer');
+  } finally { await act(async () => root.unmount()); }
+});
+
+it('loads only expanded relay turns in the Bots panel and clears the old text on a membership change', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const data = view(), element = document.createElement('main'), root = createRoot(element);
+  const turn: GroupTurn = { id: 'relay', group: { groupId: data.group.id, groupCreatedAt: data.group.createdAt },
+    operationId: 'op', requestDigest: 'digest', inputMessageId: 'question', createdAt: 1, updatedAt: 1,
+    revision: 1, schemaVersion: 1, membershipRevision: data.group.membershipRevision,
+    orderedMemberIds: [], mode: 'natural', contextThroughSeq: 1, state: 'completed',
+    guestQuestion: { name: 'Scout', bot: { botId: 'outside', botCreatedAt: 2 },
+      via: { name: 'Guide', bot: { botId: 'alpha', botCreatedAt: 1 }, memberId: 'member:alpha', botRevision: 1, presetId: 'alpha' } } };
+  data.turns = [turn];
+  const result = { ok: true, value: { sender: 'Guide', guest: 'Scout', question: { state: 'readable', text: 'Authorized question' } } };
+  let resolve = (_value: typeof result) => {};
+  const getRelayDetails = vi.fn().mockResolvedValueOnce(result).mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  const actions = { remote: () => ({ getRelayDetails }), catalog: { getSnapshot: () => ({ pollIntervalMs: 60_000 }) } } as unknown as ReturnType<typeof createGroupActions>;
+  const t = ((key: keyof typeof en.ui) => en.ui[key]) as PropsLocale<'dsh-bot'>['t'];
+  const render = (open: boolean) => act(async () => root.render(<GroupTimeline actions={actions} view={data} messages={[]} lookup={() => undefined}
+    expanded={{ relay: open }} onExpand={() => {}} busy={false} onCancel={() => {}} onReply={() => {}} onOpenSession={async () => {}}
+    onOpenAttachment={async () => {}} t={t} />));
+  try {
+    await render(false);
+    expect(getRelayDetails).not.toHaveBeenCalled();
+    await render(true);
+    expect(getRelayDetails).toHaveBeenCalledExactlyOnceWith({ kind: 'group', group: turn.group, turnId: turn.id });
+    expect(element.textContent).toContain('Authorized question');
+    data.group.membershipRevision++;
+    await render(true);
+    expect(getRelayDetails).toHaveBeenCalledTimes(2);
+    expect(element.textContent).not.toContain('Authorized question');
+    await render(false);
+    await act(async () => resolve(result));
+    expect(element.querySelector('[data-group-relay-details]')).toBeNull();
   } finally { await act(async () => root.unmount()); }
 });
 

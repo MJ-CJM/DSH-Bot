@@ -38,8 +38,11 @@ export class GroupsRemote extends TypertRemoteService {
   @Remote async reviewExport(group: GroupKey, deliveryId: string) {
     this.owner(); return this.groups.exportReview.review(group, deliveryId, this.ctx.invocation?.signal);
   }
-  @Remote async decideExport(group: GroupKey, deliveryId: string, token: string, allow: boolean | 'always') {
+  @Remote async decideExport(group: GroupKey, deliveryId: string, token: string, allow: boolean | 'always' | 'relay-always' | 'relay-tools') {
     this.owner(); return this.groups.exportReview.decide(group, deliveryId, token, allow, this.ctx.invocation?.signal);
+  }
+  @Remote async revokeRelayApproval(group: GroupKey, guest: BotKey, via: BotKey, expectedRevision: number, expectedMembershipRevision: number) {
+    this.owner(); return this.groups.exportSettings.revokeRelay(group, guest, via, expectedRevision, expectedMembershipRevision, this.ctx.invocation?.signal);
   }
   @Remote async revokeExport(group: GroupKey, bot: BotKey) {
     this.owner(); return this.groups.exportReview.revoke(group, bot);
@@ -67,6 +70,10 @@ export class GroupsRemote extends TypertRemoteService {
     const invocation = this.ctx.invocation;
     if (invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
     return this.groups.recall(botKeySchema.parse(bot), groupRecallInputSchema.parse(input), invocation.signal);
+  }
+  @Remote async setWorkingDirectory(group: GroupKey, expectedCwd: string, path: string) {
+    this.owner();
+    return this.groups.setWorkingDirectory(group, expectedCwd, path, this.ctx.invocation?.signal);
   }
   @Remote async open(group: GroupKey) { return this.groups.open(group); }
   @Remote async openAttachment(group: GroupKey, messageId: string, attachmentId: string) {

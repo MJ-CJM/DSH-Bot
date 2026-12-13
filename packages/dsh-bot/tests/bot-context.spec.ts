@@ -1,6 +1,6 @@
 import { Context } from '@deepseek-ai/cordis';
 import { type Agent, type ModelSelection, type ModelSelectionRef, installModelSelection } from '@deepseek-ai/dsh-agent';
-import { createUserMessage, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, type GenerateOptions, ReasoningEffortId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { bindScopeParent, createScope, scopeChainOf, scopeOf, scopeTarget } from '@deepseek-ai/dsh-scope';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt';
@@ -8,6 +8,7 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-user-approval';
 import { describe, expect, it, vi } from 'vitest';
 import * as botContext from '../src/host/bot-context.js';
+import * as toolCatalog from '../src/host/data-flow/tool-catalog.js';
 import { notMainRefusal } from '../src/host/main-entry.js';
 import { workerReservations } from '../src/host/groups/worker-tool.js';
 import { Config as RegistryConfig } from '../lib/host/registry.js';
@@ -36,6 +37,7 @@ async function fixture() {
   const list = vi.fn(async () => structuredClone([...records.values()]));
   const ensureHome = vi.fn(async (id: string) => ({ path: `/fixture/dsh-bot/bots/${id}/home` }));
   ctx.provide('dshBots', { presetBot, list, ensureHome, config: RegistryConfig({}),
+    botSnapshot: (id: string, createdAt: number) => records.get(id)?.createdAt === createdAt ? records.get(id) : undefined,
     personaSnapshot: (id: string, createdAt: number) => records.get(id)?.createdAt === createdAt ? records.get(id)?.persona : undefined,
     subscribePersonaChanges: () => () => {},
   } as unknown as Context['dshBots']);
@@ -122,6 +124,41 @@ async function withFixture(run: (value: Awaited<ReturnType<typeof fixture>>) => 
 }
 
 describe('Bot preset context using the published scope and tool services', () => {
+  it('shadows native parent-report instructions only on reserved group callers and releases the override on unload', () => withFixture(async f => {
+    const { ctx } = f;
+    const native = 'When you finish, use send_message to send a self-contained result.';
+    const remove = ctx.systemPrompt.context({ name: 'subagent:identity', required: true,
+      order: ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'), interpolate: false, text: native });
+    const preset = await f.preset('alpha'), main = f.agent(preset.key), child = f.agent(preset.key);
+    Object.assign(child.subject.session.header, { parentSession: 'group-root', agentPreset: 'bot-alpha' });
+    workerReservations.set(child.subject.session.id, { rootId: 'group-root', presetId: 'bot-alpha', childId: child.subject.session.id,
+      turnId: 'turn', deliveryId: 'delivery', audience: [], isActive: () => true });
+    const identity = async (subject: Agent) => (await ctx.systemPrompt.assemble({ scope: subject, agent: subject }))
+      .contexts.filter(context => context.name === 'subagent:identity').map(context => context.text);
+    try {
+      await main.announce(); await child.announce();
+      expect(await identity(main.subject)).toEqual([native]);
+      expect(await identity(child.subject)).toEqual([expect.stringContaining('The caller collects it automatically')]);
+      await preset.plugin.dispose();
+      expect(await identity(child.subject)).toEqual([native]);
+    } finally { workerReservations.delete(child.subject.session.id); remove(); }
+  }));
+  it('describes only available kinds of background work and honors Supergroup routing', async () => withFixture(async f => {
+    const preset = await f.preset('beta'), session = f.agent(preset.key); await session.announce();
+    const offered = new Set(['bot_delegate', 'subagent']);
+    const visible = vi.spyOn(toolCatalog, 'offersCatalogTool').mockImplementation((_agent, _registry, name) => offered.has(name));
+    const hint = async () => (await session.scope.ctx.systemPrompt.assemble({ scope: session.subject, agent: session.subject }))
+      .sections.find(section => section.name === 'dsh-bot:background-work')?.text ?? '';
+    try {
+      expect(await hint()).toContain('targetBotId=beta');
+      f.ctx.provide('dshBotCollaboration', { enabled: () => true } as unknown as Context['dshBotCollaboration']);
+      const both = await hint(); expect(both).toContain('Use subagent'); expect(both).toContain('Use bot_delegate');
+      expect(both).not.toContain('targetBotId=beta');
+      offered.delete('bot_delegate');
+      const researchOnly = await hint(); expect(researchOnly).toContain('Use subagent'); expect(researchOnly).not.toContain('bot_delegate');
+      offered.clear(); expect(await hint()).toBe('');
+    } finally { visible.mockRestore(); }
+  }));
   it('hides and denies an assigned same-layer MCP tool while preserving sibling tools', async () => withFixture(async f => {
     const record = f.records.get('beta'); if (!record) throw new Error('Missing beta');
     record.tools.deny = ['mcp__fixture__blocked'];
@@ -166,14 +203,15 @@ describe('Bot preset context using the published scope and tool services', () =>
       .find((section) => section.name === 'dsh-bot:home')?.text;
     for (const subject of [first.subject, second.subject]) {
       const guidance = await text(subject);
-      expect(guidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home"; put your files there.');
-      expect(guidance).toContain('Bots share this root without isolation');
-      expect(guidance).toContain('writes outside it follow native permissions and approval');
+      expect(guidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home".');
+      expect(guidance).toContain('Bots share the root "/fixture/dsh-bot/bots" without isolation');
+      expect(guidance).toContain('File access follows native permissions and approval');
       expect(guidance).not.toMatch(/\p{Script=Han}/u);
     }
-    expect(await text(first.subject)).toContain('Your cwd is the shared Bots root "/fixture/dsh-bot/bots".');
-    expect(await text(second.subject)).toContain('Your cwd is "/fixture/user-workspace"; the shared Bots root is "/fixture/dsh-bot/bots".');
-    expect(await text(second.subject)).not.toContain('Your cwd is the shared Bots root');
+    // The native directory service projects the effective cwd on every request.
+    // A Bot's persistent prompt must not pin the session's original directory.
+    expect(await text(second.subject)).toContain('native current working directory');
+    expect(await text(second.subject)).not.toContain('/fixture/user-workspace');
     expect(ensureHome).toHaveBeenCalledTimes(2);
     await first.scope.dispose();
     expect(await text(first.subject)).toBeUndefined();
@@ -791,6 +829,47 @@ describe('Bot preset context using the published scope and tool services', () =>
 });
 
 describe('group override model precedence', () => {
+  it.each(['unset', 'different', 'no choice'])('checks Sidekick against the reserved group route with Bot default %s', async kind =>
+    withFixture(async ({ ctx, records, preset, agent }) => {
+      const record = records.get('alpha'); if (!record) throw new Error('Missing alpha');
+      record.builtinRole = 'sidekick';
+      if (kind === 'different') record.model = { provider: 'bot-provider', model: 'bot-model' };
+      const child = agent((await preset('alpha')).key), { subject } = child;
+      const route = { provider: 'group-provider', model: 'group-model' };
+      const select = vi.fn();
+      Object.assign(subject, { model: { select, current: () => route } });
+      Object.assign(subject.session.header, { parentSession: 'group-root', agentPreset: 'bot-alpha' });
+      let task = 'Write a summary';
+      Object.assign(subject.session, { snapshotEvents: () => [
+        { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: task }] } },
+        { type: 'user/message', data: { source: { kind: 'runtime-context' }, content: [{ type: 'text', text: 'Host' }] } },
+      ] });
+      let active = true;
+      workerReservations.set(subject.session.id, { rootId: 'group-root', presetId: 'bot-alpha', childId: subject.session.id,
+        turnId: 'turn', deliveryId: 'delivery', audience: [], agent: subject, isActive: () => active,
+        modelSelection: kind === 'no choice' ? undefined : route });
+      const run = async (selected = route) => {
+        const stream = subject.ctx.waterfall(ctx.llm, 'llm/stream',
+          { sessionId: subject.id, ...selected, messages: [] } as GenerateOptions, async function* () {});
+        for await (const _chunk of stream) { /* drain the stream through the route guard */ }
+      };
+      try {
+        await child.announce();
+        await ctx.serial(scopeTarget(subject, subject), 'agent/status', { agent: subject, status: 'running' });
+        expect(select).not.toHaveBeenCalled();
+        if (kind === 'no choice') {
+          await expect(run()).rejects.toThrow('Choose a model for Sidekick');
+          return;
+        }
+        await expect(run()).resolves.toBeUndefined();
+        await expect(run({ ...route, provider: 'other' })).rejects.toThrow('other/group-model');
+        await expect(run({ ...route, model: 'other' })).rejects.toThrow('group-provider/other');
+        task = 'Use only a free model';
+        await expect(run()).rejects.toThrow('free-only');
+        task = 'Continue'; active = false;
+        await expect(run()).rejects.toThrow('Choose a model for Sidekick');
+      } finally { workerReservations.delete(subject.session.id); }
+    }));
   it.each([true, false])('applies a reserved group override only when its child lineage matches (%s)', async matches => withFixture(async ({ ctx, records, preset, agent }) => {
     const alpha = records.get('alpha'); if (!alpha) throw new Error('Missing alpha');
     alpha.model = { provider: 'bot-provider', model: 'bot-model', reasoningEffort: 'high' };

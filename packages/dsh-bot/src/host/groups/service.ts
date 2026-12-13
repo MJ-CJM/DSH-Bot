@@ -1,4 +1,5 @@
 import { digest } from '../common/operations.js';
+import { sameBot, sameGroupReaders, type BotKey } from '../../shared/identity.js';
 import { getGroupWorkerBinding, installWorkerTools, isLiveGroupWorker, workerReservations } from './worker-tool.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionSeq } from '@deepseek-ai/dsh-session';
@@ -9,7 +10,9 @@ import type { DshBotRegistry } from '../registry.js';
 
 import { groupExportReviewsDomain, type groupsDomain } from './model.js';
 import type { RelayDetailsRequest } from '../../shared/group-relay-details.js';
+import type { FlowRecord } from '../../shared/managed-flow.js';
 import { readRelayDetails } from './relay-details.js';
+import { guestDeliveryKey } from './guest-question.js';
 import { GroupState } from './state.js';
 import { GroupRoots } from './roots.js';
 import { GroupDeletionService } from './deletion.js';
@@ -76,10 +79,112 @@ export class Groups {
     await this.deletion.recover();
     await this.roots.start();
   }
+  setWorkingDirectory(...args: Parameters<GroupRoots['setWorkingDirectory']>) { return this.roots.setWorkingDirectory(...args); }
   open(...args: Parameters<GroupRoots['open']>) { return this.roots.open(...args); }
   /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
   isRoot(sessionId: string): boolean {
     return [...this.state.table('groups').entries()].some(([, group]) => group.rootSessionId === sessionId);
+  }
+  /** A worker's receipt identifies its isolated destination, even after the worker has exited. */
+  isWorkerInput(flowId: string, source: string, call: string, bot: BotKey, sessions: ReadonlySet<string>) {
+    const row = this.state.table('deliveries').get(call);
+    if (!row?.childSessionId || row.id !== call || sessions.has(source) || sessions.has(row.childSessionId) || row.inputFlowId !== flowId ||
+        row.inputFlowSessionId !== source || !sameBot(row.bot, bot)) return false;
+    const turn = this.state.table('turns').get(row.turnId);
+    const group = turn && this.state.table('groups').get(turn.group.groupId);
+    if (!turn || turn.id !== row.turnId || !group || group.id !== turn.group.groupId || group.createdAt !== turn.group.groupCreatedAt ||
+        group.supergroup || sessions.has(group.rootSessionId) || row.childSessionId === group.rootSessionId ||
+        turn.proactive || turn.ownerFollowUp) return false;
+    const guest = turn.guestQuestion;
+    if (!guest) return true;
+    // Only the second leg consumes group context. Prove its destination from the
+    // original handoff, even if the member has since left or the worker stopped.
+    const via = guest.via;
+    if (!via || row.ordinal !== 1 || call !== turn.id + ':1' || row.memberId !== via.memberId ||
+        !sameBot(row.bot, via.bot) || sameBot(row.bot, guest.bot) || row.botRevision !== via.botRevision ||
+        row.presetId !== via.presetId || turn.orderedMemberIds.length !== 2 || turn.orderedMemberIds[1] !== row.memberId) return false;
+    const first = this.state.table('deliveries').get(turn.id + ':0');
+    return !!first?.childSessionId && first.id === turn.id + ':0' && first.turnId === turn.id && first.ordinal === 0 &&
+      first.memberId === turn.orderedMemberIds[0] && first.memberId === guestDeliveryKey(guest.bot) && sameBot(first.bot, guest.bot) &&
+      first.state === 'completed' && first.answeredAt !== undefined && !!first.relayAnswerFlowId && !first.outputMessageId &&
+      first.childSessionId !== row.childSessionId && first.childSessionId !== group.rootSessionId && !sessions.has(first.childSessionId);
+  }
+  /** The guest's answer goes to a new worker, never the member's private main.
+   * Prove the destination from the retained handoff without opening its body. */
+  isWorkerRelayResult(flow: FlowRecord, bot: BotKey, sessions: ReadonlySet<string>) {
+    const e = flow.envelope;
+    if (e?.outlet !== 'group-result' || e.binding.target.kind !== 'bot' || !sameBot(e.binding.target.bot, bot)) return false;
+    const [source, call, extra] = e.binding.invocation.split('/');
+    if (!source || !call?.endsWith(':0:result') || extra !== undefined || sessions.has(source)) return false;
+    const first = this.state.table('deliveries').get(call.slice(0, -':result'.length));
+    if (!first || first.childSessionId !== source || first.acceptedAt === undefined || !sameBot(first.bot, e.binding.bot) ||
+        `${first.id}:result` !== call || first.id !== `${first.turnId}:0` || first.outputMessageId) return false;
+    const turn = this.state.table('turns').get(first.turnId), guest = turn?.guestQuestion;
+    if (!turn || turn.id !== first.turnId || turn.ownerFollowUp || turn.proactive || turn.memoryStatusOnly ||
+        !guest?.via || !sameBot(guest.via.bot, bot) || sameBot(guest.bot, bot) ||
+        turn.orderedMemberIds.length !== 2 || turn.orderedMemberIds[0] !== first.memberId || turn.orderedMemberIds[1] !== guest.via.memberId ||
+        !sameBot(guest.bot, first.bot) || first.ordinal !== 0 || first.memberId !== guestDeliveryKey(guest.bot) ||
+        e.label.readers === 'shared' || !e.label.readers.some(r => sameBot(r, guest.bot))) return false;
+    const memberId = `${turn.id}:1`, member = this.state.table('deliveries').get(memberId);
+    if (flow.state === 'delivered') {
+      return first.relayAnswerFlowId === flow.id && (!!flow.grantUse || e.label.readers.some(r => sameBot(r, bot))) &&
+        member?.id === memberId && !!member.inputFlowId && !!member.inputFlowSessionId &&
+        this.isWorkerInput(member.inputFlowId, member.inputFlowSessionId, member.id, bot, sessions);
+    }
+    // A held answer has no recipient session yet. Only its exact pending review
+    // can establish non-delivery, never an unknown or interrupted dispatch.
+    if (flow.state !== 'awaiting-approval' || flow.grantUse || member || first.state !== 'failed' ||
+        first.reasonCode !== 'export-approval-required' || first.exportFlowId !== flow.id || first.relayAnswerFlowId) return false;
+    const group = this.state.table('groups').get(turn.group.groupId);
+    return e.label.readers.length === 1 && !!group && group.id === turn.group.groupId &&
+      group.createdAt === turn.group.groupCreatedAt && !group.supergroup && !sessions.has(group.rootSessionId) &&
+      source !== group.rootSessionId;
+  }
+  /** Lookup only. A matching ID is not evidence of delivery or permission to read the answer. */
+  workerGroupHandoff(flow: FlowRecord): string | undefined {
+    const e = flow.envelope;
+    if (flow.state !== 'delivered' || e?.outlet !== 'group-result' || e.binding.target.kind !== 'group') return;
+    const [worker, call, extra] = e.binding.invocation.split('/');
+    if (!worker || !call?.endsWith(':1:result') || extra !== undefined) return;
+    const turnId = call.slice(0, -':1:result'.length);
+    if (turnId) return this.state.table('deliveries').get(`${turnId}:0`)?.relayAnswerFlowId;
+  }
+  /** Historical routing evidence only. Neither worker used the guest's private
+   * main as its execution session. The caller verifies both grants and lineage. */
+  isWorkerGroupPost(flow: FlowRecord, handoff: FlowRecord, owner: BotKey, sessions: ReadonlySet<string>): boolean {
+    const post = flow.envelope, reply = handoff.envelope;
+    if (post?.binding.target.kind !== 'group' || !reply || handoff.state !== 'delivered' ||
+        flow.id === handoff.id || this.workerGroupHandoff(flow) !== handoff.id ||
+        !sameBot(reply.binding.bot, owner) || reply.binding.userScope !== post.binding.userScope ||
+        !this.isWorkerRelayResult(handoff, post.binding.bot, sessions)) return false;
+    const call = post.binding.invocation.split('/')[1];
+    if (!call) return false;
+    const member = this.state.table('deliveries').get(call.slice(0, -':result'.length));
+    if (!member?.childSessionId || post.binding.invocation !== `${member.childSessionId}/${member.turnId}:1:result` ||
+        member.state !== 'completed' || member.stopReason !== 'completed' || member.acceptedAt === undefined ||
+        !member.childMessageId || member.joinedDeliveryId || member.relayAnswerFlowId || member.exportFlowId || member.reasonCode ||
+        !member.outputMessageId || member.outputSeq === undefined || !Number.isSafeInteger(member.outputSeq)) return false;
+    const turn = this.state.table('turns').get(member.turnId);
+    const first = this.state.table('deliveries').get(`${member.turnId}:0`);
+    if (!turn || (turn.state !== 'idle' && turn.state !== 'completed') || turn.stoppedMemberIds?.length ||
+        !turn.inputFlowId || !turn.inputFlowSessionId || sessions.has(turn.inputFlowSessionId) ||
+        !turn.inputMessageId || turn.inputSeq === undefined || member.outputSeq <= turn.inputSeq ||
+        !first?.childMessageId || first.joinedDeliveryId || first.stopReason !== 'completed' || first.outputSeq !== undefined ||
+        reply.binding.invocation !== `${first.childSessionId}/${turn.id}:0:result` ||
+        first.exportFlowId || first.reasonCode || first.answeredAt === undefined || first.answeredAt > member.acceptedAt ||
+        !first.inputFlowSessionId || sessions.has(first.inputFlowSessionId) ||
+        new Set([turn.inputMessageId, first.childMessageId, member.childMessageId, member.outputMessageId]).size !== 4 ||
+        this.state.deliveries(turn.id).length !== 2) return false;
+    // Compare the audience recorded at publication, not today's group roster.
+    const input = this.state.registry.memoryKernel?.domain.table('flows').get(turn.inputFlowId);
+    const question = input?.envelope, target = post.binding.target;
+    return input?.id === turn.inputFlowId && input.state === 'delivered' && !input.grantUse &&
+      question?.outlet === 'group-input' && question.binding.target.kind === 'group' &&
+      question.binding.invocation === `${turn.inputFlowSessionId}/${turn.id}` &&
+      question.binding.userScope === post.binding.userScope && post.label.groupCopies?.includes(input.id) === true &&
+      [target, question.binding.target].every(t => t.groupId === turn.group.groupId && t.groupCreatedAt === turn.group.groupCreatedAt) &&
+      sameGroupReaders(target.members, question.binding.target.members) &&
+      target.members.some(reader => sameBot(reader, post.binding.bot)) && !target.members.some(reader => sameBot(reader, owner));
   }
   deleteGroup(key: GroupKey, expectedRevision: number) { return this.deletion.remove(key, expectedRevision); }
   create(value: unknown) { return this.membership.create(value); }

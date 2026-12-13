@@ -7,6 +7,7 @@ import { outlets } from '../data-flow/tool-guard.js';
 import type { GroupState } from './state.js';
 import { textOf } from './model.js';
 import { projectGroupRelay } from './relay-receipts.js';
+import { permitGroupEnvelope, type GroupPermit } from './cleanup-admission.js';
 
 /** The delegated authority is bound to the exact active member generation approved by the owner. */
 export function assertRelayMember(state: GroupState, turn: GroupTurn) {
@@ -35,10 +36,13 @@ export async function releaseRelayAnswer(state: GroupState, turn: GroupTurn, gue
 }
 
 /** Read the authorized answer for this one handoff; validate the exact native source and output binding on every use. */
-export function readRelayAnswer(state: GroupState, g: GroupRecord, turn: GroupTurn, delivery: GroupDelivery) {
+export function readRelayAnswer(state: GroupState, g: GroupRecord, turn: GroupTurn, delivery: GroupDelivery,
+  viewPermit?: GroupPermit) {
   const guest = need(turn.guestQuestion), via = need(guest.via), first = need(state.table('deliveries').get(turn.id + ':0'));
   const flow = need(outlets(state.registry)), id = need(first.relayAnswerFlowId);
-  const e = flow.deliveredBotResult(id, guest.bot, via.bot);
+  const permit = viewPermit ?? (flow.kernel?.blocked ? permitGroupEnvelope(state, g, need(state.roots.get(g.id)).agent,
+    need(flow.get(id).envelope), { id, deliveryId: first.id, relayReadback: true }) : undefined);
+  const e = flow.deliveredBotResult(id, guest.bot, via.bot, permit);
   if (delivery.id !== turn.id + ':1' || delivery.memberId !== via.memberId || !sameBot(delivery.bot, via.bot) ||
     first.state !== 'completed' || first.answeredAt === undefined || !sameBot(first.bot, guest.bot) || first.outputMessageId ||
     g.archived || state.record(turn.group).membershipRevision !== turn.membershipRevision ||

@@ -39,9 +39,12 @@ const listOutput = {
 
 /** Definitions bind both the trusted Bot service and the owning Agent, never model arguments. */
 export function createMemoryTools(memory: BotMemoryService, owner: Agent, observed: (rows: MemoryRecord[]) => Promise<void> = async () => {},
-  sharedFirst = false, onSaved?: (result: { id: string; deduplicated: boolean }) => Promise<void>) {
-  const sourceChoice: Record<string, { type: 'boolean'; description: string }> = sharedFirst ? { includePrivate: { type: 'boolean',
-    description: "Only set true when the answer needs this Bot's own saved knowledge or experience. Private sources may require approval before sharing." } } : {};
+  policy: 'standard' | 'shared-first' | 'own-work' = 'standard', onSaved?: (result: { id: string; deduplicated: boolean }) => Promise<void>) {
+  const sharedOnly = (includePrivate?: boolean) => policy === 'shared-first' ? includePrivate !== true :
+    policy === 'own-work' && includePrivate === false;
+  const sourceChoice: Record<string, { type: 'boolean'; description: string }> = policy !== 'standard' ? { includePrivate: { type: 'boolean',
+    description: policy === 'own-work' ? "This question is about your own work. Includes your own readable private records by default. Set false to use published shared facts only." :
+      "Only set true when the answer needs this Bot's own saved knowledge or experience. Private sources may require approval before sharing." } } : {};
   const authorize = (exec: ToolRunContext) => {
     if (exec.agent !== owner) throw new DshBotError('bot/invalid', 'Memory tool belongs to another agent');
     exec.signal.throwIfAborted();
@@ -89,7 +92,7 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
     }),
     defineTool({
       name: 'bot_memory_search',
-      description: sharedFirst ? 'Search published shared facts relevant to the question. Prefer the supplied material first.' :
+      description: policy === 'shared-first' ? 'Search published shared facts relevant to the question. Prefer the supplied material first.' :
         "Search this Bot's private memories and published user-shared facts before asking the user again.",
       parameters: {
         ...sourceChoice,
@@ -100,12 +103,12 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
       async execute(args, exec) {
         authorize(exec);
         const { includePrivate, ...fields } = args as typeof args & { includePrivate?: boolean };
-        return memory.search(fields, exec.signal, observed, sharedFirst && includePrivate !== true);
+        return memory.search(fields, exec.signal, observed, sharedOnly(includePrivate));
       },
     }),
     defineTool({
       name: 'bot_memory_list',
-      description: sharedFirst ? "List published shared facts. An empty shared list says nothing about this Bot's private memory." :
+      description: policy === 'shared-first' ? "List published shared facts. An empty shared list says nothing about this Bot's private memory." :
         "List this Bot's private memories and published shared facts; candidates and conflicts are excluded.",
       parameters: {
         ...sourceChoice,
@@ -117,7 +120,7 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
       async execute(args, exec) {
         authorize(exec);
         const { includePrivate, ...fields } = args as typeof args & { includePrivate?: boolean };
-        return memory.list(fields, exec.signal, observed, sharedFirst && includePrivate !== true);
+        return memory.list(fields, exec.signal, observed, sharedOnly(includePrivate));
       },
     }),
     defineTool({

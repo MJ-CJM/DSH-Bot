@@ -5,7 +5,7 @@ import { createRequire } from 'node:module';
 import { Context } from '@deepseek-ai/cordis';
 import * as Gateway from '@deepseek-ai/dsh-api-gateway/client';
 import { type ConnectionHandle, installConnection } from '@deepseek-ai/dsh-client-connection/client';
-import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol';
+import { RemoteError, remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol';
 import type { RemoteResult, RemoteStreamHandle, TypertRemoteNamespaceMap } from '@deepseek-ai/dsh-typert-protocol';
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry';
 import { describe, expect, expectTypeOf, it } from 'vitest';
@@ -68,12 +68,16 @@ describe('single-source Remote contract', () => {
       }
     } finally { await ctx.fiber.dispose(); }
   });
-  it('preserves domain failures through the published Connection JSON response parser', async () => {
+  it.each([
+    new DshBotError('bot/not-found', 'Missing Bot'),
+    new RemoteError('bot/home-removal-review', 'Review the private directory before deleting it.',
+      { path: '/profile/dsh-bot/bots/test-bot/home', token: 'a'.repeat(64) }),
+    new RemoteError('bot/home-cleanup-failed', 'Cleanup incomplete', { recoveryPath: '/profile/retained-files' }),
+  ])('preserves $code details through the published Connection JSON response parser', async error => {
     const ctx = new Context();
-    const error = new DshBotError('bot/not-found', 'Missing Bot');
     let omitDetails = false;
     try {
-      expect(remoteErrorOf(error)).toMatchObject({ code: 'bot/not-found', details: {} });
+      expect(remoteErrorOf(error)).toMatchObject({ code: error.code, details: error.details });
       installConnection(ctx, {
         interactions: 'none',
         transport: {
@@ -90,10 +94,10 @@ describe('single-source Remote contract', () => {
         },
       });
       const connection = ctx.get('connection') as ConnectionHandle;
-      await expect(connection.rpc.call('/api', 'dshBot/get', { args: { id: 'missing-bot' } }))
-        .resolves.toEqual({ ok: false, error: { code: 'bot/not-found', message: 'Missing Bot', details: {} } });
+      await expect(connection.rpc.call('/api', 'dshBot/delete', { args: { id: 'test-bot' } }))
+        .resolves.toEqual({ ok: false, error: { code: error.code, message: error.message, details: error.details } });
       omitDetails = true;
-      await expect(connection.rpc.call('/api', 'dshBot/get', { args: { id: 'missing-bot' } }))
+      await expect(connection.rpc.call('/api', 'dshBot/delete', { args: { id: 'test-bot' } }))
         .rejects.toThrow('invalid server-response failure');
     } finally { await ctx.fiber.dispose(); }
   });
@@ -309,6 +313,12 @@ describe('single-source Remote contract', () => {
       .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: false } });
     expect(input('delete', { id: 'test-bot', options: { deleteHome: true } }))
       .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: true } });
+    const reviewed = { reviewedHome: 'a'.repeat(64), deleteHome: true, expectedCreatedAt: 123, expectedUpdatedAt: 456 };
+    expect(input('delete', { id: 'test-bot', options: reviewed }))
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, ...reviewed } });
+    for (const override of [{ deleteHome: false }, { expectedCreatedAt: undefined }, { expectedUpdatedAt: undefined }, { reviewedHome: 'typo' }]) {
+      expect(() => input('delete', { id: 'test-bot', options: { ...reviewed, ...override } })).toThrow();
+    }
     expect(() => input('list', { unknown: true })).toThrow();
     expect(() => input('get', { id: '../escape' })).toThrow();
     expect(() => input('create', { input: { id: 'test-bot', name: 'Bot', unexpected: true } })).toThrow();
@@ -423,10 +433,13 @@ describe('Groups portable recipe Remote contract', () => {
     deleteGroup: { args: { group: key, expectedRevision: 1 }, valid: true, invalid: { deleted: true } },
     getExportApprovalSettings: { args: { group: key }, valid: { groupRevision: 1, membershipRevision: 1,
       readers: bots.map(bot => ({ bot, name: bot.botId })), eligibleBots: bots, enabledBots: [], canEnable: true }, invalid: { canEnable: true } },
+    revokeRelayApproval: { args: { group: key, guest: bots[0], via: bots[1], expectedRevision: 1, expectedMembershipRevision: 1 }, valid: group, invalid: { ...group, authority: {} } },
     setExportApproval: { args: { group: key, bot: bots[0], enabled: true, expectedRevision: 1, expectedMembershipRevision: 1 }, valid: group, invalid: { ...group, authority: {} } },
     getRelayDetails: { args: { request: { kind: 'receipt', messageId: 'marker', nativeId: 'native', sessionId: 'session' } },
       valid: { sender: 'A', guest: 'B', answer: { state: 'readable', text: 'answer' } },
       invalid: { sender: 'A', guest: 'B', answer: { state: 'restricted', text: 'private' } } },
+    setWorkingDirectory: { args: { group: key, expectedCwd: '/fixture', path: '/project' },
+      valid: { sessionId: group.rootSessionId, cwd: '/project' }, invalid: { sessionId: group.rootSessionId, cwd: 'relative' } },
     closeStaleExports: { args: { group: key, expectedMembershipRevision: 1 }, valid: { closed: 2 }, invalid: { closed: -1 } },
     setConcurrency: { args: { group: key, input: { concurrentMembers: 6, expectedConcurrentMembers: null } },
       valid: { ...group, concurrentMembers: 6 }, invalid: { ...group, concurrentMembers: 17 } },
@@ -442,7 +455,7 @@ describe('Groups portable recipe Remote contract', () => {
     expect(GROUPS_REMOTE.descriptors.map(row => `${row.namespace}/${row.method}`)).toEqual(Object.keys(groupsSpec.methods));
     expect(GROUPS_REMOTE.descriptors.map(row => row.method).sort()).toEqual(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
       'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
-      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'setConcurrency'].sort());
+      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'setConcurrency', 'setWorkingDirectory'].sort());
     for (const [name, value] of Object.entries(cases)) {
       const method = GROUPS_REMOTE.methods[`dshBot.groups/${name}`];
       if (!method) throw new Error(`Missing Groups method ${name}`);

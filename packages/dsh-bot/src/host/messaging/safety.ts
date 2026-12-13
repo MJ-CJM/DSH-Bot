@@ -69,7 +69,7 @@ export class MessagingSafety implements MessagingAuthorization {
           return 'Teammate turns can only use this Bot’s communication, question card and private memory lookup tools';
       };
       const wakeOff = ctx.on('agent/pre-step', async (payload, next) =>
-        withoutWakeControls(payload.messages, await next()));
+        withoutWakeControls(payload.messages, await next(), payload.agent));
       const off = ctx.on('tools/pre-execute', async (exec, next) => {
         const denied = reason(exec);
         return denied ? { kind: 'deny', reason: denied } : next();

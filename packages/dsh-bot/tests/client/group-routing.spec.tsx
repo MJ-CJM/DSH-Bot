@@ -66,15 +66,65 @@ it.each(['unavailable', 'malformed', 'generation', 'stale-directory', 'missing-s
 
 it('routes an automatic group from fresh identity with an empty directory and preserves exact work CAS', async () => {
   const f = setup(), current = f.automatic();
+  current.work.turnIds = ['previous-turn'];
   const sendGroupInput = vi.fn(async () => ({ ok: true, value: { view: current,
     receipt: { operationId: f.request.operationId, digest: 'digest', messageId: 'input-2', expectedRevision: 1, state: 'queued' } } }));
   f.ctx.provide('remote.dshBotSupergroup', { byGroup: async () => ({ ok: true, value: current }), sendGroupInput } as never);
   try {
-    await f.actions.send(f.key, f.request);
+    expect(await f.actions.send(f.key, f.request)).toEqual({});
     expect(f.send).not.toHaveBeenCalled();
     expect(sendGroupInput).toHaveBeenCalledExactlyOnceWith({ group: f.key, workId: 'work', expectedRevision: 1,
       operationId: f.request.operationId, text: f.request.text, memberIds: [] });
   } finally { await f.close(); }
+});
+
+it('selects the exact accepted input when a later question has already started', async () => {
+  const f = setup(), current = f.automatic();
+  current.work.turnIds = ['matched', 'newer'];
+  f.data.turns.push({ id: 'matched', group: f.key, inputMessageId: 'confirmed-input', inputSeq: 7, operationId: 'worker-op',
+    requestDigest: 'digest', createdAt: 1, updatedAt: 1, revision: 1, schemaVersion: 1, membershipRevision: 1,
+    orderedMemberIds: ['member:alpha'], mode: 'natural', contextThroughSeq: 6, protocol: 2,
+    state: 'completed', automaticExecutions: 0, continuationAllowance: 32 });
+  const sendGroupInput = async () => ({ ok: true, value: { view: current, receipt: {
+    operationId: f.request.operationId, digest: 'digest', messageId: 'confirmed-input', seq: 7, expectedRevision: 1, state: 'completed' } } });
+  f.ctx.provide('remote.dshBotSupergroup', { byGroup: async () => ({ ok: true, value: current }), sendGroupInput } as never);
+  try {
+    expect(await f.actions.send(f.key, f.request)).toEqual({ turnId: 'matched' });
+  } finally { await f.close(); }
+});
+
+it.each(['stored', 'wrong-operation', 'wrong-work', 'wrong-revision'] as const)
+('keeps the original operation on retry after an unconfirmed %s group input receipt', async scenario => {
+  const f = setup(), current = f.automatic();
+  const received = structuredClone(current);
+  if (scenario === 'wrong-work') received.work.id = 'other-work';
+  const sendGroupInput = vi.fn(async () => ({ ok: true, value: { view: received,
+    receipt: { operationId: scenario === 'wrong-operation' ? 'other-input' : f.request.operationId, digest: 'digest', messageId: 'new-input',
+      expectedRevision: scenario === 'wrong-revision' ? 99 : 1, state: scenario === 'stored' ? 'stored' : 'queued' } } }));
+  f.ctx.provide('remote.dshBotSupergroup', { byGroup: async () => ({ ok: true, value: current }), sendGroupInput } as never);
+  try {
+    await expect(f.actions.send(f.key, f.request)).rejects.toThrow();
+    current.work.revision++;
+    await expect(f.actions.send(f.key, f.request)).rejects.toThrow();
+    expect(sendGroupInput).toHaveBeenLastCalledWith(expect.objectContaining({ operationId: f.request.operationId, expectedRevision: 1 }));
+    expect(f.actions.draft(f.data.group.rootSessionId).text).toBe(f.request.text);
+    expect(f.send).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it('keeps stale generations out of both group views and quoted messages, then refreshes the exact group', async () => {
+  const f = setup(), panel = f.actions.createView(f.key), conversation = f.actions.messageView(f.key);
+  try {
+    f.data.group.createdAt++;
+    await Promise.all([panel.refresh(), conversation.refresh()]);
+    expect(panel.getSnapshot().view).toBeUndefined();
+    expect(conversation.getSnapshot().view).toBeUndefined();
+    await expect(f.actions.quotedMessage(f.key, 'historic-beta')).rejects.toThrow();
+    f.data.group.createdAt = f.key.groupCreatedAt;
+    await Promise.all([panel.refresh(), conversation.refresh()]);
+    expect(panel.getSnapshot().view?.group.createdAt).toBe(f.key.groupCreatedAt);
+    expect(conversation.getSnapshot().view?.group.createdAt).toBe(f.key.groupCreatedAt);
+  } finally { panel.dispose(); await f.close(); }
 });
 
 it('does not dispatch after native takeover or navigation cancels a pending route read', async () => {

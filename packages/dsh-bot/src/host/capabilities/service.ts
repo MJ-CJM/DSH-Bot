@@ -20,7 +20,7 @@ export class Capabilities {
   private queue = new Serial();
   constructor(private ctx: Context, private registry: DshBotRegistry) {}
   close() { return this.queue.close(); }
-  async request(input: z.input<typeof capabilityRequest>) {
+  async request(input: z.input<typeof capabilityRequest>, signal?: AbortSignal) {
     const r = parse(capabilityRequest, input);
     return this.queue.run(async () => {
       const llm = this.ctx.get('llm');
@@ -40,6 +40,21 @@ export class Capabilities {
       }
       const bot = await this.registry.get(r.bot.botId);
       if (bot.createdAt !== r.bot.botCreatedAt) throw new OperationError('conflict');
+      if (r.action === 'setWorkingDirectory' || r.action === 'directoryAccess') {
+        const mains = this.registry.mainSessions, id = SessionId(r.sessionId);
+        if (!mains || mains.boundSessionId(bot.id, bot.createdAt) !== id) throw new OperationError('conflict');
+        const live = this.ctx.agents.get(id);
+        const resolved = live ? { agent: live } : await this.ctx.sessionController.resolveAgent(id);
+        if (!('agent' in resolved)) throw new OperationError('unavailable');
+        const { agent } = resolved;
+        if (agent.session.id !== id) throw new OperationError('conflict');
+        if (r.action === 'directoryAccess') {
+          const access = await mains.workingDirectoryAccess(agent, r.bot, r.expectedCwd);
+          return capabilityResult.parse({ kind: 'directoryAccess', sessionId: id, cwd: r.expectedCwd, access });
+        }
+        const cwd = await mains.changeWorkingDirectory(agent, r.bot, r.expectedCwd, r.path, r.allowWorkspaceWrite === true, signal);
+        return capabilityResult.parse({ kind: 'workingDirectory', sessionId: id, cwd });
+      }
       if (r.action === 'freshConversation') {
         const mains = this.registry.mainSessions; if (!mains) throw new OperationError('unavailable');
         const result = await mains.fresh(bot.id, bot.createdAt, r.expectedSessionId);

@@ -67,6 +67,12 @@ describe('checked caller activation lease', () => {
       const relay = createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: SessionId('group-root') },
         content: [{ type: 'text', text: 'Agent group-root sent a message: ' }, ...content] });
       expect(isAdmittedGroupInput(group.agent, relay)).toBe(true);
+      expect(isAdmittedGroupInput(group.agent, structuredClone(relay))).toBe(true);
+      const replay = createUserMessage({ source: relay.source, content: relay.content });
+      expect(isAdmittedGroupInput(group.agent, replay)).toBe(false);
+      admitGroupInput(binding, content, root.agent);
+      expect(isAdmittedGroupInput(group.agent, replay)).toBe(true);
+      expect(isAdmittedGroupInput(group.agent, relay)).toBe(true);
       expect(isAdmittedGroupInput(group.agent, { ...relay, content: [{ type: 'text', text: 'unadmitted request' }] })).toBe(false);
       expect(isAdmittedGroupInput(group.agent, { ...relay, source: { kind: 'agent-message', form: 'relay', senderSessionId: SessionId('other') } })).toBe(false);
       workerReservations.delete(binding.childId);

@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX } from '../../shared/groups.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import { OperationError } from '../common/operations.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -25,10 +26,18 @@ export async function executeRootSetup(agent: Agent, messages: readonly UserMess
   permit.completed = true;
   return true;
 }
+/** Group roots have no model. The native directory projection carries this fact to new members. */
+export function discardRootDirectoryNotices(agent: Agent) {
+  for (const message of [...agent.inbox.nextStep]) {
+    if (isWorkingDirectoryNotice(agent, message)) agent.inbox.remove(message.id);
+  }
+}
 /** Execute genuine root setup inside a native no-model turn. Callers serialize the entire idle pair. */
 export async function runRootSetup(agent: Agent, message: UserMessage, valid: () => boolean, run: () => Promise<void>) {
   await agent.whenIdle();
-  if (!valid() || agent.ctx.get('dshBotGroupSetupPermit', false) || agent.inbox.nextTurn.length || agent.inbox.nextStep.length)
+  if (!valid()) throw new OperationError('recovery-needed');
+  discardRootDirectoryNotices(agent);
+  if (agent.ctx.get('dshBotGroupSetupPermit', false) || agent.inbox.nextTurn.length || agent.inbox.nextStep.length)
     throw new OperationError('recovery-needed');
   const offset = agent.session.seq;
   const permit: SetupPermit = { agent, messageId: message.id, fingerprint: JSON.stringify(message), valid, run, consumed: false, completed: false };

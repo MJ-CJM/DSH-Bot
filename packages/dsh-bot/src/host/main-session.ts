@@ -5,16 +5,22 @@ import type {} from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 import { SessionId, type SessionHeader } from '@deepseek-ai/dsh-session';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
+import { sameBot, type BotKey } from '../shared/identity.js';
+import { directoryAccess, writableRootPolicy, directoryRevision } from './common/workspace-write-root.js';
+import { isDirectoryChange } from './common/working-directory-notice.js';
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace';
 import { z } from 'zod';
 import type { BotRecord } from '../shared/schema.js';
 import type { WorkspaceBlank } from '../shared/remote-contract.js';
 import type { DshBotRegistry } from './registry.js';
+import { OperationError } from './common/operations.js';
 import { DshBotError } from './errors.js';
 import { blankBotPreparation, getBotBinding } from './bot-context.js';
 import { assertBotRoute } from './common/model-routes.js';
 
-const bindingSchema = z.strictObject({ botId: z.string(), botCreatedAt: z.number(), sessionId: z.string() });
+const bindingSchema = z.strictObject({ botId: z.string(), botCreatedAt: z.number(), sessionId: z.string(),
+  writableDirectory: z.object({ path: z.string(), sessionCreatedAt: z.number(), directorySeq: z.number() }).optional(),
+});
 export const mainSessionDomain = defineDomain({
   name: 'dsh_bot_main_session',
   version: 1,
@@ -31,6 +37,7 @@ export class MainSessions {
   private tail: Promise<unknown> = Promise.resolve();
   private stopped = false;
   private closing?: Promise<void>;
+  private readonly writableRoots = new Map<Agent['session'], { dispose: () => void; children: Set<() => void> }>();
   private readonly pinned = new Map<string, { botId: string; name: string; title: string }>();
   private readonly naming = new Set<string>();
   private off?: () => void;
@@ -69,6 +76,94 @@ export class MainSessions {
     if (binding) return binding.botId === botId && binding.botCreatedAt === botCreatedAt;
     return true;
   }
+  releaseWritableDirectory(session: Agent['session']): void {
+    const active = this.writableRoots.get(session);
+    this.writableRoots.delete(session);
+    if (!active) return;
+    for (const release of active.children) release();
+    active.dispose();
+  }
+  private selectedDirectory(agent: Agent, owner: BotKey) {
+    const { session } = agent;
+    const grant = this.domain?.table('bindings').get(JSON.stringify([owner.botId, owner.botCreatedAt]))?.writableDirectory;
+    if (grant && grant.sessionCreatedAt === session.header.createdAt && this.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent) &&
+        grant.path === agent.ctx.get('workingDirectory')?.get(session) && grant.directorySeq === directoryRevision(session)) return grant.path;
+  }
+  /** Restore only a folder chosen by the owner for this incarnation and this exact native cd. */
+  restoreWritableDirectory(agent: Agent, owner: BotKey): void {
+    const { session } = agent;
+    if (this.writableRoots.has(session)) return;
+    const path = this.selectedDirectory(agent, owner), policy = writableRootPolicy(agent);
+    if (path && policy) this.writableRoots.set(session, { dispose: policy.registerWritableRoot(session, path), children: new Set() });
+  }
+  /** DSH registers additional roots per Session. Forward only this owner's explicit
+   * project selection, never the sandbox's aggregate roots or one-shot approvals. */
+  captureWritableDirectory(agent: Agent, owner: BotKey) {
+    const { session } = agent, active = this.writableRoots.get(session);
+    if (!active) return;
+    const path = this.selectedDirectory(agent, owner);
+    if (!path) return;
+    const authorized = () => {
+      const binding = getBotBinding(agent);
+      return !!binding && sameBot(binding, owner) && agent.ctx.get('sandboxPolicy')?.resolve({ session }).mode === 'workspace-write';
+    };
+    if (!authorized()) return;
+    const current = () => this.writableRoots.get(session) === active && authorized() && this.selectedDirectory(agent, owner) === path;
+    return { current, attach(child: Agent) {
+      if (!current() || child.session.header.parentSession !== session.id ||
+          child.ctx.get('workingDirectory')?.get(child.session) !== path) throw new OperationError('conflict');
+      if (directoryAccess(child, path) !== 'needsGrant') return () => {};
+      const dispose = writableRootPolicy(child)?.registerWritableRoot(child.session, path);
+      if (!dispose) throw new OperationError('unavailable');
+      const release = () => { if (active.children.delete(release)) dispose(); };
+      active.children.add(release);
+      return release;
+    } };
+  }
+  workingDirectoryAccess(agent: Agent, owner: BotKey, expectedCwd: string) {
+    return this.serialize(async () => {
+      if (!this.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent) ||
+          agent.ctx.get('workingDirectory')?.get(agent.session) !== expectedCwd ||
+          this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(agent.session.id)) throw new OperationError('conflict');
+      this.restoreWritableDirectory(agent, owner);
+      return directoryAccess(agent, expectedCwd);
+    });
+  }
+  changeWorkingDirectory(agent: Agent, owner: BotKey, expectedCwd: string, path: string, allowWrite: boolean, signal?: AbortSignal): Promise<string> {
+    // Use the same lock order as main recovery: binding queue, then native maintenance.
+    return this.serialize(() => agent.runMaintenance(async maintenance => {
+      const control = signal ? AbortSignal.any([signal, maintenance]) : maintenance;
+      const { session } = agent, key = JSON.stringify([owner.botId, owner.botCreatedAt]);
+      const working = agent.ctx.get('workingDirectory');
+      if (!working) throw new OperationError('unavailable');
+      const current = () => {
+        const binding = getBotBinding(agent);
+        return binding && binding.botId === owner.botId && binding.botCreatedAt === owner.botCreatedAt &&
+          this.bots.botSnapshot(owner.botId, owner.botCreatedAt) && this.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent) &&
+          !this.ctx.get('workspaceRegistry')?.archivedSessionIds.includes(session.id);
+      };
+      control.throwIfAborted();
+      if (!current() || working.get(session) !== expectedCwd) throw new OperationError('conflict');
+      const cwd = await working.set(agent, path, control);
+      if (!await this.ctx.sessions.flush(session)) throw new OperationError('unavailable');
+      control.throwIfAborted();
+      if (!current() || working.get(session) !== cwd) throw new OperationError('conflict');
+      if (!allowWrite) return cwd;
+      const table = this.domain.table('bindings'), row = table.get(key);
+      if (row?.sessionId !== session.id) throw new OperationError('conflict');
+      this.releaseWritableDirectory(session);
+      const policy = writableRootPolicy(agent);
+      const grant = policy && cwd !== session.header.cwd
+        ? { path: cwd, sessionCreatedAt: session.header.createdAt, directorySeq: directoryRevision(session) } : undefined;
+      if (!grant && !row.writableDirectory) return cwd;
+      // While maintenance excludes new model operations, stage the grant and commit the owner selection.
+      // A failed store write must not leave the newly selected path writable.
+      if (grant && policy) this.writableRoots.set(session, { dispose: policy.registerWritableRoot(session, cwd), children: new Set() });
+      try { await table.put(key, { ...row, writableDirectory: grant }); }
+      catch (error) { this.releaseWritableDirectory(session); throw error; }
+      return cwd;
+    }));
+  }
   /** Committed synchronous lookup of a Bot incarnation's persisted main session without entering queues. */
   boundMainSnapshot(botId: string, botCreatedAt: number): MainSession | undefined {
     if (this.stopped || !this.domain) return undefined;
@@ -105,6 +200,7 @@ export class MainSessions {
     this.off = this.ctx.effect(
       () =>
         this.ctx.on('session/event', (session, event) => {
+          if (isDirectoryChange(event.type)) this.releaseWritableDirectory(session);
           const pin = this.pinned.get(session.id);
           if (
             event.type !== 'session/title' ||
@@ -453,7 +549,11 @@ export class MainSessions {
         // This serialized service is the sole binding writer. Recheck after every native await.
         await table.put(key, { botId, botCreatedAt: expectedBotCreatedAt, sessionId: created.sessionId });
       } catch (error) { this.pinned.delete(created.sessionId); throw error; }
-      if (expectedSessionId) this.pinned.delete(expectedSessionId);
+      if (expectedSessionId) {
+        const old = this.ctx.sessions.get(SessionId(expectedSessionId));
+        if (old) this.releaseWritableDirectory(old);
+        this.pinned.delete(expectedSessionId);
+      }
       this.bots.invalidate();
       return { sessionId: created.sessionId };
     });
@@ -468,6 +568,7 @@ export class MainSessions {
         errors.push(error);
       }
       await this.tail.catch(() => {});
+      for (const session of this.writableRoots.keys()) this.releaseWritableDirectory(session);
       this.pinned.clear();
       this.naming.clear();
       this.repairs.clear();

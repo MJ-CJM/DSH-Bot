@@ -50,12 +50,13 @@ export const botRegistryStateSchema = z
   );
 // Browser-safe syntax validation; the Host additionally applies its platform's
 // absolute-path rules and checks the existing directory before a write.
-export const absoluteDirectorySchema = nonempty.refine(
+export const nativeDirectorySchema = z.string().refine(
   (value) =>
     !value.includes('\0') &&
     (value.startsWith('/') || /^[A-Za-z]:[\\/]/u.test(value) || /^\\\\[^\\]+\\[^\\]+/u.test(value)),
   'Expected an absolute directory path',
 );
+export const absoluteDirectorySchema = nonempty.pipe(nativeDirectorySchema);
 // JSON omits undefined properties. Canonicalize records, but not patches:
 // explicit undefined in a patch must still clear the previous optional value.
 function withoutUndefined<T>(value: T): T {
@@ -178,12 +179,21 @@ export const botPatchSchema = botPatchFields.extend({
   townCardId: botFields.shape.townCardId.nullable(),
   starterPrompt: botFields.shape.starterPrompt.nullable(),
 });
-export const botRemoveOptionsSchema = z.strictObject({
+export const botManageRemoveOptionsSchema = z.strictObject({
   deleteMemories: z.boolean().default(true),
-  deleteHome: z.boolean().default(false),
   expectedCreatedAt: timestampSchema.optional(),
   expectedUpdatedAt: timestampSchema.optional(),
 });
+export const homeRemovalReviewSchema = z.object({
+  path: z.string().min(1),
+  token: z.string().regex(/^[a-f0-9]{64}$/),
+});
+export const botRemoveOptionsSchema = botManageRemoveOptionsSchema.extend({
+  deleteHome: z.boolean().default(false),
+  reviewedHome: homeRemovalReviewSchema.shape.token.optional(),
+}).refine(options => options.reviewedHome === undefined ||
+  (options.deleteHome && options.expectedCreatedAt !== undefined && options.expectedUpdatedAt !== undefined),
+  'A reviewed private home requires deleteHome and the reviewed Bot timestamps');
 export type BotRemoveOptions = z.input<typeof botRemoveOptionsSchema>;
 
 export const memoryFields = z.strictObject({

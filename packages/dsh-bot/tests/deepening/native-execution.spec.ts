@@ -16,6 +16,11 @@ const tool = (name: string, run: () => Promise<string> = async () => 'RESULT') =
   name, description: 'Native provider double', parameters: {},
   output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }, execute: run,
 });
+const messageTool = (field: 'agent_id' | 'agent', run: () => Promise<string>) => defineTool({
+  name: 'send_message', description: 'Native message provider double',
+  parameters: { [field]: { type: 'string', required: true }, message: { type: 'string', required: true } },
+  output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] }, execute: run,
+});
 const execute = (agent: Agent, name: string, args: unknown = {}) => agent.ctx.tools.execute({ agent, name, arguments: args,
   callId: ToolCallId(crypto.randomUUID()), signal: new AbortController().signal });
 
@@ -98,12 +103,23 @@ describe('native execution: real ToolRuntime + native provider doubles + real JS
     const { agent } = f.createAgent('private'), run = vi.fn(async () => 'SENT');
     await x.flow.inherit('own-target', { readers: [alpha], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
     await x.flow.inherit('other-target', { readers: [beta], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
-    agent.ctx.tools.register(tool('send_message', run)); protectDataFlow(agent, alpha, f.registry);
+    agent.ctx.tools.register(messageTool('agent_id', run)); protectDataFlow(agent, alpha, f.registry);
     expect((await execute(agent, 'send_message', { agent_id: 'own-target', message: 'PRIVATE' })).isError).toBe(false);
     expect(x.flow.label('own-target').sourceVersions).toEqual(x.flow.label('private').sourceVersions);
     for (const id of ['other-target', 'not-registered', 'clean'])
       expect((await execute(agent, 'send_message', { agent_id: id, message: 'PRIVATE' })).isError).toBe(true);
+    expect((await execute(agent, 'send_message', { agent_id: 'own-target', agent: 'other-target', message: 'PRIVATE' })).isError).toBe(true);
     expect(run).toHaveBeenCalledTimes(1);
+  }));
+
+  it('never authorizes a name-based send_message with an unrelated legacy session ID', async () => fixture(async (x, f) => {
+    const { agent } = f.createAgent('private'), run = vi.fn(async () => 'SENT');
+    await x.flow.inherit('own-target', { readers: [alpha], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
+    agent.ctx.tools.register(messageTool('agent', run)); protectDataFlow(agent, alpha, f.registry);
+    expect(nativePolicy(agent, alpha, f.registry, x.flow).owns('send_message')).toBe(false);
+    expect((await execute(agent, 'send_message', { agent: 'lead', agent_id: 'own-target', message: 'PRIVATE' })).isError).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+    expect(x.flow.label('own-target').sourceVersions).toHaveLength(0);
   }));
 
   it('rechecks identity inside dispatch after a different execute wrapper replaces it', async () => fixture(async (_x, f) => {

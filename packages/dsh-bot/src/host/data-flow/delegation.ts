@@ -1,4 +1,4 @@
-import { reserveDelegate } from '../delegate/continuation.js';
+import { launchDelegate, reserveDelegate } from '../delegate/continuation.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -16,7 +16,7 @@ export async function startDelegate(registry: DshBotRegistry, owner: Agent, from
   const flow = outlets(registry), native = owner.ctx.get('subagents');
   if (!native) throw new Error('Native delegation unavailable');
   if (!flow) return native.startActivation(compatibleActivationSpec(spec));
-  const childId = SessionId(randomUUID()), content = JSON.stringify(spec.request.prompt);
+  const childId = SessionId(randomUUID()), prompt = structuredClone(spec.request.prompt), content = JSON.stringify(prompt);
   const envelope = flow.draft('delegate-input', from, owner.session.id, call, { kind: 'bot', bot: to }, content);
   const grant = await flow.request(owner, envelope, spec.signal);
   const input = await flow.admit(envelope, grant, spec.signal);
@@ -27,8 +27,9 @@ export async function startDelegate(registry: DshBotRegistry, owner: Agent, from
   if (resultSignal?.aborted) releaseLease();
   let activation: SubagentActivation;
   try {
-    activation = await flow.dispatch(input, (_envelope, signal) =>
-      native.startActivation(compatibleActivationSpec({ ...spec, signal, childId, delivery: 'caller' })), spec.signal);
+    activation = await flow.dispatch(input, (_envelope, signal) => launchDelegate(childId, prompt, () =>
+      native.startActivation(compatibleActivationSpec({ ...spec, request: { ...spec.request, prompt },
+        signal, childId, delivery: 'caller' }))), spec.signal);
   } catch (error) { releaseLease(); throw error; }
   // The exact caller activation ends before any unchecked native resume can be admitted.
   void activation.result.finally(releaseLease).catch(() => {});

@@ -17,7 +17,8 @@ function recallFixture(text: string, visible = [1, 2], recipients = ['beta']) {
   const agent = { id: sessionId, ctx: { on, get: () => messaging }, session: {
     surface: { nodes: visible }, snapshotEvents: () => [human(1, 'ask beta'), human(2, text)],
   } } as unknown as Agent;
-  registerResultRecall(agent, {} as DshBotRegistry);
+  const memoryKernel = { blocked: false };
+  registerResultRecall(agent, { memoryKernel } as DshBotRegistry);
   const hook = on.mock.calls[0]?.[1] as (options: GenerateOptions, next: () => AsyncGenerator<unknown>) => AsyncGenerator<unknown>;
   const model = vi.fn(async function* () { yield { type: 'model' }; });
   const run = async () => {
@@ -25,7 +26,7 @@ function recallFixture(text: string, visible = [1, 2], recipients = ['beta']) {
     for await (const chunk of hook(markAgentLoopRequest({ sessionId } as GenerateOptions), model)) chunks.push(chunk);
     return chunks;
   };
-  return { agent, model, peerResult, run };
+  return { agent, model, peerResult, run, memoryKernel };
 }
 
 it.each(['他上次查到了什么？', '他查到的结果是什么？', 'What did they find out?'])(
@@ -53,4 +54,18 @@ it('does not reuse hidden requests, hidden questions or a request for a new chec
     expect(await f.run()).toEqual([{ type: 'model' }]);
     expect(f.peerResult).not.toHaveBeenCalled();
   }
+});
+
+it('uses the admitted chat instead of reading or returning a stored result during cleanup', async () => {
+  const blocked = recallFixture('他回复了什么？');
+  blocked.memoryKernel.blocked = true;
+  expect(await blocked.run()).toEqual([{ type: 'model' }]);
+  expect(blocked.peerResult).not.toHaveBeenCalled();
+  const pending = recallFixture('他回复了什么？');
+  pending.peerResult.mockImplementationOnce(async () => {
+    pending.memoryKernel.blocked = true;
+    return { status: 'completed', content: 'PRIVATE' };
+  });
+  expect(await pending.run()).toEqual([{ type: 'model' }]);
+  expect(pending.peerResult).toHaveBeenCalledOnce();
 });

@@ -68,6 +68,34 @@ it.each(['member', 'guest', 'supergroup'] as const)('allows audited native tools
   child.scope.dispose();
 }));
 
+it.each(['member', 'guest', 'supergroup'] as const)('routes %s results only through the caller while retaining native discovery and control', mode => withIntegrations(async f => {
+  const sent = vi.fn(async () => 'unexpected delivery');
+  const messageTool = (field: 'agent_id' | 'agent') => defineTool({
+    name: 'send_message', description: 'inert native message fixture',
+    parameters: { [field]: { type: 'string', required: true }, message: { type: 'string', required: true } },
+    output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] }, execute: sent,
+  });
+  f.ctx.tools.register(messageTool('agent_id'));
+  for (const name of ['list_agents', 'interrupt_agent']) f.ctx.tools.register(tool(name));
+  const child = f.createAgent(mode), sibling = f.createAgent('ordinary'), { agent } = child;
+  const { registry } = flowFixture();
+  protectWorkerCapabilities(agent, () => mode, mode);
+  protectDataFlow(agent, alpha, registry);
+  const visible = async (subject: Agent) => (await f.ctx.systemPrompt.assemble({ scope: subject, agent: subject }))
+    .tools?.map(definition => definition.name);
+  expect(await visible(agent)).toEqual(expect.arrayContaining(['list_agents', 'interrupt_agent']));
+  expect(await visible(agent)).not.toContain('send_message');
+  expect(await visible(sibling.agent)).toContain('send_message');
+  const call = (field: 'agent_id' | 'agent') => f.ctx.tools.execute({ ...exec(agent, 'send_message'),
+    arguments: { [field]: 'lead', message: 'unapproved' } });
+  expect((await call('agent_id')).isError).toBe(true);
+  const unmask = agent.ctx.tools.register(messageTool('agent'));
+  expect(await visible(agent)).not.toContain('send_message');
+  expect((await call('agent')).isError).toBe(true);
+  expect(sent).not.toHaveBeenCalled();
+  unmask(); sibling.scope.dispose(); child.scope.dispose();
+}));
+
 it.each(['memory', undefined] as const)('keeps %s workers and missing data-flow infrastructure closed', mode => withIntegrations(async f => {
   const called = vi.fn(async () => 'synthetic result'); f.ctx.tools.register(tool('web_search', called));
   const child = f.createAgent(); protectWorkerCapabilities(child.agent, () => mode, mode);

@@ -1,3 +1,5 @@
+import { cleanGroupEnvelope, type GroupPermit } from '../groups/cleanup-admission.js';
+import { cleanExchangeEnvelope } from '../memory/exchange-lease.js';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { flowBindingSchema, dataLabelSchema, type DataLabel, type FlowBinding } from '../../shared/data-flow.js';
@@ -42,11 +44,12 @@ export class EgressChecker {
     // this exact payload and endpoint. Validate every copy before requesting it.
     if (ids.length && target.kind === 'external' && !exactExternalGrant) throw new ExportAuthorizationRequired();
   }
-  check(envelope: EgressEnvelope, grant?: OnceGrant, admitted?: string, signal?: AbortSignal): void {
+  check(envelope: EgressEnvelope, grant?: OnceGrant, admitted?: string, signal?: AbortSignal, audience: readonly BotKey[] = [], permit?: GroupPermit): void {
     if (this.stopped) throw new Error('Egress checker stopped');
     signal?.throwIfAborted(); this.kernel.assertReadable(); this.kernel.assertOwnership();
     const b = flowBindingSchema.parse(envelope.binding), l = dataLabelSchema.parse(envelope.label);
-    if (this.kernel.blocked || b.userScope !== this.kernel.scope.scope.id || b.epoch !== this.kernel.epoch ||
+    if ((permit && !cleanGroupEnvelope(this.kernel, envelope, permit, !!grant)) ||
+        (!permit && this.kernel.blocked && (grant || !cleanExchangeEnvelope(this.kernel, envelope))) || b.userScope !== this.kernel.scope.scope.id || b.epoch !== this.kernel.epoch ||
       b.policyRevision !== this.kernel.policyRevision || !this.currentBot(b.bot) ||
       this.kernel.snapshot.retired.has(JSON.stringify(b.bot))) throw new Error('Stale egress identity, epoch or policy');
     if (b.target.kind === 'bot' && (!this.currentBot(b.target.bot) ||
@@ -117,6 +120,12 @@ export class EgressChecker {
     const group = b.target.kind === 'group' && b.target.members.every(key => canReadLabel(effective, key));
     const inDomain = b.target.kind === 'shared' && effective.readers === 'shared';
     if (!readable && !group && !inDomain && !grant) throw new ExportAuthorizationRequired();
+    // Audience preflight is an additional constraint. Never substitute a reader for the actual recipient.
+    for (const reader of audience) {
+      if (!this.currentBot(reader) || retired.has(JSON.stringify(reader)) || !canReadLabel(effective, reader))
+        throw new ExportAuthorizationRequired();
+      this.checkGroupCopies(effective.groupCopies ?? [], { kind: 'bot', bot: reader });
+    }
     // no-egress forbids external export unless this exact payload/destination was explicitly approved.
     if (b.target.kind === 'external' && !grant) throw new Error('Shared is not public');
   }

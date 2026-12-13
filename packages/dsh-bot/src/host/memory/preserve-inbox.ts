@@ -13,6 +13,9 @@ export function preserveInbox(agent: Agent, blocked: () => boolean) {
     const pending = new Set([...agent.inbox.nextStep, ...agent.inbox.nextTurn].map(m => m.id));
     const rows = messages.flatMap(message => {
       const row = claimed.get(message.id); claimed.delete(message.id);
+      // Onboarding owns this one-shot input. Replaying a rejected introduction
+      // can put it in front of the user's first task after its receipt has settled.
+      if (message.source.kind === 'dsh-bot-onboarding') return [];
       return row && !pending.has(message.id) ? [row] : [];
     });
     for (const target of ['next-step', 'next-turn'] as const) {

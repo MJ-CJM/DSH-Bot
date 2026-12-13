@@ -12,6 +12,7 @@ import type { BotCatalog } from './state.js';
 import type { ModelActions } from './model-catalog-state.js';
 import { createGroupCommandServices, type GroupCommandServices } from './group-commands.js';
 import { createGroupPermissionState, type GroupPermissionState } from './group-permission-state.js';
+import { GroupConversationDirectory } from './components/GroupConversationDirectory.js';
 import { GroupConversation } from './components/GroupsPanel.js';
 import { sameBot } from '../shared/identity.js';
 import { guestQuestionStatus } from './group-management.js';
@@ -95,9 +96,9 @@ export function selectGroupComposer(owner: Pick<ComposerChainProps, 'sessionId'>
   return actions.catalog.getSnapshot().groups.some(row => row.group.rootSessionId === id) ||
     (preset === GROUP_ROOT_PRESET && id.startsWith(GROUP_ROOT_SESSION_PREFIX)) ? { sessionId: id } : null;
 }
-export function WorkspaceGroupComposer({ matched, actions, bots, models, createPermissionState, commandServices, executionBridge, managementViews = defaultGroupManagementViews, onOpenSession, t }: {
+export function WorkspaceGroupComposer({ matched, actions, bots, models, directoryContext, createPermissionState, commandServices, executionBridge, managementViews = defaultGroupManagementViews, onOpenSession, t }: {
   executionBridge?: ExecutionBridge; commandServices?: GroupCommandServices; managementViews?: GroupManagementViewStore;
-  matched: { sessionId: string }; actions: GroupActions; bots: BotCatalog; models?: ModelActions;
+  directoryContext?: Context; matched: { sessionId: string }; actions: GroupActions; bots: BotCatalog; models?: ModelActions;
   createPermissionState?(rootSessionId: string): GroupPermissionState; onOpenSession(id: string): Promise<void>;
 } & PropsLocale<'dsh-bot'>) {
   const state = useSyncExternalStore(actions.catalog.subscribe, actions.catalog.getSnapshot);
@@ -131,6 +132,8 @@ export function WorkspaceGroupComposer({ matched, actions, bots, models, createP
   // Group roots run native setup with no model content. Hide only the empty
   // process row in this conversation. Member/standard chats keep native details.
   return <GroupConversation key={matched.sessionId} workspace executionBridge={executionBridge} summary={group} actions={actions} models={models} commandServices={commandServices}
+    directoryControl={directoryContext && !group.group.archived && !group.group.supergroup && group.group.state === 'ready' ?
+      <GroupConversationDirectory key={matched.sessionId} ctx={directoryContext} group={group.group} actions={actions} t={t} /> : undefined}
     permissionState={permissionState?.rootSessionId === matched.sessionId ? permissionState : undefined}
     bots={botState.entries.map(row => row.bot)} expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={onOpenSession} t={t} />;
 }
@@ -238,7 +241,7 @@ export function registerWorkspaceGroups(ctx: Context, actions: GroupActions, bot
       const preset = owner.sessionId ? sessions?.list?.getSnapshot().byId[owner.sessionId]?.projectionValues?.agentPreset : undefined;
       return selectGroupComposer(owner, actions, preset ?? undefined);
     },
-  }, (props: { matched: { sessionId: string } } & PropsLocale<'dsh-bot'>) => <WorkspaceGroupComposer {...props} executionBridge={executionBridge} managementViews={managementViews} actions={actions} bots={bots} models={models} createPermissionState={createPermissionState} commandServices={commandServices} onOpenSession={onOpenSession} />)), 'dsh-bot: group workspace composer');
+  }, (props: { matched: { sessionId: string } } & PropsLocale<'dsh-bot'>) => <WorkspaceGroupComposer {...props} directoryContext={ctx} executionBridge={executionBridge} managementViews={managementViews} actions={actions} bots={bots} models={models} createPermissionState={createPermissionState} commandServices={commandServices} onOpenSession={onOpenSession} />)), 'dsh-bot: group workspace composer');
   ctx.inject(['uiConversation'], scope => {
     if (typeof scope.uiConversation.events?.register !== 'function') return;
     scope.effect(() => scope.slots.inject('conversation.chat.node', () => scope.effect(function* () {

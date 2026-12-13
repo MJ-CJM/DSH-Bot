@@ -3,6 +3,7 @@ import type { FlowEnvelope } from '../../shared/managed-flow.js';
 import { sameBot } from '../../shared/identity.js';
 import { digest } from '../common/operations.js';
 import { outlets } from '../data-flow/tool-guard.js';
+import { readRecoveredRelayResult } from './cleanup-admission.js';
 import { audience } from './data-flow.js';
 import { sameGroupReaders } from './model.js';
 import type { GroupRoot, GroupState } from './state.js';
@@ -35,7 +36,8 @@ export async function recoverRelayDecisions(state: GroupState, group: GroupRecor
       recovered = { state: 'failed', reasonCode: 'export-approval-required', exportFlowId: row.id, stopReason: 'completed' };
     } else if (row?.state === 'delivered' && row.envelope && guest) {
       try {
-        const e = flow.deliveredBotResult(row.id, d.bot, via.bot);
+        const e = flow.kernel.blocked ? readRecoveredRelayResult(state, group, turn, d, row.id)
+          : flow.deliveredBotResult(row.id, d.bot, via.bot);
         const msg = JSON.parse(e.content) as { source?: { kind?: string; turnId?: string; memberId?: string; guestReply?: boolean } };
         if (msg.source?.kind === 'dsh-bot-group' && msg.source.turnId === turn.id && msg.source.memberId === d.memberId && msg.source.guestReply)
           recovered = { state: 'completed', answeredAt: d.answeredAt ?? d.endedAt ?? turn.updatedAt, relayAnswerFlowId: row.id,

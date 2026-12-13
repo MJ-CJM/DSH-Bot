@@ -27,7 +27,7 @@ export function memberReasoning(snapshot: ChatSnapshot | undefined) {
  * never starts or resumes an Agent. Shares the statistics reference when present.
  */
 export function useMemberChat(bridge: ExecutionBridge, parentId: string, childId: string, readyToRead: boolean) {
-  const [source, setSource] = useState<{ childId: string; value: Source }>();
+  const [source, setSource] = useState<{ parentId: string; childId: string; value: Source }>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setSource(undefined); setFailed(false);
@@ -40,12 +40,19 @@ export function useMemberChat(bridge: ExecutionBridge, parentId: string, childId
           const statistics = bridge.statistics.source(parentId, childId);
           const update = () => {
             if (!alive) return;
-            const current = statistics.getSnapshot();
-            if (current.state === 'unavailable') { setFailed(true); return; }
-            if (!current.binding) return;
-            const conversation = bridge.ctx.get('uiConversation');
-            if (!conversation) { setFailed(true); return; }
-            setSource({ childId, value: conversation.binding(current.binding).target('chat') });
+            // A retained session can lose its binding and recover without a remount.
+            // Stop projecting old errors immediately, but keep the statistics subscription.
+            try {
+              const current = statistics.getSnapshot();
+              if (current.state !== 'ready' || !current.binding) {
+                setSource(undefined); setFailed(current.state === 'unavailable'); return;
+              }
+              const conversation = bridge.ctx.get('uiConversation');
+              if (!conversation) throw new Error('Conversation service unavailable');
+              const value = conversation.binding(current.binding).target('chat');
+              setSource(previous => previous?.value === value ? previous : { parentId, childId, value });
+              setFailed(false);
+            } catch { setSource(undefined); setFailed(true); }
           };
           const off = statistics.subscribe(update); update();
           return () => { alive = false; off(); };
@@ -60,14 +67,14 @@ export function useMemberChat(bridge: ExecutionBridge, parentId: string, childId
           const conversation = bridge.ctx.get('uiConversation');
           if (!conversation) throw new Error('Conversation service unavailable');
           const value = conversation.binding(reference.binding).target('chat');
-          setSource({ childId, value });
+          setSource({ parentId, childId, value });
         }).catch(() => { if (alive) setFailed(true); });
         return () => { alive = false; reference.release(); };
       } catch { if (alive) setFailed(true); return () => { alive = false; }; }
     }, 'dsh-bot: member reasoning projection');
     return () => { alive = false; release(); };
   }, [bridge, parentId, childId, readyToRead]);
-  const current = readyToRead && source?.childId === childId ? source.value : empty;
+  const current = readyToRead && source?.parentId === parentId && source.childId === childId ? source.value : empty;
   const snapshot = useSyncExternalStore(current.subscribe, current.getSnapshot);
   return { snapshot, failed };
 }

@@ -65,6 +65,40 @@ it.each(['en', 'zh'] as const)('%s roster includes disabled and deleted Bots, re
   } finally { await f.dispose(); }
 });
 
+it('renders and saves the same draft order, preserving a moved member’s place on undo', async () => {
+  const f = await fixture();
+  const order = () => Array.from(f.element.querySelectorAll<HTMLElement>('[data-roster-member]'), row => row.dataset.rosterMember);
+  try {
+    await click(required(f.element.querySelector<HTMLButtonElement>('[data-roster-member="alpha"] button:nth-of-type(2)')));
+    expect(order()).toEqual(['beta', 'alpha', 'gamma']);
+    await f.remove('alpha'); await f.remove('beta');
+    await f.remove('alpha'); await f.remove('beta');
+    expect(order()).toEqual(['beta', 'alpha', 'gamma']);
+    await click(button(f.element, f.t('integrations.save')));
+    expect(required(f.remote.editMembers.mock.calls[0])[1]).toMatchObject({
+      members: ['beta', 'alpha', 'gamma'].map(botId => ({ botId, botCreatedAt: 1 })),
+    });
+  } finally { await f.dispose(); }
+});
+
+it('keeps a removed identity distinct from a replacement with the same Bot id', async () => {
+  const f = await fixture('en', (_data, records) => {
+    records.splice(2, 2, { ...bot({ id: 'gamma', name: 'Gamma' }), createdAt: 2 });
+  });
+  try {
+    await f.remove('gamma');
+    await click(button(f.element, f.t('groups.roster.add')));
+    const rows = f.element.querySelectorAll('[data-roster-member="gamma"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.textContent).toContain(f.t('groups.roster.pendingRemove'));
+    expect(rows[1]?.textContent).toContain(f.t('groups.roster.pendingAdd'));
+    await click(button(f.element, f.t('groups.roster.confirmAddSave')));
+    expect(required(f.remote.editMembers.mock.calls[0])[1]).toMatchObject({
+      historyConfirmed: true, members: [expect.anything(), expect.anything(), { botId: 'gamma', botCreatedAt: 2 }],
+    });
+  } finally { await f.dispose(); }
+});
+
 it('pure removal stages and undoes without history consent, then saves once', async () => {
   const f = await fixture();
   try {

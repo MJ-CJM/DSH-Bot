@@ -1,3 +1,4 @@
+import { registeredTool } from '../data-flow/tool-definition.js';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import { access, constants } from 'node:fs/promises';
@@ -67,7 +68,7 @@ export class Connectors {
     const live = [...this.live].find(value => value.agent === agent && !value.stopped);
     const entry = live?.entries.get(assignmentId), definition = entry?.tools?.get(name);
     return !this.stopping && entry?.status.state === 'ready' && definition !== undefined &&
-      agent.ctx.tools.get(name, agent) === definition;
+      registeredTool(agent, name) === definition;
   }
   async assertBot(bot: BotKey) {
     const row = await this.registry.get(bot.botId);

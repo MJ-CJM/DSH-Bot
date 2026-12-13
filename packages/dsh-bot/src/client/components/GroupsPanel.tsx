@@ -9,15 +9,16 @@ import { GroupComposerInput } from './GroupComposer.js';
 import { GroupModelControl } from './GroupModelControl.js';
 import { GroupPermissionControl } from './GroupPermissionControl.js';
 import type { GroupPermissionState } from '../group-permission-state.js';
-import { Button, IconDatabaseOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconPaperclipOutlineRegular, IconPlusOutlineRegular, IconPaperPlaneOutlineRegular, IconSendOutlineRegular, IconShieldOutlineRegular, Menu, PathLabel, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, IconDatabaseOutlineRegular, IconDataOutlineRegular, IconDownloadOutlineRegular, IconPaperclipOutlineRegular, IconPlusOutlineMedium, IconPlusOutlineRegular, IconPaperPlaneOutlineRegular, IconSendOutlineMedium, IconShieldOutlineRegular, Menu, PathLabel, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
 import { availableGroupCommands, bareGroupCommand, GROUP_COMMANDS, type GroupCommandName, type GroupCommandServices } from '../group-commands.js';
 import type { GroupCommandSource } from '../group-trigger.js';
 import type { ModelActions } from '../model-catalog-state.js';
+import { stopDisplayedTurn } from '../group-member-stop.js';
 import { GroupTimeline, groupMessagePreview } from './GroupTimeline.js';
 import { GroupDirectory } from './GroupDirectory.js';
 import { GroupDeleteDialog } from './GroupDeleteDialog.js';
 import { GroupMembersView, GroupOverview } from './GroupOverview.js';
-import { RosterManagement } from './RosterManagement.js';
+import { RosterManagement, rosterMemberName } from './RosterManagement.js';
 import { memoryOnlyIntent, singleMemoryReference } from '../../shared/group-memory-intent.js';
 import { isGroupDelegation, matchAddressedBot, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
 import { resolveGroupMentions } from '../group-mentions.js';
@@ -39,7 +40,7 @@ import {
 } from '../../shared/groups.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
 import { utf8Bytes, type BotRecord } from '../../shared/schema.js';
-import { GroupRouteUnavailable, type GroupActions, type GroupDraft, unwrapGroup } from '../groups-state.js';
+import { checkedGroupView, GroupRouteUnavailable, type GroupActions, type GroupDraft, unwrapGroup } from '../groups-state.js';
 import { formatBytes } from '../format-bytes.js';
 import { formatList } from '../format.js';
 import { BotAvatar } from './BotAvatar.js';
@@ -662,6 +663,7 @@ export function GroupRosterEditor(props: {
 
 export function GroupConversation({
   workspace = false,
+  directoryControl,
   executionBridge,
   models,
   permissionState,
@@ -675,6 +677,7 @@ export function GroupConversation({
   t,
 }: {
   workspace?: boolean;
+  directoryControl?: ReactNode;
   executionBridge?: ExecutionBridge;
   models?: ModelActions;
   permissionState?: GroupPermissionState;
@@ -734,22 +737,26 @@ export function GroupConversation({
       if (frame !== undefined) cancelAnimationFrame(frame);
     };
   }, [actions, focusRequest, focusMessageId, groupId, groupCreatedAt]);
-  const readSeq = view?.messages.at(-1)?.seq;
+  const readSeq = view?.messages.at(-1)?.seq, readRevision = view?.readRevision;
   useEffect(() => {
-    if (!view?.unread || readSeq === undefined || document.visibilityState === 'hidden') return;
-    let active = true;
-    void actions
-      .remote()
-      .markRead(groupKey(view.group), readSeq, view.readRevision)
-      .then(unwrapGroup)
-      .then(async () => {
+    if (!view?.unread || readSeq === undefined || readRevision === undefined) return;
+    let active = true, pending = false;
+    // An unchanged background snapshot is not published again on focus.
+    const markVisible = async () => {
+      if (pending || document.visibilityState === 'hidden') return;
+      pending = true;
+      try {
+        unwrapGroup(await actions.remote().markRead({ groupId, groupCreatedAt }, readSeq, readRevision));
         if (active) await Promise.all([...(catalog ? [catalog.refresh()] : []), actions.catalog.refresh()]);
-      })
-      .catch(() => {});
+      } catch { pending = false; }
+    };
+    document.addEventListener('visibilitychange', markVisible);
+    void markVisible();
     return () => {
       active = false;
+      document.removeEventListener('visibilitychange', markVisible);
     };
-  }, [actions, catalog, readSeq, view?.unread, view?.readRevision, view?.group]);
+  }, [actions, catalog, groupId, groupCreatedAt, readSeq, readRevision, view?.unread]);
   const [mentionIssues, setMentionIssues] = useState<ReturnType<typeof resolveGroupMentions>['issues']>([]);
   const mentionAlerts = new Map(mentionIssues.map(issue => [issue.reason + ':' + issue.mention, issue]));
   const [guestIssue, setGuestIssue] = useState<'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
@@ -839,18 +846,24 @@ export function GroupConversation({
     lock.current = true;
     setBusy(true);
     setError(false);
-    actions.patchDraft(rootId, value => ({ ...value, errorCode: undefined, errorDiagnostic: undefined }));
+    actions.patchDraft(rootId, value => ({ ...value, errorCode: undefined, errorDiagnostic: undefined, checkRoster: false }));
     try {
       await work();
       await Promise.all([...(catalog ? [catalog.refresh()] : []), actions.catalog.refresh()]);
     } catch (error) {
       const diagnostic = safeErrorCode(error);
       const fallback = classifyError(error, options);
+      // Host membership validation reports "conflict" for both a deleted Bot and
+      // a replacement with the same id. Keep the original send receipt for retries.
+      const checkRoster = !automaticGroup && options.isFollowup === false &&
+        (['conflict', 'unavailable', 'group-data-blocked'] as const).some(code => hasOperationCode(error, code));
+      if (checkRoster) void catalog?.refresh();
       let finalCode: NonNullable<GroupDraft['errorCode']> = fallback;
       actions.patchDraft(rootId, value => {
         finalCode = value.errorCode ?? fallback;
         return {
           ...value,
+          checkRoster,
           errorCode: finalCode,
           errorDiagnostic: finalCode === 'send-failed' ? diagnostic : undefined,
         };
@@ -970,8 +983,7 @@ export function GroupConversation({
       setGuestIssue('groups.mentionMembersOnly'); return;
     }
     if (resolved.issues.length) { setMentionIssues(resolved.issues); return; }
-    const ambiguousRelay = addressed?.kind === 'ambiguous' && (isGroupDelegation(draft) || /^[@＠].+?\s(?:问|去问|请问|ask\b)/iu.test(draft.trim()));
-    if (addressed?.kind === 'ambiguous' && (ambiguousRelay || !/^[@＠]/u.test(draft.trimStart()) && matchAddressedBot(draft, guestCandidates) &&
+    if (addressed?.kind === 'ambiguous' && (addressed.relay || isGroupDelegation(draft) || !/^[@＠]/u.test(draft.trimStart()) && matchAddressedBot(draft, guestCandidates) &&
         !picked.some(binding => mentionTargets.some(member => member.id === binding.memberId)))) {
       setGuestIssue('groups.guest.ambiguous'); return;
     }
@@ -1117,6 +1129,11 @@ export function GroupConversation({
       </p>
     );
   const members = view.members.filter((m) => m.enabled && m.removedAt === undefined);
+  const unavailable = error && sharedDraft.checkRoster && !automaticGroup && !sharedDraft.followup
+    ? members.filter(member => view.unavailableMemberIds.includes(member.id)).map(({ bot }) => {
+        const name = rosterMemberName(view, bot, bots);
+        return name === bot.botId ? name : `${name} (${bot.botId})`;
+      }) : [];
   const lookup = (memberId: string) => {
     const m = view.members.find((m) => m.id === memberId);
     return bots.find((b) => b.id === m?.bot.botId && b.createdAt === m.bot.botCreatedAt);
@@ -1170,10 +1187,19 @@ export function GroupConversation({
         </>
       )}
       {overMemberLimit && <p role="status">{t('groups.memberLimitBlocked', { limit })}</p>}
-      {(restart || error || snapshot.error) && <p role="alert">{restart ? t('errors.restartRequired') : <>{t(error ? draftErrorText[sharedDraft.errorCode ?? 'conflict'] : 'groups.disconnected', {
+      {(restart || error || snapshot.error) && <p role="alert">{restart ? t('errors.restartRequired') : unavailable.length ? <>
+        {sharedDraft.errorCode === 'group-data-blocked' && <>{t('groups.export.dataBlocked')} </>}
+        {sharedDraft.errorCode === 'send-failed' && <>{t('groups.export.sendFailed')} </>}
+        {t('groups.sendUnavailableMembers', { members: formatList(unavailable, t('activity.locale')) })}
+        {workspace && !view.group.archived && view.group.state === 'ready' &&
+          <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => setEditing(view)}>{t('groups.roster.manage')}</Button>}
+      </> : <>{t(error ? draftErrorText[sharedDraft.errorCode ?? 'conflict'] : 'groups.disconnected', {
         limit, members: members.map(m => lookup(m.id)?.name ?? m.bot.botId).join(', '),
       })}{error && sharedDraft.errorCode === 'send-failed' && sharedDraft.errorDiagnostic ? ` (${sharedDraft.errorDiagnostic})` : ''}</>}</p>}
       {(view.reason || view.group.state !== 'ready') && <p role="alert">{t('groups.recovery')}</p>}
+      {editing && (
+        <GroupRosterEditor bots={bots} actions={actions} initial={editing} t={t} onClose={() => setEditing(undefined)} />
+      )}
       {!workspace && <>
       <h3>{view.group.name}</h3>
       <div className={styles.bar}>
@@ -1213,18 +1239,14 @@ export function GroupConversation({
       )}
       <p>{t('navigation.memberCount', { count: view.members.filter(member => member.removedAt === undefined).length })}</p>
       <GroupMembersView view={view} bots={bots} actions={actions} executionBridge={executionBridge} t={t} />
-      {editing && (
-        <GroupRosterEditor bots={bots} actions={actions} initial={editing} t={t} onClose={() => setEditing(undefined)} />
-      )}
       {(hasOlder ?? view.hasEarlier) && (
         <button
           type="button"
           disabled={busy}
           onClick={() => {
             void perform(async () => {
-              const page = unwrapGroup(
-                await actions.remote().view(groupKey(view.group), { beforeSeq: messages[0]?.seq }),
-              );
+              const key = groupKey(view.group);
+              const page = checkedGroupView(key, unwrapGroup(await actions.remote().view(key, { beforeSeq: messages[0]?.seq })));
               if (alive.current) {
                 setOlder((old) => [...page.messages, ...old]);
                 setHasOlder(page.hasEarlier);
@@ -1244,9 +1266,7 @@ export function GroupConversation({
         onExpand={onExpandTurn}
         busy={busy}
         onCancel={(turn) => {
-          void perform(async () =>
-            unwrapGroup(await actions.remote().cancel(groupKey(view.group), turn.id, turn.revision)),
-          );
+          void perform(() => stopDisplayedTurn(actions, view, turn));
         }}
         onOpenSession={onOpenSession}
         onOpenAttachment={async (messageId, attachmentId) => {
@@ -1336,16 +1356,17 @@ export function GroupConversation({
         {!workspace && <p>{t('groups.routingHint')}</p>}
         <div className={`${styles.bar} ${styles.composerFooter}`} title={t('groups.keyboardHint')}>
           <Button variant="ghost" size="sm" className={styles.attachAction} aria-label={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} title={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} aria-haspopup="listbox" aria-expanded={commandMenuOpen}
-            data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineRegular size={18} /></Button>
-          {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}
+            data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineMedium size={14} /></Button>
           {permissionState && permissionState.rootSessionId === rootId && <GroupPermissionControl state={permissionState} cwd={view.group.cwd} disabled={busy || view.group.archived || view.group.state !== 'ready'} openRequest={permissionOpen || undefined} t={t} />}
-          <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>
+          {directoryControl}
+          {!directoryControl && <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>}
+          {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}
           <div className={styles.sendActions}>
           <Button variant="primary" size="sm" className={styles.sendAction} aria-label={t('groups.send')} title={t('groups.send')}
             type="submit"
             disabled={!canSend}
           >
-            {workspace ? <IconSendOutlineRegular size={18} /> : t('groups.send')}
+            {workspace ? <IconSendOutlineMedium size={16} /> : t('groups.send')}
           </Button>
           {view.group.mode !== 'natural' && <button
             type="button"

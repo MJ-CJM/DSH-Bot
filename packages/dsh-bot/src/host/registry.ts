@@ -15,7 +15,7 @@ import { MemoryManagement } from './memory/facade.js';
 import { retireShard } from './memory/shards.js';
 import { isDeepStrictEqual } from 'node:util';
 import type {} from '@deepseek-ai/dsh-workspace';
-import { Remote } from '@deepseek-ai/dsh-typert-protocol';
+import { Remote, RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { botIdSchema } from '../shared/ids.js';
 import { botKeySchema, type BotKey } from '../shared/identity.js';
 import {
@@ -27,7 +27,7 @@ import {
   botPatchSchema, botRemoveOptionsSchema, botSchema, normalizeBotPatch,
 } from '../shared/schema.js';
 import { DshBotError, parseInput } from './errors.js';
-import { validateDefaultCwd } from './home.js';
+import { HomeCleanupRecovery, HomeRemovalReview, validateDefaultCwd } from './home.js';
 import { BotMemoryService } from './memory/service.js';
 import type { ActivityListResult, ActivitySession } from '../shared/activity.js';
 import { activitySessionIdSchema } from '../shared/activity.js';
@@ -155,7 +155,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   /** Host-only, Bot-bound access to the existing domain; never open a second store.
    * Join the registry queue so unload drains accepted operations before closing it.
    */
-  memoryFor(botId: string): BotMemoryService {
+  memoryFor(botId: string, readScope?: () => ((versionId: string) => boolean) | undefined): BotMemoryService {
     this.assertReady();
     const key = parseInput(botIdSchema, botId);
     return new BotMemoryService(
@@ -167,6 +167,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
           return operation();
         }),
       this.config.memoryListLimit,
+      readScope,
     );
   }
 
@@ -585,26 +586,40 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
 
   @Remote('delete')
   async remove(id: string, options?: BotRemoveOptions): Promise<void> {
+    const owner = this.ctx.invocation?.peer.principal.kind === 'owner';
     return this.enqueue(async () => {
       const key = parseInput(botIdSchema, id);
       const fields = parseInput(botRemoveOptionsSchema, options ?? {});
+      if (fields.reviewedHome && !owner) throw new Error('Owner access required');
       const removedBot = this.stores.bots.get(key);
       if ((fields.expectedCreatedAt !== undefined && fields.expectedCreatedAt !== removedBot.createdAt)
         || (fields.expectedUpdatedAt !== undefined && fields.expectedUpdatedAt !== removedBot.updatedAt)) {
         throw new DshBotError('bot/conflict', 'Bot changed; review its current details before deleting');
       }
+      // A rejected directory cleanup must leave the Bot and its memories usable.
+      const removeHome = fields.deleteHome ? await this.homes.prepareRemoval(key, fields.reviewedHome, {
+        createdAt: removedBot.createdAt, updatedAt: removedBot.updatedAt,
+      }).catch((cause: unknown) => {
+        if (cause instanceof HomeRemovalReview) {
+          if (!owner) throw new Error('Owner access required');
+          throw new RemoteError('bot/home-removal-review', 'Review the private directory before deleting it.',
+            { path: cause.path, token: cause.token });
+        }
+        throw new DshBotError('bot/home-removal-blocked',
+          'Cannot verify the private directory for removal. Keep the directory to delete the Bot.', { cause });
+      }) : undefined;
       if (fields.deleteMemories) await this.stores.memories.removeByBot(key);
       if (this.memoryKernel) await retireShard(this.memoryKernel, { botId: key, botCreatedAt: removedBot.createdAt });
-      const removeHome = fields.deleteHome ? await this.homes.prepareRemoval(key) : undefined;
       await this.transition(key, undefined, () => this.stores.bots.remove(key, fields));
       this.unsavedRoles.delete(key);
       this.changed(key, 'remove');
       try {
         await removeHome?.();
       } catch (error) {
-        throw new DshBotError(
+        throw new RemoteError(
           'bot/home-cleanup-failed',
           'Bot was deleted, but its private home cleanup failed; its remaining private files may need manual cleanup',
+          owner && error instanceof HomeCleanupRecovery ? { recoveryPath: error.path } : {},
           { cause: error },
         );
       }

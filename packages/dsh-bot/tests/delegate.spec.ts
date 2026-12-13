@@ -73,6 +73,19 @@ async function setup(ctx: Context, root: string) {
 const args = { targetBotId: 'beta', task: 'Task only', title: 'Research' };
 
 describe('native bot delegation wrapper (native service double, real ToolRuntime/approval)', () => {
+  it('uses explicit 0.3 local activation support and refuses an ambiguous or external backend', async () => fixture(async f => {
+    f.ctx.on('approval/request', async () => 'allowed-once');
+    const origin = await f.create();
+    for (const continuable of [false, 'true', 1, undefined]) {
+      Object.assign(f.provider, { continuable });
+      expect((await f.execute(origin.agent, args)).isError).toBe(true);
+    }
+    expect(f.startActivation).not.toHaveBeenCalled();
+    Object.assign(f.provider, { continuable: true, prepareContinuable: undefined });
+    expect((await f.execute(origin.agent, args)).isError).toBe(false);
+    expect(f.startActivation).toHaveBeenCalledOnce();
+    f.settle({ output: [], stopReason: 'completed' });
+  }));
   it('denied approval starts nothing and records bilingual full task approval', async () => fixture(async f => {
     const origin = await f.create(); const approvals: unknown[] = [];
     f.ctx.on('approval/request', async request => { approvals.push(request.displayReason); return 'rejected'; });
