@@ -6,10 +6,12 @@ import { bindings } from '../src/host/data-flow/agent-binding.js';
 import { Messaging, messagingDomain } from '../src/host/messaging/service.js';
 import { MessageStore } from '../src/host/messaging/store.js';
 import { MessagingConfig } from '../src/host/messaging/config.js';
+import { historicalDisplay, reviewedHistoryResult } from '../src/host/memory/historical-exchange.js';
 import { teammateTurn } from '../src/host/messaging/safety.js';
 import { digest, need } from '../src/host/common/operations.js';
 import { Supergroup, supergroupDomain } from '../src/host/supergroup/service.js';
 import { projectGroupRelay, recoverGroupRelay, relayMarkerIssue } from '../src/host/groups/relay-receipts.js';
+import { guestDeliveryKey } from '../src/host/groups/guest-question.js';
 import type { GroupState } from '../src/host/groups/state.js';
 import type { GroupDelivery, GroupRecord, GroupTurn } from '../src/shared/groups.js';
 import type { Groups } from '../src/host/groups/service.js';
@@ -214,6 +216,45 @@ test('reads a confirmed answer only for its originating pair and exact request w
   } finally { await s.close(); }
 }));
 
+test('a historical delegation requires both exact delivered copies and a clean producer after compaction', () => withIntegrations(async f => {
+  const s = await fixture(f), { flowFixture } = await import('./deepening/managed-flow-fixture.js');
+  const ledger = await flowFixture(), kernel = ledger.f.kernel;
+  try {
+    ledger.current.set('beta', beta.botCreatedAt);
+    Object.assign(f.registry, ledger.registry());
+    for (const source of [s.input.labelSessionId, 'answer-child']) {
+      await ledger.flow.inherit(source, { readers: [alpha, beta], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });
+      const id = crypto.randomUUID();
+      await kernel.domain.table('receipts').put(id, { id, epoch: kernel.epoch, sessionId: source, state: 'read', versionIds: [] });
+    }
+    const request = await s.messaging.projectScoped(s.input), text = 'The shared answer';
+    const reply = await s.messaging.projectScoped({ ...s.input, kind: 'reply', from: beta, to: alpha,
+      requestId: request.messageId, labelSessionId: 'answer-child', content: text });
+    const records = new Map<string, NonNullable<ReturnType<typeof historicalDisplay>>>();
+    for (const event of s.displays(s.a)) {
+      if (event.type !== 'user/message') throw new Error('Expected a displayed exchange');
+      const read = () => historicalDisplay(f.ctx, s.a, alpha, kernel, event);
+      const record = need(read());
+      await kernel.domain.table('flows').put(need(record.flowId), { id: need(record.flowId), state: 'cancelled' });
+      expect(read()?.envelope.id).toBe(record.envelope.id);
+      records.set(record.envelope.id, record);
+    }
+    const result = { workId: s.input.workId, operationId: s.input.operationId, from: alpha, to: beta, deliveryMode: 'ask',
+      status: 'completed', childId: 'answer-child', actualRequest: s.input.content, result: text,
+      requestMessageId: request.messageId, replyMessageId: reply.messageId };
+    const check = (value: typeof result, session: string) => reviewedHistoryResult('bot_delegate', '{"targetBotId":"beta"}', JSON.stringify(value), records, session);
+    expect(check(result, s.a.session.id)).toBe(true);
+    expect(check(result, s.b.session.id)).toBe(false);
+    expect(check({ ...result, result: 'extra data' }, s.a.session.id)).toBe(false);
+    const receipt = crypto.randomUUID();
+    await kernel.domain.table('receipts').put(receipt, { id: receipt, epoch: kernel.epoch, sessionId: 'answer-child',
+      state: 'read', versionIds: [need(kernel.snapshot.versions.get(ledger.privateId)).versionId] });
+    const last = s.displays(s.a).at(-1);
+    if (last?.type !== 'user/message') throw new Error('Missing reply');
+    expect(historicalDisplay(f.ctx, s.a, alpha, kernel, last)).toBeUndefined();
+  } finally { await s.close(); await ledger.close(); }
+}));
+
 test('fresh result reuse rechecks both managed copies, live policy, grant status and cleanup before returning text', () => withIntegrations(async f => {
   const s = await fixture(f), { flowFixture } = await import('./deepening/managed-flow-fixture.js');
   const ledger = await flowFixture();
@@ -267,27 +308,52 @@ test('an already visible historical failure card is never returned as a result, 
   } finally { await s.close(); }
 }));
 
-test('group handoff markers follow native receipts in both mains and cannot become reusable answers after restart', () => withIntegrations(async f => {
+test.each([false, true])('group handoff markers follow both native receipts without reactivating private mains (unrelated stop %s)', stopped => withIntegrations(async f => {
   const s = await fixture(f);
+  const { flowFixture } = await import('./deepening/managed-flow-fixture.js');
+  const ledger = await flowFixture();
   const group = { id: 'group:one', createdAt: 1, rootSessionId: 'group-root', state: 'ready', membershipRevision: 1 };
   const via = { bot: alpha, memberId: 'member:a', name: 'Alpha' };
   const turn = { id: 'relay', group: { groupId: group.id, groupCreatedAt: group.createdAt }, operationId: 'relay:operation',
     membershipRevision: 1, inputMessageId: 'group-question', guestQuestion: { bot: beta, name: 'Beta', via } };
-  const recipient = { bot: beta, ordinal: 0, state: 'completed', acceptedAt: undefined as number | undefined, answeredAt: undefined as number | undefined };
-  const sender = { bot: alpha, ordinal: 1, state: 'completed', memberId: via.memberId, acceptedAt: undefined as number | undefined };
+  const recipient = { id: 'relay:0', turnId: turn.id, memberId: guestDeliveryKey(beta), bot: beta, ordinal: 0,
+    state: 'completed', acceptedAt: undefined as number | undefined, answeredAt: undefined as number | undefined };
+  const sender = { id: 'relay:1', turnId: turn.id, bot: alpha, ordinal: 1, state: 'completed', memberId: via.memberId, acceptedAt: undefined as number | undefined };
   const state = { ctx: f.ctx, registry: f.registry, startup: s.controller, record: () => group, members: () => [{ id: via.memberId, bot: alpha, enabled: true }],
     bot: async () => {}, table: (name: string) => ({ get: (key: string) => name === 'turns' ? turn : key === 'relay:0' ? recipient : sender }) };
   const marker = (kind: 'request' | 'reply') => projectGroupRelay(state as unknown as GroupState,
     group as GroupRecord, turn as GroupTurn, kind, s.controller.signal);
   try {
+    ledger.current.set('beta', beta.botCreatedAt);
+    Object.assign(f.registry, ledger.registry());
+    if (stopped) {
+      await ledger.f.bots.create({ id: 'other', name: 'Other' }, 3);
+      const { BotMemoryService } = await import('../src/host/memory/service.js');
+      await new BotMemoryService(ledger.f.store, 'other').save({ content: 'PRIVATE UNRELATED MEMORY' });
+      await ledger.f.store.removeByBot('other');
+      expect(ledger.f.kernel.blocked).toBe(true);
+    }
     f.registry.config.supergroup.enabled = false;
     await expect(marker('request')).rejects.toThrow();
     expect(s.displays(s.b)).toHaveLength(0);
     recipient.acceptedAt = Date.now();
     const spy = vi.spyOn(s.messaging, 'projectScoped');
+    const admit = vi.spyOn(ledger.flow, 'admit');
     expect(relayMarkerIssue(state as unknown as GroupState, turn as GroupTurn, recipient as GroupDelivery)).toBe('unconfirmed');
     await recoverGroupRelay(state as unknown as GroupState, group as GroupRecord, turn as GroupTurn);
     expect(spy.mock.calls[0]?.[0].labelSessionId).toMatch(/^[a-zA-Z0-9_-]+$/);
+    if (stopped) {
+      const [draft, , , permit] = need(admit.mock.calls[0]);
+      expect(permit).toBeDefined();
+      expect(() => ledger.flow.checker.check(draft)).toThrow();
+      const verify = (e: typeof draft) => ledger.flow.checker.check(e, undefined, undefined, undefined, [], permit);
+      expect(() => verify({ ...draft, content: 'unauthorized body' })).toThrow();
+      expect(() => verify({ ...draft, outlet: 'delegate-input' })).toThrow();
+      expect(() => verify({ ...draft, binding: { ...draft.binding, target: { kind: 'bot', bot: alpha } } })).toThrow();
+      group.membershipRevision++;
+      expect(() => verify(draft)).toThrow();
+      group.membershipRevision--;
+    }
     await marker('request');
     expect(relayMarkerIssue(state as unknown as GroupState, turn as GroupTurn, recipient as GroupDelivery)).toBeUndefined();
     expect(relayMarkerIssue({ ...state, ctx: { get: () => undefined } } as unknown as GroupState, turn as GroupTurn, recipient as GroupDelivery)).toBe('unavailable');
@@ -303,7 +369,14 @@ test('group handoff markers follow native receipts in both mains and cannot beco
     expect(s.displays(s.a)).toHaveLength(2);
     await s.reopen(); await marker('request'); await marker('reply');
     expect(s.displays(s.b)).toHaveLength(2); expect(s.displays(s.a)).toHaveLength(2);
+    for (const [agent, owner] of [[s.a, alpha], [s.b, beta]] as const) {
+      for (const event of s.displays(agent)) {
+        if (event.type !== 'user/message') throw new Error('Missing display');
+        expect(historicalDisplay(f.ctx, agent, owner, ledger.f.kernel, event)).toBeDefined();
+      }
+    }
+    expect(admit).toHaveBeenCalledTimes(2);
     expect(s.followup).not.toHaveBeenCalled();
     expect(await s.messaging.peerResultForHumanInput(s.a, beta.botId)).toEqual({ status: 'missing' });
-  } finally { await s.close(); }
+  } finally { await s.close(); await ledger.close(); }
 }));

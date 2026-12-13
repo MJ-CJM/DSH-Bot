@@ -68,6 +68,8 @@ import {
 } from "./work.js";
 
 export const protocolVersion = 1 as const;
+// The Windows hello opens the store after a cold PowerShell DACL check.
+export const windowsDirectoryCheckTimeoutMs = 15_000;
 export const maxFrameBytes = 128 * 1024;
 // Transport bounds, not an additional user-facing capability or task store.
 export const maxReadBytes = 4 * 1024 * 1024;

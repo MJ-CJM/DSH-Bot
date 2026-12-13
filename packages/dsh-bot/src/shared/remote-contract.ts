@@ -148,7 +148,9 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'bot/preset-failed': Record<string, never>;
     'bot/rollback-failed': Record<string, never>;
     'bot/unavailable': Record<string, never>;
-    'bot/home-cleanup-failed': Record<string, never>;
+    'bot/home-removal-blocked': Record<string, never>;
+    'bot/home-removal-review': { path: string; token: string };
+    'bot/home-cleanup-failed': { recoveryPath?: string };
     'memory/not-found': Record<string, never>;
     'memory/too-large': Record<string, never>;
     'memory/rejected': Record<string, never>;

@@ -277,11 +277,18 @@ try {
     await otherPanel.getByRole('tab', { name: dict['botPanel.tasks'], exact: true }).click();
     const otherTasks = otherPanel.locator('[data-bot-work-list="tasks"]:visible');
     await item(otherTasks, id).waitFor();
-    const scope = async hidden => {
+    const scope = async (hidden, cleanupBlocked = false) => {
       for (const list of [tasks, otherTasks]) {
         await list.waitFor();
         if (hidden) {
-          await list.getByText(dict['workReview.emptyTasks'], { exact: true }).waitFor({ timeout: 30000 });
+          if (cleanupBlocked) {
+            // A committed stop with unverified history blocks the summary.
+            // Both tabs must remove the rows without presenting a known zero.
+            const notice = list.getByRole('status').filter({ hasText: dict['workReview.partial'] });
+            await notice.getByText(dict['workReview.dispatch'], { exact: true }).waitFor({ timeout: 30000 });
+            assert.equal(await list.locator('[data-work-pending-count]').count(), 0);
+            assert.equal(await list.getByText(dict['workReview.emptyTasks'], { exact: true }).count(), 0);
+          } else await list.getByText(dict['workReview.emptyTasks'], { exact: true }).waitFor({ timeout: 30000 });
           assert.equal(await list.locator('[data-bot-work-row]').count(), 0);
         } else await item(list, id).waitFor({ timeout: 30000 });
       }
@@ -300,7 +307,13 @@ try {
     await scope(false);
     await save('forget');
     Object.assign(result, await wait('forget-result.json'));
-    await scope(result.forget.committed);
+    const blocked = result.forget.committed && !result.forget.strong;
+    if (blocked) {
+      assert.ok(groupId, 'Private cleanup must finish verification');
+      assert.equal(result.forget.phase, 'blocked');
+      assert.ok(result.forget.reasons.includes('history'));
+    }
+    await scope(result.forget.committed, blocked);
     await other.getByText(locale === 'zh' ? '新会话' : 'New Session', { exact: true }).first().click();
     const ordinary = other.locator('[data-conversation-content]:visible:not([data-conversation-session="' + sessionId + '"]) [contenteditable="true"]:visible');
     await ordinary.first().waitFor({ timeout: 12000 });

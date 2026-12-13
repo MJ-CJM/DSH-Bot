@@ -41,7 +41,13 @@ if (mode === 'legacy-schema-cache' || mode === 'other-cache') {
   else assert.equal(cached.DSH_BOT_MODULE_VERSION, 'synthetic-stale');
   unpack();
 }
-if (mode === 'mixed') await writeFile(path('shared/schema.js'), `${await readFile(path('shared/schema.js'), 'utf8')}\n// damaged\n`);
+let damagedDigest;
+async function damageSchema() {
+  const damaged = `${await readFile(path('shared/schema.js'), 'utf8')}\n// damaged\n`;
+  await writeFile(path('shared/schema.js'), damaged);
+  damagedDigest = createHash('sha256').update(damaged).digest('hex');
+}
+if (mode === 'mixed') await damageSchema();
 if (mode === 'missing-module') await rm(path('shared/schema.js'));
 if (mode === 'link-error') {
   const name = 'host/index.js';
@@ -63,9 +69,11 @@ if (mode === 'fresh') {
   assert.equal(typeof plugin.Config, 'function'); assert.equal(typeof plugin.DshBotRegistry, 'function');
   assert.ok(plugin.inject.length > 0, 'Fresh package must link the real Host runtime');
 } else {
-  if (mode === 'replaced-entry') {
+  const loadedBeforeDamage = mode === 'replaced-entry' || mode === 'replaced-module';
+  if (loadedBeforeDamage) {
     assert.equal(typeof plugin.DshBotRegistry, 'function');
-    manifest.version = 'synthetic-other'; await writeFile(manifestPath, JSON.stringify(manifest));
+    if (mode === 'replaced-module') await damageSchema();
+    else { manifest.version = 'synthetic-other'; await writeFile(manifestPath, JSON.stringify(manifest)); }
     assert.equal(await import(`${url('index.js')}?current-install`), plugin);
   } else { assert.deepEqual(plugin.inject, []); assert.equal(plugin.DshBotRegistry, undefined); }
   let touched = 0;
@@ -73,11 +81,16 @@ if (mode === 'fresh') {
   const restart = error => {
     assert.match(error.message, /请完全退出并重新打开 DSH/);
     assert.match(error.message, /Fully quit and reopen DSH/);
+    if (damagedDigest) {
+      assert.ok(error.message.includes('lib/shared/schema.js'));
+      assert.ok(error.message.includes(`expected ${manifest.files['shared/schema.js']}`));
+      assert.ok(error.message.includes(`actual ${damagedDigest}`));
+    }
     assert.doesNotMatch(error.message, /SyntaxError|syntheticMissingExport|ENOENT/);
     assert.equal(error.cause, undefined); return true;
   };
   assert.throws(() => plugin.apply(context, {}), restart); assert.equal(touched, 0);
-  if (mode !== 'replaced-entry') {
+  if (!loadedBeforeDamage) {
     const ctx = new Context(); let fork;
     try { await assert.rejects(async () => { fork = ctx.plugin(plugin, {}); await fork.await(); }, restart); }
     finally { await fork?.dispose(); await ctx.fiber.dispose(); }

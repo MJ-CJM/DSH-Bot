@@ -3,6 +3,8 @@ import { sameBot } from '../../shared/identity.js';
 import { digest, OperationError } from '../common/operations.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { groupRelayMarker, scopedMessageId } from '../messaging/scoped-projection.js';
+import { permitRelayMarker } from './cleanup-admission.js';
+import { guestDeliveryKey } from './guest-question.js';
 import type { GroupState } from './state.js';
 
 export const relayWorkId = (turn: GroupTurn) => `group-relay:${digest([turn.group, turn.id])}`;
@@ -13,20 +15,31 @@ export async function projectGroupRelay(state: GroupState, group: GroupRecord, t
   if (!guest || !via) throw new OperationError('invalid');
   const messaging = state.ctx.get('dshBotMessaging');
   if (!messaging) throw new OperationError('unavailable');
-  const check = async () => {
-    signal.throwIfAborted();
+  const currentReceipt = () => {
+    if (signal.aborted || state.stopped) return false;
     const current = state.record(groupKey(group));
     const stored = state.table('turns').get(turn.id);
     const received = state.table('deliveries').get(`${turn.id}:0`);
     const reply = kind === 'reply' ? state.table('deliveries').get(`${turn.id}:1`) : undefined;
     const members = state.members(current).filter(row => row.removedAt === undefined);
-    if (current.archived || current.state !== 'ready' || current.supergroup || current.membershipRevision !== turn.membershipRevision ||
-      !stored?.guestQuestion?.via || stored.group.groupId !== current.id || stored.group.groupCreatedAt !== current.createdAt ||
+    if (current.archived || current.state !== 'ready' || current.supergroup || current.rootSessionId !== group.rootSessionId ||
+      current.membershipRevision !== turn.membershipRevision || !stored?.guestQuestion?.via ||
+      stored.id !== turn.id || stored.operationId !== turn.operationId || stored.inputMessageId !== turn.inputMessageId ||
+      stored.membershipRevision !== turn.membershipRevision || stored.guestQuestion.via.memberId !== via.memberId ||
+      stored.group.groupId !== current.id || stored.group.groupCreatedAt !== current.createdAt ||
+      turn.group.groupId !== current.id || turn.group.groupCreatedAt !== current.createdAt ||
       !sameBot(stored.guestQuestion.bot, guest.bot) || !sameBot(stored.guestQuestion.via.bot, via.bot) ||
       !members.some(row => row.enabled && row.id === via.memberId && sameBot(row.bot, via.bot)) || members.some(row => sameBot(row.bot, guest.bot)) ||
-      !received || !sameBot(received.bot, guest.bot) || received.acceptedAt === undefined || (kind === 'reply' && (received.answeredAt === undefined ||
-        !reply || reply.acceptedAt === undefined || reply.memberId !== via.memberId || !sameBot(reply.bot, via.bot))))
-      throw new OperationError('group-data-blocked');
+      !received || received.id !== turn.id + ':0' || received.turnId !== turn.id || received.ordinal !== 0 ||
+      received.memberId !== guestDeliveryKey(guest.bot) || !sameBot(received.bot, guest.bot) || received.acceptedAt === undefined ||
+      (kind === 'reply' && (received.answeredAt === undefined || !reply || reply.id !== turn.id + ':1' ||
+        reply.turnId !== turn.id || reply.ordinal !== 1 ||
+        reply.acceptedAt === undefined || reply.memberId !== via.memberId || !sameBot(reply.bot, via.bot)))) return false;
+    return true;
+  };
+  const check = async () => {
+    signal.throwIfAborted();
+    if (!currentReceipt()) throw new OperationError('group-data-blocked');
     const checkBot = (key: typeof via.bot) =>
       typeof state.botSnapshot === 'function' ? state.botSnapshot(key) : state.bot(key);
     await Promise.all([checkBot(via.bot), checkBot(guest.bot)]);
@@ -39,10 +52,16 @@ export async function projectGroupRelay(state: GroupState, group: GroupRecord, t
       await projectGroupRelay(state, group, turn, 'request', signal);
   }
   const readers = [via.bot, guest.bot];
+  const from = kind === 'request' ? via.bot : guest.bot, to = kind === 'request' ? guest.bot : via.bot;
   const labelSessionId = `group-relay-${digest([turn.group, turn.id, kind])}`;
   await outlets(state.registry)?.inherit(labelSessionId, { readers, originTrust: 'candidate', restrictions: [], sourceVersions: [], grants: [] });
   await messaging.projectScoped({ workId, operationId, kind, origin: { bot: via.bot, sessionId: group.rootSessionId, userMessageId: turn.inputMessageId },
-    from: kind === 'request' ? via.bot : guest.bot, to: kind === 'request' ? guest.bot : via.bot,
+    from, to,
+    permitMarker: draft => {
+      const { binding } = draft;
+      if (!sameBot(binding.bot, from) || binding.target.kind !== 'bot' || !sameBot(binding.target.bot, to)) return;
+      return permitRelayMarker(state, group, draft, labelSessionId, scopedMessageId(workId, operationId, kind), readers, currentReceipt);
+    },
     ...(kind === 'reply' ? { requestId: scopedMessageId(workId, operationId, 'request') } : {}),
     readers, content: groupRelayMarker(kind), labelSessionId, signal, check });
 }

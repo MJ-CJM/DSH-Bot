@@ -1,10 +1,12 @@
-import { mkdir, readFile, rename, stat, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SessionId } from '@deepseek-ai/dsh-session';
+import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol';
 import { describe, expect, it, vi } from 'vitest';
 // Like bundle.spec, run against the current build produced by pnpm check.
 // This also exercises TypeScript's lowering of the standard Remote decorators.
 import { Config, } from '../lib/host/registry.js';
+import { BotHomes, HomeCleanupRecovery } from '../lib/host/home.js';
 
 import { withFacility, } from './fixtures/registry.js';
 
@@ -263,11 +265,55 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     const outside = join(root, 'user-directory');
     await mkdir(outside); await writeFile(join(outside, 'keep.txt'), 'User data');
     await symlink(outside, home, 'dir');
-    await expect(registry.remove('alpha', { deleteHome: true })).rejects.toMatchObject({ code: 'bot/invalid' });
+    await expect(registry.remove('alpha', { deleteHome: true })).rejects.toMatchObject({ code: 'bot/home-removal-blocked' });
     expect((await registry.get('alpha')).name).toBe('Alpha');
     await registry.remove('alpha');
     expect(await readFile(join(outside, 'keep.txt'), 'utf8')).toBe('User data');
     expect((await stat(home)).isDirectory()).toBe(true);
+  }));
+
+  it.each(['keep', 'reviewed cleanup'] as const)('deletes with %s after reviewing a legacy home with a changed device number', async choice => withFacility(async ({ ctx, start, memories, root }) => {
+    const { registry } = await start();
+    Object.assign(registry, { homes: new BotHomes(root, async () => '11111111-1111-4111-8111-111111111111') });
+    const bot = await registry.create({ id: 'alpha', name: 'Alpha' });
+    const home = (await registry.ensureHome(bot.id)).path;
+    await unlink(join(home, '..', '.home-volume.json'));
+    const marker = join(home, '..', '.home-owner.json');
+    const originalMarker = JSON.parse(await readFile(marker, 'utf8'));
+    const legacyMarker = { ...originalMarker, dev: String(BigInt(originalMarker.dev) + 1n) };
+    await writeFile(marker, JSON.stringify(legacyMarker));
+    const saved = await memories().add({ botId: bot.id, content: 'Keep this memory' });
+    const options = { expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt, deleteMemories: true };
+    const owner = ctx.extend({ invocation: { peer: { principal: { kind: 'owner' } } } }).dshBots;
+    const guest = ctx.extend({ invocation: { peer: { principal: { kind: 'guest' } } } }).dshBots;
+    await expect(guest.remove(bot.id, { ...options, deleteHome: true })).rejects.toThrow('Owner access required');
+    const refusal = await owner.remove(bot.id, { ...options, deleteHome: true }).then(() => undefined, remoteErrorOf);
+    expect(refusal).toMatchObject({ code: 'bot/home-removal-review', details: { path: home, token: expect.stringMatching(/^[a-f0-9]{64}$/) } });
+    if (refusal?.code !== 'bot/home-removal-review') throw new Error('Missing directory review');
+    const reviewedHome = refusal.details.token;
+    await expect(guest.remove(bot.id, { ...options, deleteHome: true, reviewedHome })).rejects.toThrow('Owner access required');
+    await expect(owner.remove(bot.id, { ...options, deleteHome: true, reviewedHome: '0'.repeat(64) }))
+      .rejects.toMatchObject({ code: 'bot/home-removal-review' });
+    await expect(owner.remove(bot.id, { ...options, deleteHome: true, reviewedHome, expectedUpdatedAt: bot.updatedAt + 1 }))
+      .rejects.toMatchObject({ code: 'bot/conflict' });
+    expect(await registry.get(bot.id)).toEqual(bot);
+    expect(memories().listByBot(bot.id, { limit: 10 })).toContainEqual(saved);
+    await memories().add({ botId: bot.id, content: 'This identity is still writable' });
+
+    if (choice === 'reviewed cleanup') {
+      const updated = await registry.update(bot.id, { name: 'Revised' });
+      const revisedOptions = { ...options, expectedUpdatedAt: updated.updatedAt, deleteHome: true };
+      const revised = await owner.remove(bot.id, { ...revisedOptions, reviewedHome }).then(() => undefined, remoteErrorOf);
+      if (revised?.code !== 'bot/home-removal-review') throw new Error('Expected the revised Bot to require a new review');
+      expect(revised.details.token).not.toBe(reviewedHome);
+      await owner.remove(bot.id, { ...revisedOptions, reviewedHome: revised.details.token });
+      await expect(stat(home)).rejects.toMatchObject({ code: 'ENOENT' });
+    } else {
+      await registry.remove(bot.id, { ...options, deleteHome: false });
+      expect((await stat(home)).isDirectory()).toBe(true);
+      expect(JSON.parse(await readFile(marker, 'utf8'))).toEqual(legacyMarker);
+    }
+    await expect(registry.get(bot.id)).rejects.toMatchObject({ code: 'bot/not-found' });
   }));
 
   it('keeps home data and restores the preset if record deletion fails', async () => withFacility(async ({ start, unit }) => {
@@ -296,12 +342,34 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     });
     try {
       await expect(registry.remove('alpha', { deleteHome: true })).rejects.toMatchObject({
-        code: 'bot/home-cleanup-failed', message: expect.stringContaining('Bot was deleted'),
+        code: 'bot/home-cleanup-failed', message: expect.stringContaining('Bot was deleted'), details: {},
       });
     } finally { deletion.mockRestore(); }
     await expect(registry.get('alpha')).rejects.toMatchObject({ code: 'bot/not-found' });
     expect(await readFile(join(home, 'user.txt'), 'utf8')).toBe('Not our inode');
   }));
+
+  it.each(['owner', 'guest'])('only discloses retained files to the owner after committed cleanup fails (%s)',
+    async kind => withFacility(async ({ ctx, start }) => {
+      const { registry } = await start();
+      const bot = await registry.create({ id: 'alpha', name: 'Alpha' });
+      const home = (await registry.ensureHome(bot.id)).path;
+      const recoveryPath = join(home, '..', '.retained-files');
+      await writeFile(join(home, 'retained.txt'), 'Private files');
+      const cleanup = vi.spyOn(BotHomes.prototype, 'prepareRemoval').mockResolvedValueOnce(async () => {
+        await rename(home, recoveryPath);
+        throw new HomeCleanupRecovery(recoveryPath, { cause: new Error('Synthetic failure removing staged files') });
+      });
+      try {
+        const caller = ctx.extend({ invocation: { peer: { principal: { kind } } } }).dshBots;
+        const failure = await caller.remove(bot.id, { deleteHome: true }).then(() => undefined, remoteErrorOf);
+        expect(failure?.code).toBe('bot/home-cleanup-failed');
+        expect(failure?.details).toEqual(kind === 'owner' ? { recoveryPath } : {});
+        expect(failure?.message).not.toContain(recoveryPath);
+      } finally { cleanup.mockRestore(); }
+      await expect(registry.get(bot.id)).rejects.toMatchObject({ code: 'bot/not-found' });
+      expect(await readFile(join(recoveryPath, 'retained.txt'), 'utf8')).toBe('Private files');
+    }));
 
   it('streams opening and coalesced catalog/activity invalidations, and drains cancelled/Host-disposed watchers',
     async () => withFacility(async ({ start }) => {

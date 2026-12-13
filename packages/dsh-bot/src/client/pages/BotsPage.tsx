@@ -204,6 +204,7 @@ export function BotsPage(page: BotsPageProps) {
       {toast?.error && (
         <div className={styles.error} role={toast.error ? 'alert' : 'status'}>
           <span>{toast.text}</span>
+          {toast.recoveryPath && <p>{t('delete.homeRecoveryPath')} <code>{toast.recoveryPath}</code></p>}
           <button type="button" className={styles.button} onClick={() => setToast(undefined)}>
             {t('actions.dismiss')}
           </button>

@@ -12,8 +12,8 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
 const version = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
-const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5' }[version];
-assert.ok(cli, 'Use rc.2 or rc.5');
+const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.3.0-rc.1': 'rc1-03' }[version];
+assert.ok(cli, 'Use 0.2.1-rc.2, 0.2.2-rc.5 or 0.3.0-rc.1');
 const language = cli === 'rc2' ? 'en' : 'zh';
 const dir = await mkdtemp(resolve(`.dsh-dev/work-native-${cli}-`));
 console.log(version, dir);
@@ -51,6 +51,13 @@ try {
   page.setDefaultTimeout(12000);
   page.on('pageerror', error => errors.push(String(error)));
   await installOverlayHandler(page, () => {});
+  page.on('console', message => {
+    if (/dsh-botgroup: failed:/.test(message.text())) {
+      const failure = message.text().replace(/([?&]token=)[^& ]+/g, '$1[redacted]');
+      errors.push(failure);
+      console.error(failure);
+    }
+  });
   await page.goto(host.url);
   await dismissFirstRunOverlays(page, () => {}, 'work-native');
   const global = page.locator('[data-bot-work-list="global"]:visible');

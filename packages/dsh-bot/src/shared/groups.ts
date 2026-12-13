@@ -39,12 +39,14 @@ export const groupExportApprovalInputSchema = z.strictObject({
   expectedRevision: rev,
   expectedMembershipRevision: rev,
 });
+const relayPairSchema = z.strictObject({ guest: botKeySchema, via: botKeySchema, toolsOnly: z.literal(true).optional(), includeActivity: z.literal(true).optional() });
 export const groupExportApprovalSettingsSchema = z.strictObject({
   groupRevision: rev,
   membershipRevision: rev,
   readers: z.array(z.strictObject({ bot: botKeySchema, name: z.string() })),
   eligibleBots: z.array(botKeySchema),
   enabledBots: z.array(botKeySchema),
+  relayApprovals: z.array(relayPairSchema).optional(),
   canEnable: z.boolean(),
 });
 const name = botRecordFields.shape.name;
@@ -80,6 +82,10 @@ export const groupRecordSchema = z.strictObject({
   concurrentMembers: concurrentMembersSchema.optional(),
   nextMemberId: resourceId.optional(),
   membershipRevision: rev,
+  relayApprovals: z.array(relayPairSchema.extend({
+    id: z.uuid(), group: groupKeySchema, membershipRevision: rev, viaMemberId: resourceId,
+    members: z.array(botKeySchema).min(1), approvedTurnId: resourceId, enabledAt: z.number().int().nonnegative(),
+  })).optional(),
   exportApprovals: z.array(z.strictObject({ bot: botKeySchema, membershipRevision: rev,
     members: z.array(botKeySchema).min(1), enabledAt: z.number().int().nonnegative() })).optional(),
   revision: rev,
@@ -120,6 +126,7 @@ export const groupTurnSchema = z.strictObject({
   inputFlowId: z.uuid().optional(),
   inputFlowSessionId: z.string().optional(),
   ownerFollowUp: ownerFollowUpBindingSchema.optional(),
+  relayApprovalId: z.uuid().optional(),
   guestQuestion: z.strictObject({ bot: botKeySchema, name, builtinRole: z.enum(['chief', 'sidekick', 'tally']).optional(), via: z.strictObject({ bot: botKeySchema, name, builtinRole: z.enum(['chief', 'sidekick', 'tally']).optional(), memberId: resourceId, botRevision: z.number(), presetId: z.string().min(1) }).optional() }).optional(),
   proactive: z.strictObject({
     ticketId: resourceId, assignmentId: resourceId,
@@ -183,6 +190,7 @@ export const groupDeliverySchema = z.strictObject({
   acceptedAt: z.number().optional(),
   answeredAt: z.number().optional(),
   relayAnswerFlowId: z.uuid().optional(),
+  privateActivity: z.literal(true).optional(),
   startedAt: z.number().optional(),
   endedAt: z.number().optional(),
   nativeRunId: z.string().optional(),

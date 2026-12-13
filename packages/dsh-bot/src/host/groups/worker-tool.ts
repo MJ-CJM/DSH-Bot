@@ -1,3 +1,4 @@
+import { registeredTool } from '../data-flow/tool-definition.js';
 import { registerGroupUsage } from './tally-usage.js';
 import { installWorkerApproval, workerApprovalMatches } from './worker-approval.js';
 import en from '../../../locale/en.json' with { type: 'json' };
@@ -6,12 +7,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
 import { OperationError, digest } from '../common/operations.js';
+import { nativeRelayContent } from '../common/subagent-activation.js';
 import { GROUP_ROOT_SESSION_PREFIX, type GroupModelSelection } from '../../shared/groups.js';
 import type { GroupState } from './state.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { checkSupergroup, reserveSupergroupRequest } from './supergroup-admission.js';
 import { executionWorkerMode, protectWorkerCapabilities, registerWorkerCapability, type GroupWorkerMode } from './worker-capabilities.js';
-export interface WorkerBinding { turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: Set<string>; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
+export interface WorkerBinding { turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
 const bindings = new WeakMap<Agent, WorkerBinding>();
 const modes = new WeakMap<WorkerBinding, { mode: GroupWorkerMode; state: GroupState }>();
 export const workerReservations = new Map<string, WorkerBinding>();
@@ -43,6 +45,12 @@ export function isLiveGroupWorker(agent: Agent): boolean {
   const binding = getGroupWorkerBinding(agent);
   return Boolean(binding && binding.agent === agent && workerReservations.get(agent.session.id) === binding && binding.isActive?.());
 }
+export function liveMemberState(agent: Agent) {
+  const binding = getGroupWorkerBinding(agent);
+  const policy = binding && modes.get(binding);
+  if (binding && (policy?.mode === 'member' || policy?.mode === 'guest') && policy.state.workers.get(agent.session.id) === binding &&
+      isLiveGroupWorker(agent) && groupWorkerMode(agent, binding) === policy.mode) return { state: policy.state, binding };
+}
 export function hasGroupParent(agent: Agent): boolean {
   // A group-root marker can only remove capabilities, never grant them.
   return Boolean(agent.session.header.parentSession?.startsWith(GROUP_ROOT_SESSION_PREFIX) || getGroupWorkerBinding(agent));
@@ -54,7 +62,14 @@ export function protectGroupWorker(agent: Agent) {
     const policy = binding && modes.get(binding);
     return policy && !policy.state.stopped && workerStates.has(policy.state) && isLiveGroupWorker(agent) ? policy.mode : undefined;
   }, (() => { const binding = getGroupWorkerBinding(agent); return binding && groupWorkerMode(agent, binding); })(),
-  () => workerApprovalMatches(agent));
+  name => {
+    if (!workerApprovalMatches(agent)) return false;
+    // A sibling call may have narrowed the audience while this one was
+    // waiting for approval. Recheck on dispatch after persistence as well.
+    if (name !== 'web_search' && name !== 'web_fetch') return true;
+    const registry = liveMemberState(agent)?.state.registry;
+    return !registry?.memoryKernel?.snapshot.forgotten.size || registry.memoryAdmission?.offersToolDuringCleanup(agent, name) === true;
+  });
 }
 function activateWorkerMode(agent: Agent, binding: WorkerBinding, mode: GroupWorkerMode, state: GroupState) {
   modes.set(binding, { mode, state });
@@ -74,25 +89,29 @@ export function isAdmittedGroupInput(agent: Agent, message: import('@deepseek-ai
   if (binding.restrictedInputId)
     return message.id === binding.restrictedInputId && message.source.kind === 'dsh-bot-group-owner-followup' &&
       message.source.turnId === binding.turnId;
-  return Boolean(message.source.kind === 'agent-message' && message.source.senderSessionId === binding.rootId &&
-    binding.approvedInputs?.has(digest(message.content)));
+  if (!message.id || message.source.kind !== 'agent-message' || message.source.form !== 'relay' ||
+      message.source.senderSessionId !== binding.rootId || !binding.approvedInputs) return false;
+  // DSH may consume the message before the sender gets its receipt. Bind
+  // the first exact match once, then require the same ID on later steps.
+  const hash = digest(message.content);
+  const existing = binding.approvedInputs.find(input => input.id === message.id);
+  if (existing) return existing.digest === hash;
+  const pending = binding.approvedInputs.find(input => !input.id && input.digest === hash);
+  if (!pending) return false;
+  pending.id = message.id;
+  return true;
 }
 export function admitGroupInput(binding: WorkerBinding, content: readonly import('@deepseek-ai/dsh-llm').ContentBlock[], sender: Agent) {
   if (sender.id !== binding.rootId || sender.session.id !== binding.rootId || sender.ctx.get('agents')?.get(sender.id) !== sender)
     throw new OperationError('approval-denied');
-  // 0.2.2 names relays through public namesOf; 0.2.1 uses the Session id.
-  // Admit one exact native prefix, never a set of guessed display names.
-  const native = sender.ctx.get('subagents') as (typeof sender.ctx.subagents & { namesOf?: (agent: Agent) => { readonly self: string } }) | undefined;
-  if (!native || (native.namesOf !== undefined && typeof native.namesOf !== 'function')) throw new OperationError('unavailable');
-  const senderName = native.namesOf === undefined ? binding.rootId : native.namesOf(sender).self;
-  if (typeof senderName !== 'string' || !senderName) throw new OperationError('unavailable');
-  binding.approvedInputs ??= new Set();
-  binding.approvedInputs.add(digest([{ type: 'text', text: `Agent ${senderName} sent a message: ` }, ...content]));
+  const relay = nativeRelayContent(sender, content);
+  binding.approvedInputs ??= [];
+  binding.approvedInputs.push({ digest: digest(relay) });
 }
 const definitions = new WeakMap<Agent, { definition: ToolDefinition; live: () => boolean }>();
 export function isOwnedGroupTool(agent: Agent, name: string): boolean {
   const owned = definitions.get(agent);
-  return name === 'group_message' && Boolean(owned?.live() && agent.ctx.tools.get(name, agent) === owned.definition);
+  return name === 'group_message' && Boolean(owned?.live() && registeredTool(agent, name) === owned.definition);
 }
 export const groupToolInput = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('skip') }),

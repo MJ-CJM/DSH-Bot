@@ -1,3 +1,4 @@
+import { sessionStatusStore } from './session-status.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { sameBot, type BotKey } from '../shared/identity.js';
 import type { DispatchSummaryPage, DispatchSummaryRequest } from '../shared/dispatch-summary.js';
@@ -274,7 +275,7 @@ export function createPendingWorkSource(ctx: Context, bots: BotCatalog, followUp
       } },
       open, forOwner: scope,
       more: async () => { if (catalog.getSnapshot().more) { depth++; await catalog.refresh(); } },
-      statuses: (ctx.get('uiSession') as unknown as { sessionStatus?: PendingWorkSource['statuses'] } | undefined)?.sessionStatus,
+      statuses: sessionStatusStore(ctx),
     };
     scopes.set(id, source);
     return source;

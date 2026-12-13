@@ -6,7 +6,10 @@ import { createTypertRemoteInfo } from '@deepseek-ai/dsh-typert-protocol/remote-
 import type { RemoteResult, TypertRemoteSpec } from '@deepseek-ai/dsh-typert-protocol';
 import { rootInstructionsSchema } from './memory-forget.js';
 import { botKeySchema } from './identity.js';
+import { nativeDirectorySchema } from './schema.js';
 export const skillName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+export const directoryAccessSchema = z.enum(['writable', 'needsGrant', 'readOnly', 'unsupported', 'unknown']);
+export type DirectoryAccess = z.infer<typeof directoryAccessSchema>;
 export const capabilityRequest = z.discriminatedUnion('action', [
   dispatchSummaryRequest,
   z.strictObject({ action: z.literal('dispatch'), bot: botKeySchema, operation: dispatchOperation }),
@@ -20,6 +23,9 @@ export const capabilityRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('workspace'), bot: botKeySchema }),
   z.strictObject({ action: z.literal('inspect'), bot: botKeySchema }),
   z.strictObject({ action: z.literal('freshConversation'), bot: botKeySchema, expectedSessionId: z.string().min(1).nullable() }),
+  z.strictObject({ action: z.literal('directoryAccess'), bot: botKeySchema, sessionId: z.string().min(1), expectedCwd: nativeDirectorySchema }),
+  z.strictObject({ action: z.literal('setWorkingDirectory'), bot: botKeySchema, sessionId: z.string().min(1),
+    expectedCwd: nativeDirectorySchema, path: nativeDirectorySchema, allowWorkspaceWrite: z.literal(true).optional() }),
   z.strictObject({ action: z.literal('skillRead'), bot: botKeySchema, name: skillName }),
   z.strictObject({ action: z.literal('skillWrite'), bot: botKeySchema, name: skillName, content: z.string().min(1).max(65536), expectedHash: z.string().nullable() }),
   z.strictObject({ action: z.literal('skillRemove'), bot: botKeySchema, name: skillName, expectedHash: z.string() }),
@@ -46,6 +52,8 @@ export const capabilityResult = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('models'), providers: z.array(z.object({ id: z.string(), name: z.string(), available: z.boolean(), models: z.array(model) })) }),
   z.object({ kind: z.literal('modelInfo'), model: model.extend({ reasoning: z.object({ efforts: z.array(z.object({ id: z.string(), name: z.string() })) }).optional() }) }),
   z.object({ kind: z.literal('conversation'), sessionId: z.string().min(1) }),
+  z.object({ kind: z.literal('directoryAccess'), sessionId: z.string().min(1), cwd: nativeDirectorySchema, access: directoryAccessSchema }),
+  z.object({ kind: z.literal('workingDirectory'), sessionId: z.string().min(1), cwd: nativeDirectorySchema }),
   z.object({ kind: z.literal('inspect'), mainSessionId: z.string().optional(), dataFlow: dataFlowDiagnosticSchema.default({ state: 'unknown', reasons: ['unavailable'] }), platform: platformSchema, online: z.boolean(), skillsAvailable: z.boolean(), skills: z.array(z.object({ name: z.string(), description: z.string(), provider: z.string() })),
     ownSkills: z.array(skillName), tools: z.array(z.string()), extraDirs: z.array(z.string()) }),
   z.object({ kind: z.literal('skill'), name: skillName, content: z.string().optional(), hash: z.string().nullable() }),

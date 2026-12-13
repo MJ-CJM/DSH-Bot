@@ -8,7 +8,8 @@ import { registerMainChatTimeline } from './main-chat-timeline.js';
 import { registerDispatchChatCard } from './dispatch-chat.js';
 import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
-import { CAPABILITIES_REMOTE } from '../shared/capabilities-contract.js';
+import type { BotKey } from '../shared/identity.js';
+import { CAPABILITIES_REMOTE, capabilityResult } from '../shared/capabilities-contract.js';
 import { createModelCatalog, readDispatchSummary, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles } from './model-catalog-state.js';
 import { sharedPollingScheduler } from './polling-scheduler.js';
 import { createBackgroundActions } from './background-work-state.js';
@@ -68,11 +69,13 @@ import { Config } from './config.js';
 import { registerBotsRightTab } from './right-tab.js';
 import { BotsPage, type BotsPageInjected } from './pages/BotsPage.js';
 import { createPendingWorkSource } from './pending-work.js';
+import { BotConversationWorkspace, type BotWorkspaceInjected } from './components/BotConversationWorkspace.js';
 import { BotComposerIdentity } from './components/BotComposerIdentity.js';
 import { createOnboardingTransport } from './onboarding-transport.js';
 import { registerOnboardingNotice } from './onboarding-notice.js';
 import type { StartOnboardingInput } from '../shared/onboarding.js';
 import { FirstChatHint } from './components/FirstChatHint.js';
+import { BotBlockedTurnHeaders } from './components/BotBlockedTurnHeaders.js';
 import { SessionBotBadge } from './components/SessionBotBadge.js';
 import { BrandMark } from './components/BrandMark.js';
 import { SessionBotLeading, SessionBotHover, type SessionBotRowInjected } from './components/SessionBotLeading.js';
@@ -215,7 +218,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       // The Host deletion has committed even though cleanup failed. Reflect
       // the authoritative catalog, then report the incomplete cleanup clearly.
       await Promise.all([catalog.refresh(), activity.refresh()]);
-      throw Object.assign(new Error(t('delete.homeCleanupFailed')), { code: result.error.code });
+      throw Object.assign(new Error(t('delete.homeCleanupFailed')), { code: result.error.code, details: result.error.details });
     }
     unwrap(result);
     // A successful commit must not reuse a read begun before that commit.
@@ -480,8 +483,8 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     onUpdate: (id, patch) => mutate(() => remote().update(id, patch)),
     onDuplicate: (id, newId) => mutate(() => remote().duplicate(id, newId)),
     onReadFileLocations: owner => readBotFileLocations(ctx, owner),
-    onDelete: (id, deleteMemories, deleteHome, expected) => mutate(() => remote().delete(id, { deleteMemories, deleteHome,
-      expectedCreatedAt: expected.createdAt, expectedUpdatedAt: expected.updatedAt })),
+    onDelete: (id, deleteMemories, deleteHome, expected, reviewedHome) => mutate(() => remote().delete(id, { deleteMemories, deleteHome,
+      expectedCreatedAt: expected.createdAt, expectedUpdatedAt: expected.updatedAt, ...(reviewedHome && { reviewedHome }) })),
     onEnsureHome: async (id) => unwrap(await remote().ensureHome(id)).path,
     onEnsureBotsWorkspace: async () => unwrap(await remote().ensureBotsWorkspace()).path,
     onPickDirectory:
@@ -661,6 +664,39 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     name: 'conversation.session.header.utilities', id: 'dsh-bot-first-chat', locale: namespace,
     inject: firstChatInjected,
   }, FirstChatHint)), 'dsh-bot: first chat guidance');
+  ctx.effect(() => ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+    name: 'conversation.chat.turnTail', id: 'dsh-bot-blocked-turn', locale: namespace,
+    inject: (sessionId: SessionId) => ({
+      hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe } },
+      turnEvents: sessions.binding(sessionId)?.eventSource,
+    }),
+  }, BotBlockedTurnHeaders)), 'dsh-bot: blocked conversation turns');
+  const setDirectory: BotWorkspaceInjected['setDirectory'] = async (bot, sessionId, expectedCwd, selected, signal) => {
+    if (!active || signal.aborted) return;
+    const navigation = ctx.layout.beginNavigation();
+    const current = () => active && !signal.aborted && !navigation.aborted;
+    const path = selected ?? await ctx.uiWorkspace.pickDirectory();
+    if (!path || !current()) return;
+    const service = ctx.get('remote.dshBot.capabilities');
+    if (!service) throw new Error(t('errors.unavailable'));
+    const result = capabilityResult.parse(unwrap(await service.request({ action: 'setWorkingDirectory', bot, sessionId, expectedCwd, path, allowWorkspaceWrite: true })));
+    if (result.kind !== 'workingDirectory' || result.sessionId !== sessionId) throw new Error(t('errors.unavailable'));
+    if (current()) await sessions.refreshProjections(sessionId as SessionId);
+  };
+  ctx.effect(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
+    name: 'conversation.input.left', id: 'dsh-bot-conversation-workspace', locale: namespace,
+    inject: () => ({
+      hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe }, workspaceCatalog: ctx.workspaces.list },
+      getDirectoryAccess: async (bot: BotKey, sessionId: string, expectedCwd: string) => {
+        const service = ctx.get('remote.dshBot.capabilities');
+        if (!service || !active) throw new Error(t('errors.unavailable'));
+        const result = capabilityResult.parse(unwrap(await service.request({ action: 'directoryAccess', bot, sessionId, expectedCwd })));
+        if (result.kind !== 'directoryAccess' || result.sessionId !== sessionId || result.cwd !== expectedCwd) throw new Error(t('errors.unavailable'));
+        return result.access;
+      },
+      setDirectory, canPickDirectory: typeof ctx.uiWorkspace.pickDirectory === 'function',
+    }),
+  }, BotConversationWorkspace)), 'dsh-bot: conversation working directory');
   ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
     name: 'conversation.input.dock', id: 'dsh-bot-empty-identity', order: -20, locale: namespace,
     inject: firstChatInjected,

@@ -1,29 +1,25 @@
+import { requiresScopedExchange, EXCHANGE_FAILED, scopedDelegateCalls } from '../memory/exchange-lease.js';
 import { startDelegate } from '../data-flow/delegation.js';
 import { registerWorkerCapability } from '../groups/worker-capabilities.js';
 import type { SubagentActivation } from '@deepseek-ai/dsh-subagent';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
-import { z } from 'zod';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
-import { botIdSchema } from '../../shared/ids.js';
+import { delegateToolInputSchema } from '../../shared/delegate.js';
 import { getBotBinding } from '../bot-context.js';
 import { assertInteractiveOrigin } from './guard.js';
 import { confirmationsOff, fullAccess } from '../common/confirmations.js';
+import { supportsContinuableSpawn } from '../common/subagent-activation.js';
 import type {} from '../automation/coordinator.js';
-import { getScopedCollaborationBinding, type CollaborationPrepared } from '../supergroup/collaboration.js';
+import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
 
 export const BOT_DELEGATE_TOOL_NAME = 'bot_delegate';
-const inputSchema = z.strictObject({
-  targetBotId: botIdSchema,
-  task: z.string().trim().min(1).max(65536),
-  title: z.string().trim().min(1).max(120).optional(),
-});
 export function registerDelegateTool(owner: Agent): () => void {
   const ctx = owner.ctx;
   const approved = new WeakMap<ToolExecution, { id: string; createdAt: number; updatedAt: number }>();
-  const automatic = new WeakMap<ToolExecution, CollaborationPrepared>();
+  const automatic = new WeakMap<ToolExecution, string>();
   const lifetime = new AbortController();
   const starts = new Set<Promise<SubagentActivation>>();
   const active = new Set<SubagentActivation>();
@@ -46,13 +42,13 @@ export function registerDelegateTool(owner: Agent): () => void {
       provider.inheritsParentContext ||
       !provider.capabilities.agentPreset ||
       !provider.capabilities.depthLimit ||
-      !provider.prepareContinuable
+      !supportsContinuableSpawn(provider)
     ) {
       throw new HarnessError('Native spawn is unavailable', 'automation/unavailable');
     }
     lifetime.signal.throwIfAborted();
     if (!getScopedCollaborationBinding(owner)) assertInteractiveOrigin(owner, stores.runs);
-    const parsed = inputSchema.safeParse(exec.arguments);
+    const parsed = delegateToolInputSchema.safeParse(exec.arguments);
     if (!parsed.success) throw new HarnessError('Invalid delegate arguments', 'automation/invalid');
     return parsed.data;
   };
@@ -67,7 +63,8 @@ export function registerDelegateTool(owner: Agent): () => void {
         const collaboration = ctx.get('dshBotCollaboration');
         if (decision.kind !== 'ask' && collaboration?.enabled()) {
           const callId = JSON.stringify([owner.session.snapshotEvents().findLast(event => event.type === 'step/start' || event.type === 'turn/start')?.seq, exec.rootCallId, exec.callId]);
-          automatic.set(exec, await collaboration.prepare(owner, args.targetBotId, callId, args, exec.signal));
+          automatic.set(exec, callId);
+          scopedDelegateCalls.add(exec);
           return decision;
         }
         const registry = ctx.get('dshBots');
@@ -133,11 +130,19 @@ export function registerDelegateTool(owner: Agent): () => void {
           },
           async execute(_args, exec) {
             const args = read(exec);
-            const prepared = automatic.get(exec);
-            if (prepared) {
+            const callId = automatic.get(exec);
+            if (callId) {
               const collaboration = ctx.get('dshBotCollaboration');
               if (!collaboration) throw new HarnessError('Native delegation unavailable', 'automation/unavailable');
-              return collaboration.execute(prepared, args, exec.signal);
+              try {
+                const prepared = await collaboration.prepare(owner, args.targetBotId, callId, args, exec.signal);
+                const value = await collaboration.execute(prepared, args, exec.signal);
+                if (requiresScopedExchange(ctx.get('dshBots')?.memoryKernel) && value.status !== 'completed') throw new Error(EXCHANGE_FAILED);
+                return value;
+              } catch (error) {
+                if (requiresScopedExchange(ctx.get('dshBots')?.memoryKernel)) throw new HarnessError(EXCHANGE_FAILED, 'automation/unavailable');
+                throw error;
+              }
             }
             // A separate native approval is still respected, but it cannot turn
             // a scoped worker into the unrestricted legacy delegation route.

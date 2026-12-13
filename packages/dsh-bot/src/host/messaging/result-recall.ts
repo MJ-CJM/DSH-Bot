@@ -3,7 +3,8 @@ import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import type { MessageRecord } from '../../shared/messaging.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { DshBotRegistry } from '../registry.js';
 import type { Messaging } from './service.js';
 
@@ -20,7 +21,8 @@ function visibleEvents(agent: Agent) {
 
 function previousRequests(agent: Agent, messaging: Messaging, currentMessageId: string, peerId?: string) {
   const inputs = visibleEvents(agent).filter(event => event.type === 'user/message' &&
-    !isNativeAmbientSource(event.data.source.kind) && !messaging.isDisplayMessage(agent, event.data));
+    !isNativeAmbientMessage(event.data) && !isWorkingDirectoryNotice(agent, event.data) &&
+    !messaging.isDisplayMessage(agent, event.data));
   const current = inputs.at(-1), previous = inputs.at(-2);
   if (current?.type !== 'user/message' || current.data.source.kind !== 'user' || current.data.id !== currentMessageId ||
     previous?.type !== 'user/message' || previous.data.source.kind !== 'user') return [];
@@ -47,7 +49,7 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
     if (options.sessionId === agent.id && !options.purpose && isAgentLoopRequest(options)) {
       const messaging = agent.ctx.get('dshBotMessaging');
       const events = visibleEvents(agent);
-      const last = events.findLast(e => e.type === 'user/message' && !isNativeAmbientSource(e.data.source.kind));
+      const last = events.findLast(e => e.type === 'user/message' && !isNativeAmbientMessage(e.data));
       const binding = getBotBinding(agent);
       const bot = binding && registry.botSnapshot(binding.botId, binding.botCreatedAt);
       if (messaging && binding && bot && (bot.builtinRole === 'tally' || bot.builtinRole === 'chief') &&
@@ -70,7 +72,8 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
           return;
         }
       }
-      if (messaging && last?.type === 'user/message' && last.data.source.kind === 'user' &&
+      // While the store is blocked, use only the conversation the native model is allowed to see.
+      if (!registry.memoryKernel?.blocked && messaging && last?.type === 'user/message' && last.data.source.kind === 'user' &&
         last.data.content.length === 1 && last.data.content[0]?.type === 'text' && isResultQuestion(last.data.content[0].text) &&
         !events.some(e => e.seq > last.seq && (e.type === 'assistant/message' || e.type === 'tool/result'))) {
         const matches = previousRequests(agent, messaging, last.data.id);
@@ -78,6 +81,7 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
         if (ask) {
           const result = matches.length === 1 ? await messaging.peerResult(agent, ask.to.botId, ask.id) : { status: 'ambiguous' as const };
           options.signal?.throwIfAborted();
+          if (registry.memoryKernel?.blocked) { yield* next(); return; }
           registry.memoryAdmission?.assertAllowed();
           const strings = /\p{Script=Han}/u.test(last.data.content[0].text) ? zh.tools : en.tools;
           const text = result.status === 'completed' ? `${ask.toDisplay.name}\n\n${result.content}` : strings[`bot_message.recall.${result.status}`];

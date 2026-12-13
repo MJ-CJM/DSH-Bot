@@ -62,7 +62,7 @@ export interface MessageCardActions {
   /** Show this conversation's Bot with its delivery and reply status. */
   onShowStatus?(botId: string): void;
 }
-/** Centered marker for one teammate message; the content stays folded until asked for. */
+/** Keep original text folded until requested, including group relay receipts. */
 export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, groups, usage }: { sessionId?: string; node: ChatNode<'dsh-bot-message'> } & MessageCardActions & PropsLocale<'dsh-bot'>) {
   useStyleSheet('messages', css);
   const [open, setOpen] = useState(false);
@@ -104,7 +104,7 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
           .then(text => setReport({ id, text }), () => setReport({ id, text: t('teamUsage.unavailable') }));
       }}>{t('teamUsage.action')}</button>}
     {report && report.id === s.messageId && <pre aria-live="polite">{report.text}</pre>}
-    {open && receipt && groups && <div id={bodyId} className={styles.body}><RelayDetails actions={groups} request={receipt} t={t} /></div>}
+    {open && receipt && groups && <div id={bodyId} className={styles.relayBody}><RelayDetails actions={groups} request={receipt} t={t} /></div>}
     {open && !s.groupRelayReceipt && <div id={bodyId} className={styles.body}>
       <div className={styles.content}><MarkdownText text={content} labels={labels} /></div>
       <p className={styles.caption}>{t('messages.data')}</p>

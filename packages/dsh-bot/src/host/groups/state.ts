@@ -111,7 +111,8 @@ export class GroupState {
   }
   /** Bounded FIFO admission: any released slot may start the next independent work.
    * A function limit is read on every admission, so a live settings change reaches queued work. */
-  schedule(groupId: string, limit: number | (() => number), run: () => Promise<void>): Promise<void> {
+  schedule(groupId: string, limit: number | (() => number), run: () => Promise<void>, signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) return Promise.resolve();
     let lane = this.scheduling.get(groupId);
     if (!lane) {
       const created: SchedulingLane = { active: 0, pending: [], pump: () => {
@@ -129,9 +130,19 @@ export class GroupState {
     }
     const current = lane;
     const completed = new Promise<void>((resolve, reject) => {
-      current.pending.push({ limit, start: () => {
+      const cancel = () => {
+        const index = current.pending.indexOf(job);
+        if (index < 0) return;
+        current.pending.splice(index, 1);
+        resolve();
+        current.pump();
+      };
+      const job = { limit, start: () => {
+        signal?.removeEventListener('abort', cancel);
         void Promise.resolve().then(run).then(resolve, reject).finally(() => { current.active--; current.pump(); });
-      } });
+      } };
+      current.pending.push(job);
+      signal?.addEventListener('abort', cancel, { once: true });
     });
     current.pump();
     return completed;

@@ -77,10 +77,11 @@ export interface BotsPageInjected extends ChatLauncherActions {
   onEditPersona?(bot: BotRecord): Promise<void>;
   onUpdate(id: string, input: BotPatch): Promise<void>;
   onDuplicate(id: string, newId: string): Promise<void>;
-  onDelete(id: string, deleteMemories: boolean, deleteHome: boolean, expected: { createdAt: number; updatedAt: number }): Promise<void>;
+  onDelete(id: string, deleteMemories: boolean, deleteHome: boolean, expected: { createdAt: number; updatedAt: number }, reviewedHome?: string): Promise<void>;
   onEnsureHome(id: string): Promise<string>;
   onEnsureBotsWorkspace(): Promise<string>;
   onPickDirectory?: () => Promise<string | null>;
 }
 export type BotsPageProps = InjectFace<BotsPageInjected> & PropsLocale<'dsh-bot'> & { useSessionStatus?: NativeStatusHook };
-export type Dialog = { kind: 'create' } | { kind: 'edit' | 'delete' | 'duplicate' | 'memory'; bot: BotRecord };
+export type Dialog = { kind: 'create' } | { kind: 'edit' | 'duplicate' | 'memory'; bot: BotRecord }
+  | { kind: 'delete'; bot: BotRecord; homeReview?: 'blocked' | { path: string; token: string } };

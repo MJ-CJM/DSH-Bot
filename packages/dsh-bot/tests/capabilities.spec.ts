@@ -86,6 +86,20 @@ describe('public capability bridge and own skill management', () => {
     await expect(f.service.request({ action: 'freshConversation', bot: { ...key, botCreatedAt: 99 }, expectedSessionId: 'main' })).rejects.toThrow();
     expect(fresh).toHaveBeenCalledTimes(1);
   }));
+  it('routes an owner directory selection to the exact live main and forwards write consent', async () => fixture(async f => {
+    const agent = { session: { id: 'main' } };
+    f.agents.get.mockReturnValue(agent);
+    const change = vi.fn(async () => '/selected');
+    Object.assign(f.registry.mainSessions ?? {}, { boundSessionId: () => 'main', changeWorkingDirectory: change });
+    const request = { action: 'setWorkingDirectory' as const, bot: key, sessionId: 'main', expectedCwd: '/before', path: '/selected' };
+    for (const stale of [{ sessionId: 'other' }, { bot: { ...key, botCreatedAt: 99 } }, { path: 'relative' }])
+      await expect(f.service.request({ ...request, ...stale })).rejects.toThrow();
+    expect(change).not.toHaveBeenCalled();
+    await f.service.request(request);
+    expect(change).toHaveBeenLastCalledWith(agent, key, '/before', '/selected', false, undefined);
+    expect(await f.service.request({ ...request, allowWorkspaceWrite: true })).toEqual({ kind: 'workingDirectory', sessionId: 'main', cwd: '/selected' });
+    expect(change).toHaveBeenLastCalledWith(agent, key, '/before', '/selected', true, undefined);
+  }));
   it('creates, reads and edits own SKILL.md with hash CAS; stale editor cannot overwrite', async () => fixture(async f => {
     const first = await f.service.request({ action: 'skillWrite', bot: key, name: 'review', content, expectedHash: null });
     if (first.kind !== 'skill') throw new Error('Missing receipt');

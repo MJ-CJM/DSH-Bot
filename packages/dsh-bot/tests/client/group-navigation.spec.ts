@@ -2,7 +2,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { describe, expect, it, vi } from 'vitest';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import { createGroupActions } from '../../src/client/groups-state.js';
-const group = { groupId: 'group', groupCreatedAt: 1 };
+const group = { groupId: 'group:one', groupCreatedAt: 1 };
 describe('workspace group navigation ownership', () => {
   it.each(['owner-unmount', 'plugin-unload', 'newer-open'] as const)('never forces late navigation after %s', async reason => {
     const ctx = new Context(), openSession = vi.fn();

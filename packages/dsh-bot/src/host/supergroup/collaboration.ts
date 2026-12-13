@@ -1,3 +1,5 @@
+import { addressedPeerMaterial, asksForSpecificReply } from './peer-task.js';
+import { requiresScopedExchange, EXCHANGE_FAILED, reserveExchangeSource } from '../memory/exchange-lease.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
@@ -13,8 +15,9 @@ import { outlets } from '../data-flow/tool-guard.js';
 import { reserveDelegate } from '../delegate/continuation.js';
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
 import { digest, OperationError, redactedErrorMetadata } from '../common/operations.js';
-import { compatibleActivationSpec } from '../common/subagent-activation.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { compatibleActivationSpec, nativeRelayContent, supportsContinuableSpawn } from '../common/subagent-activation.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
+import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { HumanAnswer } from '../common/human-answers.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 
@@ -72,7 +75,7 @@ export interface ScopedCollaborationBinding {
   presetId: string;
   path: readonly BotKey[];
   promptDigest: string;
-  inputMessageId?: string;
+  input?: { id: string; kind: 'user' | 'agent-message' };
   phase?: 'draft' | 'reply';
   failureCode?: string;
   agent?: Agent;
@@ -118,14 +121,26 @@ export function isLiveScopedCollaboration(agent: Agent): boolean {
 }
 export async function isScopedCollaborationInput(agent: Agent, message: UserMessage): Promise<boolean> {
   const binding = getScopedCollaborationBinding(agent);
-  if (!binding || binding.agent !== agent || !message.id || message.source.kind !== 'user' || digest(message.content) !== binding.promptDigest)
-    return false;
-  if (binding.inputMessageId && binding.inputMessageId !== message.id) return false;
-  binding.inputMessageId ??= message.id;
+  if (!binding || binding.agent !== agent || !message.id) return false;
+  const { source, content } = message;
+  if (binding.input && (binding.input.id !== message.id || binding.input.kind !== source.kind)) return false;
+  if (source.kind === 'user') {
+    if (digest(content) !== binding.promptDigest) return false;
+  } else if (source.kind === 'agent-message' && source.form === 'relay' && source.senderSessionId === binding.parent.session.id) {
+    // DSH 0.3 wraps caller-delivered tasks in a separately attributed parent relay.
+    // Verify the reserved prompt and the entire native envelope before claiming the id.
+    const prompt = content.slice(1);
+    if (source.senderSessionId !== binding.parent.id || binding.parent.ctx.get('agents')?.get(binding.parent.id) !== binding.parent ||
+        digest(prompt) !== binding.promptDigest) return false;
+    try {
+      if (digest(content) !== digest(nativeRelayContent(binding.parent, prompt))) return false;
+    } catch { return false; }
+  } else return false;
+  binding.input ??= { id: message.id, kind: source.kind };
   await binding.scope.check();
   return true;
 }
-/** Host reservation is required even though the native initial prompt uses source=user. */
+/** Both native task formats require the same live Host reservation. */
 export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: string) {
   const binding = getScopedCollaborationBinding(agent);
   if (!binding) return;
@@ -135,11 +150,21 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
     const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
       if (!isLiveScopedCollaboration(agent)) return { kind: 'reject' as const, reason: en.tools['bot_supergroup.collaborationRevoked'] };
       await binding.scope.check();
+      const directoryNotices = new Set<string>();
+      let hasTask = false;
       for (const message of payload.messages) {
-        if (!isNativeAmbientSource(message.source.kind) && !await isScopedCollaborationInput(agent, message))
+        if (isWorkingDirectoryNotice(agent, message)) { directoryNotices.add(message.id); continue; }
+        if (isNativeAmbientMessage(message)) continue;
+        if (!await isScopedCollaborationInput(agent, message))
           return { kind: 'reject' as const, reason: en.tools['bot_supergroup.unadmittedInput'] };
+        hasTask = true;
       }
-      return next();
+      if (!directoryNotices.size) return next();
+      if (!hasTask) return { kind: 'reject' as const, reason: en.tools['bot_supergroup.unadmittedInput'] };
+      // A native child can inherit its parent's effective cwd before its reserved
+      // task arrives. The transition itself is neither work nor a shared message.
+      const decision = await next();
+      return decision.kind === 'enter' ? { ...decision, messages: decision.messages.filter(m => !directoryNotices.has(m.id)) } : decision;
     }, { prepend: true });
     // restrict() hides inherited definitions only. Filter the public final assembly as well,
     // so local native/preset tools are absent from the model's advertised schemas.
@@ -177,6 +202,7 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
 /** Fresh native execution only. Long-lived Bot main history is never a payload source. */
 export class ScopedCollaboration {
   private readonly lifetime = new AbortController();
+  private readonly sources = new WeakMap<CollaborationPrepared, Array<() => void>>();
   private readonly operations = new Map<string, { digest: string; promise: Promise<CollaborationResult> }>();
   private readonly preparations = new WeakMap<Agent, Map<string, { target: string; digest: string; task: Promise<CollaborationPrepared> }>>();
   private readonly activations = new Set<SubagentActivation>();
@@ -244,7 +270,7 @@ export class ScopedCollaboration {
     const statuses = await this.registry.status();
     const status = statuses.find(row => row.id === target.id), senderStatus = statuses.find(row => row.id === from.botId);
     const provider = this.ctx.subagents?.getProvider('spawn');
-    if (status?.preset.state !== 'ok' || senderStatus?.preset.state !== 'ok' || !provider?.prepareContinuable || provider.inheritsParentContext ||
+    if (status?.preset.state !== 'ok' || senderStatus?.preset.state !== 'ok' || !provider || !supportsContinuableSpawn(provider) || provider.inheritsParentContext ||
       !provider.capabilities.agentPreset || !provider.capabilities.depthLimit) throw new OperationError('unavailable');
     const scope = await this.hooks.authorize(agent, targetBotId, callId, signal, digest(args), peer);
     try {
@@ -278,6 +304,8 @@ export class ScopedCollaboration {
       if (prior.digest !== prepared.argumentDigest) throw new OperationError('conflict');
       return prior.promise;
     }
+    const releases: Array<() => void> = [];
+    this.sources.set(prepared, releases);
     const task = this.run(prepared, signal).catch(async error => {
       const aborted = signal.aborted || prepared.scope.signal.aborted || this.lifetime.signal.aborted;
       // A failure before the recipient's execution was accepted (for example an unavailable
@@ -292,6 +320,9 @@ export class ScopedCollaboration {
         childId: prepared.childId ?? '', status: aborted ? 'aborted' : notStarted ? 'blocked' : 'unknown', result: '',
         ...(notStarted ? { errorCode: safeErrorCode(error) } : {}) }).catch(failure => this.recordFailure('collaboration-finish-work', failure));
       throw error;
+    }).finally(() => {
+      for (const release of releases) release();
+      this.sources.delete(prepared);
     });
     this.operations.set(key, { digest: prepared.argumentDigest, promise: task });
     return task;
@@ -312,6 +343,22 @@ export class ScopedCollaboration {
     if (!from) throw new OperationError('approval-denied');
     const sender = await this.registry.get(from.botId), recipient = await this.registry.get(target.botId);
     const identities = { sender: { id: sender.id, name: sender.name }, recipient: { id: recipient.id, name: recipient.name } };
+    let exactQuestion: string | undefined;
+    const restricted = requiresScopedExchange(this.registry.memoryKernel);
+    const peer = scope.workId.startsWith('peer:');
+    if (restricted || (peer && prepared.mode === 'ask' && asksForSpecificReply(scope.text))) {
+      const human = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && e.data.source.kind === 'user');
+      if (scope.origin !== agent || prepared.userAnswers?.length || human?.type !== 'user/message' ||
+          human.data.id !== scope.messageId || (restricted && !this.registry.memoryAdmission?.canServeExchange(agent, target))) {
+        throw new Error(EXCHANGE_FAILED);
+      }
+      const humanText = human.data.content.map(b => b.type === 'text' ? b.text : '').join('\n');
+      const directed = peer ? addressedPeerMaterial(humanText, target.botId, await this.registry.list()) : undefined;
+      if (restricted && scope.text !== humanText && scope.text !== directed?.text) throw new Error(EXCHANGE_FAILED);
+      if ((directed?.quoted || directed?.directQuestion) && scope.text === directed.text && prepared.mode === 'ask') {
+        exactQuestion = directed.text;
+      }
+    }
     let actualRequest = prepared.promptText; let labelSessionId: string = agent.session.id;
     const drafted = !getScopedCollaborationBinding(agent);
     if (drafted) {
@@ -327,7 +374,9 @@ export class ScopedCollaboration {
           errorCode: draft.errorCode, diagnostic: draft.diagnostic };
         await this.hooks.finish(scope, failed); return failed;
       }
-      actualRequest = draft.text.trim(); labelSessionId = draft.childId;
+      // Preserve the verified draft session and its delivery checks. Rewriting
+      // a complete question can reverse who is asking and invent a status report.
+      actualRequest = exactQuestion ?? draft.text.trim(); labelSessionId = draft.childId;
     }
     if (!actualRequest.trim()) throw new OperationError('invalid');
     await check();
@@ -382,12 +431,20 @@ export class ScopedCollaboration {
     const from = getBotBinding(agent); if (!from) throw new OperationError('approval-denied');
     const flow = outlets(this.registry); let inputId: string | undefined;
     if (flow) {
+      const kernel = this.registry.memoryKernel;
+      if (kernel?.blocked) {
+        if (flow.kernel !== kernel) throw new Error(EXCHANGE_FAILED);
+        const release = reserveExchangeSource(childId, kernel, {
+          workId: scope.workId, operationId: scope.operationId, from, to: prepared.target, phase,
+        }, () =>
+          !signal.aborted && this.registry.memoryAdmission?.canServeExchange(agent, prepared.target) === true);
+        this.sources.get(prepared)!.push(release);
+      }
       if (!sourceSessionId) await flow.inherit(childId, { readers: [...scope.readers], originTrust: 'candidate',
         sourceVersions: [], restrictions: [], grants: [] });
       const input = flow.draft('delegate-input', from, sourceSessionId ?? childId,
         `${scope.operationId}:${phase}`, { kind: 'bot', bot }, JSON.stringify(prompt));
-      for (const reader of scope.readers)
-        flow.checker.check({ ...input, binding: { ...input.binding, target: { kind: 'bot', bot: reader } } });
+      flow.checker.check(input, undefined, undefined, signal, scope.readers);
       inputId = await flow.admit(input, undefined, signal); await flow.inherit(childId, input.label);
     }
     reservations.set(childId, binding);

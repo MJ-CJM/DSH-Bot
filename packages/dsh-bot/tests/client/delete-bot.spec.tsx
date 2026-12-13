@@ -80,17 +80,102 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(dialog, en.ui['actions.delete']));
     expect(app.remote.methods.delete).toHaveBeenCalledTimes(2); expect(app.container.querySelector('dialog')).toBeNull();
   });
-  it('handles a committed delete with home-cleanup failure by clearing the removed selection and reporting remaining files', async () => {
-    const app = await mount([bot()]); await click(button(app.container, `${en.ui['card.more']} Alpha Bot`)); await click(button(app.container, en.ui['actions.delete']));
+  it.each([
+    ['en', true, new RemoteError('bot/home-removal-blocked', 'Synthetic ownership mismatch', {})],
+    ['zh', false, new RemoteError('bot/home-removal-blocked', 'Synthetic ownership mismatch', {})],
+    ['zh', true, new RemoteError('bot/home-removal-review', 'Malformed review', { path: '/fixture/alpha/home', token: 'invalid' })],
+  ] as const)('can explicitly keep an unverified directory with the selected memory option (%s, %s)', async (language, deleteMemories, error) => {
+    const t = language === 'en' ? en.ui : zh.ui;
+    const record = bot();
+    const app = await mount([record], language);
+    await click(button(app.container, `${t['card.more']} Alpha Bot`));
+    await click(button(app.container, t['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
-    await click(field(dialog, en.ui['delete.home']));
+    if (!deleteMemories) await click(field(dialog, t['delete.memories']));
+    await click(field(dialog, t['delete.home']));
+    app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error });
+    await click(button(dialog, t['actions.delete']));
+    const expected = { deleteMemories, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
+    expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith(record.id, { ...expected, deleteHome: true });
+    expect(dialog.querySelector('[role=alert]')?.textContent).toBe(t['delete.homeRemovalBlocked']);
+    expect(dialog.textContent).not.toContain(t['delete.confirmHomeAndDelete']);
+    expect((field(dialog, t['delete.home']) as HTMLInputElement).checked).toBe(true);
+    await click(button(dialog, t['delete.keepHomeAndDelete']));
+    expect(app.remote.methods.delete).toHaveBeenCalledTimes(2);
+    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(record.id, { ...expected, deleteHome: false });
+    expect(app.container.querySelector('dialog')).toBeNull();
+  });
+  it.each([['en', true], ['zh', false]] as const)('reviews the changed device path before submitting the explicit cleanup choice (%s)', async (language, approve) => {
+    const t = language === 'en' ? en.ui : zh.ui;
+    const record = bot();
+    const app = await mount([record], language);
+    await click(button(app.container, `${t['card.more']} Alpha Bot`));
+    await click(button(app.container, t['actions.delete']));
+    const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    const details = { path: '/fixture/dsh-bot/bots/alpha-bot/home', token: 'a'.repeat(64) };
+    app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error: new RemoteError('bot/home-removal-review', 'Device changed', details) });
+    await click(field(dialog, t['delete.memories']));
+    await click(field(dialog, t['delete.home']));
+    await click(button(dialog, t['actions.delete']));
+    const expected = { deleteMemories: false, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
+    expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith(record.id, { ...expected, deleteHome: true });
+    const notice = dialog.querySelector('[role=alert]');
+    expect(notice?.textContent).toContain(t['delete.reviewHome']);
+    expect(notice?.querySelector('code')?.textContent).toBe(details.path);
+    expect(notice?.textContent).toContain(t['delete.reviewHomeWarning']);
+    expect(app.container.textContent).not.toContain(details.token);
+    await click(button(dialog, t[approve ? 'delete.confirmHomeAndDelete' : 'delete.keepHomeAndDelete']));
+    expect(app.remote.methods.delete).toHaveBeenCalledTimes(2);
+    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(record.id, approve ? { ...expected, deleteHome: true, reviewedHome: details.token }
+      : { ...expected, deleteHome: false });
+    expect(app.container.querySelector('dialog')).toBeNull();
+  });
+  it('drops the reviewed path and token when the user cancels and opens a different Bot', async () => {
+    const t = en.ui, alpha = bot(), beta = bot({ id: 'beta-bot', name: 'Beta Bot' });
+    const app = await mount([alpha, beta]);
+    await click(button(app.container, `${t['card.more']} Alpha Bot`));
+    await click(button(app.container, t['actions.delete']));
+    let dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    const path = '/fixture/alpha-bot/home';
+    app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error: new RemoteError('bot/home-removal-review', 'Device changed', { path, token: 'b'.repeat(64) }) });
+    await click(field(dialog, t['delete.home']));
+    await click(button(dialog, t['actions.delete']));
+    expect(dialog.textContent).toContain(path);
+    await click(button(dialog, t['actions.cancel']));
+    expect(app.container.textContent).not.toContain(path);
+    await click(button(app.container, `${t['card.more']} Beta Bot`));
+    await click(button(app.container, t['actions.delete']));
+    dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    await click(field(dialog, t['delete.home']));
+    expect(dialog.textContent).not.toContain(t['delete.confirmHomeAndDelete']);
+    await click(button(dialog, t['actions.delete']));
+    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(beta.id, { deleteHome: true, deleteMemories: true,
+      expectedCreatedAt: beta.createdAt, expectedUpdatedAt: beta.updatedAt });
+  });
+  it.each([
+    ['en', undefined], ['en', 'relative-path'], ['en', '/profile/with spaces/.recover-alpha-1'],
+    ['zh', '/profile/中文目录/.recover-alpha-2'],
+  ] as const)('clears the removed selection on a committed cleanup failure and shows any recovery directory (%s, %s)', async (locale, recoveryPath) => {
+    const t = locale === 'en' ? en.ui : zh.ui;
+    const app = await mount([bot()], locale); await click(button(app.container, `${t['card.more']} Alpha Bot`)); await click(button(app.container, t['actions.delete']));
+    const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    await click(field(dialog, t['delete.home']));
     app.remote.methods.delete.mockImplementationOnce(async id => {
       app.remote.data.records = app.remote.data.records.filter(record => record.id !== id);
-      return { ok: false, error: new RemoteError('bot/home-cleanup-failed', 'Synthetic owned-home failure', {}) };
+      return { ok: false, error: new RemoteError('bot/home-cleanup-failed', 'Synthetic owned-home failure', { recoveryPath }) };
     });
-    await click(button(dialog, en.ui['actions.delete']));
+    await click(button(dialog, t['actions.delete']));
     expect(app.container.querySelector('dialog')).toBeNull(); expect(app.container.querySelector('[data-bot-detail]')).toBeNull();
-    expect(app.container.textContent).toContain(en.ui['delete.homeCleanupFailed']);
+    const alert = app.container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(t['delete.homeCleanupFailed']);
+    expect(app.container.textContent).not.toContain(t['errors.delete']);
+    if (recoveryPath?.startsWith('/')) {
+      expect(alert?.textContent).toContain(t['delete.homeRecoveryPath']);
+      expect(alert?.querySelector('code')?.textContent).toEqual(recoveryPath);
+    } else {
+      expect(alert?.textContent).not.toContain(t['delete.homeRecoveryPath']);
+      expect(alert?.querySelector('code')).toBeNull();
+    }
   });
   it('invalidates a confirmation when a different Bot incarnation arrives under the same ID', async () => {
     const app = await mount([bot()]); await click(button(app.container, `${en.ui['card.more']} Alpha Bot`)); await click(button(app.container, en.ui['actions.delete']));

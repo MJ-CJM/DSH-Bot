@@ -1,3 +1,4 @@
+import { requiresScopedExchange } from '../memory/exchange-lease.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { freeRouteRequired } from '../../shared/usage-query.js';
@@ -22,7 +23,7 @@ import type { SupergroupAuthority, SupergroupExpertRequest } from '../groups/sup
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { OperationError, Serial, redactedErrorMetadata } from '../common/operations.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { availableRoutes } from '../common/model-routes.js';
 import { Config, type SupergroupConfig } from './config.js';
 import { ScopedCollaboration, getScopedCollaborationBinding, type CollaborationScope, type CollaborationResult, type PeerTask } from './collaboration.js';
@@ -59,6 +60,8 @@ interface Runtime {
   generation: number;
   configEpoch: number;
   settledCleanup?: boolean;
+  /** A later exchange shares the work ID, but the original group turn has already settled. */
+  priorGroupState?: 'completed' | 'partial';
   inputOperationId?: string;
   memberIds?: string[];
   /** Last roster observed before dispatch, including disabled, unremoved members. */
@@ -107,7 +110,7 @@ export class Supergroup {
     for (const bot of await this.registry.list()) {
       const main = await this.registry.mainSessions?.find(bot.id);
       const agent = main && this.ctx.agents.get(SessionId(main.sessionId));
-      const event = agent?.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind));
+      const event = agent?.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data));
       if (agent && event?.type === 'user/message' && event.data.source.kind === 'user')
         await this.forSession({ sessionId: agent.id, messageId: event.data.id }).catch(() => undefined);
     }
@@ -230,7 +233,7 @@ export class Supergroup {
       if (bot.createdAt !== owner.botCreatedAt || main?.sessionId !== agent.id) throw new OperationError('approval-denied');
     }
     const messaging = this.ctx.get?.('dshBotMessaging');
-    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind) &&
+    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data) &&
       !messaging?.isDisplayMessage(agent, row.data));
     if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || event.data.content.some(block => block.type !== 'text'))
       throw new OperationError('approval-denied');
@@ -299,6 +302,9 @@ export class Supergroup {
     const refersBack = samePeer && !continuation &&
       /上述|上面|前面|刚刚|刚才|上一?轮|这份|那份|\bthe above\b|\bprevious(?:ly)?\b|\bearlier\b/iu.test(text);
     const requestId = explicit ?? (samePeer && (continuation || refersBack) ? prior.id : undefined);
+    // If cleanup prevents combining an older answer with this question, an
+    // explicitly addressed new question can still travel on its own.
+    if (requiresScopedExchange(this.registry.memoryKernel) && addressed && !explicit && !answerIds.length) return task;
     if (!requestId) return task;
     const read = (snapshot = false) => messaging.peerResult(agent, targetId, requestId, true, snapshot);
     const result = await read();
@@ -373,6 +379,8 @@ export class Supergroup {
       const existingRuntime = this.active.get(id);
       const candidate = existingRuntime ?? this.runtime(draftWork, origin, projectedText, human.messageId,
         revisions, new AbortController().signal, undefined, peer?.inputDigest);
+      if (!existingRuntime && draftWork.group && (draftWork.state === 'completed' || draftWork.state === 'partial'))
+        candidate.priorGroupState = draftWork.state;
       try {
         // A renewal is checked against the window it will store; the stored one may already have passed.
         if (existingWork && !renewed) await candidate.authority.check();
@@ -440,7 +448,7 @@ export class Supergroup {
   continuationInstruction(agent: Agent): string {
     if (this.stopped || !this.config().enabled || this.ctx.agents.get(agent.id) !== agent) return '';
     const binding = getBotBinding(agent);
-    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind)
+    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data)
       && !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage(agent, row.data));
     const proposed = this.proposedContinuations.get(agent);
     if (!binding || event?.type !== 'user/message' || event.data.source.kind !== 'user') return '';
@@ -461,9 +469,9 @@ export class Supergroup {
     return '';
   }
   async checkContinuation(agent: Agent, messages?: readonly UserMessage[]) {
-    const incoming = messages?.findLast(message => !isNativeAmbientSource(message.source.kind)
+    const incoming = messages?.findLast(message => !isNativeAmbientMessage(message)
       && !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage(agent, message));
-    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientSource(row.data.source.kind)
+    const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data)
       && !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage(agent, row.data));
     const message = incoming ?? (event?.type === 'user/message' ? event.data : undefined);
     this.proposedContinuations.delete(agent);
@@ -541,28 +549,29 @@ export class Supergroup {
     await this.serial.run(async () => {
       const work = this.read(scope.workId), collaboration = work.collaboration;
       if (!collaboration) throw new OperationError('conflict');
+      if (!collaboration.operations.some(row => row.id === scope.operationId && row.state === 'prepared')) return;
       const operations = collaboration.operations.map(row => row.id !== scope.operationId || row.state !== 'prepared' ? row : {
         ...row, state: work.state === 'cancelled' || result.status === 'aborted' ? 'cancelled' as const
           : result.status === 'unknown' ? 'unknown' as const : result.status === 'completed' ? 'completed' as const : 'failed' as const,
         childId: result.childId, status: result.status, resultDigest: hash(result.result),
         ...(result.errorCode ? { errorCode: result.errorCode } : {}), ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
       });
-      const state = ['cancelled', 'unknown'].includes(work.state) || work.group ? work.state
-        : operations.some(row => row.state === 'prepared') ? 'running' : operations.some(row => row.state === 'unknown') ? 'unknown'
-          : operations.every(row => row.state === 'completed') ? 'completed' : 'partial';
+      const runtime = this.active.get(scope.workId);
+      const ownsRuntime = runtime?.controller.signal === scope.signal;
+      const pending = operations.some(row => row.state === 'prepared');
+      const state = ['cancelled', 'unknown'].includes(work.state) || !ownsRuntime || (runtime.task && !runtime.priorGroupState) ? work.state
+        : pending ? 'running' : operations.some(row => row.state === 'unknown') ? 'unknown'
+          : operations.every(row => row.state === 'completed') ? runtime.priorGroupState ?? 'completed' : 'partial';
       await this.put({ ...work, state, ...(result.errorCode ? { reason: result.errorCode } : {}), collaboration: { ...collaboration, operations } });
-      if (!work.group && !operations.some(row => row.state === 'prepared')) {
-        const runtime = this.active.get(scope.workId);
-        if (runtime) {
-          clearTimeout(runtime.timer);
-          runtime.timer = undefined;
-          if (!runtime.controller.signal.aborted && (state === 'completed' || state === 'partial')) {
-            runtime.settledCleanup = true;
-          }
-          runtime.controller.abort(state);
-          runtime.detach();
-          this.active.delete(scope.workId);
+      if (ownsRuntime && !runtime.task && !pending) {
+        clearTimeout(runtime.timer);
+        runtime.timer = undefined;
+        if (!runtime.controller.signal.aborted && (state === 'completed' || state === 'partial')) {
+          runtime.settledCleanup = true;
         }
+        runtime.controller.abort(state);
+        runtime.detach();
+        this.active.delete(scope.workId);
       }
     });
   }
@@ -695,18 +704,44 @@ export class Supergroup {
           inputMessageIds: [...work.inputMessageIds, human.messageId] });
         runtime = this.runtime(work, agent, projected, human.messageId, new Map(pool.map(bot => [bot.id, bot.updatedAt])), signal);
       }
-      this.active.set(work!.id, runtime!);
-      const id = work!.id;
-      runtime!.timer = setTimeout(() => { void this.cancelCurrent(id, 'deadline').catch(() => {}); }, Math.max(1, work!.expiresAt - Date.now()));
-      runtime!.task = this.execute(work!, runtime!, input.action === 'start' ? input.memberIds : undefined)
-        .finally(() => { clearTimeout(runtime!.timer); runtime!.detach(); if (this.active.get(id) === runtime) this.active.delete(id); });
-      void runtime!.task.catch(() => {});
+      const { id, expiresAt } = work;
+      const run = runtime;
+      this.active.set(id, run);
+      run.timer = setTimeout(() => { void this.cancelCurrent(id, 'deadline').catch(() => {}); }, Math.max(1, expiresAt - Date.now()));
+      run.task = this.execute(work, run, input.action === 'start' ? input.memberIds : undefined)
+        .finally(() => this.finishGroupRun(id, run));
+      void run.task.catch(() => {});
     });
     if (runtime?.task) return runtime.task;
     // A persisted/unknown operation is never automatically replayed or re-published.
     return { workId: work!.id, state: work!.state, resumed: false };
   }
+  private finishGroupRun(id: string, runtime: Runtime) {
+    return this.serial.run(async () => {
+      runtime.detach();
+      if (this.active.get(id) === runtime) {
+        // An exchange may have been admitted while the group result was being delivered.
+        // Only the group task is done in that case. The exchange still owns the deadline.
+        const work = this.read(id);
+        if (!runtime.controller.signal.aborted && work.collaboration?.operations.some(row => row.state === 'prepared')) {
+          runtime.task = undefined;
+          if (work.state !== 'running') await this.put({ ...work, state: 'running' });
+          return;
+        }
+        this.active.delete(id);
+      }
+      clearTimeout(runtime.timer);
+    });
+  }
   private async execute(initial: SupergroupWork, runtime: Runtime, memberIds?: string[]) {
+    // Keep late native IDs for draining, without reopening a work stopped during the call.
+    const recordReceipt = (receipt: { group: GroupKey } | { turnId: string }) => this.serial.run(async () => {
+      const current = this.read(initial.id);
+      const change = 'group' in receipt ? receipt : { turnIds: [...current.turnIds, receipt.turnId] };
+      const saved = await this.put({ ...current, ...change, state: current.state === 'cancelled' ? 'cancelled' : 'running' });
+      runtime.controller.signal.throwIfAborted();
+      return saved;
+    });
     try {
       await runtime.authority.check();
       let work = this.read(initial.id);
@@ -714,7 +749,7 @@ export class Supergroup {
         const group = await this.groups.createSupergroup({ operationId: work.id, name: runtime.text.trim().slice(0, 64),
           ...(runtime.authority.origin.session.header.cwd ? { cwd: runtime.authority.origin.session.header.cwd } : {}),
           members: memberIds!.map(id => work.readers.find(key => key.botId === id)!), mode: 'natural', historyConfirmed: true }, runtime.authority);
-        work = await this.serial.run(() => this.put({ ...this.read(work.id), group: groupKey(group), state: 'running' }));
+        work = await recordReceipt({ group: groupKey(group) });
       } else await this.groups.refreshSupergroupAuthority(work.group, runtime.authority);
       const key = work.group!;
       let view = await this.groups.view(key);
@@ -727,7 +762,7 @@ export class Supergroup {
         const turn = await this.groups.sendSupergroup(key, { operationId: `${work.id}:turn:${runtime.authority.messageId}:${runtime.turnIds.length}`,
           expectedMembershipRevision: view.group.membershipRevision, text: runtime.text.trim(), memberIds: selected, ...(runtime.replyTo ? { replyTo: runtime.replyTo } : {}) }, runtime.authority);
         runtime.turnIds.push(turn.id);
-        work = await this.serial.run(() => this.put({ ...this.read(work.id), state: 'running', turnIds: [...this.read(work.id).turnIds, turn.id] }));
+        work = await recordReceipt({ turnId: turn.id });
         await this.groups.waitForTurn(turn.id);
         await runtime.authority.check();
         view = await this.groups.view(key);
@@ -757,26 +792,35 @@ export class Supergroup {
           && deliveries.every(delivery => ['completed', 'skipped'].includes(delivery.state))
           && deliveries.some(delivery => delivery.state === 'completed');
       });
-      work = await this.serial.run(() => this.put({ ...this.read(work.id), state: settled ? 'completed' : 'partial' }));
+      work = await this.serial.run(() => {
+        runtime.controller.signal.throwIfAborted();
+        return this.put({ ...this.read(work.id), state: settled ? 'completed' : 'partial' });
+      });
+      runtime.priorGroupState = settled ? 'completed' : 'partial';
       const result = await this.result(work, runtime, view);
       if (runtime.inputOperationId) await this.serial.run(() => this.updateInput(work.id, runtime.inputOperationId!, row => ({ ...row, state: 'completed' })));
       return result;
     } catch (error) {
-      this.ctx.logger?.warn?.('[dsh-bot] Supergroup execution failed; marking unknown', {
-        workId: initial.id, ...(initial.group ? { groupId: initial.group.groupId } : {}),
-        phase: 'execute', ...redactedErrorMetadata(error),
-      });
       runtime.controller.abort('execution-or-delivery-unconfirmed');
-      const current = this.read(initial.id);
-      if (runtime.inputOperationId) await this.serial.run(() => this.updateInput(initial.id, runtime.inputOperationId!, row => ({ ...row, state: current.state === 'cancelled' ? 'cancelled' : 'unknown', reason: 'execution-or-delivery-unconfirmed' })));
-      if (current.state !== 'cancelled') await this.serial.run(() => this.put({ ...this.read(initial.id), state: 'unknown', reason: 'execution-or-delivery-unconfirmed' }));
+      const current = await this.serial.run(async () => {
+        const work = this.read(initial.id);
+        if (work.state === 'cancelled') return work;
+        this.ctx.logger?.warn?.('[dsh-bot] Supergroup execution failed; marking unknown', {
+          workId: work.id, ...(work.group ? { groupId: work.group.groupId } : {}),
+          phase: 'execute', ...redactedErrorMetadata(error),
+        });
+        return this.put({ ...work, state: 'unknown', reason: 'execution-or-delivery-unconfirmed',
+          groupInputs: work.groupInputs.map(row => row.operationId === runtime.inputOperationId
+            ? { ...row, state: 'unknown' as const, reason: 'execution-or-delivery-unconfirmed' } : row) });
+      });
       if (current.group) {
         const facts = await this.groups.view(current.group).catch(() => undefined);
         for (const turn of facts?.turns ?? []) if (current.turnIds.includes(turn.id) && ['accepted', 'running'].includes(turn.state))
           await this.groups.cancel(current.group, turn.id, turn.revision).catch(() => {});
         await this.groups.drain(current.group).catch(() => {});
       }
-      return { workId: initial.id, state: this.read(initial.id).state, reason: 'Work or delivery could not be confirmed. Inspect the process before retrying.' };
+      return { workId: current.id, state: current.state, reason: current.state === 'cancelled'
+        ? current.reason : 'Work or delivery could not be confirmed. Inspect the process before retrying.' };
     }
   }
   private async result(work: SupergroupWork, runtime: Runtime, view: GroupView) {
@@ -850,7 +894,7 @@ export class Supergroup {
           event.data.source.kind === 'dsh-bot-supergroup-result' && event.data.source.deliveryId === delivery.id && hash(event.data) === delivery.digest);
         if (!input) return row;
         const tail = events.filter(event => Number(event.seq) > Number(input.seq));
-        const nextInput = tail.find(event => event.type === 'user/message' && !['runtime-context', 'time-context', 'agent-instructions', 'tmux-context'].includes(event.data.source.kind));
+        const nextInput = tail.find(event => event.type === 'user/message' && !isNativeAmbientMessage(event.data));
         const answer = tail.find(event => event.type === 'assistant/message' && (!nextInput || Number(event.seq) < Number(nextInput.seq)));
         return { ...row, delivery: { ...delivery, state: answer ? 'delivered' as const : 'queued' as const,
           inputSeq: Number(input.seq), ...(answer?.type === 'assistant/message' ? { answerMessageId: answer.data.message.id } : {}) } };
@@ -1096,8 +1140,11 @@ export class Supergroup {
     await this.cancelCurrent(id, 'user-stopped', expectedRevision);
   }
   private async cancelCurrent(id: string, reason: string, expectedRevision?: number) {
-    const runtime = this.active.get(id);
+    // clearTimeout cannot revoke a callback already waiting behind a renewal's storage write.
+    const deadline = reason === 'deadline' ? this.active.get(id)?.timer : undefined;
     const work = await this.serial.run(async () => {
+      const runtime = this.active.get(id);
+      if (reason === 'deadline' && (deadline === undefined || runtime?.timer !== deadline)) return;
       const current = this.read(id);
       if (expectedRevision !== undefined && current.revision !== expectedRevision) throw new OperationError('conflict');
       this.revocationGeneration++;
@@ -1113,7 +1160,7 @@ export class Supergroup {
         ...(current.collaboration ? { collaboration: { ...current.collaboration, operations: current.collaboration.operations.map(row => row.state === 'prepared' ? { ...row, state: 'cancelled' as const } : row) } } : {}),
         groupInputs: current.groupInputs.map(row => ({ ...row, ...(['stored', 'queued', 'running'].includes(row.state) ? { state: 'cancelled' as const, reason } : {}), ...(row.delivery && !['delivered', 'unknown'].includes(row.delivery.state) ? { delivery: { ...row.delivery, state: 'cancelled' as const } } : {}) })) });
     });
-    if (work.group) {
+    if (work?.group) {
       const facts = await this.groups.view(work.group);
       for (const turnId of work.turnIds) {
         const turn = facts.turns.find(row => row.id === turnId);

@@ -2,7 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import en from '../../locale/en.json' with { type: 'json' };
 import zh from '../../locale/zh.json' with { type: 'json' };
-import { isNativeAmbientSource } from './common/native-ambient-source.js';
+import { isNativeAmbientMessage } from './common/native-ambient-source.js';
 import type { BotBinding } from './data-flow/agent-binding.js';
 
 type RefusalKey = 'chat.notMainRefusal' | 'chat.mainUnavailableRefusal' | 'chat.mainRetryRefusal';
@@ -62,6 +62,7 @@ export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding
   };
   const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
     if (payload.agent !== agent) return next();
+    ctx.dshBots.mainSessions?.restoreWritableDirectory?.(agent, binding);
     refused = undefined;
     const typed = new Set(payload.messages.filter(message => message.source.kind === 'user').map(message => message.id));
     if (!typed.size) return next();
@@ -71,7 +72,7 @@ export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding
     const name = ctx.dshBots.botSnapshot(binding.botId, binding.botCreatedAt)?.name ?? binding.botId;
     // Native context (an approval policy notice, time or runtime context) can come with the typed input. It is
     // not work of its own: with nothing else, the step is refused as a whole (review on #92).
-    if (payload.messages.every(message => typed.has(message.id) || isNativeAmbientSource(message.source.kind))) {
+    if (payload.messages.every(message => typed.has(message.id) || isNativeAmbientMessage(message))) {
       // The request waterfall has no messages; the step's input decides here and the request refuses,
       // so the refusal reaches the person before any model call (verified for the group root mode).
       refused = { turn: payload.turn, step: payload.step, text: entry === 'unavailable' ? mainUnavailableRefusal(name)
@@ -88,5 +89,5 @@ export function protectMainEntry(ctx: Context, agent: Agent, binding: BotBinding
     if (payload.agent === agent && refused?.turn === payload.turn && refused.step === payload.step) throw new Error(refused.text);
     return next();
   }, { prepend: true });
-  return () => { offStep(); offRequest(); };
+  return () => { offStep(); offRequest(); ctx.dshBots.mainSessions?.releaseWritableDirectory?.(agent.session); };
 }

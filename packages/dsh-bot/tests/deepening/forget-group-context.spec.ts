@@ -38,8 +38,9 @@ async function fixture() {
   const groups = Object.assign(Object.create(Groups.prototype), { state });
   const corpus: { header: { id: string } }[] = [];
   const resolveAgent = vi.fn(async (_id: string) => ({ error: { code: 'session/agent-busy' } }));
+  const readSurface = vi.fn(async (_id: string) => undefined);
   const services = new Map<string, unknown>([
-    ['dshBotGroups', groups], ['sessionQuery', { listSessions: async () => corpus }],
+    ['dshBotGroups', groups], ['sessionQuery', { listSessions: async () => corpus, readSurface }],
     ['dshBotReferenceMemory', { forgetInventory: async () => ({ count: 0, stamp: '' }), forgetCleanup: async () => {} }],
   ]);
   const ctx = { get: (name: string) => services.get(name), sessionController: { resolveAgent } } as unknown as Context;
@@ -48,7 +49,7 @@ async function fixture() {
   const forget = new MemoryForgetting(ctx, registry);
   vi.spyOn(forget, 'roots').mockResolvedValue({ root: f.root, files: [] });
   const preview = () => forget.previews.create({ memoryId: saved.id, mode: 'version' });
-  return { input, context, flows, forget, preview, tables, key, corpus, services, flow, label, resolveAgent,
+  return { input, context, flows, forget, preview, tables, key, corpus, services, flow, label, resolveAgent, readSurface,
     async close() { await forget.runner.close(); await flow.close(); flow.checker.close(); await f.close(); } };
 }
 
@@ -79,7 +80,8 @@ it('keeps worker history mandatory and refuses to commit before acquiring the na
     const preview = await f.preview();
     expect(preview.sessionIds).toEqual([worker]);
     await expect(f.forget.choose({ choice: 'clean', previewRevision: preview.previewRevision })).rejects.toThrow('History unavailable');
-    expect(f.resolveAgent).toHaveBeenCalledExactlyOnceWith(worker);
+    expect(f.readSurface).toHaveBeenCalledExactlyOnceWith(worker);
+    expect(f.resolveAgent).not.toHaveBeenCalled();
     expect(f.flow.kernel.epoch).toBe(0);
     expect(f.flow.kernel.blocked).toBe(false);
     expect(f.flow.kernel.domain.table('forget_jobs').size).toBe(0);

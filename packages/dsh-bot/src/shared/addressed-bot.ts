@@ -1,6 +1,6 @@
 import { roleAliases, type BuiltinRole } from './builtin-team.js';
 // Only a direct instruction at the start of the human message can address a guest.
-const address = /^(?:[@＠]|(?:(?:请|麻烦)?(?:你)?(?:帮我)?(?:去)?问(?:一问|一下|下|问)?|(?:please\s+)?ask\b)\s*[@＠]?)/iu;
+const address = /^(?:[@＠]|(?:(?:请|麻烦)?你?(?:帮我|帮忙|替我)?\s*去?转?问(?:一问|一下|下|问)?|(?:please\s+)?ask\b)\s*[@＠]?)/iu;
 
 const delegation = /^(?:(?:请让|让|请叫|叫)\s*|(?:please\s+)?(?:have|let)\s+)/iu;
 export const isGroupDelegation = (text: string) => delegation.test(text.trimStart());
@@ -12,7 +12,7 @@ export function hasExplicitBotAddress(text: string): boolean {
   const trimmed = text.trim();
   const command = address.exec(trimmed);
   if (!command) return false;
-  if (/[@＠]/u.test(command[0])) return true;
+  if (/[@＠]|转问/u.test(command[0])) return true;
   const rest = trimmed.slice(command[0].length);
   if (/^[^\s:：，,]+\s*[:：]/u.test(rest)) return true;
   // A bare polite “请问 SQL 是什么” and “ask a question” often introduce a topic.
@@ -55,7 +55,7 @@ export function matchAddressedBot<T extends NamedBot>(text: string, bots: readon
 
 /** An explicit addressee outranks a quoted speaker. Only a delegation verb binds the second addressee. */
 export function matchGroupAddress<T extends NamedBot>(text: string, bots: readonly T[], replyAuthor?: T, mentionableBots?: readonly T[]):
-  { kind: 'match'; bot: T; question: string; via?: T } | { kind: 'ambiguous' | 'nonmember-mention' } | undefined {
+  { kind: 'match'; bot: T; question: string; via?: T } | { kind: 'ambiguous'; relay?: true } | { kind: 'nonmember-mention' } | undefined {
   function resolveInstruction(instruction: string) {
     const command = address.exec(instruction);
     if (!mentionableBots || !command || !/[@＠]/u.test(command[0])) return matchAddressedBot(instruction, bots);
@@ -68,12 +68,13 @@ export function matchGroupAddress<T extends NamedBot>(text: string, bots: readon
   const outer = named && !/^[@＠]/u.test(named) ? matchAddressedBot('@' + named, bots) : resolveInstruction(named || trimmed);
   if (!outer || outer.kind !== 'match') return outer;
   if (requester || /^[@＠]/u.test(trimmed)) {
-    const instruction = outer.question.replace(/^(?:请|帮我)?(?:你)?(?:去|帮忙)?(?=问)/u, '');
-    if (!/^(?:问|(?:please\s+)?ask\s)/iu.test(instruction)) return requester ? undefined : outer;
+    // Use the same anchored grammar for the inner request, including its polite prefix.
+    const instruction = outer.question;
+    if (!isAddressedQuestion(instruction) || /^[@＠]/u.test(instruction)) return requester ? undefined : outer;
     const inner = resolveInstruction(instruction);
     if (inner?.kind === 'nonmember-mention') return inner;
     if (!inner && !requester && !hasExplicitBotAddress(instruction)) return outer;
-    if (!inner || inner.kind !== 'match' || inner.bot === outer.bot) return { kind: 'ambiguous' };
+    if (!inner || inner.kind !== 'match' || inner.bot === outer.bot) return { kind: 'ambiguous', relay: true };
     return { ...inner, via: outer.bot };
   }
   return replyAuthor && replyAuthor !== outer.bot ? { ...outer, via: replyAuthor } : outer;

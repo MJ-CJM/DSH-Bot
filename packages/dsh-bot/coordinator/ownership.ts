@@ -1,6 +1,7 @@
 import { lstatSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { dirname, join, resolve } from "node:path";
+import { ensureWindowsStateDirectory } from "./windows-state-directory.js";
 
 function fileIdentity(path: string) {
 	const stat = lstatSync(path, { throwIfNoEntry: false });
@@ -14,7 +15,8 @@ export function ownState(path: string) {
 	const root = resolve(path);
 	if (realpathSync(dirname(root)) !== dirname(root))
 		throw new Error("Unsafe proactive state parent");
-	mkdirSync(root, { mode: 0o700, recursive: true });
+	if (process.platform === "win32") ensureWindowsStateDirectory(root);
+	else mkdirSync(root, { mode: 0o700, recursive: true });
 	return lockState(root);
 }
 
@@ -23,7 +25,7 @@ function lockState(root: string) {
 	if (
 		!directory.isDirectory() ||
 		realpathSync(root) !== root ||
-		(directory.mode & 0o077) !== 0
+		(process.platform !== "win32" && (directory.mode & 0o077) !== 0)
 	)
 		throw new Error("Unsafe proactive state directory");
 	const lockPath = join(root, "ownership.sqlite");

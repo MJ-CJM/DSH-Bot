@@ -20,9 +20,13 @@ let browser, page, stopped = false;
 const checks = [], errors = [], check = (name, condition) => { assert.ok(condition, name); checks.push(name); };
 // Observe an event without leaving an unhandled rejection behind if a later step fails first.
 const expect = promise => { promise.catch(() => {}); return promise; };
-const settle = () => page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))));
-const noDialog = () => page.waitForFunction(() => document.querySelectorAll('[role="dialog"]').length === 0);
-const EXPECTED = ['file', 'model', 'permission', 'export', 'feedback'];
+// A continuously animated status indicator on newer hosts never settles.
+const settle = () => page.evaluate(() => Promise.all(document.getAnimations()
+  .filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))
+  .map(a => a.finished.catch(() => {}))));
+// Narrow layouts can retain a hidden sidebar dialog after the active modal closes.
+const noDialog = () => page.getByRole('dialog').waitFor({ state: 'hidden' });
+const EXPECTED = ['file', 'memory', 'model', 'permission', 'export', 'feedback'];
 try {
   const receipt = JSON.parse(await readFile(resolve(dir, 'composer.json'), 'utf8'));
   const native = receipt.rootCommands.map(row => row.name).sort();
@@ -53,12 +57,33 @@ try {
     const messages = () => page.locator('[data-workspace-group-message]').count();
     const before = await messages();
 
+    const card = composer.locator('form');
+    const measure = () => card.evaluate(form => {
+      const box = form.getBoundingClientRect();
+      const add = form.querySelector('[data-group-command-launcher]').getBoundingClientRect();
+      const send = form.querySelector('button[type="submit"]').getBoundingClientRect();
+      return { endInset: getComputedStyle(form).getPropertyValue('--dsh-chat-end-inset').trim(),
+        height: box.height, radius: getComputedStyle(form).borderRadius, add: add.width, send: send.width,
+        left: add.left - box.left, right: box.right - send.right, bottom: box.bottom - send.bottom, overflow: form.scrollWidth - form.clientWidth };
+    });
+    await settle();
+    const initial = await measure();
+    const updated = initial.endInset !== '';
+    check(`${language}: one-line composer and buttons match the ordinary conversation`,
+      initial.height === (updated ? 100 : 98) && initial.radius === '28px' &&
+      initial.add === (updated ? 32 : 28) && initial.send === (updated ? 32 : 34) &&
+      initial.left === 8 && initial.right === 8 && initial.bottom === 8 && initial.overflow <= 1);
+    await input.fill('First'); await input.press('Shift+Enter'); await input.pressSequentially('Second');
+    check(`${language}: multiline input grows without submitting`, (await measure()).height === initial.height + 16 && await messages() === before);
+    await input.fill('');
+    check(`${language}: clearing restores one line`, (await measure()).height === initial.height);
+
     check(`${language}: the placeholder names @ and /`, await input.getAttribute('placeholder') === t['groups.pickCommands']);
     await typeCommand('/');
-    await page.waitForFunction(() => document.querySelectorAll('[data-group-command-menu] [role="option"]').length === 5);
+    await menu.getByRole('option').nth(EXPECTED.length - 1).waitFor();
     check(`${language}: '/' lists Add and Commands sections like the native menu`, await menu.getAttribute('aria-label') === t['groups.commands']
       && JSON.stringify(await menu.locator('[role="group"]').evaluateAll(n => n.map(g => g.getAttribute('aria-label')))) === JSON.stringify([t['groups.commandsAdd'], t['groups.commands']]));
-    check(`${language}: rows are file, model, access, download log and feedback; no goal, plan or compact`, JSON.stringify(await rows()) === JSON.stringify(EXPECTED)
+    check(`${language}: rows are file, memory, model, access, download log and feedback; no goal, plan or compact`, JSON.stringify(await rows()) === JSON.stringify(EXPECTED)
       && !/\b(goal|plan|compact)\b/.test(await menu.innerText()));
     check(`${language}: the command menu fits the viewport`, await fits(menu) && await noOverflow());
     await settle(); await page.screenshot({ path: join(out, `${language}-${theme}-${width}-menu.png`) });
@@ -84,7 +109,7 @@ try {
     await page.keyboard.press('Escape'); await noDialog();
 
     await composer.getByRole('button', { name: t['groups.addOrCommand'], exact: true }).click();
-    await page.waitForFunction(() => document.querySelectorAll('[data-group-command-menu] [role="option"]').length === 5);
+    await menu.getByRole('option').nth(EXPECTED.length - 1).waitFor();
     check(`${language}: the add button opens the same menu and keeps typing in the composer`, JSON.stringify(await rows()) === JSON.stringify(EXPECTED)
       && await input.evaluate(el => el === document.activeElement));
     await input.press('Escape');

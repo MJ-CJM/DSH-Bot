@@ -1,7 +1,7 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { sameBot } from '../shared/identity.js';
 import { groupExportReviewStatus } from '../shared/group-export-review.js';
-import { rankByName } from '@deepseek-ai/dsh-client-ui-primitives';
+import * as primitives from '@deepseek-ai/dsh-client-ui-primitives';
 import type { GroupDelivery, GroupMember, GroupModelSelection, GroupSummary, GroupTurn, GroupView } from '../shared/groups.js';
 import type { BotRecord } from '../shared/schema.js';
 
@@ -61,13 +61,32 @@ export function guestQuestionStatus(view: GroupView, turn: GroupTurn, t: PropsLo
   return label(receipt?.acceptedAt !== undefined ? 'delivered' : 'queued');
 }
 
+function matchingGroups(rows: GroupSummary[], query: string) {
+  if (!query) return rows;
+  if (typeof primitives.rankByName === 'function') {
+    return primitives.rankByName(rows.map(row => ({ row, name: row.group.name })), query).map(({ row }) => row);
+  }
+  // DSH 0.3 removed the shared name matcher. Keep its ordered, case-insensitive
+  // matching rule. The directory has its own activity order below.
+  const needle = query.toLowerCase();
+  return rows.filter(({ group }) => {
+    const name = group.name.toLowerCase();
+    let start = 0;
+    for (const character of needle) {
+      const index = name.indexOf(character, start);
+      if (index < 0) return false;
+      start = index + character.length;
+    }
+    return true;
+  });
+}
+
 export function filterGroupDirectory(rows: readonly GroupSummary[], query: string, filter: GroupDirectoryFilter) {
   const candidates = rows.filter(row => filter === 'all'
     || (filter === 'running' && row.running && !row.group.archived)
     || (filter === 'unread' && row.unread && !row.group.archived)
     || (filter === 'archived' && row.group.archived));
-  return rankByName(candidates.map(row => ({ row, name: row.group.name })), query.trim())
-    .map(({ row }) => row)
+  return matchingGroups(candidates, query.trim())
     .sort((a, b) => Number(b.running && !b.group.archived) - Number(a.running && !a.group.archived)
       || (b.latest?.at ?? b.group.updatedAt) - (a.latest?.at ?? a.group.updatedAt)
       || a.group.name.localeCompare(b.group.name)

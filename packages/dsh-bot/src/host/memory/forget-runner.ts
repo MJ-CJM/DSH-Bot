@@ -39,7 +39,7 @@ export class ForgetRunner {
         blockedHeads, pendingInbox: preview.pendingMessages > 0 });
     });
     this.previews.clear();
-    await this.phase(id, 'stopped');
+    if (input.choice === 'clean') await this.phase(id, 'stopped');
     return input.choice === 'clean' ? this.resume(id) : this.status(id);
   }
   status(id: string): CleanupStatus {

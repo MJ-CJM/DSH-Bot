@@ -13,10 +13,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-15, windows-2025]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
     steps:
+      # The coordinator build checks the upstream files against pinned byte hashes.
+      - name: Preserve source bytes on Windows checkout
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -28,14 +35,29 @@ jobs:
       - name: Install locked dependencies
         run: scripts/pnpm install --frozen-lockfile
       - name: Check build and CLI portability fixtures
+        if: runner.os != 'Windows'
         run: scripts/pnpm check:tooling
+      - name: Check Windows build and archive fixtures
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: node --test scripts/community-build.test.mjs
       - name: Check community documentation and source whitespace
         run: |
           scripts/pnpm check:docs
           scripts/pnpm check:format
       # Unit/fixture checks use local doubles; no DSH CLI/profile or model key is required.
       - name: Build, test, typecheck and lint
+        if: runner.os != 'Windows'
         run: scripts/pnpm check
+      # The full Host suite also checks Unix file modes and POSIX subprocesses.
+      - name: Build, run client and Host contract tests, typecheck and lint on Windows
+        if: runner.os == 'Windows'
+        run: |
+          scripts/pnpm -C packages/dsh-bot build
+          scripts/pnpm -C packages/dsh-bot test tests/client tests/main-entry.spec.ts tests/third-party-notices.spec.ts
+          scripts/pnpm -C packages/dsh-bot test tests/proactive-coordinator-launch.spec.ts tests/proactive-state-ownership.spec.ts
+          scripts/pnpm -C packages/dsh-bot typecheck
+          scripts/pnpm lint
       - name: Keep lint warnings within budget
         run: scripts/pnpm check:lint-budget
       - name: Pack release artifact
@@ -45,6 +67,14 @@ jobs:
           set -- dist/dsh-botgroup-*.tgz
           test "$#" -eq 1
           node scripts/verify-package.mjs "$1"
+      - name: Select the Node version from Windows issue 71
+        if: runner.os == 'Windows'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 26.1.0
+      - name: Verify the coordinator on Windows with Node 26.1.0
+        if: runner.os == 'Windows'
+        run: scripts/pnpm -C packages/dsh-bot test tests/proactive-coordinator-launch.spec.ts
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-bot-${{ matrix.os }}

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { assert, expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { GroupExportQueue } from '../../src/client/components/GroupExportQueue.js';
 import { GroupExportSettings } from '../../src/client/components/GroupExportSettings.js';
@@ -327,6 +327,30 @@ it('reconciles an uncertain decision from the exact published or rejected delive
   } finally { await f.close(); }
 });
 
+it('opens the next question normally after clearing the last receipt', async () => {
+  const f = await mount();
+  try {
+    const pending = f.data.deliveries[0];
+    assert.isDefined(pending);
+    f.data.deliveries = [pending];
+    await f.render();
+    await click(button(f.row(0), f.t('groups.export.reject')));
+    f.data.deliveries = [{ ...pending, reasonCode: 'export-rejected', exportFlowId: undefined, revision: 2 }];
+    await f.render();
+    expect(f.element.textContent).not.toContain(f.t('groups.export.batchHint'));
+    expect(button(f.element, f.t('groups.export.receiptCount', { count: 1 }))).toBeTruthy();
+    await click(button(f.element, f.t('groups.export.clearReceipts')));
+    f.data.deliveries.push({ ...pending, id: 'delivery:7', turnId: 'turn:2', exportFlowId: crypto.randomUUID() });
+    await f.render();
+    const toggle = f.element.querySelector<HTMLButtonElement>('[data-export-queue-toggle]');
+    assert.isNotNull(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    await click(toggle);
+    expect(f.row(7)).toBeTruthy();
+    expect(f.reviewExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
 it('rechecks an unchanged pending decision with a fresh Host preview and no selection', async () => {
   const f = await mount();
   try {
@@ -337,6 +361,166 @@ it('rechecks an unchanged pending decision with a fresh Host preview and no sele
     expect(f.reviewExport).toHaveBeenCalledTimes(2);
     expect(f.row(0).querySelector('pre')).not.toBeNull();
     expect(f.row(0).querySelector<HTMLInputElement>('input')?.checked).toBe(false);
+    expect(f.decideExport).toHaveBeenCalledTimes(1);
+  } finally { await f.close(); }
+});
+
+it.each(['en', 'zh'] as const)('%s explains private relay recipients without offering ordinary member approval', async language => {
+  const f = await mount(language);
+  try {
+    const [turn] = f.data.turns, [outside, member] = f.data.deliveries;
+    assert.isDefined(turn); assert.isDefined(outside); assert.isDefined(member);
+    assert.isDefined(outside.exportFlowId); assert.isDefined(member.exportFlowId);
+    const via = { name: 'Guide', bot: member.bot, memberId: member.memberId, botRevision: 1, presetId: member.presetId };
+    expect(f.element.textContent).toContain(f.t('groups.export.batchHint'));
+    turn.guestQuestion = { name: 'Scout', bot: outside.bot, via };
+    f.data.deliveries = [outside];
+    await f.render();
+    expect(f.element.textContent).not.toContain(f.t('groups.export.batchHint'));
+    expect(button(f.element, f.t('groups.relay.handoffCount', { count: 1 }))).toBeTruthy();
+    f.reviewExport.mockResolvedValueOnce({ ok: true, value: { token: 'a'.repeat(64), deliveryRevision: 1,
+      flowId: outside.exportFlowId, groupName: f.data.group.name, recipients: [{ bot: via.bot, name: via.name }],
+      sourceKind: 'local-tool', content: 'Only for Guide' } });
+    await click(button(f.row(0), f.t('groups.relay.reviewHandoff', { sender: via.name })));
+    expect(f.row(0).textContent).toContain(f.t('groups.relay.handoffNotice', { sender: via.name }));
+    expect(f.element.querySelector('[data-send-always], [data-send-selection-always], [data-review-relay-always]')).toBeNull();
+    await click(button(f.row(0), f.t('groups.relay.approveHandoff', { sender: via.name })));
+    f.data.deliveries = [member];
+    await f.render();
+    f.reviewExport.mockResolvedValueOnce({ ok: true, value: { token: 'b'.repeat(64), deliveryRevision: 1,
+      flowId: member.exportFlowId, groupName: f.data.group.name, recipients: f.data.members.map(m => ({ bot: m.bot, name: m.bot.botId })),
+      sourceKind: 'local-tool', content: 'Report to the group' } });
+    await f.preview(1);
+    expect(f.element.textContent).not.toContain(f.t('groups.export.batchHint'));
+    expect(f.row(1).textContent).toContain(f.t('groups.relay.reportNotice', { guest: 'Scout' }));
+    expect(f.row(1).textContent).not.toContain(f.t('groups.export.noticeLocalTool'));
+    await f.select(1);
+    expect(f.element.querySelector('[data-send-always], [data-send-selection-always], [data-review-relay-always]')).toBeNull();
+    expect(f.decideExport).toHaveBeenCalledTimes(1);
+  } finally { await f.close(); }
+});
+
+async function reviewRelay(f: Awaited<ReturnType<typeof mount>>, step: 0 | 1,
+  { stale, sourceKind = 'private-memory' }: { stale?: 'guest' | 'via' | 'reader'; sourceKind?: 'local-tool' | 'private-memory' | 'unknown' } = {}) {
+  const [turn] = f.data.turns, [outside, member] = f.data.deliveries;
+  assert.isDefined(turn); assert.isDefined(outside); assert.isDefined(member);
+  outside.bot = { botId: 'outside', botCreatedAt: 42 };
+  outside.memberId = 'guest:outside';
+  const guest = { name: 'Scout', bot: outside.bot };
+  const via = { name: 'Guide', bot: member.bot };
+  turn.guestQuestion = { ...guest, via: { ...via, memberId: member.memberId, botRevision: 1, presetId: member.presetId } };
+  turn.orderedMemberIds = [outside.memberId, member.memberId];
+  const delivery = step === 0 ? outside : member;
+  assert.isDefined(delivery.exportFlowId);
+  f.data.deliveries = [delivery];
+  await f.render();
+  const readers = f.data.members.map(m => ({ bot: m.bot, name: m.id === member.memberId ? via.name : 'Alpha' }));
+  const relay = structuredClone({ guest, via, readers });
+  if (stale) {
+    const wrong = stale === 'reader' ? relay.readers[0] : relay[stale];
+    assert.isDefined(wrong);
+    wrong.bot.botCreatedAt++;
+  }
+  const token = 'e'.repeat(64);
+  f.reviewExport.mockResolvedValueOnce({ ok: true, value: { token, deliveryRevision: 1,
+    flowId: delivery.exportFlowId, groupName: f.data.group.name, recipients: step === 0 ? [via] : readers,
+    ...(sourceKind === 'unknown' ? {} : { sourceKind }), content: 'Confidential answer', relay } });
+  if (step === 0) await click(button(f.row(0), f.t('groups.relay.reviewHandoff', { sender: via.name })));
+  else await f.preview(1);
+  return { guest: guest.name, via: via.name, readers: readers.map(row => row.name), token, delivery };
+}
+
+it.each(['en', 'zh'] as const)('%s asks before allowing both steps for exactly one relay and lists the full audience', async language => {
+  for (const step of [0, 1] as const) {
+    const f = await mount(language);
+    try {
+      const { guest, via, readers, token, delivery } = await reviewRelay(f, step, { sourceKind: step === 0 ? 'private-memory' : 'unknown' });
+      const row = f.row(step);
+      expect(row.querySelector('[data-send-always], [data-send-selection-always], [data-confirm-relay-always]')).toBeNull();
+      const trigger = button(row, f.t('groups.relay.always', { guest, via }));
+      await click(trigger);
+      const detail = row.querySelector('fieldset');
+      expect(detail).toBe(document.activeElement);
+      expect(detail?.textContent).toContain(f.t('groups.relay.alwaysScope', { guest, via, group: f.data.group.name }));
+      expect(detail?.textContent).toContain(f.t('groups.relay.scopeAll'));
+      expect(detail?.querySelector('[data-relay-include-memory]')).toBeNull();
+      expect(detail?.textContent).toContain(f.t('groups.relay.alwaysReaders', { members: formatList(readers, f.t('activity.locale')) }));
+      expect(detail?.textContent).toContain(f.t('groups.relay.alwaysReset'));
+      await click(button(row, f.t('groups.export.policyCancel')));
+      expect(document.activeElement).toBe(trigger);
+      expect(f.decideExport).not.toHaveBeenCalled();
+      await click(trigger);
+      await click(button(row, f.t('groups.relay.alwaysConfirm')));
+      expect(f.decideExport.mock.calls).toEqual([[{ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }, delivery.id, token, 'relay-always']]);
+      expect(row.textContent).toContain(f.t('groups.relay.alwaysSaved'));
+      expect(row.textContent).toContain(step === 0 ? f.t('groups.relay.handoffApproved', { sender: via }) : f.t('groups.export.receipt.sent'));
+      expect(row.querySelector('[data-review-relay-always], [data-send-one]')).toBeNull();
+    } finally { await f.close(); }
+  }
+});
+
+it.each(['en', 'zh'] as const)('%s limits tool-only relays by default and forgets memory consent on cancel', async language => {
+  for (const step of [0, 1] as const) {
+    const f = await mount(language);
+    try {
+      const { guest, via } = await reviewRelay(f, step, { sourceKind: 'local-tool' });
+      const row = f.row(step), trigger = button(row, f.t('groups.relay.always', { guest, via }));
+      const checkbox = () => {
+        const input = row.querySelector<HTMLInputElement>('[data-relay-include-memory]');
+        assert.isNotNull(input);
+        return input;
+      };
+      await click(trigger);
+      expect(row.textContent).toContain(f.t('groups.relay.scopeTools'));
+      expect(row.textContent).toContain(f.t('groups.relay.includeMemory'));
+      expect(checkbox().checked).toBe(false);
+      await click(checkbox());
+      expect(checkbox().checked).toBe(true);
+      expect(row.textContent).toContain(f.t('groups.relay.scopeAll'));
+      await click(button(row, f.t('groups.export.policyCancel')));
+      await click(trigger);
+      expect(checkbox().checked).toBe(false);
+      if (step === 1) await click(checkbox());
+      expect(f.decideExport).not.toHaveBeenCalled();
+      await click(button(row, f.t('groups.relay.alwaysConfirm')));
+      expect(f.decideExport.mock.calls.map(call => call[3])).toEqual([step === 0 ? 'relay-tools' : 'relay-always']);
+      expect(row.textContent).toContain(f.t('groups.relay.alwaysSaved'));
+    } finally { await f.close(); }
+  }
+});
+
+it.each(['guest', 'via', 'reader'] as const)('keeps the single handoff when the persistent relay has a stale %s', async stale => {
+  const f = await mount();
+  try {
+    const { via } = await reviewRelay(f, 0, { stale });
+    expect(f.row(0).querySelector('[data-review-relay-always]')).toBeNull();
+    await click(button(f.row(0), f.t('groups.relay.approveHandoff', { sender: via })));
+    expect(f.decideExport.mock.calls.map(call => call[3])).toEqual([true]);
+  } finally { await f.close(); }
+});
+
+it('withdraws an open relay confirmation when membership changes', async () => {
+  const f = await mount();
+  try {
+    const { guest, via } = await reviewRelay(f, 1);
+    await click(button(f.row(1), f.t('groups.relay.always', { guest, via })));
+    f.data.group.membershipRevision++;
+    await f.render();
+    expect(f.element.querySelector('[data-confirm-relay-always], [data-review-relay-always]')).toBeNull();
+    expect(f.decideExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it.each([0, 1] as const)('reports the exact step %i completed on preference failure and never retries it', async step => {
+  const f = await mount('zh');
+  try {
+    const { guest, via } = await reviewRelay(f, step);
+    f.decideExport.mockRejectedValueOnce({ code: 'dsh-bot/group-export-preference-failed' });
+    await click(button(f.row(step), f.t('groups.relay.always', { guest, via })));
+    await click(button(f.row(step), f.t('groups.relay.alwaysConfirm')));
+    expect(f.row(step).textContent).toContain(f.t(step === 0 ? 'groups.relay.handoffSaveFailed' : 'groups.relay.reportSaveFailed'));
+    expect(f.row(step).textContent).not.toContain(f.t('groups.relay.alwaysSaved'));
+    expect(f.row(step).querySelector('button')).toBeNull();
     expect(f.decideExport).toHaveBeenCalledTimes(1);
   } finally { await f.close(); }
 });
@@ -457,6 +641,49 @@ it('auto-previews latest held replies without stealing focus and supports single
     await click(rejectBtn);
     expect(decideExport.mock.calls.map(call => [call[1], call[3]])).toEqual([['delivery:10', false], ['delivery:11', false]]);
   } finally { await act(async () => batchRoot.unmount()); batchEl.remove(); }
+});
+
+it.each(['en', 'zh'] as const)('%s revokes only the selected relay with exact Bot generations and snapshot revisions', async language => {
+  const f = await mount(language);
+  try {
+    const [member] = f.data.members, [source] = bots;
+    assert.isDefined(member); assert.isDefined(source);
+    const { group } = f.data;
+    const guest = { botId: 'outside', botCreatedAt: 42 }, via = member.bot;
+    const enabled = [via], approved = [
+      { guest: { botId: 'other', botCreatedAt: 72 }, via },
+      { guest, via, toolsOnly: true as const },
+    ];
+    const getExportApprovalSettings = vi.fn<GroupMethods['getExportApprovalSettings']>(async () => ({
+      ok: true, value: {
+        groupRevision: 7, membershipRevision: 3, canEnable: true, eligibleBots: enabled, enabledBots: enabled,
+        readers: f.data.members.map(m => ({ bot: m.bot, name: m.bot.botId })), relayApprovals: approved,
+      },
+    }));
+    const revokeRelayApproval = vi.fn<GroupMethods['revokeRelayApproval']>(async () => {
+      approved.pop();
+      return { ok: true, value: { ...group, revision: 8 } };
+    });
+    const setExportApproval = vi.fn<GroupMethods['setExportApproval']>();
+    const actions = {
+      remote: () => ({ getExportApprovalSettings, revokeRelayApproval, setExportApproval }),
+      catalog: { refresh: f.refresh }, messageView: () => ({ refresh: f.refresh }),
+    } as unknown as GroupActions;
+    const roster = [{ ...source, id: guest.botId, createdAt: guest.botCreatedAt, name: 'Scout' }, { ...source, name: 'Guide' }];
+    await act(async () => f.root.render(<GroupExportSettings group={group} bots={roster} actions={actions} onSaved={f.refresh} t={f.t} />));
+    const row = f.element.querySelector('[data-relay-approval][data-relay-guest="outside"][data-relay-via="alpha"]');
+    assert.isNotNull(row);
+    const names = { guest: 'Scout', via: 'Guide' };
+    expect(row.textContent).toContain(f.t('groups.relay.always', names));
+    expect(row.querySelector('[data-relay-scope="tools"]')?.textContent).toBe(f.t('groups.relay.scopeTools'));
+    await click(button(row, f.t('groups.relay.revokeLabel', names)));
+    expect(revokeRelayApproval.mock.calls).toEqual([[{ groupId: group.id, groupCreatedAt: group.createdAt }, guest, via, 7, 3]]);
+    expect(setExportApproval).not.toHaveBeenCalled();
+    expect(getExportApprovalSettings).toHaveBeenCalledTimes(2);
+    expect(f.element.querySelector('[data-relay-guest="outside"]')).toBeNull();
+    expect(f.element.querySelector('[data-relay-guest="other"] [data-relay-scope="all"]')?.textContent).toBe(f.t('groups.relay.scopeLegacy'));
+    expect(f.element.querySelector('[data-export-policy-bot="alpha"]')?.textContent).toContain(f.t('groups.export.enabled'));
+  } finally { await f.close(); }
 });
 
 it('GroupExportSettings enables all remaining members sequentially with a single click', async () => {

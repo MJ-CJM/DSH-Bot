@@ -14,7 +14,7 @@ import {
   type BotRecord,
   botCreateSchema,
   botPatchSchema,
-  botRemoveOptionsSchema,
+  botManageRemoveOptionsSchema,
 } from '../../shared/schema.js';
 import { DshBotError, parseInput } from '../errors.js';
 import { availableRoutes, routeAdvertised } from '../common/model-routes.js';
@@ -158,7 +158,7 @@ const argumentsSchema = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('delete'),
     id: botIdSchema,
-    input: botRemoveOptionsSchema.omit({ deleteHome: true }).optional(),
+    input: botManageRemoveOptionsSchema.optional(),
   }),
 ]);
 

@@ -10,6 +10,7 @@ import {
   type GroupRecallInput, type GroupRecallItem, type GroupRecallPage, type GroupRecallReference, type GroupRecallSource,
 } from '../../shared/group-recall.js';
 import { digest, OperationError, parse } from '../common/operations.js';
+import { nativeRelayPrefix } from '../common/subagent-activation.js';
 import { canReadLabel } from '../data-flow/labels.js';
 import type { DshBotRegistry } from '../registry.js';
 import { sameBot, textOf } from './model.js';
@@ -26,6 +27,8 @@ const unavailable = (): GroupRecallPage => ({ items: [], incomplete: true, unava
 const questionId = ({ turn, delivery }: Candidate) => delivery.triggerMessageId ?? turn.inputMessageId;
 const textFor = (event: UserEvent) => textOf(event.data.content).trim();
 const hashText = (text: string) => createHash('sha256').update(text).digest('hex');
+export const recallSourceKey = (source: Pick<GroupRecallSource, 'sessionId' | 'seq' | 'messageId'>) =>
+  JSON.stringify([source.sessionId, source.seq, source.messageId]);
 
 export function groupRecallReference({ groupName: _name, state: _state, sources, ...identity }: GroupRecallItem): GroupRecallReference {
   return { ...identity, sources: sources.map(({ text, ...ref }) => ({ ...ref, chars: text.length, sha256: hashText(text) })) };
@@ -69,12 +72,20 @@ function decodeCursor(cursor: string | undefined, scope: string): Position | und
 
 /** Exact prompt identity is also available on old round-robin deliveries that omitted childMessageId. */
 function promptContext(event: UserEvent, row: Candidate): Set<string> | undefined {
-  const source = event.data.source;
+  const { source, content } = event.data;
+  let block = content[0];
   if (row.turn.ownerFollowUp) {
     if (source.kind !== 'dsh-bot-group-owner-followup' || !sameGroup(source.group, row.turn.group) || source.turnId !== row.turn.id ||
         source.cardId !== row.turn.ownerFollowUp.cardId || source.predecessorTurnId !== row.turn.ownerFollowUp.predecessorTurnId) return;
-  } else if (source.kind !== 'user' && (source.kind !== 'agent-message' || source.senderSessionId !== row.group.rootSessionId)) return;
-  const block = event.data.content[0];
+  } else if (source.kind === 'agent-message') {
+    // Archived 0.2.1 relays named the root by id. New hosts name it "lead"
+    // and also relay the initial activation. Neither prefix proves authorship.
+    const root = row.group.rootSessionId;
+    if (!row.delivery.childMessageId || event.data.id !== row.delivery.childMessageId ||
+        source.senderSessionId !== root || source.form !== 'relay' || block?.type !== 'text' ||
+        (block.text !== nativeRelayPrefix('lead') && block.text !== nativeRelayPrefix(root))) return;
+    block = content[1];
+  } else if (source.kind !== 'user') return;
   if (block?.type !== 'text' || !block.text.startsWith('Group: ')) return;
   try {
     const data = JSON.parse(block.text.slice(block.text.lastIndexOf('\n') + 1)) as {
@@ -177,12 +188,9 @@ export class GroupRecall {
   }
 
   private async child(row: Candidate, signal: AbortSignal) {
-    let context: Set<string> | undefined;
-    await readChildInput(this.state.ctx, { ...row.delivery, rootSessionId: row.group.rootSessionId }, event => {
-      context = promptContext(event, row);
-      return context !== undefined;
-    }, this.state.registry.config.groupRecall, signal);
-    return context;
+    const event = await readChildInput(this.state.ctx, { ...row.delivery, rootSessionId: row.group.rootSessionId },
+      this.state.registry.config.groupRecall, signal);
+    return event && promptContext(event, row);
   }
 
   private candidateReadable(bot: BotKey, row: Candidate, publications: GroupPublicationIndex) {
@@ -204,18 +212,20 @@ export class GroupRecall {
     return Boolean(proof.id) || !proof.managed && groupRecallLabel(this.state.registry, bot, group.rootSessionId) !== undefined;
   }
 
-  private referencesReadable(bot: BotKey, row: Candidate, ref: GroupRecallReference, publications: GroupPublicationIndex) {
+  private referencesReadable(bot: BotKey, row: Candidate, ref: GroupRecallReference, publications: GroupPublicationIndex,
+    copies?: Map<string, string>) {
     if (row.group.supergroup) return groupRecallLabel(this.state.registry, bot, row.group.rootSessionId) !== undefined;
     const flow = this.state.registry.memoryOutlets;
-    if (!flow || !flow.checker) return groupRecallLabel(this.state.registry, bot, row.group.rootSessionId) !== undefined;
+    if (!flow?.checker) return groupRecallLabel(this.state.registry, bot, row.group.rootSessionId) !== undefined;
     return ref.sources.every(source => {
       let managed = false;
       for (const message of indexedGroupMessages(publications, row.group, [source.messageId])) {
         try {
           if (message.id === source.messageId) managed = true;
-          if (message.id === source.messageId && Array.isArray(message.content) &&
-            this.sourceMatches(row, source, { data: message, seq: source.seq } as UserEvent) &&
-            publishedGroupCopy(this.state.registry, row.group, message, { kind: 'bot', bot }, publications).id) return true;
+          if (message.id !== source.messageId || !Array.isArray(message.content) ||
+            !this.sourceMatches(row, source, { data: message, seq: source.seq } as UserEvent)) continue;
+          const id = publishedGroupCopy(this.state.registry, row.group, message, { kind: 'bot', bot }, publications).id;
+          if (id) { copies?.set(recallSourceKey(source), id); return true; }
         } catch { /* Not a native message envelope. */ }
       }
       return !managed && !row.turn.inputFlowId && !row.delivery.inputFlowId &&
@@ -258,9 +268,10 @@ export class GroupRecall {
     return text.length === source.chars && hashText(text) === source.sha256;
   }
 
-  private stillCurrent(bot: BotKey, row: Candidate, ref: GroupRecallReference, publications: GroupPublicationIndex) {
+  private stillCurrent(bot: BotKey, row: Candidate, ref: GroupRecallReference, publications: GroupPublicationIndex,
+    copies?: Map<string, string>) {
     return isDeepStrictEqual(this.latest(bot, ref.group, ref.turnId, ref.deliveryId, ref.memberId), row) &&
-      this.referencesReadable(bot, row, ref, publications) &&
+      this.referencesReadable(bot, row, ref, publications, copies) &&
       checkLiveRoot(this.state.ctx, row.group.rootSessionId, read => ref.sources.every(source => this.sourceMatches(row, source, read(source.seq))));
   }
 
@@ -355,13 +366,13 @@ export class GroupRecall {
     }
   }
 
-  async validate(bot: BotKey, items: readonly GroupRecallItem[], caller?: AbortSignal): Promise<boolean> {
+  async validate(bot: BotKey, items: readonly GroupRecallItem[], caller?: AbortSignal, copies?: Map<string, string>): Promise<boolean> {
     const page = z.array(groupRecallItemSchema).min(1).max(this.state.registry.config.groupRecall.maxResults).safeParse(items);
-    return page.success && this.validateReferences(bot, page.data.map(groupRecallReference), caller);
+    return page.success && this.validateReferences(bot, page.data.map(groupRecallReference), caller, { retainedRead: false, copies });
   }
 
   async validateReferences(bot: BotKey, raw: readonly GroupRecallReference[], caller?: AbortSignal,
-    options?: { retainedRead: boolean }): Promise<boolean> {
+    options?: { retainedRead: boolean; copies?: Map<string, string> }): Promise<boolean> {
     const config = this.state.registry.config.groupRecall;
     const signal = AbortSignal.any([this.state.startup.signal, AbortSignal.timeout(config.timeoutMs), ...(caller ? [caller] : [])]);
     const kernel = this.state.registry.memoryKernel;
@@ -388,7 +399,7 @@ export class GroupRecall {
         checked.set(row.delivery.id, context);
       }
       if ((await this.verifySources(bot, rows, signal, publications)).length !== rows.length) return false;
-      const current = await untilAbort(() => this.state.queue.run(async () => rows.every(({ row, ref }) => this.stillCurrent(bot, row, ref, publications))), signal);
+      const current = await untilAbort(() => this.state.queue.run(async () => rows.every(({ row, ref }) => this.stillCurrent(bot, row, ref, publications, options?.copies))), signal);
       kernel.assertReadable();
       signal.throwIfAborted();
       return current && kernel.epoch === epoch && !kernel.blocked && this.admitted(bot, record.updatedAt, options?.retainedRead) !== undefined;

@@ -80,6 +80,7 @@ function fixture() {
   function add(id: string, at: number, options: {
     memberId?: string; rootText?: string; answer?: string; context?: string[]; recordedContext?: string[];
     child?: 'entered' | 'inbox-only' | 'wrong-parent' | 'wrong-preset' | 'none'; state?: GroupDelivery['state']; owner?: boolean;
+    relay?: { sender?: string; name?: string; questionId?: string; repeat?: boolean };
   } = {}) {
     const memberId = options.memberId ?? 'member', owner = need(members.get(memberId));
     const ownerFollowUp = options.owner ? { cardId: 'card', cardRevision: 1, predecessorTurnId: 'previous', predecessorTurnRevision: 1,
@@ -93,15 +94,20 @@ function fixture() {
     turns.set(id, turn);
     const child = session(`${id}-child`, { parentSession: options.child === 'wrong-parent' ? SessionId('foreign-root') : root.id,
       origin: 'subagent', agentPreset: options.child === 'wrong-preset' ? 'foreign-preset' : preset });
-    const prompt = `Group: "Project group"\n${JSON.stringify({ questionSource: { id: question.data.id },
+    const prompt = `Group: "Project group"\n${JSON.stringify({ questionSource: { id: options.relay?.questionId ?? question.data.id },
       history: (options.context ?? []).map(contextId => ({ id: contextId })) })}`;
-    const message = createUserMessage({ source, content: [{ type: 'text', text: prompt }] });
+    const message = options.relay ? createUserMessage({
+      source: { kind: 'agent-message', form: 'relay', senderSessionId: SessionId(options.relay.sender ?? root.id) },
+      content: [{ type: 'text', text: `Agent ${options.relay.name ?? 'lead'} sent a message: ` }, { type: 'text', text: prompt }],
+    }) : createUserMessage({ source, content: [{ type: 'text', text: prompt }] });
     if (options.child !== 'none') sessions.set(child.id, child);
     if (options.child === 'inbox-only') child.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] });
     else if (options.child !== 'none') {
       child.append('turn/start', { turn: 1 });
       child.append('step/start', { turn: 1, step: 1 });
       child.append('user/message', message, { surfaceOp: 'append' });
+      if (options.relay) write(child, prompt, { kind: 'user' });
+      if (options.relay?.repeat) child.append('user/message', message, { surfaceOp: 'append' });
       write(child, 'PRIVATE-CHILD-CANARY', { kind: 'user' });
       child.append('step/end', { turn: 1, step: 1 });
       child.append('turn/end', { turn: 1, reason: { kind: 'completed' } });
@@ -111,7 +117,7 @@ function fixture() {
     const delivery: GroupDelivery = { id: `${id}:delivery`, turnId: id, memberId, ordinal: 0, bot: owner.bot, botRevision: 2,
       presetId: preset, state: options.state ?? 'completed', startedAt: at, childSessionId: child.id, revision: 2,
       contextOutputMessageIds: options.recordedContext ?? options.context ?? [], contextTruncated: false,
-      ...(ownerFollowUp || options.child === 'inbox-only' ? { childMessageId: message.id } : {}),
+      ...(ownerFollowUp || options.child === 'inbox-only' || options.relay ? { childMessageId: message.id } : {}),
       ...(answer ? { outputMessageId: answer.data.id, outputSeq: answer.seq } : {}) };
     deliveries.set(delivery.id, delivery);
     return { turn, delivery, question, answer: answer || undefined };
@@ -126,6 +132,31 @@ function fixture() {
 }
 
 describe('read-only group recall', () => {
+  it.each(['lead', rootId])('recognizes a receipt-bound native relay from %s after a cold restart', async name => {
+    const f = fixture();
+    f.flags.native = false;
+    f.flags.cold = true;
+    const previous = f.add('earlier', 10, { memberId: 'other-member', answer: 'shared context' });
+    const row = f.add('current', 11, { relay: { name }, context: [need(previous.answer).data.id], answer: 'answer' });
+    const page = await f.recall.query(bot, {});
+    expect(page.items[0]?.sources.map(s => s.text)).toEqual(['问题 current', 'answer', 'shared context']);
+    expect(await f.recall.validate(bot, page.items)).toBe(true);
+    delete row.delivery.childMessageId;
+    expect(await f.recall.validate(bot, page.items)).toBe(false);
+  });
+
+  it('rejects relays with inconsistent identities and never substitutes a later user message', async () => {
+    const f = fixture();
+    f.add('wrong-sender', 10, { relay: { sender: 'different-root' } });
+    f.add('wrong-address', 11, { relay: { name: 'someone' } });
+    f.add('wrong-question', 12, { relay: { questionId: 'unrelated' } });
+    f.add('wrong-id', 13, { relay: {} }).delivery.childMessageId = 'unclaimed';
+    delete f.add('missing-id', 14, { relay: {} }).delivery.childMessageId;
+    f.add('duplicate-id', 15, { relay: { repeat: true } });
+    expect(await f.recall.query(bot, {})).toEqual({ items: [], incomplete: true, unavailable: true });
+    expect(f.native.readSurface).not.toHaveBeenCalled();
+  });
+
   it('returns only exact current root sources for work this Bot entered, including delivered context', async () => {
     const f = fixture();
     const otherWork = f.add('other-work', 10, { memberId: 'other-member', rootText: '同词 未参与提问', answer: '同词 已收到的上下文' });

@@ -47,6 +47,7 @@ export class BotMemoryService {
     botId: string,
     private readonly execute: MemoryOperationExecutor = executeImmediately,
     defaultListLimit = 20,
+    private readonly readScope?: () => ((versionId: string) => boolean) | undefined,
   ) {
     this.botId = parseInput(botIdSchema, botId);
     this.store = store.forBot?.(botId) ?? store;
@@ -71,6 +72,15 @@ export class BotMemoryService {
     );
   }
 
+  // Only the owner Remote can supply a direct manual entry. Workspace restores
+  // also carry user provenance, but must not get this admission path.
+  async saveManual(input: MemorySaveInput): Promise<MemorySaveResult> {
+    const fields = parseInput(memorySaveInputSchema, input);
+    return this.run(() => this.store.saveUnique({
+      ...fields, botId: this.botId, source: { by: 'user', at: Date.now() },
+    }, undefined, 'manual'));
+  }
+
   async search(input: MemorySearchInput, signal?: AbortSignal,
     observed: (rows: MemoryRecord[]) => Promise<void> = async () => {}, sharedOnly = false): Promise<MemoryRecord[]> {
     const fields = parseInput(memorySearchInputSchema, input);
@@ -86,9 +96,15 @@ export class BotMemoryService {
   private read(fields: MemoryListOptions, sharedOnly: boolean, observed: (rows: MemoryRecord[]) => Promise<void>, signal?: AbortSignal) {
     return this.run(async () => {
       // Legacy stores contain only the Bot's private records.
-      const rows = this.store.readableByBot?.(this.botId, fields, sharedOnly) ??
+      const include = this.readScope?.();
+      if (include && !this.store.readableByBot) throw new Error('Cannot verify memory versions');
+      const epoch = this.store.captureEpoch?.();
+      const rows = this.store.readableByBot?.(this.botId, fields, sharedOnly, include) ??
         (sharedOnly ? [] : this.store.listByBot(this.botId, fields));
-      await observed(rows); return rows;
+      await observed(rows);
+      signal?.throwIfAborted();
+      if (epoch !== undefined) this.store.assertEpoch?.(epoch);
+      return rows;
     }, signal);
   }
 

@@ -1,5 +1,49 @@
 # DSH API 核实记录
 
+## 2026-12-13 合并 0.7.10 后的会话状态读取
+
+DSH 0.2.1-rc.2 在 `uiSession` 上提供 `sessionStatus`。0.3.0-rc.1 将它拆成独立的 Cordis 服务 `uiSession.sessionStatus`。直接通过父服务读取会使功能分支在激活时抛出 `cannot get property "uiSession.sessionStatus" without inject`，导致 Bots 入口消失。工作概览和后台子任务现在共用 [sessionStatusStore](../packages/dsh-bot/src/client/session-status.ts)，优先用公开的 `ctx.get` 获取独立服务，旧版才读父服务已有的属性。全局页继续用 `useSessionStatus`。缺少状态来源时不推断待处理数为零。
+
+在两个版本的隔离 Web 宿主运行 `scripts/bot-work-review-native.mjs`，分别通过 9 个检查点。覆盖激活后打开 Bots、回到同一条审批、替换审批、原会话提问与回答、清空待处理。使用本地测试适配器。该结果不覆盖 0.3 版外部编码执行器的注册来源和真实调用。
+
+## 2026-12-13 记忆清理期间的后台请求与子代理目录
+
+- 0.3.0-rc.1 的主循环使用 `isAgentLoopRequest`。Timeline 的 `purpose=timeline-report` 另走 `llm/stream`，`plugin:timeline/request` 的 v1 记录只保留请求尾部及 `contextSeq`、`prefixLength`。插件只保存本次已准入的主请求坐标，按同一 Agent、会话、代次、路由和仍可见的消息逐一比对，在发出前复核并消费记录。汇总与格式重试可能没有历史前缀。新一步开始前已登记的汇总允许交叉完成，不能借旧记录补发。遇到历史擦除、已失效来源或取消仍阻断。辅助请求不产生工具授权，也不替换前台步骤凭据。
+- `session-title` 要核对 `session/title-llm-request` 与仍可见的人类输入。原生 `compaction` 要核对当前压缩事务、路由、连续历史、工具配对和原生固定指令。仅核实 0.2.1-rc.2 与 0.3.0-rc.1 默认指令。未知模板、未核实路由及其他缺乏来源证明的后台请求不能用 purpose 自行放行。这两条路径有 Session 和请求结构测试，不能据此认定桌面已实际触发压缩。
+- 0.3 在 `system-prompt/assemble` 之前固定本步工具。通过公开的 `tools.setRoot` 与 `@deepseek-ai/dsh-tools/pipeline` 的 `NativeToolRegistry` 在原生解析后投影工具，继续由宿主调度，并使用 `ToolExecution.definition` 复验调用身份。保留 0.2 的组装及执行器路径。受限时 `list_agents` 仅返回当前工作区内有完整启动回执的直属子代理，使用 `subagents.capacityOf` 和 `agents.get(id).status` 显示原生容量与活动状态。切换目录后不再列出此前子任务。inactive 仅表示未运行，验收要独立核实结果。受限角色用公开的 `systemPrompt.context` 覆盖 `subagent:identity` 中不适用的工具指引。
+- 隔离实测使用原生 0.2.1-rc.2 / 0.3.0-rc.1 宿主和本地测试适配器。覆盖三名写入者、历史回放、0.3 列表与跨回合摘要、格式重试，以及已受影响会话保持阻断。没有修改宿主或全局清理标记。
+
+## 2026-12-13 工作区切换与群聊转问
+
+- DSH 0.2 的目录事件为 `working-directory/change`，0.3.0-rc.1 的工作区根目录事件为 `workspace-root/change`。新版从会话头重新计算工作区，回放混合版本归档时分别记录两种事件的前一个目录。两者后续的原生通知仍使用 `working-directory` 来源。插件核对相邻的 `next-step` 入队记录、消息身份和完整正文。任一目录事件都会使旧目录的附加写授权及子代理委派失效。新目录的可写性仍由宿主沙箱决定。
+- 旧版插件曾把新版通知记为未知输入。复用原生 inbox 事件和当前会话投影核对通知的领取、按原样退回或按顺序写入步骤的记录。恢复仅用于判断当前操作是否与待清理记忆无关，不修改历史读者、队列或导出权限。
+- 群外转问继续使用隔离的原生子会话。仅对从群主原始输入重新核验、明确询问受托 Bot 本人近况的问题，首段记忆工具默认查询本人可读记忆和已发布的共享事实。`includePrivate: false` 仍限定共享事实，转述方和一般问题保持原有默认范围。
+- 活动摘要复用 `sessions.get` 和 `sessionPersistence.stat/open` 的只读会话以及已有的群聊回忆预算。仅取该 Bot 绑定主会话当前仍可见、由用户发起且正常完成的回合，最多三条。若最近三次都只是对话，保留最近两次和此前最近一次可核实的操作。只提供时间和固定操作类别，工具调用只证明尝试过。无法确认身份、来源或清理范围时跳过摘要。未知读者的旧记录须由在线主会话通过原生收件箱和记忆来源校验。主会话读过的记忆若已被修订，跳过依赖旧版的活动摘要，允许受托 Bot 独立查询现有记忆。在交给模型前再次检查主会话的归档状态。
+- 活动摘要按私有来源处理，两段转发均核验审批。历史授权和只允许本地工具的授权均不覆盖新增的活动范围。新授权明确说明范围，持久记录只有范围标志，不包含私聊原文。
+
+## 2026-12-12 DSH 0.3.0-rc.1 的会话与群聊兼容
+
+- 在桌面自带 CLI 上复现旧包启动失败。0.2 系列从 `@deepseek-ai/dsh-session` 提供 `Session.create` 与 `foldSurface`。新宿主只在读取归档时按需加载公开的 `@deepseek-ai/dsh-session-store`（`Session.fromData`、`foldSurface`）和 `@deepseek-ai/dsh-session-data`（`ArraySessionData`）。用 `checkSessionLog` 校验快照，使用宿主的 `sessionData` 与消息投影恢复只在内存中使用的会话。缺少服务时中止该次读取。插件启动无需预先加载另一版的模块。
+- 新版原生子任务的首条消息也可能是 `agent-message`，其 `form` 为 `relay`。插件按原生 `subagents.namesOf` 生成预期的发送者前缀，验证父会话、任务和正文块，保留旧宿主的首条 `user` 输入。群回忆依赖持久化的子消息回执，仍按参与范围、发布状态和记忆来源控制可读性。
+- 群任务和受限协作由宿主收取最终回答并按接收范围转交。通过任务自身的 `systemPrompt.context` 覆盖新版 `subagent:identity` 中要求另发消息的指引，卸载时释放。群任务不提供原生 `send_message` 旁路。普通托管 Bot 只有在原生工具明确使用 `agent_id` 指向会话时才继承其数据权限，新版按名称解析的 `agent` 不能当成会话 ID 授权。跨 Bot 的投递继续走已绑定收件人的工具和审批流程。
+- 新版原生 `spawn` 提供者以 `continuable === true` 声明续接能力。旧宿主用 `prepareContinuable` 函数声明这一能力。优先检查新版字段，同时保留提供者隔离、预设和深度条件。若 `subagent-settled` 附带失败或手动停止说明，核对该次原生激活的子会话、唯一已消费回合和 `turn/end`，逐字验证附加说明。
+- 新宿主的客户端原语表移除了 `rankByName`。群目录在旧宿主继续复用该函数，缺失时仅对可见列表做名称匹配。群输入框沿用群成员提及和审批控件，以宿主提供的 `--dsh-chat-end-inset` 样式适配新版按钮与内边距，旧版沿用原有尺寸。
+- 上述适配针对实测的候选宿主。保留原有开发依赖锁定和宿主版本声明。
+
+## 2026-12-12 群外转问的持续授权
+
+DSH 的执行权限管理工具调用和工作目录访问。群外 Bot、受托成员和群内读者的关系由插件管理。继续使用原生任务、收发回执与既有数据出口，每段投递仍按实际正文和接收方独立校验。群内只发布受托成员的回报，原文读取沿用原有权限。
+
+仅所有者可通过 `dshBot.groups/reviewExport` 预览两段接收范围，在 `decideExport` 中选择 `relay-tools` 仅授权本地工具结果，或选择 `relay-always` 同意同时分享涉及私有记忆的回复。两次投递分别按实际的 `sourceVersions` 检查，受托成员新引入的记忆也需要授权。普通成员的 `always`、直接问群外 Bot、原生工具审批各自独立。群外转问授权绑定群和两个 Bot 的 ID 与创建时间、受托成员身份、名单版本及读者集合。除当前明确同意的转问外，仅新建时记录了本次授权 ID 的转问可用它。撤销后重新授权会生成新 ID，旧请求仍需确认。
+
+群设置通过 `getExportApprovalSettings` 读取已保存的转问组合，用 `revokeRelayApproval` 携带群版本和成员版本撤销一项。变更成员会重置该群的转问授权。旧数据无此字段，默认逐次确认。
+
+## 2026-12-12 后台子任务与首次收信
+
+在隔离的官方 `0.2.2-rc.5` 宿主中，`@deepseek-ai/dsh-subagent/remote` 的 `subagents.interruptByUser(childSessionId)` 和 `prompt({ childSessionId, requestId, delivery, content })` 按子会话寻址。`0.2.1-rc.2` 仍用 `interruptByParent(childSessionId, parentSessionId, 'continuable')`，补充内容还要传 `parentSessionId` 和 `mode`。操作前复核 Bot 主会话、子会话归属及可继续状态，按已挂载的方法选择一次协议。拒绝后不切换协议重试。新版已用同一父会话下的两个子任务验证定向排队与中止。
+
+首次收信时，宿主可能在 `agent/pre-step` 写入读取回执前索取工具目录。仅在核对空白主会话或已验证的收发记录后提供相应目录，工具执行仍逐次鉴权。纯展示消息必须匹配当前待处理消息的身份和内容摘要，且不能混入其他输入。该步骤只登记空读取并在本地结束，不向模型发送，也不替用户授权后续请求。
+
 ## 2026-12-12 研究员主聊的回执、草稿和旧会话
 
 - 在已注册的原生命令返回预期 `commandId` 后，Host 还要等 `ctx.sessions.flush(agent.session)` 返回真。没有持久化监听者或持久化失败时中止派工，保留草稿。客户端核对只用查询操作。主聊替换和派工在同一个 Bot 代内串行判定，仍使用宿主的主聊创建和持久化接口。
@@ -315,6 +359,8 @@ rc.2 `sessionController.inspect(id).events` 与 rc.3 `sessionController.events({
 
 Host 使用锁定 rc.2 的公开 `ctx.subprocess.resolveExecutable`、`spawn`、`waitForExit` 和 `terminate`。协调进程由 `ctx.effect` 托管。Host 通过原生 `storageDomain` 记录安装与核心数据库的绑定关系。包内的协调核心沿用 PB00 固定源码和 SQLite Store。仅类型引用 `@deepseek-ai/dsh-subprocess`，使用原有 Host 服务实例。
 
+`spawn` 的 `env` 会覆盖继承环境，值为 `undefined` 时删除对应变量。Windows 的 Node 在运行协调器代码前需要 `SystemRoot` 初始化加密组件。可执行文件已由 Host 解析，协调器只继承这个系统变量。协调器使用系统自带的 Windows PowerShell 5.1，为新 SQLite 状态目录设置私有 DACL，并检查已有目录的访问权限。回归测试使用锁定的 `@deepseek-ai/dsh-subprocess-local` 开发依赖启动实际打包进程，完成握手并读取跟进状态。[Windows 启动问题 #71](https://github.com/MJ-CJM/DSH-Bot/issues/71)
+
 `dshBot.proactive/status` 和 `dshBot.proactive/listSuggestions` 为本包新增的只读 Remote。命令 IPC 保持在 Host 和协调进程之间。CI 来源的结论来自固定观察页，投影沿用原型 Decision。正式派工、接受和撤销仍需后续授权流程。 [实施与验证](verification/proactive-pb01-pb02.md)
 
 ## PB00：主动协作核心与 rc.2 Host 验证（2026-11-07）
@@ -538,6 +584,11 @@ CLI rc.3 Web 夹具 READY；Chromium MachPort 拒绝，8 组截图均 FAIL(envir
 
 完整结果见 [B4 返工报告](deepening/B4-rework.md)。以下覆盖 B4 初轮的“所有路径始终阻断”。
 
+- 2026-12-10 在桌面宿主 0.2.2-rc.5 复验，其他 Bot 停止使用私有记忆后，独立的原生普通根会话仍可聊天。最终 `llm/stream` 核对宿主的 `isAgentLoopRequest` 标记、当前 Agent、消息和工具历史，以及 Bot 绑定、读取收据、会话标签和清理名单。旧屏障曾将作用域统一写为 private，目标的历史版本用于核实真实作用域。Agent 上的流监听仍可能收到别的会话，须核对 `options.sessionId`。空白会话首次发言前切回普通模式时可撤下该次 Bot 选择的守卫；有记忆读取等归属证据时继续保留。隔离宿主已用本地模型验证在同一进程和重启后的行为。
+- DSH 的原始项目路径 `session.header.cwd` 与实时工作目录可不同。通过公开服务 `workingDirectory.get(session)` 读取、`workingDirectory.set(agent, path, signal)` 切换；宿主在同一会话追加 `working-directory/change`，客户端读取 `workingDirectory` 投影。后续文件工具和新命令按新目录解析相对路径；`sandboxPolicy.resolve({session}).workspaceRoot` 继续使用原始项目路径。群普通成员由原生 subagents 从群根继承实际目录。原生换目录提示进入 next-step 队列且不唤醒模型，群根不调用模型，仅移除可核实的系统换目录提示。
+- 同一桌面宿主也会把原生 `runtime-context` 与真人输入或一次性开场一起交给 `agent/pre-step`。开场若在提交前被拒绝，队列继续保留原有的真人消息。
+- 选择「停止使用」一条私有记忆时，预览中的 `sessionIds` 是强清理需要检查的会话清单。判断当前主会话能否使用工作区工具时，插件另行核对清理目标的历代版本、主会话绑定、读取收据、数据来源和原生工具历史。确认独立后，当前会话可以继续执行宿主原已授权的工作区工具，并将真实工具结果送入下一步。切换工作目录沿用原会话的沙箱和审批设置。
+- 清理意图落盘前同步检查正在运行的会话。原生工具的 `tools.guard` 为同步判断，恰逢私有记忆停止事务写入时，通过公开的 `tools/pre-execute` 等待事务结束，再使用已提交的状态检查。强清理、读取了目标记忆或来源无法核实的会话继续使用原有保护。
 - 复用公开 `sessionQuery.listSessions()` 的完整目录元数据及 `SessionHeader.agentPreset/parentSession`，
   枚举受管 Bot 会话与递归子会话，再合并已登记读取收据；目录不可用时不能完成强遗忘。
   rc.2 只读出处：`packages/session-query/session-query/src/index.ts:174`、`packages/core/session/src/types.ts:95-132`。
@@ -1711,6 +1762,7 @@ V051 setup 最终真实 Host 通过：`.dsh-dev/groups-workspace/1793260808752-2
 - 独立 storage domain 保存投递回执，冷恢复只通过 SessionPersistence.open(read)/read/close 核对，不唤醒 Agent。不确定状态不重放；Host 确认未派发时才提供人工恢复。原生 request/header 会持久化输出上限，model/selection 只选择模型及推理配置。普通请求沿用欢迎上限时，插件仅恢复欢迎前的显式输出预算，原先未指定则交给当前适配器。已有会话根据欢迎输入和后续请求头核对上限来源，旧回执的 restored 标记可能先于请求头持久化。单次 maxTokens+超时并非固定计费次数保证。
 - bot_manage 复用原生审批，ToolExecution.token 绑定准确审批草案与代际/版本，tools/result 及卸载清理快照。正式角色路径要求 get 后带 expectedCreatedAt/expectedUpdatedAt；旧调用只保护准备审批起的快照，不能声称保护未知早期读取。prefix 修改保留 suffix/complete；工具输出剔除 Host-owned onboarding 字段。
 - 当前职责按钮通过公开 ctx.conversation.input.requestDraftInitialization(binding,{prompt}) 写入草稿，ctx.sessions.using/ready 确认准确目标并释放引用；已有草稿保留，不发消息。没有 uiConversation.input API，也未使用私有 editor。
+- 单 Bot 的工作目录选择器使用公开的会话级列表 `conversation.input.left`，与原生输入框的权限等操作同排。普通群在自有输入框的工具栏复用该选择器。
 - rc.2 ui-workspace rows/Rows.tsx 仅对非 blank 行调用 leading slot；blank conversation 同样无 header utilities。新 Bot 空态通过公开 conversation.input.dock 显示头像/姓名/恢复提示，保留原生 composer。非空私聊的 leading/header 使用主会话绑定，历史归属要求 ActivityRecord.botCreatedAt 精确匹配；旧记录不猜生日。群图标为主题 token 控制的组合鲸鱼 SVG，无图像生成和主题硬编码。
 
 ## U：Bot 展示与设置返回（2026-11-01）
@@ -1727,6 +1779,8 @@ V051 setup 最终真实 Host 通过：`.dsh-dev/groups-workspace/1793260808752-2
 - `subagents.startActivation` 的 `result` / `dispose` 仅绑定一次激活。`sendMessage(parent, childId, content, { signal })` 支持 busy Steer 和 idle/cold 同 childId 续聊，后续结果必须匹配新的公开 `subagent/start` / `subagent/end` 的 `runId`；结束事件提供 `lastAssistantMessage`。旧 handle 的 disposer 不影响后续激活。
 - Native `sendMessage` 保留真实 parent `agent-message` 来源。rc.2/rc.5 的公开消息事件在内容前添加 `Agent <sender-id> sent a message: ` 文本块。群桥接先持久准入并继承标签，再登记包含该原生头的精确内容 hash；pre-step 同时检查当前 worker reservation、parent id、内容 hash。未知来源/改写内容不扩展共享权限。该表示若在未来版本改变会保守拒绝，不能用宽泛 source 白名单绕过。
 - `interrupt(childId, { kind: 'ancestor', agent: root })` 只发停止信号，未消费 inbox 可能保留；取消结束后对该 child 使用公开 `drainChildren` 清理驻留执行。只读 `listChildren(root.id)` 不启动模型。全部注册和 session 引用受 `ctx.effect` 生命周期管理。
+- 群成员的原生回合以 `turn/end` 的 `blocked` 结束时，退回收件箱的输入会让激活继续等待。插件通过子 Agent 的 `session/event` 与 `snapshotEvents()` 核对当前轮的 `agent/inbox/spliced`，仅在本次已接收的消息 ID 被领取后又退回时，将这次投递记为 `refusal`。
+- 在隔离的桌面同版 Host 中，续聊没有新的激活句柄，且 `subagents.drainChildren` 不可用。此时对仍属该次续聊的子 Agent 调用公开的 `agent.inbox.remove(messageId)`，只撤销已被拒绝的那条输入，保留其他排队消息。
 - `conversation.content` 工厂不能在自身内递归，即便更换 SessionProvider。采用同屏公开 `sidebarRightTabs.register` + `sidebar.right.pane.tab`，在父 entry 的 `children` 声明后注册自定义 session slot，再通过 `sessions.retain` 和 SessionProvider 展示实际 child。公开 `conversation.blocks` 与 composer chain 保证没有绕过群调度的直接发送框。
 - A 的原始空 preset API fixture 与真实 Bot preset 的 B/C 集成验证分开；原始 API 成功不能替代群权限、结果归属和数据流检查。
 
@@ -1847,6 +1901,7 @@ V051 setup 最终真实 Host 通过：`.dsh-dev/groups-workspace/1793260808752-2
 均为公开入口，rc.2 已安装包只读核实；rc.2 / rc.5 隔离真实 Host + 浏览器各 35 项检查通过，详见 [验收记录](verification/bot-message-presence.md#后续群聊输入框的--指令与添加按钮)。
 
 - **原生 composer 无法保留：** 原生 `/` 菜单、popupSelect 与反馈对话框都挂在原生 composer bar 的子 slot（`conversation.input.overlay` 等）里；普通消息的发送由 hub 私有的 `defaultSink` 完成，没有公开钩子把它改投给群调度。因此群聊仍以 `conversation.composer` chain 接管（V061 结论不变），在自有输入框里补齐菜单。
+- **群聊输入框与普通会话对齐（rc.2 / rc.5）**　公开的 `ComposerBarOwnerProps` 没有发送回调，`InputActions.submit()` 仍走默认会话。群聊沿用群根的 `conversation.composer` 插槽与 `actions.send`，复用平台的 `Button`、`Menu`、`PermissionIcon*`、`IconPlusOutlineMedium`、`IconSendOutlineMedium` 和触发器。输入框优先继承宿主列宽、边距和文本区上限（`--dsh-composer-card-max-width`、`--dsh-composer-side-clearance`、`--dsh-composer-text-max-height`），这些布局值缺失时分别回退到 712、16、336 CSS 像素。主题颜色采用两个版本都有的 `--dsw-alias-*`，无需访问宿主 DOM 或引入内部组件。
 - **群根会话的原生指令目录：** 公开 Remote `commands/list(rootSessionId)` 只返回 `export`、`feedback`、`permission`（rc.2 / rc.5 实测）。`compact`、`goal`、`plan`、`model` 属于带模型 Agent 的 preset 组合，无模型的群根没有，所以群聊菜单不提供，也不自造替代。
   - 本包按此目录过滤原生行，并缓存到 `commands/change` Remote 事件或连接代际变化为止；读取失败不缓存，只隐藏原生行。
 - **菜单：** 复用群聊已有的私有 `InputTriggerController`（`@deepseek-ai/dsh-client-ui-input-trigger/client`）。
@@ -2290,3 +2345,54 @@ DSH 的公开 `commands.register` 与 `commands.execute(agent, line, [], signal)
 - DSH 客户端全局页复用 `useSessionStatus`，右栏读 `uiSession.sessionStatus`。只将已归属的 `pendingInteraction` 投影成一个待答会话。公开状态不保证具体问题数量，用户在原生控件决策。隔离测试通过真实 `approval.request` 与 `userQuestions.ask` 构造原生待答，产品汇总不主动调用它们。
 - 右栏复用同代 Bot 原有的主动工作首屏，跟进、工单、原生交互和外部回执可独立降级。原派工表单首次打开时才挂载。跳转先重读授权摘要，按 Bot 代、会话、回执 ID 和原控件的 ref 匹配。冷历史复用已有 `id:` 可见窗口。没有已挂载的消息时只能回会话核对来源和时间。
 - 两版宿主在原生群成员子会话仍归 subagent 路由所有时，普通 `sessionController.resolveAgent` 会返回 `session/agent-busy`。保持提交前拒绝。仅对已验证的非原生群输入投影排除历史接管，保留原读回执和副本清理。不可仅按名称前缀跳过历史，也不可用再发一条消息唤醒 worker。实测范围见[本批验收](verification/bot-work-review-m01.md)。
+
+### Bot 工作区内的原生子任务
+
+同一 Bot 新建的工作区子任务复用父会话和子会话原生工具定义的交集。文件、搜索、命令和作业的参数、路径解析、错误及沙箱判定交给 DSH。子任务保留原生的 `never` 审批策略。宿主可以在只读模式展示写入工具，具体写入由宿主拒绝。Bot 禁用项、跨主体通信和私有记忆准入仍然独立校验。
+
+桌面 0.2.2-rc.5 的 `workingDirectory.set` 和 `sandboxPolicy.registerWritableRoot(session, path)` 分别设置工作目录与单会话可写授权。实测父会话切换目录并授权后，原生 `spawn` 只继承目录和沙箱模式。插件仅在同一 Bot、同代主会话、同一目录变更事件、当前有效的用户授权和工作区写入模式下，为同目录子会话调用同一公开注册方法。子任务结束、会话释放、主会话切换目录或撤销授权时注销。不会复制宿主汇总的其他路径或临时审批。后台命令通知按子会话自身的作业和投递记录核验。
+
+
+在桌面宿主 0.2.2-rc.5 上，原生 `subagent` 先创建一个独立的本地 `spawn`，工具调用立即返回子任务名称。子任务初始输入的公开来源是 `user`。插件在当前父工具调用的异步作用域内绑定新 Agent，并对照父 Bot 代际、原生描述符、实际工作目录、沙箱和首次输入。已归档的子任务无法凭历史调用重新获得工具权限。
+
+桌面宿主 0.2.2-rc.5 在原会话再次使用历史子任务名时，会在 `tool/result.data.error` 记录 `SubagentError` 和 `DUPLICATE_AGENT_NAME`，不创建新子任务。回放时核对原调用、错误来源、精确错误内容、同一父会话的早期具名 `subagent/catalog` 和原子任务登记。通过核对后允许父会话继续处理该失败，失败调用没有启动回执，也不获得原子任务的权限。
+
+DSH 将子任务结果作为 `subagent-settled` 送到父收件箱，随后发出 `subagent/end`。当父会话空闲时，首条通知可能在结束回调之前就已被父会话取走。插件按父会话本次启动之后的 `agent/inbox/spliced` 核对投递，比较子任务、激活编号、结束状态和实际关闭消息。持久凭据只记录身份、调用和消息摘要。冷启动后可用同一凭据验证原通知。
+
+隔离桌面使用本地测试模型和随机文件标记，在同一父会话并发开启三个子任务。每个子任务在切换后的工作目录读取一个文件，三个标记均进入父模型的后续请求。另一 Bot 已停止使用的私有记忆未进入这些请求。回归覆盖旧会话、重启、同批调用部分拒绝以及目录外文件。
+
+记忆清理通过 `agents.get(id)` 读取活动会话，通过 `sessionQuery.readSurface(id)` 检查未加载会话的首条系统消息。桌面宿主对原生子任务的 `sessionController.resolveAgent(id)` 返回 `session/agent-busy`。执行强清理时，插件只为有创建凭据的工作区子任务调用 `agents.resume`，在 `setup` 中核对会话、创建时间和父子关系，用返回的 handle 做原生维护、持久化重读和请求验证，完成后调用 `dispose()`。隔离桌面实测，三个已归档子任务未涉及目标时，两个主会话和三个子会话全部通过强清理。一个子任务的系统头含目标时，只有该子会话被标记为阻断。两种情景均未启动新子任务或调用模型。
+
+桌面 0.2.2-rc.5 会在 `system-prompt/assemble` 返回后填入工具列表。普通 Bot 主会话通过 `ToolRuntime.setExecutor` 的 `describe` 提供当前可用工具，通过宿主公开包 `@deepseek-ai/dsh-tool-executor-native` 的 `NativeToolExecutor` 继承原生执行与调度，只在原生 `describe` 结果中按权限筛选工具和参数，保留宿主描述及元数据。没有 `setExecutor` 的 0.2.1 继续使用原生组装钩子。借助 Cordis `Fiber.getEffects()` 和 `@deepseek-ai/dsh-scope` 的公开作用域判断保留自定义执行器。宿主在工具发生变化时可用 `system/message` 更新原系统提示，准入核对实际步骤、更新范围及原始事件引用，仅接纳对单个原生系统提示节点的替换。
+
+桌面宿主的后台 shell 通知使用 `tool-jobs` 和 `form: notice`，消息来源没有 jobId。与工作区目录变更一样，插件检查原生投递事件。它在同一父会话内关联 assistant 工具调用、`job/registered`、后台或超时转后台的工具返回、`job/settled` 和紧随其后的首次入队。再次领取同一通知时核对原消息 ID 和全部内容。宿主仍保有完整的输出时，使用公开的非消费读取 `jobs.readAt(jobId, 0, sessionId)` 核对内联正文。重启后以内存之外的原生会话归档为准。历史 rc.9 会话曾在 pre-step 对这个输入写入空读者并把它退回队列；遇到这种归档，工作区准入另外检查拒绝记录、历次输入、工具返回和现有记忆依赖。持久化的 no-egress 限制继续用于对外发送。
+
+### Bot 主会话里未执行的后台唤醒
+
+原生 Chat 将 `turn/end` 的 `blocked` 映射成普通完成用时，最低显示一秒。插件通过公开的 `conversation.chat.turnTail` 取得所展示会话每轮的结束原因，通过同一会话的 `useChat` 对照前一轮，并借用 `sessions.binding(id).eventSource` 的已加载窗口检查唤醒来源。前一轮也受阻、当前轮有完整起止且零步骤、紧邻开始事件的原生入队只含后台任务或子任务通知时，原生用时行不再重复显示。人工重试、窗口缺证和有步骤的受阻轮保留「本轮执行受阻」。主会话按 Bot 目录匹配。在子任务详情中，DSH 的 `SessionProvider` 将同一个插槽绑定到子会话。插件核对 `useSession` 的原生子任务地址、子 ID、父 ID 与 Bot 主会话绑定，读取该子会话自己的轮次。普通父子会话保留宿主界面。原生按钮保留键盘折叠与展开。
+
+桌面同版 rc.5 的隔离 Web 宿主已用模拟记录回放。中文亮暗主题下，三个零步骤后台唤醒不再产生可见完成行，独立人工重试保留。原生按钮的无障碍名称、Enter 与空格切换、普通会话原有文案、正常完成、停止和错误均已核对。
+
+### Bot 主会话的工作目录写权限
+
+日常桌面宿主 0.2.2-rc.5 的公开服务支持 `sandboxPolicy.registerWritableRoot(session, directory)`，返回仅撤销该次授权的 disposer。前述锁定开发版本 0.2.1-rc.2 没有此方法，插件按能力检测，在旧宿主上保留目录导航。授权只扩展指定 Session 的 workspace-write 操作；原始工作区、宿主预设的额外目录和平台临时区继续依原生策略处理。已启动进程沿用创建时的权限，Windows 的额外目录仅适用于文件工具。
+
+插件通过 owner Remote 记录 Bot 主会话的显式目录选择。切换后撤销插件授予的上一目录；重新打开时核对 Bot 代际、会话创建时间、路径和最近一次原生目录变更的序号，再恢复授权。普通 cd 与旧版留下的 cwd 不产生授权；用户可以在选择器中重新选用当前目录。
+
+Bot 主会话的目录权限显示取自宿主公开接口 `sandboxPolicy.resolve({ session })` 的 `mode`、`workspaceRoot` 和支持时的 `additionalWritableRoots`。原生换目录记录不证明用户已授权写入；外部目录未获授权时，所有者可从输入栏授权当前目录。额外目录在 Windows 上的命令沙箱限制仍按宿主执行。
+
+### 私有记忆停用后的主会话历史
+
+原生会话以 `assistant/message`、`tool/call` 和带 `sourceEventSeqs` 的 `tool/result` 关联已执行的调用。当前调用权限由工具目录和执行守卫决定。检查旧历史时，Host 可核验只读 Bot 列表、空群召回、原生网页结果，以及带收发回执的已完成委派。协作消息还须匹配保存的消息摘要、会话和事件位置，并核验产出它的子会话的读取记录、数据标签和清理范围。旧历史通过核验后，当前输入仍须独立通过消息来源检查。
+
+### 恢复会话时的 PTC 环境提醒
+
+DSH 0.3.0-rc.1 在恢复会话或工具运行环境重置时，可能在 `agent/pre-step` 的 `next()` 返回后追加一条 `user/message`。其 `source.kind` 为 `ptc-mode`，正文提示 `run_code` 或 `cua_run_code` 的变量已经清空。插件先记录的本轮输入可能还没有这条提醒。0.2.2-rc.3 的重置提醒使用另一段固定文本。
+
+同一来源也可以承载工具结果和图片。插件按完整来源和单文本块精确识别已核对的提醒，保留原生消息供模型读取。记忆校验、历史回放、转问、委派及群协作统一使用这项判断。仅有提醒不能沿用上一轮的委派授权，额外内容、未知模板和实际工具调用仍按原有规则检查。
+
+### 群转问的历史回执和冷启动
+
+群成员向访客转问时，成员回群的结果可能同时引用原问题的群副本和访客的私有记忆。记忆的来源会话只说明出处。只有在两段 worker 的投递记录、已消费的授权、原群受众、版本引用和副本都核对一致后，才允许将已结束的回群结果作为独立的历史投递处理。该检查只返回布尔值，不会授予新的读写或分享权限。
+
+旧版私聊曾把原生目录或后台任务通知标成未知来源。仅在转问访客自己的工作时，按绑定、创建时间、预设、归档状态、清理范围及读取预算检查同一份主会话。没有活跃 Agent 时使用公开的 sessionPersistence 只读接口和原生 Session 快照。按原始事件、收件箱和工具回执逐一核实，关闭读取句柄后再次确认绑定和版本。没有证据时省略活动信息，不启动 Agent 或消费队列。只向被问的 Bot 提供完成时间与活动类别，向其他 Bot 或群分享仍须符合各自的授权范围。

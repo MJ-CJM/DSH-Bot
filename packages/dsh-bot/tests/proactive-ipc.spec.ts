@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { resolve, join } from "node:path";
 import { once } from "node:events";
 import { expect, test } from "vitest";
+import { coordinatorEnvironment } from "../src/host/proactive/coordinator-environment.js";
 import { digest, frame, frames } from "../src/host/proactive/wire.js";
 import {
 	type CommandBody,
@@ -15,7 +16,7 @@ const executable = resolve("lib/proactive-coordinator/main.mjs");
 function worker(dir: string) {
 	const channel = randomBytes(32).toString("hex");
 	const child = spawn(process.execPath, [executable, dir], {
-		env: { LANG: "C", DSH_BOT_IPC_KEY: channel },
+		env: coordinatorEnvironment(channel),
 		stdio: ["pipe", "pipe", "ignore"],
 	});
 	const out = frames(child.stdout);

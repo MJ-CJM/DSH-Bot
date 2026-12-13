@@ -9,7 +9,7 @@ import { scopeTarget } from '@deepseek-ai/dsh-scope';
 import type { AgentOptions } from '@deepseek-ai/dsh-agent';
 import { groupMemberModelSelectionsSchema, groupTurnSchema, groupRecordSchema, groupSetModelSchema } from '../src/shared/groups.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
-import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { withIntegrations, alpha, beta } from './integration-support.js';
 import { Config } from '../lib/host/registry.js';
 import { Groups, groupsDomain } from '../src/host/groups/service.js';
@@ -94,7 +94,14 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   } as unknown as typeof f.ctx.subagents);
   let domain = await f.ctx.storageDomain.open(groupsDomain); let groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start();
   const createGroup = (op = 'create-1', mode: 'natural' | 'mention' | 'round-robin' = 'natural') => groups.create({ operationId: op, name: 'Same name', members: [alpha, beta], mode, historyConfirmed: true });
-  const settle = async (g: GroupRecord) => { await vi.waitFor(async () => expect((await groups.view(groupKey(g))).turns.every(t => !['running', 'accepted'].includes(t.state))).toBe(true)); expect(errors).toEqual([]); return groups.view(groupKey(g)); };
+  const settle = async (g: GroupRecord) => {
+    // Wait for the actual work, including member handoffs, before checking its terminal state.
+    await groups.drain(groupKey(g));
+    const view = await groups.view(groupKey(g));
+    expect(view.turns.every(t => !['running', 'accepted'].includes(t.state))).toBe(true);
+    expect(errors).toEqual([]);
+    return view;
+  };
   return { get domain() { return domain; }, setOnStart(fn: NonNullable<typeof onStart>) { onStart = fn; }, get groups() { return groups; }, createGroup, settle, calls, resolveCallConfig, create, resume, flush, rename, roots, workspaces, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
     async seedUncertain(turnId: string) {
       const t = domain.table('turns').get(turnId); if (!t) throw new Error();
@@ -104,6 +111,54 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
     async reopen() { await groups.close(); domain = await f.ctx.storageDomain.open(groupsDomain); groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start(); }, close: () => groups.close() };
 }
 const answer = (text: string): SubagentResult => ({ output: [{ type: 'text', text }], stopReason: 'completed' });
+function restoreBlockedInput(session: Session, turn: number, message: ReturnType<typeof createUserMessage>) {
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] });
+  session.append('turn/start', { turn });
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, removedCount: 1, inserted: [] });
+  session.append('agent/inbox/spliced', { target: 'next-turn', start: 0, inserted: [message] });
+  return session.append('turn/end', { turn, reason: { kind: 'blocked' } });
+}
+describe('blocked group worker inbox', () => {
+  it.each(['natural', 'round-robin', 'cancel'] as const)('settles one %s input without a timeout, replay or second answer', mode => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      const g = await s.createGroup('blocked-create', mode === 'cancel' ? 'natural' : mode), key = groupKey(g);
+      const request = { operationId: 'blocked', text: 'hello', memberIds: [need((await s.groups.view(key)).members[0]).id], expectedMembershipRevision: 1 };
+      const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello' }] });
+      const dispose = vi.fn(async () => {});
+      let finish!: (value: SubagentResult) => void;
+      const result = new Promise<SubagentResult>(resolve => { finish = resolve; });
+      let fail!: () => void;
+      s.start.mockImplementationOnce(async input => {
+        const session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(),
+          parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset, isSeeded: false });
+        s.roots.set(input.childId, { agent: { id: input.childId, ctx: f.ctx, session } as Agent, dispose });
+        restoreBlockedInput(session, 1, createUserMessage({ source: { kind: 'user' }, content: [] }));
+        fail = () => f.ctx.emit('session/event', session, restoreBlockedInput(session, 2, message));
+        // Also cover a denial before startActivation returns the accepted message id.
+        if (mode === 'round-robin') fail();
+        return { childId: input.childId, messageId: message.id, result, dispose };
+      });
+      const turn = await s.groups.send(key, request);
+      if (mode !== 'round-robin') {
+        await vi.waitFor(async () => expect((await s.groups.view(key)).deliveries[0]?.state).toBe('running'));
+        expect(dispose).not.toHaveBeenCalled();
+        if (mode === 'cancel') await s.groups.cancel(key, turn.id, need((await s.groups.view(key)).turns[0]).revision);
+        fail();
+      }
+      await vi.waitFor(() => expect(dispose).toHaveBeenCalledTimes(1));
+      finish(answer('too late'));
+      await s.groups.send(key, request);
+      const failed = await s.settle(g);
+      expect(failed.turns.find(t => t.id === turn.id)?.state).toBe(mode === 'cancel' ? 'cancelled' : 'partial');
+      expect(failed.deliveries).toMatchObject([mode === 'cancel' ? { state: 'cancelled' } : { state: 'failed', stopReason: 'refusal' }]);
+      expect(failed.messages.map(m => m.text)).toEqual(['hello']);
+      expect(s.start).toHaveBeenCalledTimes(1);
+      await s.groups.send(key, { ...request, operationId: 'again', text: 'next' });
+      expect((await s.settle(g)).messages.at(-1)?.text).toBe('reply-1');
+    } finally { await s.close(); }
+  }));
+});
 describe('natural groups — real ToolRuntime and persistent JSON, native activation double', () => {
   it('accepts plain text, routes replies exactly and rejects foreign references', () => withIntegrations(async f => {
     const s = await fixture(f);
@@ -119,8 +174,11 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       await expect(s.groups.send(groupKey(g), { operationId: 'bad-ref', text: 'x', replyTo: 'foreign', expectedMembershipRevision: 1 })).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
     } finally { await s.close(); }
   }));
-  it('A asks B through the registered tool, B replies, A resumes, without a user impersonation or deadlock', () => withIntegrations(async f => {
-    const s = await fixture(f); const scopes: Array<{ dispose(): void }> = [];
+  it.each(['normal', 'blocked', 'blocked-compat'])('A asks B through the registered tool, B replies, A resumes, without a user impersonation or deadlock (%s)', mode => withIntegrations(async f => {
+    // The three activations share a deadline across durable writes. Test the handoff without expiring it mid-flight.
+    const s = await fixture(f, 30_000); const scopes: Array<{ dispose(): void }> = [];
+    const blocked = mode !== 'normal', drainChildren = vi.fn(async () => {}), remove = vi.fn(() => true);
+    if (mode !== 'blocked-compat') Object.assign(f.ctx.subagents, { drainChildren });
     try {
       const g = await s.createGroup(), members = (await s.groups.view(groupKey(g))).members;
       const selected = { provider: 'alternate', model: 'second', reasoningEffort: 'high' };
@@ -133,6 +191,12 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
           parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
         expect(getGroupWorkerBinding(worker.agent)?.audience).toEqual([alpha, beta]);
         expect(getGroupWorkerBinding(worker.agent)?.modelSelection).toEqual(index === 2 ? selected : memberSelected);
+        if (index === 3 && blocked) {
+          Object.assign(worker.value, { inbox: { remove } });
+          s.roots.set(input.childId, { agent: worker.agent, dispose: async () => {} });
+          restoreBlockedInput(worker.agent.session, 2, { ...createUserMessage({ source: { kind: 'user' }, content: [] }), id: MessageId('fixture-message') });
+          return new Promise<SubagentResult>(() => {});
+        }
         // Match the native worker's injected services and policy-notice surface.
         Object.assign(worker.value, { inject: vi.fn() });
         await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
@@ -161,8 +225,12 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       expect(v.turns[0]?.memberModelSelections).toEqual([{ memberId: need(members[0]).id, modelSelection: memberSelected }]);
       expect(v.messages.filter(m => m.text === 'B, verify the number')).toHaveLength(1);
       expect(v.messages.filter(m => m.authorKind === 'user')).toHaveLength(1);
-      expect(v.messages.at(-1)?.speaker?.bot).toEqual(alpha);
-      expect(v.turns[0]?.state).toBe('idle');
+      expect(v.messages.at(-1)?.speaker?.bot).toEqual(blocked ? beta : alpha);
+      expect(v.turns[0]?.state).toBe(blocked ? 'partial' : 'idle');
+      expect(drainChildren).toHaveBeenCalledTimes(mode === 'blocked' ? 1 : 0);
+      expect(remove).toHaveBeenCalledTimes(mode === 'blocked-compat' ? 1 : 0);
+      if (mode === 'blocked-compat') expect(remove).toHaveBeenCalledWith('fixture-message');
+      if (blocked) expect(v.deliveries.at(-1)).toMatchObject({ state: 'failed', stopReason: 'refusal' });
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
   it('queued input sees predecessor output, while the predecessor cannot see future queued input', () => withIntegrations(async f => {
@@ -205,7 +273,7 @@ describe('natural group safety and bounded continuation', () => {
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
   it('limits recursive requests, rejects nonmembers and removes owned-tool capability after completion', () => withIntegrations(async f => {
-    const s = await fixture(f); const workers: ReturnType<typeof f.createAgent>[] = [];
+    const s = await fixture(f, 30_000); const workers: ReturnType<typeof f.createAgent>[] = [];
     f.registry.config.groupMaxContinuations = 2;
     try {
       const g = await s.createGroup(), members = (await s.groups.view(groupKey(g))).members;
@@ -225,7 +293,10 @@ describe('natural group safety and bounded continuation', () => {
         return answer(`answer-${index}`);
       });
       await s.groups.send(groupKey(g), { operationId: 'bounded', text: 'start', memberIds: [need(members[0]).id], expectedMembershipRevision: 1 });
-      await s.settle(g); expect(s.calls).toHaveLength(3);
+      const view = await s.settle(g);
+      expect(s.calls).toHaveLength(3);
+      // A cancelled third worker also loses its tools. Require its actual answer before checking revocation.
+      expect(view.messages.some(m => m.text === 'answer-3')).toBe(true);
       expect(workers.every(w => !isOwnedGroupTool(w.agent, 'group_message'))).toBe(true);
     } finally { await s.close(); for (const worker of workers) worker.scope.dispose(); }
   }));

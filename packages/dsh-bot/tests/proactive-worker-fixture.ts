@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { expect } from 'vitest';
+import { coordinatorEnvironment } from '../src/host/proactive/coordinator-environment.js';
 import { digest, frame, frames } from '../src/host/proactive/wire.js';
 import { readQuery } from '../src/host/proactive/read-query.js';
 import { replySchema, type CommandBody, type RequestBody, type Reply } from '../src/shared/proactive/protocol.js';
@@ -14,7 +15,7 @@ export async function proactiveWorker(notice = false) {
   const root = await mkdtemp(resolve('../../.dsh-dev/proactive-a-'));
   const channel = randomBytes(32).toString('hex');
   const start = () => spawn(process.execPath, [resolve('lib/proactive-coordinator/main.mjs'), join(root, 'store')], {
-    env: { LANG: 'C', DSH_BOT_IPC_KEY: channel }, stdio: ['pipe', 'pipe', 'ignore'],
+    env: coordinatorEnvironment(channel), stdio: ['pipe', 'pipe', 'ignore'],
   });
   let child = start();
   let exited = once(child, 'exit');

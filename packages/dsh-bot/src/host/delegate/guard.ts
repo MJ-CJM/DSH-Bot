@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { getBotBinding } from '../bot-context.js';
 import type { RunService } from '../automation/store.js';
-import { isNativeAmbientSource } from '../common/native-ambient-source.js';
+import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { getScopedCollaborationBinding, isLiveScopedCollaboration } from '../supergroup/collaboration.js';
 
 /** Use durable Host provenance, never model arguments or prompt text. */
@@ -19,7 +19,7 @@ export function assertInteractiveOrigin(agent: Agent, _runs: RunService): void {
   // They neither authorize delegation nor clear an earlier notice barrier.
   const input = agent.session
     .snapshotEvents()
-    .findLast((event) => event.type === 'user/message' && !isNativeAmbientSource(event.data.source.kind));
+    .findLast((event) => event.type === 'turn/start' || (event.type === 'user/message' && !isNativeAmbientMessage(event.data)));
   if (input?.type !== 'user/message' || input.data.source.kind !== 'user') {
     throw new HarnessError('Background notices cannot start another delegation chain', 'automation/depth');
   }

@@ -4,9 +4,13 @@ import { guestContext } from './guest-question.js';
 import { groupMemoryWriteStatus } from './memory-status.js';
 import { readableGroupMessages, groupMessageDigests } from './context-flow.js';
 import { groupMemberModel, proactiveMemberModel } from './model-selection.js';
+import { assertBotRoute } from '../common/model-routes.js';
+import { untilAbort } from './recall-sessions.js';
+import en from '../../../locale/en.json' with { type: 'json' };
 import { verifyOwnerFollowUpChoice } from './owner-follow-up.js';
 import { ConcurrentGroups } from './concurrent.js';
-import { workerReservations } from './worker-tool.js';
+import { workerResult } from './worker-result.js';
+import { admitGroupInput, workerReservations } from './worker-tool.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy';
@@ -186,20 +190,22 @@ export class GroupTurnRunner {
     return this.state.queue.run(async () => {
       const d = need(this.state.table('deliveries').get(deliveryId)),
         g = this.state.record(t.group);
+      // A stale FIFO entry must not overwrite an already settled receipt.
+      if (d.state !== 'pending') return;
       await checkSupergroup(this.state, g);
       checkSupergroupEnqueue(this.state, g);
       const member = this.state.members(g).find((m) => m.id === d.memberId);
       if (
         this.state.stopped ||
         this.state.cancelledTurns.has(t.id) ||
-        d.state !== 'pending' ||
         ((t.proactive || t.ownerFollowUp || t.guestQuestion || g.supergroup) && g.membershipRevision !== t.membershipRevision) ||
         signal.aborted ||
         ((!t.guestQuestion || d.ordinal !== 0) && (!member?.enabled || member.removedAt !== undefined)) ||
         g.archived ||
         this.state.table('turns').get(t.id)?.stoppedMemberIds?.includes(d.memberId)
       ) {
-        await this.state.putDelivery({ ...d, state: 'cancelled' });
+        await this.state.putDelivery({ ...d, state: 'cancelled', endedAt: Date.now(),
+          ...(signal.aborted ? { reasonCode: String(signal.reason) } : {}) });
         return;
       }
       const bot = await this.state.bot(d.bot);
@@ -231,6 +237,27 @@ export class GroupTurnRunner {
         reasoningEffort: selected.reasoningEffort === undefined ? undefined : ReasoningEffortId(selected.reasoningEffort) } : this.state.route();
       return { root, bot, d, context, attachmentBlocks, route, modelSelection, group: g, messageDigests, relayAnswer: relay };
     });
+  }
+  /** Mirror the fresh Bot preset's default check before native admission. Catalog I/O stays outside the group queue. */
+  async checkDefaultModel(prepared: NonNullable<Awaited<ReturnType<GroupTurnRunner['prepareDelivery']>>>, signal: AbortSignal) {
+    const { bot, modelSelection, d } = prepared, model = bot.model;
+    if (modelSelection || !model) return true;
+    const llm = this.state.ctx.get('llm');
+    if (!llm) return true;
+    try {
+      await untilAbort(() => assertBotRoute(llm, bot.id, model), signal);
+    } catch {
+      signal.throwIfAborted();
+      await this.state.queue.run(async () => {
+        signal.throwIfAborted();
+        const current = need(this.state.table('deliveries').get(d.id));
+        if (current.state === 'starting') await this.state.putDelivery({ ...current, state: 'failed', endedAt: Date.now(),
+          reasonCode: 'bot-model-unavailable', failure: { code: 'DSH_BOT_MODEL_UNAVAILABLE', message: en.ui['groups.modelRequired'] } });
+      });
+      return false;
+    }
+    signal.throwIfAborted();
+    return true;
   }
   async recordDeliveryResult(
     t: GroupTurn,
@@ -308,12 +335,12 @@ export class GroupTurnRunner {
         try {
           if (t.guestQuestion?.via && d.ordinal === 0) {
             const id = await groupResult(this.state, g, d.bot, childId, prepared.root.agent, JSON.stringify(message),
-              deliveryId + ':result', flowId => need(flowId), signal, true, false, t.guestQuestion.via.bot);
+              deliveryId + ':result', flowId => need(flowId), signal, true, false, t.guestQuestion.via.bot, d);
             await releaseRelayAnswer(this.state, t, d, id, signal);
             return;
           }
           event = await groupResult(this.state, g, d.bot, childId, prepared.root.agent,
-            JSON.stringify(message), `${deliveryId}:result`, send, signal, true, !t.guestQuestion?.via);
+            JSON.stringify(message), `${deliveryId}:result`, send, signal, true, !t.guestQuestion?.via, undefined, t.guestQuestion?.via ? d : undefined);
         } catch (error) {
           if (!(error instanceof GroupExportError)) throw error;
           await this.state.putDelivery({ ...d, state: 'failed', endedAt: Date.now(), stopReason: result.stopReason,
@@ -421,12 +448,15 @@ export class GroupTurnRunner {
       const outputTokens = owner ? this.state.registry.config.proactiveModelOutputTokens ?? 1024 : requestBudget?.outputTokens ?? 1024;
       const options = { provider: approvedModel.provider, model: approvedModel.model, ...(approvedModel.reasoningEffort ? { reasoningEffort: ReasoningEffortId(approvedModel.reasoningEffort) } : {}), maxTokens: outputTokens };
       let requested = false, dispatched = false;
+      // These tool-free, read-only reviews create an Agent directly. Ordinary group
+      // workers inherit their parent's effective directory through native subagents.
+      const reviewCwd = await prepared.root.agent.ctx.get('workingDirectory')?.ensure(prepared.root.agent, signal) ?? group.cwd;
       const create = (dispatchSignal: AbortSignal) => {
         createAttempted = true;
         return this.state.ctx.agents.create({
         sessionId: childId,
         parentAgent: prepared.root.agent,
-        meta: { cwd: group.cwd, parentSession: prepared.root.agent.session.id,
+        meta: { cwd: reviewCwd, parentSession: prepared.root.agent.session.id,
           origin: 'subagent', delegationDepth: 1, agentPreset: d.presetId },
         agentOptions: options,
         signal: dispatchSignal,
@@ -529,6 +559,7 @@ export class GroupTurnRunner {
     const inputAdmission = new AbortController();
     this.state.inputAdmissions.set(d0.id, inputAdmission);
     this.state.controllers.set(d0.id, controller);
+    if (Date.now() >= deadline) controller.abort('configured-timeout');
     const timer = Number.isFinite(deadline) ? setTimeout(() => controller.abort('configured-timeout'), Math.max(1, deadline - Date.now())) : undefined;
     let activation: SubagentActivation | undefined;
     let reservedChild: string | undefined;
@@ -543,7 +574,9 @@ export class GroupTurnRunner {
     try {
       const prepared = await this.prepareDelivery(t, d0.id, controller.signal);
       if (!prepared) return;
+      controller.signal.throwIfAborted();
       // A member can be removed while native startup awaits: signal remains authoritative.
+      if (!await this.checkDefaultModel(prepared, controller.signal)) return;
       const g = prepared.group;
       const flow = outlets(this.state.registry);
       const input = await groupChild(this.state, g, prepared.root.agent, prepared.d.bot,
@@ -551,7 +584,10 @@ export class GroupTurnRunner {
       const childId = input?.childId ?? SessionId(randomUUID());
       reservedChild = childId;
       this.state.workers.set(childId, { turnId: t.id, deliveryId: d0.id, childId, rootId: g.rootSessionId, presetId: prepared.d.presetId, modelSelection: prepared.modelSelection, isActive: () => !this.state.stopped && !this.state.cancelledTurns.has(t.id) && !controller.signal.aborted && this.state.workers.get(childId)?.deliveryId === d0.id, audience: groupReaders(this.state, g) });
-      workerReservations.set(childId, need(this.state.workers.get(childId)));
+      const binding = need(this.state.workers.get(childId));
+      workerReservations.set(childId, binding);
+      const prompt = [...blocks(prepared.context.text), ...prepared.attachmentBlocks];
+      admitGroupInput(binding, prompt, prepared.root.agent);
       const start = (dispatchSignal = controller.signal) => this.state.ctx.subagents.startActivation(compatibleActivationSpec({
         childId,
         provider: 'spawn',
@@ -562,7 +598,7 @@ export class GroupTurnRunner {
           parent: prepared.root.agent,
           agentPreset: prepared.d.presetId,
           agentOptions: prepared.route,
-          prompt: [...blocks(prepared.context.text), ...prepared.attachmentBlocks],
+          prompt,
           maxDepth: this.state.registry.config.groupMaxDepth,
         },
       }));
@@ -583,15 +619,17 @@ export class GroupTurnRunner {
           ...need(this.state.table('deliveries').get(d0.id)),
           state: 'running',
           childSessionId: activation?.childId,
+          childMessageId: activation?.messageId,
         });
       });
-      const result = await activation.result;
+      const result = await workerResult(this.state, activation.childId, activation.messageId, activation.result, controller.signal, inputAdmission);
       // Close supplementation before waiting for the shared persistence queue.
       this.state.settledInputs.add(d0.id);
       await this.recordDeliveryResult(t, d0.id, prepared, activation.childId, result, controller.signal);
     } catch (error) {
       await this.state.queue.run(async () => {
         const d = need(this.state.table('deliveries').get(d0.id));
+        if (d.state === 'completed' && d.outputMessageId) throw error;
         await this.state.putDelivery({
           ...d,
           ...(activation ? { childSessionId: activation.childId } : {}),
@@ -601,7 +639,9 @@ export class GroupTurnRunner {
               : controller.signal.aborted
                 ? 'cancelled'
                 : 'failed',
-          reasonCode: error instanceof OperationError ? error.code : 'native-failure',
+          endedAt: Date.now(),
+          reasonCode: controller.signal.aborted ? String(controller.signal.reason ?? 'user-stop')
+            : error instanceof OperationError ? error.code : 'native-failure',
         });
       });
     } finally {
@@ -625,13 +665,14 @@ export class GroupTurnRunner {
   async execute(id: string) {
     let t = need(this.state.table('turns').get(id));
     if (t.protocol === 2) return this.concurrent.execute(id);
+    t = await this.state.queue.run(async () => {
+      const current = need(this.state.table('turns').get(id));
+      return terminal(current) ? current : this.state.putTurn({ ...current, state: 'running' });
+    });
     if (terminal(t)) {
       this.state.cancelledTurns.delete(id);
       return;
     }
-    await this.state.queue.run(async () => {
-      t = await this.state.putTurn({ ...t, state: 'running' });
-    });
     const deadline = this.state.registry.config.groupRoundTimeoutMs ? t.createdAt + this.state.registry.config.groupRoundTimeoutMs : Infinity;
     for (;;) {
       const d0 = this.state.deliveries(id).find(d => d.state === 'pending');

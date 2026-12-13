@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session';
-import { foldSurface } from '@deepseek-ai/dsh-session/surface';
+import { foldSurface } from '../common/session-store.js';
 import type { MessageRecord } from '../../shared/messaging.js';
 import type { DshBotRegistry } from '../registry.js';
 import { observedModelUsage } from '../proactive/model-budget.js';
@@ -80,7 +80,7 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
         events = (await reader.read()).events;
       } finally { await reader.close(); }
     }
-    const visible = new Set(live ? live.session.surface.nodes : foldSurface(events).nodes);
+    const visible = new Set(live ? live.session.surface.nodes : (await foldSurface(events, ctx.get('sessions')?.messageProjections)).nodes);
     return {events, visible};
   }
   const snapshots = new Map<string, NonNullable<Awaited<ReturnType<typeof readMain>>>>();

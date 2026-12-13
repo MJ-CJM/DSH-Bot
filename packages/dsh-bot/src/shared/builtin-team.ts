@@ -6,7 +6,7 @@ export type BuiltinSeed = BotCreateInput & { builtinRole?: BuiltinRole };
 const names = {
   chief: ['总管 Bot', 'Chief', '总管'],
   sidekick: ['杂活哥', 'Sidekick'],
-  tally: ['额度管家', 'Tally'],
+  tally: ['额度管家', 'Tally', '额度总管'],
 } as const;
 
 export function roleAliases(role?: BuiltinRole): readonly string[] {

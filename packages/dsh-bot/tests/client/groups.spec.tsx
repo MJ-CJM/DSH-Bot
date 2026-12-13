@@ -15,10 +15,12 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog = bots) {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const ctx = new Context(); const data = view(); data.group.mode = 'natural';
   const send = vi.fn<GroupMethods['send']>(async () => { throw new Error('uncertain'); });
   const cancel = vi.fn<GroupMethods['cancel']>();
-  const remote = { view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel } as unknown as GroupMethods;
+  const markRead = vi.fn(async () => { data.unread = false; return { ok: true, value: true }; });
+  const remote = { view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead } as unknown as GroupMethods;
   ctx.provide('remote.dshBot.groups', remote);
   const actions = createGroupActions(ctx, {}), element = document.createElement('div'); document.body.append(element);
   let root = createRoot(element); const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
@@ -27,13 +29,29 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
     await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy()); };
   await render();
-  return { element, actions, send, cancel, t, data,
+  return { element, actions, send, cancel, markRead, t, data,
     async remount() { await act(async () => root.unmount()); root = createRoot(element); await render(); },
     async refresh() { await act(async () => { for (const listener of [] as Array<() => void>) listener(); await actions.catalog.refresh(); }); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); },
   };
 }
 describe('workspace group composer and management', () => {
+  it('marks an unchanged unread message once on returning to the foreground', async () => {
+    const f = await composer();
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    try {
+      const key = { groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt };
+      f.data.unread = true;
+      await act(async () => f.actions.messageView(key).refresh());
+      expect(f.markRead).not.toHaveBeenCalled();
+      visibility.mockReturnValue('visible');
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'));
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+      expect(f.markRead).toHaveBeenCalledExactlyOnceWith(key, 1, 0);
+    } finally { visibility.mockRestore(); await f.close(); }
+  });
   it.each(['en', 'zh'] as const)('%s retains draft/focus and failed request id, with no second message timeline', async language => {
     const f = await composer(language);
     try {
@@ -61,7 +79,8 @@ describe('workspace group composer and management', () => {
       expect(f.send.mock.calls[0]?.[1]).not.toHaveProperty('expectedRelay');
     } finally { await f.close(); }
   });
-  it.each(['你问下 Jarvis 最近有和这个相关的吗？', '@Beta 问下 Jarvis 最近有和这个相关的吗？'])('submits the named relay and only the human-supplied topic: %s', async text => {
+  it.each(['你问下 Jarvis 最近有和这个相关的吗？', '@Beta 问下 Jarvis 最近有和这个相关的吗？',
+    '@Beta 请帮我转问 Jarvis 最近有和这个相关的吗？'])('submits the named relay and only the human-supplied topic: %s', async text => {
     const jarvis = bot({ id: 'outside', name: 'Jarvis' });
     const f = await composer('zh', true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' }), jarvis]);
     try {
@@ -81,6 +100,18 @@ describe('workspace group composer and management', () => {
         expectedRelay: { botId: 'beta', botCreatedAt: 1 }, relayTopic: 'HarmonyOS migration', memberIds: ['member:beta'] });
       expect(request?.replyTo).toBe(text.startsWith('@') ? undefined : quoted.id);
       expect(JSON.stringify(request)).not.toContain(quoted.text);
+    } finally { await f.close(); }
+  });
+  it('keeps an unresolved relay in the draft instead of sending a normal member task', async () => {
+    const f = await composer('zh', true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' })]);
+    try {
+      const input = field(f.element, f.t('groups.message'));
+      const text = '@Beta 请帮我转问 Missing，进展如何？';
+      await fill(input, text);
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send).not.toHaveBeenCalled();
+      expect(input.value).toBe(text);
+      expect(f.element.textContent).toContain(f.t('groups.guest.ambiguous'));
     } finally { await f.close(); }
   });
   it.each([true, false])('only lists everyone and available group members in the @ menu (workspace=%s)', async workspace => {
@@ -179,6 +210,55 @@ describe('workspace group composer and management', () => {
       expect(f.send).toHaveBeenCalledTimes(1);
     } finally { await f.close(); }
   });
+  it.each(['en', 'zh'] as const)('%s names only unavailable current members and opens a manual repair without resending', async language => {
+    const replacement = { ...bot({ id: 'assistant', name: 'Different generation' }), createdAt: 902 };
+    const f = await composer(language, true, [...bots, replacement]);
+    try {
+      const key = { groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt };
+      const member = f.data.members[0];
+      if (!member) throw new Error('Missing group member fixture');
+      f.data.members = [member, ...['assistant', 'researcher', 'disabled', 'removed'].map((id, i) => ({
+        ...member, id: `member:${id}`, bot: { botId: id, botCreatedAt: 3 }, order: i + 1,
+        enabled: id !== 'disabled', ...(id === 'removed' ? { removedAt: 10 } : {}),
+      }))];
+      f.data.unavailableMemberIds = f.data.members.slice(1).map(row => row.id);
+      await act(async () => f.actions.messageView(key).refresh());
+      f.send.mockRejectedValueOnce({ code: 'dsh-bot/conflict' });
+      await fill(field(f.element, f.t('groups.message')), 'keep this draft');
+      await click(button(f.element, f.t('groups.send')));
+      const alert = f.element.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain('assistant');
+      expect(alert?.textContent).toContain('researcher');
+      expect(alert?.textContent).not.toMatch(/Different generation|disabled|removed/);
+      expect(alert?.textContent).not.toContain(f.t('groups.conflict'));
+      expect(alert?.textContent).toContain('2');
+      const operation = f.actions.draft(f.data.group.rootSessionId).operation;
+      expect(operation?.request.operationId).toBe(f.send.mock.calls[0]?.[1].operationId);
+      await click(button(f.element, f.t('groups.roster.manage')));
+      expect(document.querySelector('[data-roster-management]')).toBeTruthy();
+      expect(f.actions.draft(f.data.group.rootSessionId).text).toBe('keep this draft');
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
+  it.each(['unavailable', 'group-data-blocked'] as const)('shows member guidance for %s without hiding a data policy refusal', async code => {
+    const f = await composer();
+    try {
+      const key = { groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt };
+      f.data.unavailableMemberIds = ['member:beta'];
+      await act(async () => f.actions.messageView(key).refresh());
+      f.send.mockRejectedValueOnce({ code: `dsh-bot/${code}` });
+      await fill(field(f.element, f.t('groups.message')), 'draft text');
+      await click(button(f.element, f.t('groups.send')));
+      const alert = f.element.querySelector('[role="alert"]');
+      expect(alert?.textContent).toContain('beta');
+      if (code === 'group-data-blocked') expect(alert?.textContent).toContain(f.t('groups.export.dataBlocked'));
+      f.data.unavailableMemberIds = [];
+      await act(async () => f.actions.messageView(key).refresh());
+      expect(f.element.querySelector('[role="alert"]')?.textContent).not.toContain('beta');
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(field(f.element, f.t('groups.message')).value).toBe('draft text');
+    } finally { await f.close(); }
+  });
   it('cleared reply does not resurrect after switch and staged receipts persist', async () => {
     const f = await composer();
     try {
@@ -258,6 +338,8 @@ describe('exclusive native group message projection', () => {
   it.each([
     [{ code: 'QUOTA', status: 402, message: 'Insufficient Balance (request_id: r-1)' }, en.ui['groups.failure.quota'], 'QUOTA · 402'],
     [{ code: 'ACCOUNT_QUOTA', message: 'quota' }, en.ui['groups.failure.quota'], 'ACCOUNT_QUOTA'],
+    [{ code: 'UNKNOWN', message: en.ui['teamUsage.chooseModel'] }, en.ui['groups.failure.sidekickModel'], 'UNKNOWN'],
+    [{ code: 'DSH_BOT_MODEL_UNAVAILABLE', message: 'Unavailable' }, en.ui['groups.failure.modelUnavailable'], 'DSH_BOT_MODEL_UNAVAILABLE', '未知 / unknown'],
     [{ code: 'AUTH', status: 401, message: 'bad key' }, en.ui['groups.failure.auth'], 'AUTH · 401'],
     [{ code: 'APPROVAL_REJECTED', message: 'the user rejected tool "bot_delegate"' }, en.ui['groups.failure.approvalRejected'], 'APPROVAL_REJECTED'],
     // An adapter's own code shows locally; only known public codes reach the issue draft (#92 review).

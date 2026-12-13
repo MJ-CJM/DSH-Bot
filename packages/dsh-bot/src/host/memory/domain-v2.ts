@@ -2,6 +2,7 @@ import { dispatchRow, mainChatPreference } from '../../shared/external-dispatch.
 import { consolidationRunSchema } from '../../shared/memory-consolidation.js';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
 import { z } from 'zod';
+import { botKeySchema } from '../../shared/identity.js';
 import { flowRecordSchema, flowSessionSchema } from '../../shared/managed-flow.js';
 import { barrierSchema, metaSchema, migrationSchema, opSchema, migrationItemSchema } from '../../shared/memory-ops.js';
 import { payloadSchema } from '../../shared/memory-v2.js';
@@ -22,5 +23,15 @@ export const memoryDomain = defineDomain({ name: 'dsh_bot_memory', version: 3, c
   external_dispatches: domainTable(dispatchRow),
   consolidation_runs: domainTable(consolidationRunSchema),
   recall_reads: domainTable(groupRecallReadsSchema),
+  // One fresh native child, its originating tool call and its actual return to the parent.
+  // No prompt, file contents or model output is retained in this table.
+  workspace_children: domainTable(z.strictObject({ owner: botKeySchema, parentId: z.string(),
+    parentCreatedAt: z.number(), childCreatedAt: z.number(), callId: z.string(),
+    notice: z.strictObject({ id: z.string(), digest: z.string() }).optional() })),
+  // Optional proof of the last native text request admitted during a private stop.
+  // Loss of this table cannot grant access to an existing conversation.
+  chat_checkpoints: domainTable(z.strictObject({ owner: botKeySchema, epoch: z.number().int().nonnegative(),
+    createdAt: z.number().int().nonnegative(), nextSeq: z.number().int().nonnegative(),
+    turn: z.number().int().nonnegative(), step: z.number().int().nonnegative() })),
 } });
 export type MemoryDomain = Domain<Omit<typeof memoryDomain, 'layout'>>;

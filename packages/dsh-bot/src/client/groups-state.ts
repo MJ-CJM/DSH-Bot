@@ -25,6 +25,12 @@ export const unwrapGroup = <T>(r: RemoteResult<T>): T => {
   if (!r.ok) throw r.error;
   return r.value;
 };
+/** A reused group id cannot supply an earlier generation's history or send target. */
+export function checkedGroupView(key: GroupKey, value: unknown): GroupView {
+  const view = groupViewSchema.parse(value);
+  if (view.group.id !== key.groupId || view.group.createdAt !== key.groupCreatedAt) throw new GroupRouteUnavailable();
+  return view;
+}
 export interface GroupDraft {
   relayTopic?: { key: string; text: string };
   memoryStatusOnly?: true;
@@ -32,6 +38,7 @@ export interface GroupDraft {
   text: string; mentions: string[]; mentionBindings?: MentionBinding[]; followup?: { turnId: string; deliveryId: string }; replyTo?: GroupView['messages'][number];
   uploads: Array<{ id: string; name: string; bytes: number; state: 'uploading' | 'uploaded' | 'uploadFailed'; receiptId?: string }>;
   operation?: { signature: string; request: GroupSend };
+  checkRoster?: boolean;
   sending: boolean; error: boolean; errorCode?: 'memory-text-required' | 'mention-not-member' | 'mention-required' | 'message-too-long' | 'followup-ended' | 'relay-topic-required' | 'guest-ambiguous' | 'guest-unavailable' | 'guest-changed' | 'supergroup-conflict' | 'supergroup-unsupported' | 'group-data-blocked' | 'member-limit' | 'membership-changed' | 'send-invalid' | 'send-unavailable' | 'send-denied' | 'send-unsupported' | 'send-not-found' | 'send-failed' | 'conflict' | 'route-unavailable';
   errorDiagnostic?: string;
 }
@@ -164,11 +171,10 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
       const check = () => { if (!live || signal?.aborted) throw new GroupRouteUnavailable(); };
       check();
       let fresh: GroupView;
-      try { fresh = groupViewSchema.parse(unwrapGroup(await remote().view(key, {}))); }
+      try { fresh = checkedGroupView(key, unwrapGroup(await remote().view(key, {}))); }
       catch { throw new GroupRouteUnavailable(); }
       check();
       const group = fresh.group;
-      if (group.id !== key.groupId || group.createdAt !== key.groupCreatedAt) throw new GroupRouteUnavailable();
       const cached = result.catalog.getSnapshot().groups.find(row => row.group.id === key.groupId && row.group.createdAt === key.groupCreatedAt)?.group;
       if (cached && (cached.rootSessionId !== group.rootSessionId || Boolean(cached.supergroup) !== Boolean(group.supergroup) ||
         cached.supergroup?.workId !== group.supergroup?.workId)) throw new GroupRouteUnavailable();
@@ -196,6 +202,15 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
         expectedRevision: original.revision, operationId: request.operationId, text: request.text,
         memberIds: request.memberIds ?? [], ...(request.replyTo ? { replyTo: request.replyTo } : {}) })));
       await Promise.all([result.catalog.refresh(), result.messageView(key).refresh()]);
+      const { receipt, view: sentView } = sent;
+      // Persistence precedes queuing. A retry can see a stored receipt before
+      // admission, or a different operation's response after reconnecting.
+      if (receipt.operationId !== request.operationId || receipt.expectedRevision !== original.revision ||
+          sentView.work.id !== original.workId || sentView.work.group?.groupId !== key.groupId ||
+          sentView.work.group.groupCreatedAt !== key.groupCreatedAt ||
+          (sentView.group && (sentView.group.group.id !== key.groupId || sentView.group.group.createdAt !== key.groupCreatedAt ||
+            sentView.group.group.rootSessionId !== rootId || sentView.group.group.supergroup?.workId !== original.workId)) ||
+          receipt.state === 'stored') throw new GroupRouteUnavailable();
       if (sent.receipt.state === 'conflict' || sent.receipt.state === 'cancelled' || sent.receipt.state === 'unknown') {
         patchDraft(rootId, value => ({ ...value, errorCode: 'supergroup-conflict', ...(sent.receipt.state === 'conflict' ? { operation: undefined } : {}) }));
         if (sent.receipt.state === 'conflict') supergroupOperations.delete(operationKey);
@@ -203,7 +218,9 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
       }
       supergroupOperations.delete(operationKey);
       patchDraft(rootId, value => ({ ...value, errorCode: undefined, errorDiagnostic: undefined }));
-      const turnId = sent.view.work.turnIds.at(-1);
+      // Queued inputs do not yet own a turn. Never select the preceding question.
+      const turnId = sentView.group?.turns.find(turn => turn.inputMessageId === receipt.messageId &&
+        sentView.work.turnIds.includes(turn.id) && (receipt.seq === undefined || turn.inputSeq === undefined || turn.inputSeq === receipt.seq))?.id;
       return turnId ? { turnId } : {};
     },
     selection,
@@ -225,8 +242,9 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     async quotedMessage(key, id, signal) {
       let beforeSeq: number | undefined;
       while (live && !signal?.aborted) {
-        const page = groupViewSchema.parse(unwrapGroup(await remote().view(key, beforeSeq === undefined ? {} : { beforeSeq })));
+        const response = await remote().view(key, beforeSeq === undefined ? {} : { beforeSeq });
         if (!live || signal?.aborted) return;
+        const page = checkedGroupView(key, unwrapGroup(response));
         const message = page.messages.find(row => row.id === id); if (message) return message;
         const next = page.messages[0]?.seq;
         if (!page.hasEarlier || next === undefined || (beforeSeq !== undefined && next >= beforeSeq)) return;
@@ -242,14 +260,14 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     },
     messageView(key) {
       const id = JSON.stringify(key); let view = messageViews.get(id);
-      if (!view) { view = createPollingCatalog(ctx, {} as { view?: GroupView }, async () => ({ view: groupViewSchema.parse(unwrapGroup(await remote().view(key, {}))) }), options); messageViews.set(id, view); }
+      if (!view) { view = createPollingCatalog(ctx, {} as { view?: GroupView }, async () => ({ view: checkedGroupView(key, unwrapGroup(await remote().view(key, {}))) }), options); messageViews.set(id, view); }
       return view;
     },
     createView(key) {
       const view = createPollingCatalog(
         ctx,
         {} as { view?: GroupView },
-        async () => ({ view: groupViewSchema.parse(unwrapGroup(await remote().view(key, {}))) }),
+        async () => ({ view: checkedGroupView(key, unwrapGroup(await remote().view(key, {}))) }),
         options,
       );
       return {

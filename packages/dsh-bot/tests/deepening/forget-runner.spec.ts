@@ -2,11 +2,68 @@ import { describe, expect, it, vi } from 'vitest';
 import { ForgetPreviews } from '../../src/host/memory/forget-preview.js';
 import { ForgetRunner, type ForgetIO } from '../../src/host/memory/forget-runner.js';
 import { v2Fixture } from './v2-fixtures.js';
+import { deferred } from '../fixtures/registry.js';
 const inventory = async () => ({ sessionIds: ['alpha-session'], historyNodes: 1, summaries: 0,
   copies: 3, pendingMessages: 0, conservative: false, rootInstructions: false, stamp: 1 });
 const io = (): ForgetIO => ({ drain: vi.fn(async () => {}), history: vi.fn(async () => []),
   copies: vi.fn(async () => {}), verifyInventory: vi.fn(async () => []) });
 describe('I18 durable two-level forgetting with explicit audited test seams', () => {
+  it('announces the exact stop target before I/O and publishes the tombstone and settled job together', async () => {
+    const f = await v2Fixture();
+    try {
+      const row = await f.alpha.save({ content: 'private stop target' });
+      const previews = new ForgetPreviews(f.kernel, inventory);
+      const runner = new ForgetRunner(f.kernel, previews, { ...io(), captureHeads: async () => ['affected'] });
+      const preview = await previews.create({ memoryId: row.id, mode: 'version' });
+      const states: unknown[] = [];
+      f.kernel.listeners.add(intent => {
+        if (f.kernel.stopped) return;
+        const job = [...f.kernel.domain.table('forget_jobs').entries()][0]?.[1];
+        states.push([intent?.targets, job?.phase, job?.blockedHeads, f.kernel.snapshot.versions.has(row.id),
+          job && f.kernel.domain.table('barriers').get(job.id)?.state]);
+      });
+      await runner.choose({ previewRevision: preview.previewRevision, choice: 'stop' });
+      expect(states).toEqual([
+        [[row.id], 'intent', ['affected'], true, undefined],
+        [undefined, 'stopped', ['affected'], false, 'blocked'],
+      ]);
+    } finally { await f.close(); }
+  });
+
+  it('revokes selective admission when a pending private stop fails to commit', async () => {
+    const f = await v2Fixture();
+    try {
+      const row = await f.alpha.save({ content: 'private stop target' });
+      const states: unknown[] = [];
+      f.kernel.listeners.add(intent => states.push([intent?.targets, f.kernel.frozen]));
+      vi.spyOn(f.kernel.domain.table('ops'), 'put').mockRejectedValueOnce(new Error('synthetic I/O failure'));
+      await expect(f.store.removeByBot('alpha')).rejects.toThrow('commit outcome unknown');
+      expect(states).toEqual([[[row.id], false], [undefined, true]]);
+      expect(() => f.kernel.snapshot).toThrow('reconciliation required');
+    } finally { await f.close(); }
+  });
+
+  it('wakes callers waiting during a stop only after the durable state settles', async () => {
+    const f = await v2Fixture();
+    const entered = deferred(), release = deferred();
+    try {
+      const row = await f.alpha.save({ content: 'private stop target' });
+      const ops = f.kernel.domain.table('ops'), put = ops.put.bind(ops);
+      vi.spyOn(ops, 'put').mockImplementationOnce(async (id, op) => {
+        entered.resolve(); await release.promise; await put(id, op);
+      });
+      const stopping = f.store.removeByBot('alpha');
+      await entered.promise;
+      expect(f.kernel.frozen).toBe(true);
+      const writing = f.kernel.settlingStop;
+      expect(writing).toBeInstanceOf(Promise);
+      release.resolve(); await writing;
+      expect(f.kernel.settlingStop).toBeUndefined();
+      expect(f.kernel.snapshot.forgotten.has(row.id)).toBe(true);
+      expect(await stopping).toBe(1);
+    } finally { release.resolve(); await f.close(); }
+  });
+
   it('stop choice commits a tombstone, excludes payloads, and never claims strong verification', async () => {
     const f = await v2Fixture();
     try {

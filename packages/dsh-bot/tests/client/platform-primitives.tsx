@@ -18,6 +18,12 @@ function Icon({ size = 16, className }: { size?: number; className?: string }) {
   return <svg aria-hidden="true" width={size} height={size} className={className} />;
 }
 export const IconPlusOutlineRegular = Icon;
+export const IconPlusOutlineMedium = Icon;
+export const IconSendOutlineMedium = Icon;
+export const PermissionIconAutoReviewRegular = Icon;
+export const PermissionIconFullAccessRegular = Icon;
+export const PermissionIconReadOnlyRegular = Icon;
+export const PermissionIconWorkspaceWriteRegular = Icon;
 export const IconRefreshOutlineRegular = Icon;
 export const IconSearchOutlineRegular = Icon;
 export const IconCloseOutlineRegular = Icon;
@@ -27,6 +33,7 @@ export const IconDataOutlineRegular = Icon;
 export const FileTypeIcon = Icon;
 export const IconChevronRightOutlineRegular = Icon;
 export const IconChevronDownOutlineRegular = Icon;
+export const IconFolderOpenOutlineRegular = Icon;
 export const IconPaperclipOutlineRegular = Icon;
 export const IconSendOutlineRegular = Icon;
 export const IconThinkOutlineRegular = Icon;
@@ -37,7 +44,6 @@ export const IconDownloadOutlineRegular = Icon;
 export const IconPaperPlaneOutlineRegular = Icon;
 export const IconGaugeOutlineRegular = Icon;
 export const IconDatabaseOutlineRegular = Icon;
-export const IconFolderOpenOutlineRegular = Icon;
 export const IconStopFillRegular = Icon;
 export function StateDot({ state, className }: { state: string; size?: number; className?: string }) {
   return <span aria-hidden="true" data-state-dot={state} className={className} />;
@@ -81,6 +87,9 @@ export function PathLabel({ path, ...attributes }: { path: string } & import('re
   return <span {...attributes} title={path} data-path-label="">{path}</span>;
 }
 
+export function MenuItemButton({ children, onSelect, disabled }: {
+  children: ReactNode; onSelect(): void; disabled?: boolean;
+}) { return <button type="button" role="menuitem" disabled={disabled} onClick={onSelect}>{children}</button>; }
 export function MenuSurface({ children, ...props }: import('react').HTMLAttributes<HTMLDivElement>) { return <div {...props}>{children}</div>; }
 export function observeComposition(document: Document) {
   let composing = false, ended = false;

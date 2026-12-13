@@ -1,10 +1,15 @@
 import { registerDispatchChat } from './external-dispatch/chat.js';
+import { requiresScopedExchange } from './memory/exchange-lease.js';
+import { directoryAccess } from './common/workspace-write-root.js';
 import { freeRouteRequired } from '../shared/usage-query.js';
+import { isNativeAmbientMessage } from './common/native-ambient-source.js';
 import { protectOnboarding } from './onboarding/guard.js';
 import { protectDelegateContinuation } from './delegate/continuation.js';
+import { claimWorkspaceChild } from './delegate/workspace-child.js';
 import { outlets, protectDataFlow } from './data-flow/tool-guard.js';
+import { installWorkspaceCatalog, offersCatalogTool } from './data-flow/tool-catalog.js';
 import { MemoryLineage } from './data-flow/lineage.js';
-import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
+import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isLiveGroupWorker, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
 import { executionWorkerMode, groupWorkerPermits, protectWorkerCapabilities, registerWorkerCapability } from './groups/worker-capabilities.js';
 import { getScopedCollaborationBinding, protectScopedCollaboration } from './supergroup/collaboration.js';
 import { BOT_GROUP_RECALL_TOOL_NAME, installLiveGroupRecall, protectGroupRecall } from './groups/recall-tool.js';
@@ -152,6 +157,7 @@ export function apply(ctx: Context, config: Config): void {
     const leaves = new WeakMap<Agent, number>();
     let stopped = false;
     const prepare = async (agent: Agent, source: SessionStartSource) => {
+      if (claimWorkspaceChild(agent, source)) return;
       if (bindings.has(agent)) throw new Error(`Agent ${agent.id} already has a Bot binding`);
       const entry = leaves.get(agent) ?? 0;
       const current = () => !stopped && ownsPreset(agent) && (leaves.get(agent) ?? 0) === entry;
@@ -159,7 +165,8 @@ export function apply(ctx: Context, config: Config): void {
       const groupChild = hasGroupParent(agent);
       const workerMode = groupBinding && groupWorkerMode(agent, groupBinding);
       const executionWorker = executionWorkerMode(workerMode);
-      const canRegister = (name: string) => !groupChild || groupWorkerPermits(workerMode, name);
+      const canRegister = (name: string) => !groupChild || (groupWorkerPermits(workerMode, name) &&
+        (!executionWorker || !ctx.dshBots.memoryKernel?.blocked || name === 'bot_memory_list' || name === 'bot_memory_search'));
       protectGroupWorker(agent);
       if (groupBinding?.guestQuestion) {
         const guest = groupBinding.guestIdentity;
@@ -191,27 +198,29 @@ export function apply(ctx: Context, config: Config): void {
       }
       if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
       const admission = ctx.dshBots.memoryAdmission;
-      admission?.protect(agent);
-      const memory = !cleanTask && memoryPolicy.enabled ? ctx.dshBots.memoryFor(botId) : undefined;
+      const memory = !cleanTask && memoryPolicy.enabled ? ctx.dshBots.memoryFor(botId,
+        executionWorker && admission ? () => admission.groupReadScope(agent) : undefined) : undefined;
       let homeText = 'Private directory unavailable; use the current workspace under native permissions and approval.';
       try {
         if (cleanTask || groupChild) throw new Error('Task execution uses its inherited workspace');
         const { path } = await ctx.dshBots.ensureHome(botId);
         const root = dirname(dirname(path));
-        const cwd = agent.session.header.cwd;
         homeText = [
-          `Your private working directory is ${JSON.stringify(path)}; put your files there.`,
-          cwd === root
-            ? `Your cwd is the shared Bots root ${JSON.stringify(root)}.`
-            : `Your cwd is ${JSON.stringify(cwd)}; the shared Bots root is ${JSON.stringify(root)}.`,
-          'Bots share this root without isolation; writes outside it follow native permissions and approval.',
+          `Your private working directory is ${JSON.stringify(path)}. Use it for Bot-owned files.`,
+          `Bots share the root ${JSON.stringify(root)} without isolation. Use the native current working directory for project tasks.`,
+          'File access follows native permissions and approval.',
         ].join('\n');
       } catch {
         // Filesystem failure must not prevent ordinary session initialization.
         // Do not expose a guessed or unverified private path in the fallback.
         if (!cleanTask && !groupChild) ctx.logger.warn(`[dsh-bot] private home prompt unavailable bot=${botId}`);
         if (groupBinding?.guestQuestion) {
-          homeText = [
+          homeText = groupBinding.ownWork ? [
+            'The user is asking about your own previous work. You are the subject. This fresh task has no private chat transcript.',
+            'For a broad status question, first use bot_memory_list if available. It includes your own readable saved records by default. For specific topics use bot_memory_search. Respect explicit limits on tools and sources.',
+            'Use only relevant dated evidence. Distinguish earlier work from current activity. Missing evidence does not establish inactivity. Do not share private identifiers, paths or unrelated details.',
+            groupBinding.recentActivity ?? '',
+          ].join(' ') : [
             'Answer from the supplied question, topic and any answer already provided. Consult published shared facts when needed.',
             'Use a targeted private memory search only when the question depends on your own saved knowledge or experience.',
             'An empty shared search tells you nothing about private memory. If a reference is unclear, ask for the missing detail.',
@@ -219,6 +228,7 @@ export function apply(ctx: Context, config: Config): void {
         } else if (groupChild) homeText = 'Use the shared group question and your available Bot tools. Other Bots’ private conversations are unavailable.';
       }
       if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
+      admission?.protect(agent);
       const retainedGuards: Array<() => void> = [];
       const dispose = agent.ctx.effect(() => {
         const releases: Array<() => void> = [];
@@ -250,6 +260,12 @@ export function apply(ctx: Context, config: Config): void {
                 id: current.id, name: current.name, description: current.description,
               }));
             } }));
+          // Native 0.3 names whole-tree tools even when the current step omits them.
+          const workspaceRoot = !child && typeof (agent.ctx.tools as { setRoot?: unknown }).setRoot === 'function';
+          if (groupBinding || scoped || workspaceRoot) releases.push(agent.ctx.systemPrompt.context({
+            name: 'subagent:identity', order: agent.ctx.systemPrompt.getContextOrder('SUBAGENT_DELEGATION'),
+            required: true, interpolate: false, text: en.tools[workspaceRoot ? 'subagent.rootGuidance' : 'subagent.callerGuidance'],
+          }));
           if (!cleanTask && !groupChild) {
             releases.push(protectGroupRecall(agent, binding, ctx.dshBots));
             releases.push(installLiveGroupRecall(agent, binding, ctx.dshBots, memorySectionOrder));
@@ -298,7 +314,8 @@ export function apply(ctx: Context, config: Config): void {
                 const version = kernel.snapshot.versions.get(row.id);
                 if (!version) throw new Error('Memory changed during read'); return version.versionId;
               }));
-            }, Boolean(groupBinding?.guestQuestion), async saved => {
+              if (executionWorker) admission.groupReadScope(agent);
+            }, groupBinding?.ownWork ? 'own-work' : groupBinding?.guestQuestion ? 'shared-first' : 'standard', async saved => {
               const kernel = ctx.dshBots.memoryKernel;
               if (!kernel || !admission || !saved.deduplicated) return;
               const version = kernel.snapshot.versions.get(saved.id);
@@ -355,21 +372,43 @@ export function apply(ctx: Context, config: Config): void {
           );
           if (collaborationTools && !groupChild && (!cleanTask || scoped) && !readOnlyGroupFollowUp && !bot.tools.deny.includes(BOT_DELEGATE_TOOL_NAME)) {
             releases.push(registerDelegateTool(agent));
-            if (!agent.session.header.parentSession) releases.push(agent.ctx.systemPrompt.section({
-              name: 'dsh-bot:background-work', order: memorySectionOrder, interpolate: false,
-              text: en.tools['bot_delegate.guidance'].replace('{botId}', botId),
-            }));
           }
+          if (!child) releases.push(agent.ctx.systemPrompt.context({
+            name: 'dsh-bot:directory-write', order: memorySectionOrder, interpolate: false,
+            text: () => {
+              const directory = agent.ctx.get('workingDirectory')?.get(agent.session);
+              if (!directory || directory === agent.session.header.cwd ||
+                  !ctx.dshBots.mainSessions?.isBoundLiveMain?.(botId, bot.createdAt, agent)) return '';
+              return directoryAccess(agent, directory) === 'needsGrant' ? en.tools['workspace.grantGuidance'] : '';
+            },
+          }));
+          if (!child) releases.push(agent.ctx.systemPrompt.section({
+            name: 'dsh-bot:background-work', order: memorySectionOrder, interpolate: false,
+            text: () => {
+              const hints: string[] = [];
+              if (offersCatalogTool(agent, ctx.dshBots, 'subagent')) hints.push(en.tools['subagent.workspaceGuidance']);
+              if (offersCatalogTool(agent, ctx.dshBots, BOT_DELEGATE_TOOL_NAME)) {
+                hints.push(en.tools[requiresScopedExchange(ctx.dshBots.memoryKernel) ? 'bot_delegate.scopedGuidance' : 'bot_delegate.guidance']);
+                if (!ctx.get('dshBotCollaboration')?.enabled()) hints.push(en.tools['bot_delegate.selfGuidance'].replace('{botId}', botId));
+              }
+              return hints.join('\n');
+            },
+          }));
           if (bot.builtinRole === 'sidekick' || bot.builtinRole === 'chief') {
             retainedGuards.push(agent.ctx.on('llm/stream', async function* (options, next) {
               if (options.sessionId !== agent.id) { yield* next(); return; }
-              const input = agent.session.snapshotEvents().findLast(event => event.type === 'user/message');
+              const input = agent.session.snapshotEvents().findLast(event =>
+                event.type === 'user/message' && !isNativeAmbientMessage(event.data));
               const task = scoped?.scope.text ?? (input?.type === 'user/message' ? input.data.content.flatMap(block =>
                 block.type === 'text' ? [block.text] : []).join('\n') : '');
               const wholeTask = /(?:整单|整笔|全程|whole (?:task|job)|entire (?:task|job))/iu.test(task);
               if ((bot.builtinRole === 'sidekick' || wholeTask) && freeRouteRequired(task)) throw new Error(en.ui['teamUsage.free']);
               if (bot.builtinRole !== 'sidekick') { yield* next(); return; }
-              const current = ctx.dshBots.botSnapshot(botId, binding.botCreatedAt)?.model;
+              // The reserved choice is an explicit member/group selection. The
+              // Host's fallback route alone never authorizes a Sidekick run.
+              const identity = ctx.dshBots.botSnapshot(botId, binding.botCreatedAt);
+              const live = !groupBinding || (getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent));
+              const current = identity && live ? groupBinding?.modelSelection ?? identity.model : undefined;
               if (!current || options.provider !== current.provider || options.model !== current.model) {
                 const strings = /\p{Script=Han}/u.test(task) ? zh.ui : en.ui;
                 throw new HarnessError(current ? strings['teamUsage.modelMismatch']
@@ -379,7 +418,7 @@ export function apply(ctx: Context, config: Config): void {
               yield* next();
             }, { prepend: true }));
           }
-          if (bot.builtinRole === 'sidekick' && selection?.current) {
+          if (bot.builtinRole === 'sidekick' && !groupBinding?.modelSelection && selection?.current) {
             // Desktop 2026-12-03: a Sidekick chat opened before its model was chosen kept the Host default
             // route, and every later task in that chat failed the route check. Before each run, move the
             // chat to the model chosen now (the public Model API applies it to the next unprepared step).
@@ -451,16 +490,30 @@ export function apply(ctx: Context, config: Config): void {
         closing ??= (async () => {
           dispose();
           releaseNotify?.();
-          if (leavingBlank) for (const release of retainedGuards.reverse()) release();
-          const releaseConnector = await starting;
-          await releaseConnector?.();
+          if (leavingBlank) {
+            for (const release of retainedGuards.reverse()) release();
+            await admission?.releaseBlank(agent);
+          }
+          const releaseInstalled = await starting;
+          await releaseInstalled?.();
         })();
         return closing;
       };
-      // Publish cleanup before the asynchronous MCP start. A preset can unload
-      // while agent/created is awaiting discovery; teardown must join that start.
+      // A preset can unload during connector discovery or executor setup.
+      // Publish cleanup first so teardown also joins late installation.
       agents.set(agent, cleanup);
-      starting = (cleanTask || groupChild) && !executionWorker ? undefined : connectors?.attach(agent, binding);
+      starting = (async () => {
+        const releaseConnector = (cleanTask || groupChild) && !executionWorker ? undefined : await connectors?.attach(agent, binding);
+        const groupCatalog = (workerMode === 'member' || workerMode === 'guest') && requiresScopedExchange(ctx.dshBots.memoryKernel);
+        if (!current() || (child && !groupCatalog) || !ctx.dshBots.memoryOutlets) return releaseConnector;
+        try {
+          const releaseCatalog = await installWorkspaceCatalog(agent, ctx.dshBots);
+          return async () => { try { releaseCatalog(); } finally { await releaseConnector?.(); } };
+        } catch (error) {
+          await releaseConnector?.();
+          throw error;
+        }
+      })();
       try {
         await starting;
         for (const name of deny.filter(name => name.startsWith('mcp__') && (!(cleanTask || groupChild) || executionWorker))) {
