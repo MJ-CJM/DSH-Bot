@@ -34,7 +34,7 @@ export function addressedPeerMaterial(raw: string, targetId: string, directory: 
   // Only an affirmative instruction at the start can introduce this form.
   // Never search arbitrary prose for a command or forward its surrounding text.
   const directed = /^(?:(?:连通性|通信|消息|协作)?(?:验证|测试|复验|复测)[。！：:]\s*)?(?:请|麻烦)?(?:你)?(?:帮我)?(?:(?:用|通过)\s*bot_message\s*)?向\s*[@＠]?/iu.exec(input);
-  const prefix = directed ?? /^(?:[@＠]|(?:请|麻烦)?(?:你)?(?:再|直接)?(?:帮我)?(?:问(?:问|一下|下)?|让|请|告诉|通知|转告|追问|交给|转给|派给|交由)\s*[@＠]?|(?:please\s+)?(?:ask|tell|notify|message|hand\s+(?:(?:this|it)\s+)?(?:off\s+)?to)\s+[@＠]?)/iu.exec(input);
+  const prefix = directed ?? /^(?:[@＠]|(?:请|麻烦)?(?:你)?(?:再|直接)?(?:帮我)?(?:转?问(?:问|一下|下)?|让|请|告诉|通知|转告|追问|交给|转给|派给|交由)\s*[@＠]?|(?:please\s+)?(?:ask|tell|notify|message|hand\s+(?:(?:this|it)\s+)?(?:off\s+)?to)\s+[@＠]?)/iu.exec(input);
   if (!prefix) return;
   const rest = input.slice(prefix[0].length);
   const matches = directory.flatMap(bot => [...new Set([bot.name, bot.id, ...roleAliases(bot.builtinRole)])].filter(alias => {

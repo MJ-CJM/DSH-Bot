@@ -4,11 +4,9 @@ Release candidate / 发布候选。Installation package / 安装包：`dsh-botgr
 
 ## What changes / 本版变化
 
-- Bot-centered conversations and Supergroup: form a team automatically, invite existing experts during work, and deliver back to the originating conversation.
-- Tasks, materials and group settings inside conversation details; direct Work & manage entry and fewer setup steps.
-- Resume the original task with selected materials, follow explicit conditions, inspect memory history, reuse team recipes, and optionally route ordinary group questions to a relevant member.
+Use the reviewed change list in `docs/releases/v{{VERSION}}.md`. Identify the previous public npm package and specify which DSH users should upgrade.
 
-以 Bot／群为中心交互，支持自动组队、途中邀请专家及原对话交付。任务、资料和群设置就近操作，关注任务自动预填，团队自动预览；主动跟进仍需本人开启。
+请以本版本的发布说明为准，列出相对上次公开 npm 包的变化、需要更新的宿主版本和升级步骤。
 
 ## Installation and compatibility / 安装与兼容
 
@@ -18,7 +16,7 @@ Verify `{{ASSET}}` using `SHA256SUMS`, then use DSH's native plugin manager. The
 
 SHA-256: `{{SHA256}}`
 
-The native Bots workspace uses the official web-app and one product package; no replacement Client adapters or Bot-mode switch are required. The current acceptance target is official DSH `0.2.2-rc.5`, with stock rc.3 as an upgrade regression baseline. Record the actual same-package results below before publishing support. Old active `dsh-bot-web-app` selections require a staged migration to the official composition; dormant dependencies may remain until separately reviewed cleanup. Never select both web-app bundles or change the official application signature.
+The native Bots workspace uses the official web-app and one product package; no replacement Client adapters or Bot-mode switch are required. Record the actual same-package results below before publishing support. Old active `dsh-bot-web-app` selections require a staged migration to the official composition; dormant dependencies may remain until separately reviewed cleanup. Never select both web-app bundles or change the official application signature.
 
 原生 Bots 工作区只需官方 web-app 和产品包。旧活动适配组合先在副本迁移，最新设置和历史保留；同包验收须记录官方宿主版本、实际加载字节及升级路径，兼容范围声明不是全版本运行证明。
 
@@ -35,7 +33,7 @@ Replace these entries with actual results and receipt references before publishi
 - Source build, unit tests, types and lint / 源码检查：NOT_RUN
 - Same-artifact Host and cold startup / 同包 Host 与冷启：NOT_RUN
 - English/Chinese, light/dark, narrow browser / 中英亮暗宽窄界面：NOT_RUN
-- Public 0.6.7 and old-name 0.6.6 upgrade / 两条升级路径：NOT_RUN
+- Upgrade from the previous public npm package / 上一公开 npm 包升级：NOT_RUN
 - Source tag and remote CI / 源码标签与远端 CI：NOT_RUN
 - Real-model quality, external credentials and IM / 真实模型及外部服务：NOT_RUN
 

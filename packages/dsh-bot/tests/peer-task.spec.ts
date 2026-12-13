@@ -29,6 +29,16 @@ describe('user-directed peer text', () => {
     expect(addressedPeerMaterial('你问下总管 bot 现在在干嘛？', 'chief-team', duplicate)).toBeUndefined();
     expect(addressedPeerMaterial('问 chief-team 现在在干嘛？', 'chief-team', duplicate)?.directQuestion).toBe(true);
   });
+  it('recognizes an explicit relay in a DM without forwarding surrounding notes', () => {
+    expect(addressedPeerMaterial('请帮我转问研究员：进展如何？', 'bot-b', bots))
+      .toEqual({ text: '进展如何？', quoted: false, directQuestion: true });
+    expect(addressedPeerMaterial('转问 craft「验算结果是多少？」只告诉我。', 'bot-a', bots))
+      .toEqual({ text: '验算结果是多少？', quoted: true });
+    expect(addressedPeerTask('请转问一下 craft，进展如何？我的备注。', 'bot-a', bots)).toBe('进展如何？');
+    for (const input of ['不要转问 craft 进展如何？', '编号 A 请转问 craft 进展如何？', '请转问研究员：进展如何？']) {
+      expect(addressedPeerTask(input, 'bot-a', bots)).toBeUndefined();
+    }
+  });
   it('preserves quoted questions only for a named recipient', () => {
     expect(addressedPeerMaterial('你问下 craft「请只回复 OK」。不要附加其他信息。', 'bot-a', bots))
       .toEqual({ text: '请只回复 OK', quoted: true });
