@@ -1,0 +1,7 @@
+{
+  "frozenAt": "2026-12-11T10:29:50.8116790+08:00",
+  "file": "spikes/issue-43-history-references/issue44-blind-v3.mjs",
+  "caseCount": 18,
+  "sha256": "b71210b8798480545b0a04bf73aded2a831cce1375c3769262d3de0487db3de4",
+  "frozenBeforeTraining": true
+}

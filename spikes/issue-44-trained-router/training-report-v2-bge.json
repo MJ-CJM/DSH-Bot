@@ -1,0 +1,27 @@
+{
+  "modelId": "dsh-router-v2-bge-inductive-causal",
+  "ckptFile": "D:\\a2\\hmbot\\routing-trained-v3\\源码\\spikes\\issue-44-trained-router\\router-model-v2-bge.pt",
+  "singleEncodeCpuMs": 32.75,
+  "pragmaticValAcc": 0.9516,
+  "pragmaticTemp": 1.0,
+  "inductiveValAcc": 0.9318,
+  "oosThreshold": 0.535,
+  "inDomainCosMean": 0.7421,
+  "oosCosMean": 0.4493,
+  "leakageAudit": {
+    "pragmaticTotal": 347,
+    "paperStepTotal": 245,
+    "evalSplits": {
+      "A_original_11": 11,
+      "B_heldout_12": 12,
+      "C_blind_18": 18,
+      "D_adversarial_30": 30,
+      "E_ranking_20": 20,
+      "F_cross_domain_24": 24
+    },
+    "evalRoutingPromptsTotal": 115,
+    "exactOverlap": 0,
+    "maxBigramJaccard": 0.5
+  },
+  "wallSeconds": 26.47
+}
