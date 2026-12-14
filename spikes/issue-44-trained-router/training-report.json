@@ -1,0 +1,123 @@
+{
+  "status": "TRAINED",
+  "modelFile": "D:\\a2\\hmbot\\routing-trained-v3\\源码\\spikes\\issue-44-trained-router\\router-model.json",
+  "modelBytes": 928176,
+  "modelSha256": "747ba50ed43d810f940fe72182b7f8596b2bf9901f4669d118741d94ea7f55ba",
+  "vocabSizes": {
+    "active": 680,
+    "bg": 480,
+    "global": 680,
+    "totalDim": 1852
+  },
+  "history": [
+    {
+      "epoch": 1,
+      "trainLoss": 2.6968,
+      "valCe": 0.0717,
+      "valAcc": 1.0
+    },
+    {
+      "epoch": 50,
+      "trainLoss": 0.8819,
+      "valCe": 0.0447,
+      "valAcc": 1.0
+    },
+    {
+      "epoch": 100,
+      "trainLoss": 0.8785,
+      "valCe": 0.0508,
+      "valAcc": 1.0
+    },
+    {
+      "epoch": 150,
+      "trainLoss": 0.8728,
+      "valCe": 0.0524,
+      "valAcc": 1.0
+    },
+    {
+      "epoch": 200,
+      "trainLoss": 0.8817,
+      "valCe": 0.0537,
+      "valAcc": 1.0
+    },
+    {
+      "epoch": 260,
+      "trainLoss": 0.8817,
+      "valCe": 0.0549,
+      "valAcc": 1.0
+    }
+  ],
+  "provenance": {
+    "device": "cuda",
+    "gpuName": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "trainCorpusSha256": "4ccc77cb1e58a745bf776c48716f24bbdfe29adf030e4f15cd3627c730b3dbb0",
+    "leakageAudit": {
+      "trainTotal": 274,
+      "classCounts": {
+        "research": 58,
+        "review": 58,
+        "write": 50,
+        "relay-evidence": 32,
+        "abstain:wait": 36,
+        "abstain:ambiguous-or-oos": 40
+      },
+      "evalCounts": {
+        "original": 11,
+        "heldout": 12,
+        "blind_v3": 18
+      },
+      "exactOverlap": 0,
+      "maxBigramJaccardToAnyEval": 0.4231
+    },
+    "bestEpoch": 31,
+    "trainAccuracy": 1.0,
+    "calibrationReport": {
+      "temperature": 1.0,
+      "minStepConfidence": 0.48,
+      "minProbMargin": 0.15,
+      "valNllBefore": 0.04,
+      "valNllAfter": 0.04,
+      "valEceBefore": 0.0386,
+      "valEceAfter": 0.0386,
+      "valAccuracy": 1.0
+    },
+    "stage2Comparison": {
+      "nTrainLogs": 1200,
+      "nEvalCounterfactual": 500,
+      "handTuned": {
+        "weights": {
+          "relevance": 0.5,
+          "phase": 0.3,
+          "quality": 0.2,
+          "cost": 0.1
+        },
+        "meanUtility": 0.69988,
+        "meanRegret": 0.0169,
+        "top1OracleAcc": 0.792
+      },
+      "naiveErm": {
+        "weights": {
+          "relevance": 0.0579,
+          "phase": 0.536,
+          "quality": 0.4061,
+          "cost": 0.2486
+        },
+        "meanUtility": 0.68885,
+        "meanRegret": 0.02794,
+        "top1OracleAcc": 0.72
+      },
+      "causalDr": {
+        "weights": {
+          "relevance": 0.173,
+          "phase": 0.3136,
+          "quality": 0.5134,
+          "cost": 0.2272
+        },
+        "meanUtility": 0.70664,
+        "meanRegret": 0.01015,
+        "top1OracleAcc": 0.812
+      }
+    },
+    "wallSeconds": 30.743
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "benchmarkName": "DSH-RouteBench v1",
+  "frozenBeforeV2Training": true,
+  "frozenAt": "2026-12-11T11:27:53.4814927+08:00",
+  "totalCases": 143,
+  "splits": [
+    {
+      "split": "A_original_11",
+      "path": "issue-43-history-references/routing-fixture.mjs",
+      "count": 11,
+      "sha256": "ae27f1d4014c5892a19b51336390bb4b99d5073acbb6a2783a11285cf7a82719"
+    },
+    {
+      "split": "B_heldout_12",
+      "path": "issue-43-history-references/issue44-heldout.mjs",
+      "count": 12,
+      "sha256": "888c43507893dec2e1b1a6239078beef2edce16edc90a25759c466dc69c930ff"
+    },
+    {
+      "split": "C_blind_18",
+      "path": "issue-43-history-references/issue44-blind-v3.mjs",
+      "count": 18,
+      "sha256": "b71210b8798480545b0a04bf73aded2a831cce1375c3769262d3de0487db3de4"
+    },
+    {
+      "split": "D_adversarial_30",
+      "path": "issue-44-bench-v1/split-d-adversarial.mjs",
+      "count": 30,
+      "sha256": "f6717e101c0172fbce68a5704f015e53d760cb78461bc40b5e61b94ef507390b"
+    },
+    {
+      "split": "E_ranking_guardrails_20",
+      "path": "issue-44-bench-v1/split-e-ranking-guardrails.mjs",
+      "count": 20,
+      "sha256": "567c4eafb323f27cab80129d3686fb5f40146a9fe20549ed1cc76ddecc71f640"
+    },
+    {
+      "split": "F_cross_domain_24",
+      "path": "issue-44-bench-v1/split-f-cross-domain.mjs",
+      "count": 24,
+      "sha256": "a9f0e6a16b3f17caeeddb8bfb70a2414883d94355a3b578ba351b87ed98113b2"
+    },
+    {
+      "split": "G_progress_12",
+      "path": "issue-44-bench-v1/split-g-progress.mjs",
+      "count": 12,
+      "sha256": "9c3294d126626c152437d62b738e108874b625d9cb13a2245d0179e189ff5cb0"
+    },
+    {
+      "split": "H_zero_overlap_16",
+      "path": "issue-44-bench-v1/split-h-zero-overlap.mjs",
+      "count": 16,
+      "sha256": "0030d11684706b4ee3fffbc5d08dd377a2889b14c7f06d94cd11c548fee86953"
+    }
+  ]
+}

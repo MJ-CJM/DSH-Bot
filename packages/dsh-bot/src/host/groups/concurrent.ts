@@ -24,7 +24,8 @@ import { effectiveConcurrentMembers } from '../../shared/group-concurrency.js';
 
 export function settledConcurrentState(rows: GroupDelivery[], cancelled: boolean): GroupTurn['state'] {
   if (rows.some(d => d.state === 'unknown')) return 'recovery_needed';
-  if (cancelled || rows.filter(d => d.reasonCode !== 'message-published').every(d => d.state === 'cancelled')) return 'cancelled';
+  const nonPublished = rows.filter(d => d.reasonCode !== 'message-published');
+  if (cancelled || (nonPublished.length > 0 && nonPublished.every(d => d.state === 'cancelled'))) return 'cancelled';
   if (rows.some(d => d.state === 'pending')) return 'paused';
   return rows.some(d => d.state === 'failed' || d.reasonCode === 'configured-timeout') ? 'partial' : 'idle';
 }

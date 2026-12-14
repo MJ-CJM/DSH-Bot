@@ -1,0 +1,84 @@
+{
+  "modelFile": "D:\\a2\\hmbot\\routing-trained-v3\\源码\\spikes\\issue-44-trained-router\\router-model-v2-lite.json",
+  "modelBytes": 1394801,
+  "modelSha256": "248be84eee145aff9b0b7301328692d7460b849ab2ae8173eea24a8a56c718bd",
+  "provenance": {
+    "device": "cuda",
+    "gpuName": "NVIDIA GeForce RTX 4050 Laptop GPU",
+    "leakageAudit": {
+      "pragmaticTotal": 347,
+      "paperStepTotal": 245,
+      "evalSplits": {
+        "A_original_11": 11,
+        "B_heldout_12": 12,
+        "C_blind_18": 18,
+        "D_adversarial_30": 30,
+        "E_ranking_20": 20,
+        "F_cross_domain_24": 24
+      },
+      "evalRoutingPromptsTotal": 115,
+      "exactOverlap": 0,
+      "maxBigramJaccard": 0.5
+    },
+    "pragmaticStats": {
+      "inDim": 1416,
+      "bestEpoch": 55,
+      "trainAcc": 1.0,
+      "valAcc": 0.9355,
+      "valEce": 0.0451
+    },
+    "stepStats": {
+      "inDim": 1710,
+      "bestEpoch": 63,
+      "trainAcc": 1.0,
+      "valAcc": 0.9773,
+      "valEce": 0.0581
+    },
+    "inductiveCalibration": {
+      "w1": 0.35,
+      "w2": 0.45,
+      "w3": 0.2,
+      "oosThreshold": 0.1,
+      "minMargin": 0.025,
+      "paperValAcc": 0.9091
+    },
+    "stage3CausalComparison": {
+      "nTrainLogs": 1200,
+      "nEvalCounterfactual": 500,
+      "handTuned": {
+        "weights": {
+          "relevance": 0.5,
+          "phase": 0.3,
+          "quality": 0.2,
+          "cost": 0.1
+        },
+        "meanUtility": 0.69988,
+        "meanRegret": 0.0169,
+        "top1OracleAcc": 0.792
+      },
+      "naiveErm": {
+        "weights": {
+          "relevance": 0.0579,
+          "phase": 0.536,
+          "quality": 0.4061,
+          "cost": 0.2486
+        },
+        "meanUtility": 0.68885,
+        "meanRegret": 0.02794,
+        "top1OracleAcc": 0.72
+      },
+      "causalDr": {
+        "weights": {
+          "relevance": 0.173,
+          "phase": 0.3136,
+          "quality": 0.5134,
+          "cost": 0.2272
+        },
+        "meanUtility": 0.70664,
+        "meanRegret": 0.01015,
+        "top1OracleAcc": 0.812
+      }
+    },
+    "wallSeconds": 46.714
+  }
+}

@@ -8,6 +8,7 @@ import { MEMORY_LIST_MAX_LIMIT } from '../shared/schema.js';
 import { effectiveGroupMemberLimit, GROUP_MEMBER_LIMIT } from '../shared/group-limits.js';
 import { GROUP_CONCURRENT_MEMBERS } from '../shared/group-concurrency.js';
 import { Config as SupergroupSettings, type SupergroupConfig } from './supergroup/config.js';
+import { groupRoutingObservationConfig, type GroupRoutingObservationConfig, type GroupRoutingObservationInput } from './groups/routing-observation.js';
 
 export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   memoryConsolidation: import('./memory/consolidation-config.js').Config;
@@ -42,6 +43,7 @@ export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   groupMaxTurns: number;
   groupMaxDepth: number;
   groupContextMaxBytes: number;
+  groupRoutingObservation: GroupRoutingObservationConfig;
   groupRoundTimeoutMs: number;
   connectorApplyTimeoutMs: number;
   notificationDailyLimit: number;
@@ -125,6 +127,7 @@ const baseConfig = Schema.object({
   groupMaxTurns: Schema.number().min(1).max(32).step(1).default(8),
   groupMaxDepth: Schema.number().min(1).max(8).step(1).default(1),
   groupContextMaxBytes: Schema.number().min(1024).max(262144).step(1).default(32768),
+  groupRoutingObservation: groupRoutingObservationConfig,
   groupRoundTimeoutMs: Schema.number().min(1000).max(3600000).step(1).default(300000),
   connectorApplyTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(30000),
   notificationDailyLimit: Schema.number().min(0).max(1000).step(1).default(20),
@@ -174,8 +177,9 @@ const baseConfig = Schema.object({
     return value;
   }).default(20),
 });
-type ConfigInput = Omit<Partial<Config>, 'memoryRetrieval' | 'supergroup'> & {
+type ConfigInput = Omit<Partial<Config>, 'memoryRetrieval' | 'supergroup' | 'groupRoutingObservation'> & {
   memoryRetrieval?: Partial<Config['memoryRetrieval']>; supergroup?: Partial<SupergroupConfig>;
+  groupRoutingObservation?: GroupRoutingObservationInput;
 };
 export const Config: Schema<ConfigInput, Config> = Schema.transform(baseConfig, (value) => {
   const config = value as unknown as Config;

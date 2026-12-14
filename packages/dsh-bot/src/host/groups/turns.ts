@@ -13,6 +13,8 @@ import { resolveGroupMentions } from '../../shared/group-mentions.js';
 import { sameBot } from '../../shared/identity.js';
 import { guestDeliveryKey, guestPrompt } from './guest-question.js';
 import { groupContext, groupParticipantLabel, selectOnDemand } from './routing.js';
+import { GROUP_ROUTING_OBSERVATION, observeGroupRouting } from './routing-observation.js';
+import type { BotRecord } from '../../shared/schema.js';
 
 import { blocks, textOf, terminal } from './model.js';
 import { settledConcurrentState } from './concurrent.js';
@@ -183,21 +185,57 @@ export class GroupTurns {
       if (input.expectedRelay && (!guest?.via || !sameBot(input.expectedRelay, guest.via.bot))) throw new OperationError('guest-changed');
       if (input.relayTopic && !guest) throw new OperationError('invalid');
       const text = input.relayTopic ? input.text + '\n\n' + input.relayTopic : input.text;
+      const observation = !guest && !restricted && !input.memoryStatusOnly && !g.supergroup && g.mode === 'natural' && g.onDemand &&
+        this.state.registry.config.groupRoutingObservation;
+      const observationRecords = observation ? new Map<string, BotRecord>() : undefined;
       const descriptions = new Map<string, string>();
-      if (g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
+      if (observation || (g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round)) {
         // Read only public Bot metadata; a missing Bot falls through to existing admission checks.
         for (const member of memberRows) {
           const bot = await this.state.bot(member.bot).catch(() => undefined);
-          if (bot) descriptions.set(member.id, `${bot.name} ${bot.description} ${roleKeywords(bot.builtinRole).join(' ')}`);
+          if (bot) {
+            if (!input.memberIds.length && !replyMember && !input.round)
+              descriptions.set(member.id, `${bot.name} ${bot.description} ${roleKeywords(bot.builtinRole).join(' ')}`);
+            observationRecords?.set(member.id, bot);
+          }
         }
       }
       const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false } : g, memberRows, input.text,
         memberIds, input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions);
-      const selected = guest ? [{ id: guestDeliveryKey(guest.bot), bot: guest.bot }] : need(choice).selected;
-      try { await this.state.validateMembers(selected.map((m) => m.bot)); }
-      catch (error) {
-        if (guest) throw new OperationError('guest-unavailable');
-        throw error;
+      let selected = guest ? [{ id: guestDeliveryKey(guest.bot), bot: guest.bot }] : need(choice).selected;
+      let effectiveRouting = choice?.routing;
+      let precomputedObservation: ReturnType<typeof observeGroupRouting> | undefined;
+      if (observation && observationRecords && choice && observation.mode === 'enforce') {
+        const preStatuses = await this.state.registry.status();
+        const preReady = new Set(preStatuses.filter(status => status.preset.state === 'ok').map(status => status.id));
+        precomputedObservation = observeGroupRouting(observation, g, memberRows, observationRecords, preReady, choice.routing,
+          input.text, input.fileReceiptIds.length > 0);
+        if (precomputedObservation.status === 'recommend' || precomputedObservation.status === 'explicit') {
+          const recommendedIds = precomputedObservation.recommendedMemberIds;
+          const picked = memberRows.filter(m => recommendedIds.includes(m.id));
+          if (picked.length) {
+            selected = picked;
+            effectiveRouting = {
+              ...choice.routing,
+              selectedMemberIds: picked.map(m => m.id),
+              plannedCalls: picked.length,
+            };
+          }
+        } else {
+          selected = [];
+          effectiveRouting = {
+            ...choice.routing,
+            selectedMemberIds: [],
+            plannedCalls: 0,
+          };
+        }
+      }
+      if (selected.length) {
+        try { await this.state.validateMembers(selected.map((m) => m.bot)); }
+        catch (error) {
+          if (guest) throw new OperationError('guest-unavailable');
+          throw error;
+        }
       }
       const provider = this.state.ctx.subagents.getProvider('spawn');
       if (proactive) await proactive.check();
@@ -246,7 +284,7 @@ export class GroupTurns {
         inputMessageId: message.id,
         membershipRevision: g.membershipRevision,
         orderedMemberIds: [...selected.map(m => m.id), ...(guest?.via ? [guest.via.memberId] : [])],
-        ...(!restricted && !g.supergroup && choice ? { routing: choice.routing } : {}),
+        ...(!restricted && !g.supergroup && effectiveRouting ? { routing: effectiveRouting } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
         ...(relayApproval ? { relayApprovalId: relayApproval.id } : {}),
         mode: restricted ? 'round-robin' : g.mode,
@@ -389,6 +427,18 @@ export class GroupTurns {
         if (restricted) this.state.proactiveChecks.set(id, restricted.check);
         phase = 'schedule';
         this.schedule(accepted);
+        if (observation && observationRecords && choice) {
+          try {
+            const ready = new Set(statuses.filter(status => status.preset.state === 'ok').map(status => status.id));
+            const result = precomputedObservation ?? observeGroupRouting(observation, g, memberRows, observationRecords, ready, choice.routing,
+              input.text, files.length > 0);
+            const receipt = { turnId: id, ...(observation.mode === 'enforce' ? { enforced: true } : {}), ...result };
+            this.state.ctx.emit('dsh-bot/group-routing-observed', receipt);
+            this.state.ctx.logger.info(`${GROUP_ROUTING_OBSERVATION} ${JSON.stringify(receipt)}`);
+          } catch {
+            this.state.ctx.logger.warn('dsh-bot group-routing-observation failed');
+          }
+        }
         return accepted;
       } catch (error) {
         this.state.ctx.logger?.warn?.('[dsh-bot] Group turn acceptance failed; marking recovery_needed', {
