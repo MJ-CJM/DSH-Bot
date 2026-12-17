@@ -53,3 +53,10 @@
  .back { display:block; }
  .hidden { display:none; }
 }
+.setup { display:grid; gap:8px; padding:16px; border:1px solid var(--dsw-alias-border-l3); border-radius:12px; }
+.setupHeading { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.setupHeading span { font-size:12px; color:var(--dsw-alias-label-secondary); }
+.setupHeading button { margin-inline-start:auto; }
+.setup summary { cursor:pointer; width:fit-content; font-size:13px; font-weight:500; }
+.setup details > :not(summary) { display:block; margin-top:8px; }
+.setup code { font-size:12px; color:var(--dsw-alias-label-secondary); }

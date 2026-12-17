@@ -91,5 +91,6 @@ export function registerAgentDispatch(agent: Agent, registry: DshBotRegistry, ke
   };
   sync();
   const unsubscribe = agent.ctx.on('dsh-bot/changed', sync);
-  return () => { lifetime.abort(); unsubscribe(); release?.(); };
+  const offEngines = agent.ctx.on('dsh-bot/engines-changed', sync);
+  return () => { lifetime.abort(); unsubscribe(); offEngines(); release?.(); };
 }

@@ -59,14 +59,9 @@ Chat requires an available DSH model, and model services may charge for usage. F
 
 In 0.8.0 you can choose an engine per Bot and continue, stop or review usage in the same conversation. Ordinary groups follow each member’s engine after separate approval. Group or member model overrides use DSH.
 
-**Enable external engines** (off by default). Quit DSH, back up the entire DSH data directory and any custom storage locations, and merge this setting into the existing `dsh-bot` plugin’s `config` in your active profile.
+**Enable external engines** (off by default). Back up DSH data and custom storage locations. Go to **Bots → Advanced settings → Execution engine → Enable external engines**. DSH saves the switch in your active profile for all Bots. Switching alone takes effect immediately. Finish active external tasks before disabling. Settings and history are retained.
 
-```yaml
-externalDispatch:
-  enabled: true
-```
-
-Restart DSH and open **Execution engine → Manage engines** in a Bot chat. Direct local integration targets Apple silicon Macs with DSH 0.3.0-rc.2. Availability depends on the verified program, login method, model and permissions. Providers may charge for usage. Private chats pass the history and materials you approve. Groups use separate threads with optional work instructions and do not automatically receive private conversations or memories.
+Open **Setup guide** for verified CLI versions. After installation or sign-in, choose **Detect again**. You can check login from the engine details. Detection makes no model requests. Select and authorize the engine separately in each Bot chat. Direct local integration supports Apple silicon Macs with DSH subagent 0.3.0-rc.2 or 0.3.0-rc.3. Availability depends on the verified program, login method, model and permissions. Providers may charge for usage. Private chats pass the history and materials you approve. Groups use separate threads with optional work instructions and do not automatically receive private conversations or memories.
 
 **Before rolling back**, keep a copy of the upgraded data. First use of an ACP engine writes an `acp-fence` marker that older builds may reject. Restore the previous plugin, settings, sessions and data together from the same backup. Never delete the marker or replace only the plugin.
 

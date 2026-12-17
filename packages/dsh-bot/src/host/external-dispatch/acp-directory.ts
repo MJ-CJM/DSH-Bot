@@ -1,4 +1,4 @@
-import { directEngineHost } from './local-program.js';
+import { engineEnvironment, localSupport } from './settings.js';
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -56,18 +56,7 @@ export class AcpDirectory {
     return this.kernel.domain.table('acp_connections');
   }
   private get available() {
-    const pkg = this.ctx.get('pluginPackages') as
-      | { resolution?: { entries: { scope: string; name: string; version?: string }[] } }
-      | undefined;
-    return !!(
-      this.bots.config.externalDispatch.enabled &&
-      process.platform === 'darwin' &&
-      process.arch === 'arm64' &&
-      pkg?.resolution?.entries.some(
-        (e) => e.scope === 'installation' && e.name === '@deepseek-ai/dsh-subagent' && directEngineHost(e.version),
-      ) &&
-      this.ctx.get('subprocess')
-    );
+    return this.bots.config.externalDispatch.enabled && localSupport(this.ctx, true).available;
   }
   private product(record: AcpRecord) {
     if (record.template === 'qwen') return 'qwen' as const;
@@ -117,7 +106,8 @@ export class AcpDirectory {
       ...this.details(r),
     }));
   }
-  private list(problem?: Problem): EngineDirectory {
+  private list(problem?: Problem, login?: EngineDirectory['builtins'][number]['login']): EngineDirectory {
+    const { available, ...environment } = engineEnvironment(this.ctx, this.bots.config.externalDispatch.enabled);
     const preferences = [...this.kernel.domain.table('external_main_chats').entries()].map(([, p]) => p);
     const users = (id: string) =>
       preferences.flatMap((p) => {
@@ -131,6 +121,7 @@ export class AcpDirectory {
         engine: 'codex',
         status: view.runtimes.length ? 'ready' : view.engineIssue === 'unsupported' ? 'unsupported' : 'missing',
         version: view.runtimes[0]?.version,
+        login, model: this.bots.config.externalDispatch.codexModel,
         users: users('codex'),
       },
     ];
@@ -139,15 +130,16 @@ export class AcpDirectory {
         builtins.push({
           engine: item.engine,
           status: item.status,
+          login: item.login,
           version: item.version,
           model: item.defaultModel,
           users: users(item.engine),
         });
     return {
       kind: 'engines',
-      available: this.available,
+      available, environment,
       problem,
-      builtins,
+      builtins: !environment.enabled ? [] : available ? builtins : builtins.filter(item => item.status === 'ready'),
       connections: [...this.table.entries()].map(([, r]) => ({
         id: r.id,
         revision: r.revision,
@@ -392,7 +384,21 @@ export class AcpDirectory {
       stop.throwIfAborted();
       this.kernel.assertOwnership();
       this.kernel.assertReadable();
+      if (op.op === 'configure') throw new OperationError('invalid');
       if (op.op === 'catalog') return this.catalog(stop);
+      if (op.op === 'checkLogin') {
+        if (!this.available) return this.list('unsupported');
+        const config = this.bots.config.externalDispatch;
+        await this.runtime.discover(this.ctx, config, true, op.engine, stop);
+        stop.throwIfAborted();
+        if (op.engine !== 'codex') return this.list();
+        const program = this.runtime.get()?.entry;
+        if (!program || typeof program === 'string') return this.list();
+        const { codexStatus } = await import('./cli-status.js');
+        const login = await codexStatus(this.ctx, program, stop);
+        stop.throwIfAborted();
+        return this.runtime.get()?.entry === program ? this.list(undefined, login) : this.list('changed');
+      }
       if (this.bots.config.externalDispatch.enabled)
         await this.runtime.discover(this.ctx, this.bots.config.externalDispatch, op.op === 'refresh');
       if (op.op === 'refresh') {

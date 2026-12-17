@@ -13,6 +13,7 @@ const versions = new Map([
   ['f30a99714dc984876864239ef60563949b1e21421a7c9180422f51fd39186bc6', '0.172.0'],
   ['b973d440acac501fd2594a43e7ca9ce41e0a65b9dfb28d0d7a7837c99e1261e3', '0.153.4'],
 ]);
+export const codexVersions = [...versions.values()];
 function identity(file: string) {
   const stat = statSync(file, { bigint: true });
   if (!stat.isFile() || (stat.mode & 0o022n) || !(stat.mode & 0o111n) ||

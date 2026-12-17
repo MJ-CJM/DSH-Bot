@@ -1,4 +1,5 @@
 import { detectRootInstructions, sharedBotsRoot } from '../memory/root-instructions.js';
+import { saveEngineSwitch } from '../external-dispatch/settings.js';
 import { ExternalDispatch } from '../external-dispatch/service.js';
 import { canReadLabel } from '../data-flow/labels.js';
 import { platformCapabilities } from './platform.js';
@@ -22,10 +23,45 @@ export class Capabilities {
   private dispatch: ExternalDispatch;
   private queue = new Serial();
   constructor(private ctx: Context, private registry: DshBotRegistry) { this.dispatch = new ExternalDispatch(ctx, registry); }
-  async close() { await this.queue.close(); await this.dispatch.close(); }
+  private readonly switches = new Serial();
+  private reset?: Promise<void>;
+  private stopped = false;
+  engineChanged() {
+    if (this.registry.config.externalDispatch.enabled || this.reset || this.stopped) return;
+    // Retire all threads and previews on disable. Keep durable choices and connection records.
+    this.reset = this.dispatch.close().then(() => {
+      if (!this.stopped) this.dispatch = new ExternalDispatch(this.ctx, this.registry);
+      this.reset = undefined;
+    });
+    void this.reset.catch(() => this.ctx.logger.error('[dsh-bot] Engine shutdown failed'));
+  }
+  async close() {
+    this.stopped = true;
+    await this.switches.close();
+    await this.queue.close();
+    await (this.reset ?? this.dispatch.close());
+  }
   async request(input: z.input<typeof capabilityRequest>, signal?: AbortSignal) {
     const r = parse(capabilityRequest, input);
-    if (r.action === 'engines') return capabilityResult.parse(await this.dispatch.acp.request(r.operation,signal));
+    if (r.action === 'engines') {
+      const op = r.operation;
+      if (op.op === 'configure') return this.switches.run(async () => {
+        await this.reset;
+        const check = () => {
+          signal?.throwIfAborted();
+          if (this.stopped || op.expectedEnabled !== this.registry.config.externalDispatch.enabled ||
+            op.enabled === op.expectedEnabled) return 'changed' as const;
+          if (!op.enabled && this.dispatch.busy) return 'busy' as const;
+        };
+        const problem = check() ?? await saveEngineSwitch(this.ctx, op.expectedEnabled, check,
+          () => !this.stopped && this.registry.config.externalDispatch.enabled === op.enabled);
+        await this.reset;
+        const directory = await this.dispatch.acp.request({ op: 'list' }, signal);
+        return capabilityResult.parse({ ...directory, problem });
+      });
+      await this.reset;
+      return capabilityResult.parse(await this.dispatch.acp.request(op, signal));
+    }
     if (r.action === 'dispatchSummary') return this.dispatch.summary(r);
     if (r.action === 'dispatch') return this.dispatch.request(r.bot, r.operation);
     if (r.action === 'dispatchOwner') return capabilityResult.parse({ kind: 'dispatchOwner',

@@ -54,6 +54,8 @@ const liveInfo = z.object({
 });
 export const acpOperation = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('list') }),
+  z.strictObject({ op: z.literal('configure'), expectedEnabled: z.boolean(), enabled: z.boolean() }),
+  z.strictObject({ op: z.literal('checkLogin'), engine: z.enum(['codex','opencode','claude-code']) }),
   z.strictObject({ op: z.literal('refresh') }),
   z.strictObject({ op: z.literal('catalog') }),
   z.strictObject({
@@ -89,10 +91,16 @@ export const acpChoice = z.object({
 export const engineDirectory = z.object({
   kind: z.literal('engines'),
   available: z.boolean(),
+  environment: z.object({
+    enabled: z.boolean(), editable: z.boolean(), platform: z.string(), arch: z.string(),
+    versions: z.object({ codex: z.array(z.string()), claude: z.array(z.string()), opencode: z.array(z.string()) }),
+    host: z.string().optional(), supported: z.boolean(), compatible: z.boolean(), subprocess: z.boolean(),
+  }).optional(),
   review: liveInfo.extend({ ticket: z.uuid(), id: acpId, revision: z.uuid() }).optional(),
   detected: z.partialRecord(z.enum(catalogIds), acpPath.nullable()).optional(),
   problem: z
     .enum([
+      'editor', 'save', 'apply', 'busy',
       'missing',
       'config',
       'variable',
@@ -129,6 +137,7 @@ export const engineDirectory = z.object({
     z.object({
       engine: z.enum(['codex', 'opencode', 'claude-code']),
       status: z.enum(['ready', 'missing', 'identity', 'unsupported', 'unverified']),
+      login: z.enum(['api','profile','unknown','signedOut','subscription','signedIn']).optional(),
       version: z.string().optional(),
       model: z.string().optional(),
       users: z.array(z.string()),

@@ -2532,3 +2532,10 @@ Host 按操作区分权限。带 chatId 的 Codex 主聊仍核对当前 Bot、�
 - 本次只扩展现有回执的数值字段，不建立聊天副本。单聊在现有 Bot 代次、会话、权限及遗忘过滤后、分页前聚合。按执行器或 ACP 连接 ID 分组，分列主聊和委派，保留最近五次不含正文的执行摘要。当前段只统计存活的同一 chatId。群聊按实际执行的成员汇总，不读取成员单聊。历史字段 `codexUsage` 也承载其他群聊执行器，按 `delivery.codex.engine` 识别，旧记录缺省为 Codex。
 - 仅允许当前 Codex 连接在空闲时由用户主动查询账号额度。切换后失效，客户端和 Host 分别校验。用量页面不触发引擎扫描、登录、模型请求或后台额度轮询，无费用或剩余额度推算。统计口径为已报告数据，未报告的轮次不补零。
 - 新版本可读原有记录。旧版本的严格 schema 可能不认识扩展字段，回退前需保留更新后数据，并使用对应的更新前快照恢复，避免直接降级读取新记录。
+
+### 执行引擎配置开关
+
+- 复用已有 owner 专用的 capabilities Remote、Loader 和 ConfigEditor。Host 用 `loader.locate(ctx.fiber)`、`loader.resolve` 和 `configEditor.entries()` 确认插件项与当前实例。只接受目标和预期的两个布尔值，`configEditor.edit` 回调中复核原始设置、Fiber UID 和在途工作，只合并 `externalDispatch.enabled`。配置服务可能为不同读取返回不同的代理对象，校验以插件项和 Fiber 为准。
+- 仅此开关变化时通过 `loader/volatile-update` 热更新。原有工具注册重新评估 Bot 委派权限。关闭时回收外部线程、清空待授权预览和临时连接，保留持久化选择。写入后核对 Host 的实际值。配置不可编辑、原值冲突和未确认生效分别提示。未直接写 YAML，未引入新的 DSH 依赖。
+- 通过 `pluginPackages.resolution` 中安装范围的子代理组件版本判断本机兼容性。macOS arm64 支持 0.3.0-rc.2 和 0.3.0-rc.3。显示版本来自实际校验名单。页面打开和重新检测不启动模型。显式核对使用既有本机适配器，Codex 登录检查仅运行已核验程序的 `login status`，限制网络、写入、输出和等待时间，页面仅接收状态枚举。
+- 可用 `DSH_HOME="$PWD/.dsh-dev" node scripts/engine-settings-browser.mjs .dsh-dev/engine-settings/dsh-botgroup-0.8.0.tgz` 验证隔离安装与两次冷启动。可选 `--existing` 核对已有设置，`--check-codex` 需要已安装支持的 Codex CLI 且隔离用户未登录，`--unsupported` 用于旧宿主。脚本通过 scripts/dsh 启动隔离 Web 宿主。

@@ -1266,6 +1266,10 @@ export class ExternalDispatch {
       if (this.table.get(row.id)?.state === 'stopping') await this.put({ ...row, state: 'unknown' });
     })).catch(() => {});
   }
+  get busy() {
+    return !!(this.runs.size || this.accepting.size || this.submitting.size || this.pendingTasks.size ||
+      this.groupEngines.busy || this.peers.busy);
+  }
   async close() {
     this.closed = true;
     this.lifecycle.abort();

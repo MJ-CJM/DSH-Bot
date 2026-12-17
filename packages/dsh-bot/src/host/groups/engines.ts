@@ -175,6 +175,7 @@ export class GroupEngines {
     }
     await Promise.all(exits);
   }
+  get busy() { return this.lanes.size > 0 || this.checking.size > 0; }
   async close() {
     this.shutdown.abort();
     await Promise.all([...this.leases].map(([key,lease])=>this.release(key,lease)));

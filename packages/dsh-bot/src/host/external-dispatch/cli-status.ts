@@ -7,6 +7,13 @@ import type { LocalProgram } from './local-program.js';
 
 // Only the official CLI checks its login. Never return the JSON or proxy its tokens.
 export async function claudeStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal) {
+  const status = await cliStatus(ctx, binary, signal, false);
+  return status === 'signedIn' ? 'unknown' : status;
+}
+export function codexStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal) {
+  return cliStatus(ctx, binary, signal, true);
+}
+async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal, codex: boolean) {
   const service = ctx.get('subprocess');
   if (!service || !binary.valid() || signal.aborted) return 'unknown';
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'dsh-cli-status-')));
@@ -19,29 +26,37 @@ export async function claudeStatus(ctx: Context, binary: LocalProgram, signal: A
       '") (literal "/dev/null"))';
     const child = service.spawn({
       cwd,
-      argv: ['/usr/bin/sandbox-exec', '-p', profile, binary.file, 'auth', 'status', '--json'],
+      argv: ['/usr/bin/sandbox-exec', '-p', profile, binary.file, ...(codex ? ['login', 'status'] : ['auth', 'status', '--json'])],
       env: isolatedEnv({
         HOME: homedir(),
         PATH: '/usr/bin:/bin',
         USER: process.env.USER,
         TMPDIR: cwd,
-        CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR,
+        ...(codex ? { CODEX_HOME: process.env.CODEX_HOME } : { CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR }),
         DISABLE_AUTOUPDATER: '1',
       }),
       stdio: { stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' },
       graceMs: 500,
     });
     running = true;
-    child.stderr?.resume();
     let data = '';
-    child.stdout?.on('data', (chunk) => {
-      data += String(chunk);
+    const read = (chunk: unknown) => {
+      if (data.length <= 16384) data += String(chunk);
       if (data.length > 16384) child.terminate();
-    });
+    };
+    if (codex) child.stderr?.on('data', read);
+    else child.stderr?.resume();
+    child.stdout?.on('data', read);
     try {
       if (!(await child.waitForExit(AbortSignal.any([signal, AbortSignal.timeout(8000)])))) return 'unknown';
       running = false;
       if (!binary.valid() || signal.aborted) return 'unknown';
+      if (data.length > 16384) return 'unknown';
+      if (codex) {
+        if (/^Not logged in\b/im.test(data)) return 'signedOut';
+        if (/^Logged in\b/im.test(data)) return 'signedIn';
+        return 'unknown';
+      }
       const status = JSON.parse(data);
       if (status.loggedIn === false) return 'signedOut';
       if (status.loggedIn === true && status.authMethod === 'claude.ai') return 'subscription';

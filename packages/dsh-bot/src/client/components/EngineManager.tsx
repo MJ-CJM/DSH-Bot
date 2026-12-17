@@ -100,6 +100,14 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
   const lock = useRef(false);
   const mounted = useRef(false);
   const panel = useRef<HTMLElement>(null);
+  const env = data?.environment;
+  function builtinStatus(item: EngineDirectory['builtins'][number]) {
+    if (item.login === 'signedOut') return t('engine.login.signedOut');
+    if (item.status !== 'ready') return t(('engine.product.' + item.status) as 'engine.product.missing');
+    if (item.engine !== 'codex' || !env) return t('acp.ready');
+    return item.login === 'signedIn' ? t('engine.login.signedIn') : t('engines.detected');
+  }
+  const off = env?.enabled === false;
   const connection = data?.connections.find((c) => c.id === selected);
   const chosen = data?.builtins.find((c) => c.engine === selected);
   const builtin = chosen ?? (!connection ? data?.builtins[0] : undefined);
@@ -140,6 +148,14 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
       const next = await request(input.data);
       if (!mounted.current) return;
       setData(next);
+      if (op.op === 'configure' || next.environment?.enabled === false) {
+        select(undefined);
+        setDetail(false);
+        filter('');
+        setDetected(undefined);
+        setAdding(false);
+        cancel();
+      }
       if (next.problem) {
         fail(t(('acp.problem.' + next.problem) as 'acp.problem.program'));
         return;
@@ -167,7 +183,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
       }
       ask(undefined);
     } catch {
-      if (mounted.current) fail(t('acp.error'));
+      if (mounted.current) fail(t(op.op === 'configure' ? 'acp.problem.apply' : 'acp.error'));
     } finally {
       lock.current = false;
       if (mounted.current) {
@@ -189,17 +205,14 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
   const name = connection?.name ?? (builtin ? executorNames[builtin.engine] : '');
   const rows: Row[] = [
     ...(picker ? [{ key: 'dsh', name: 'DSH', status: t('profile.botModel'), target: 'dsh' as const }] : []),
-    ...(data?.builtins ?? []).map((item): Row => ({
+    ...(off ? [] : data?.builtins ?? []).map((item): Row => ({
       key: item.engine,
       name: executorNames[item.engine],
-      target: item.status === 'ready' || item.status === 'identity' ? item.engine : undefined,
+      target: item.login !== 'signedOut' && (item.status === 'ready' || item.status === 'identity') ? item.engine : undefined,
       verify: item.status === 'identity',
-      status:
-        item.status === 'ready'
-          ? t('acp.ready')
-          : t(('engine.product.' + item.status) as 'engine.product.missing'),
+      status: builtinStatus(item),
     })),
-    ...(data?.connections ?? []).map((item) => ({
+    ...(off ? [] : data?.connections ?? []).map((item) => ({
       key: item.id,
       name: item.name,
       status: t(('acp.' + item.state) as 'acp.ready'),
@@ -253,8 +266,35 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
   const recipe = form && form.template !== 'custom' ? acpCatalog[form.template] : undefined;
   return (
     <section ref={panel} className={styles.manager} aria-busy={busy}>
-      {!form && !adding && (
+      {!form && !adding && (!env || (picker && data?.available)) && (
         <p>{picker && !showingDetail ? t('acp.pickFor', { name: picker.bot }) : t('acp.scope')}</p>
+      )}
+      {env && !form && !adding && (!picker || off || !data?.available) && (
+        <div className={styles.setup}>
+          <div className={styles.setupHeading}>
+            <strong>{t('engines.title')}</strong>
+            <span role="status">{t(off ? 'engines.disabled' : 'engines.enabled')}</span>
+            <Button size="sm" variant={off ? 'primary' : 'outline'} disabled={busy || !env.editable}
+              onClick={() => void run({ op: 'configure', expectedEnabled: env.enabled, enabled: !env.enabled })}>
+              {t(off ? 'engines.on' : 'engines.off')}
+            </Button>
+          </div>
+          <p>{t('acp.scope')}</p>
+          <p>{t(off ? 'engines.before' : 'engines.after')}</p>
+          <small>{env.platform === 'darwin' ? 'macOS' : env.platform} {env.arch} · {t('engines.version')} {env.host ?? t('engines.unknown')}</small>
+          {!env.editable && <p>{t('acp.problem.editor')}</p>}
+          {!env.supported && <p>{t('engines.platform')}</p>}
+          {!env.compatible && <p>{t('engines.host')}</p>}
+          {!env.subprocess && <p>{t('engines.subprocess')}</p>}
+          <details>
+            <summary>{t('engines.help')}</summary>
+            <p>{t('engines.guide')}</p>
+            <small>{t('engines.versions')}</small>
+            <code>codex --version · {env.versions.codex.join(' / ')}</code>
+            <code>claude --version · {env.versions.claude.join(' / ')}</code>
+            <code>opencode --version · {env.versions.opencode.join(' / ')}</code>
+          </details>
+        </div>
       )}
       {error && <p role="alert">{error}</p>}
       {!form && !adding && (
@@ -278,12 +318,12 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
             </Button>
           )}
           <Button variant="ghost" disabled={busy} onClick={() => void run({ op: 'refresh' })}>
-            {t('acp.refresh')}
+            {t(env ? 'engines.scan' : 'acp.refresh')}
           </Button>
         </div>
       )}
-      {busy && <p role="status">{t('bots.loading')}</p>}
-      {data && !data.available && <p role="status">{t('acp.unavailable')}</p>}
+      {busy && <p role="status">{t('engine.product.checking')}</p>}
+      {data && !env && !data.available && <p role="status">{t('acp.unavailable')}</p>}
       {form ? (
         <>
           <h3>{autoFilled ? form.name : (recipe?.name ?? t(replace ? 'acp.recheck' : 'acp.custom'))}</h3>
@@ -393,7 +433,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
           }}
         />
       ) : (
-        data && (
+        data && (!off || !!picker) && (!!picker || data.builtins.length + data.connections.length > 0) && (
           <>
             {data.connections.length > 0 && !(picker && showingDetail) && (
               <input
@@ -572,12 +612,21 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
                 ) : (
                   builtin && (
                     <>
-                      <p>
-                        {builtin.status === 'ready'
-                          ? t('acp.ready')
-                          : t(('engine.product.' + builtin.status) as 'engine.product.missing')}
-                      </p>
-                      {picker && (
+                      <p role="status">{builtinStatus(builtin)}</p>
+                      {builtin.login && builtin.login !== 'signedIn' && builtin.login !== 'signedOut' &&
+                        <p>{t(`engine.login.${builtin.login}`)}</p>}
+                      {builtin.login === 'signedOut' && builtin.engine === 'codex' && <p>{t('engines.loginHelp')}</p>}
+                      {builtin.status === 'identity' && <p>{t(builtin.engine === 'claude-code' ? 'engine.product.claudeHelp' : 'engine.product.opencodeHelp')}</p>}
+                      {env && data.available && (builtin.status === 'ready' || builtin.status === 'identity') && (
+                        <div className={styles.actions}>
+                          <Button size="sm" variant="outline" disabled={busy}
+                            onClick={() => void run({ op: 'checkLogin', engine: builtin.engine })}>
+                            {t(builtin.engine === 'codex' ? 'engines.checkCodex' : 'engines.check')}
+                          </Button>
+                          <small>{t('engines.checkHint')}</small>
+                        </div>
+                      )}
+                      {picker && builtin.login !== 'signedOut' && (builtin.status === 'ready' || builtin.status === 'identity') && (
                         <div className={styles.actions}>
                           <Button variant="primary" disabled={busy || picker.disabled} onClick={() => picker.onUse(builtin.engine)}>
                             {t(builtin.status === 'ready' ? 'acp.use' : 'acp.recheck', { name: picker.bot })}

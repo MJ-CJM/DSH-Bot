@@ -50,6 +50,7 @@ export class PeerEngines {
     for (const row of tasks) row.abort.abort();
     await Promise.allSettled(tasks.map(t=>t.done));
   }
+  get busy() { return this.active.size > 0; }
   async close() {
     this.closed = true;
     await this.invalidate();

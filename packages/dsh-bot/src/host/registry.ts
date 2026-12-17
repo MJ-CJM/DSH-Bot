@@ -49,6 +49,7 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     'dsh-bot/changed'(change: BotChanged): void;
     'dsh-bot/supergroup-changed'(): void;
+    'dsh-bot/engines-changed'(): void;
   }
 }
 
