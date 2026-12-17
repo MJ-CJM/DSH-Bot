@@ -105,7 +105,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
     if (item.login === 'signedOut') return t('engine.login.signedOut');
     if (item.status !== 'ready') return t(('engine.product.' + item.status) as 'engine.product.missing');
     if (item.engine !== 'codex' || !env) return t('acp.ready');
-    return item.login === 'signedIn' ? t('engine.login.signedIn') : t('engines.detected');
+    return item.login ? t(`engine.login.${item.login}`) : t('engines.detected');
   }
   const off = env?.enabled === false;
   const connection = data?.connections.find((c) => c.id === selected);
@@ -613,7 +613,10 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
                   builtin && (
                     <>
                       <p role="status">{builtinStatus(builtin)}</p>
-                      {builtin.login && builtin.login !== 'signedIn' && builtin.login !== 'signedOut' &&
+                      {builtin.checkedAt !== undefined && (
+                        <small>{t('engines.lastCheck')} · {new Date(builtin.checkedAt).toLocaleString()}</small>
+                      )}
+                      {builtin.engine !== 'codex' && builtin.login && builtin.login !== 'signedIn' && builtin.login !== 'signedOut' &&
                         <p>{t(`engine.login.${builtin.login}`)}</p>}
                       {builtin.login === 'signedOut' && builtin.engine === 'codex' && <p>{t('engines.loginHelp')}</p>}
                       {builtin.status === 'identity' && <p>{t(builtin.engine === 'claude-code' ? 'engine.product.claudeHelp' : 'engine.product.opencodeHelp')}</p>}

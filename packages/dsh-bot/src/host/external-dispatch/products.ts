@@ -15,6 +15,7 @@ type Product = NonNullable<DispatchPage['products']>[number];
 type Agent = NonNullable<Config['externalDispatch']['agents']>[number];
 export const releases = {
   'claude-code': new Map([
+    ['a95db1e78c6bc8c8554f5b88f3db8876b0990f60947bfc394bfd6aab237dedfc', '2.1.348'],
     ['5dc9dac5dede526b8c9fc7b8cceebc3c8b731f0bf705ba59b569897412894e57', '2.1.347'],
     ['b76fab0438c7eecafb5461d11bec1fa038268f393795bed932f3b124bb12d27c', '2.1.335']]),
   opencode: new Map([
@@ -28,6 +29,8 @@ export const releases = {
 export class ProductDirectory {
   readonly acp = new Map<string,Runtime>();
   private rows = new Map<Executor, Product>();
+  // This snapshot is descriptive only. It never creates an API profile or grants a model.
+  private claudeCheck?: { signature: string; login: 'subscription' | 'signedOut' | 'unknown'; checkedAt: number };
   private connections = new Map<Executor, Map<string, Runtime>>();
   private menus = new Map<string, ModelMenu & { signature: string; accounts?: Map<string, string> }>();
   has(id: Executor) {
@@ -76,6 +79,7 @@ export class ProductDirectory {
     }
     const next = new ProductDirectory();
     next.menus = new Map(this.menus);
+    next.claudeCheck = this.claudeCheck;
     for (const item of settings) {
       const row: Product = { engine: item.id, status: 'unsupported', group: false, project: false, write: false };
       next.rows.set(item.id, row);
@@ -92,6 +96,7 @@ export class ProductDirectory {
     this.rows = next.rows;
     this.connections = next.connections;
     this.menus = next.menus;
+    this.claudeCheck = next.rows.get('claude-code')?.checkedAt ? next.claudeCheck : undefined;
   }
   private async resolve(
     ctx: Context,
@@ -124,9 +129,19 @@ export class ProductDirectory {
     const api = apiProfile(id);
     row.defaultModel = item.model ?? cli?.model;
     row.login = cli?.authFile ? 'profile' : cli?.key?.() ? 'api' : 'unknown';
-    if (probe && cli && id === 'claude-code' && !cli.key?.()) {
-      const { claudeStatus } = await import('./cli-status.js');
-      row.login = await claudeStatus(ctx, binary, signal);
+    if (cli && id === 'claude-code' && !cli.key?.() && !api) {
+      const signature = digest([host, binary.file, binary.stamp, cli.identity]);
+      if (probe) {
+        const { claudeStatus } = await import('./cli-status.js');
+        const login = await claudeStatus(ctx, binary, signal);
+        this.claudeCheck = { signature, login, checkedAt: Date.now() };
+      }
+      if (this.claudeCheck?.signature === signature && cli.valid() && binary.valid()) {
+        row.login = this.claudeCheck.login;
+        row.checkedAt = this.claudeCheck.checkedAt;
+      }
+    } else if (id === 'claude-code' && api) {
+      row.login = 'api';
     }
     for (const profile of [cli, api]) {
       if (!profile || (!profile.key?.() && !profile.authFile && !profile.database)) continue;

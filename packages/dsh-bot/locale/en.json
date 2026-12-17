@@ -407,6 +407,7 @@
     "engines.versions": "Verified macOS arm64 versions",
     "engines.check": "Check login and models",
     "engines.checkCodex": "Check login",
+    "engines.lastCheck": "Last login check",
     "engines.checkHint": "Checking starts the selected CLI and may contact the provider. No chat messages are sent.",
     "engines.loginHelp": "Run codex login in a terminal, then check again.",
     "engine.login.signedIn": "Signed in to the CLI",

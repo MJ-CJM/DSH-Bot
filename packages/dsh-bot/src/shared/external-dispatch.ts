@@ -117,6 +117,7 @@ export const dispatchPage = z.object({
   maxTaskChars: z.number().int().positive().optional(), cursor: z.string().optional(), revision: z.string().optional(), unchanged: z.boolean().optional(),
   unresolved: z.array(dispatchRow.pick({ id: true, sessionId: true, directory: true, executor: true, createdAt: true })).optional(),
   products: z.array(z.object({ engine: executor, status: z.enum(['ready','unsupported','missing','identity','unverified']),
+    checkedAt: z.number().int().nonnegative().optional(),
     login:z.enum(['subscription','api','unknown','signedOut','profile']).optional(), defaultModel:z.string().optional(),
     options:z.array(z.object({auth:z.enum(['cli','api']),model:z.string(),option:z.string(),preferred:z.boolean()})).optional(),
     version:z.string().optional(), project:z.boolean(), write:z.boolean(), group:z.boolean() })).optional(),

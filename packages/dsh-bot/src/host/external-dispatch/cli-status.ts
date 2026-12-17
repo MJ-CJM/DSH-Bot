@@ -8,10 +8,11 @@ import type { LocalProgram } from './local-program.js';
 // Only the official CLI checks its login. Never return the JSON or proxy its tokens.
 export async function claudeStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal) {
   const status = await cliStatus(ctx, binary, signal, false);
-  return status === 'signedIn' ? 'unknown' : status;
+  return status === 'signedIn' || status === 'api' ? 'unknown' : status;
 }
-export function codexStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal) {
-  return cliStatus(ctx, binary, signal, true);
+export async function codexStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal) {
+  const status = await cliStatus(ctx, binary, signal, true);
+  return status === 'subscription' ? 'unknown' : status;
 }
 async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal, codex: boolean) {
   const service = ctx.get('subprocess');
@@ -54,6 +55,7 @@ async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal
       if (data.length > 16384) return 'unknown';
       if (codex) {
         if (/^Not logged in\b/im.test(data)) return 'signedOut';
+        if (/^API key configured\b/im.test(data)) return 'api';
         if (/^Logged in\b/im.test(data)) return 'signedIn';
         return 'unknown';
       }

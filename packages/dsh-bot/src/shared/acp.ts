@@ -138,6 +138,7 @@ export const engineDirectory = z.object({
       engine: z.enum(['codex', 'opencode', 'claude-code']),
       status: z.enum(['ready', 'missing', 'identity', 'unsupported', 'unverified']),
       login: z.enum(['api','profile','unknown','signedOut','subscription','signedIn']).optional(),
+      checkedAt: z.number().int().nonnegative().optional(),
       version: z.string().optional(),
       model: z.string().optional(),
       users: z.array(z.string()),

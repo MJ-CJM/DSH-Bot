@@ -23,6 +23,7 @@ import type { EngineThread } from './engine-thread.js';
 // DSH per-record storage only accepts path-safe keys. Keep the namespace in the value.
 const storageKey = (id: string) => id.slice('acp:'.length);
 const generation = (r: AcpRecord) => 'acp:' + r.version + ':' + digest([r.id, r.revision, r.fingerprint, r.model]);
+const codexHome = () => process.env.CODEX_HOME || homedir();
 const reserved = /^(dsh|codex|claude code|opencode|acp|deveco code)$/i;
 type Problem = NonNullable<EngineDirectory['problem']>;
 
@@ -30,6 +31,13 @@ type Problem = NonNullable<EngineDirectory['problem']>;
 // Retain the same binding throughout preview, activation, confirmation and each turn.
 export class AcpDirectory {
   private readonly queue = new Serial();
+  // Diagnostic only. Discovery recreates program objects even for the same verified binary.
+  private codexCheck?: {
+    generation: string;
+    home: string;
+    login: 'signedIn' | 'signedOut' | 'api' | 'unknown';
+    checkedAt: number;
+  };
   private readonly stale = new Set<string>();
   // A verified connection can offer more than one model. The model choice belongs
   // to the Bot. No account material or bearer survives a Host restart.
@@ -106,7 +114,7 @@ export class AcpDirectory {
       ...this.details(r),
     }));
   }
-  private list(problem?: Problem, login?: EngineDirectory['builtins'][number]['login']): EngineDirectory {
+  private list(problem?: Problem): EngineDirectory {
     const { available, ...environment } = engineEnvironment(this.ctx, this.bots.config.externalDispatch.enabled);
     const preferences = [...this.kernel.domain.table('external_main_chats').entries()].map(([, p]) => p);
     const users = (id: string) =>
@@ -116,12 +124,16 @@ export class AcpDirectory {
         return bot ? [bot.name] : [];
       });
     const view = this.runtime.view();
+    if (this.codexCheck && (!available || this.codexCheck.generation !== this.runtime.get()?.generation ||
+        this.codexCheck.home !== codexHome())) this.codexCheck = undefined;
     const builtins: EngineDirectory['builtins'] = [
       {
         engine: 'codex',
         status: view.runtimes.length ? 'ready' : view.engineIssue === 'unsupported' ? 'unsupported' : 'missing',
         version: view.runtimes[0]?.version,
-        login, model: this.bots.config.externalDispatch.codexModel,
+        login: this.codexCheck?.login,
+        checkedAt: this.codexCheck?.checkedAt,
+        model: this.bots.config.externalDispatch.codexModel,
         users: users('codex'),
       },
     ];
@@ -131,6 +143,7 @@ export class AcpDirectory {
           engine: item.engine,
           status: item.status,
           login: item.login,
+          checkedAt: item.checkedAt,
           version: item.version,
           model: item.defaultModel,
           users: users(item.engine),
@@ -387,17 +400,22 @@ export class AcpDirectory {
       if (op.op === 'configure') throw new OperationError('invalid');
       if (op.op === 'catalog') return this.catalog(stop);
       if (op.op === 'checkLogin') {
+        if (op.engine === 'codex') this.codexCheck = undefined;
         if (!this.available) return this.list('unsupported');
         const config = this.bots.config.externalDispatch;
         await this.runtime.discover(this.ctx, config, true, op.engine, stop);
         stop.throwIfAborted();
         if (op.engine !== 'codex') return this.list();
-        const program = this.runtime.get()?.entry;
-        if (!program || typeof program === 'string') return this.list();
+        const runtime = this.runtime.get();
+        if (!runtime || typeof runtime.entry === 'string') return this.list();
+        const home = codexHome();
         const { codexStatus } = await import('./cli-status.js');
-        const login = await codexStatus(this.ctx, program, stop);
+        const login = await codexStatus(this.ctx, runtime.entry, stop);
         stop.throwIfAborted();
-        return this.runtime.get()?.entry === program ? this.list(undefined, login) : this.list('changed');
+        if (this.runtime.get()?.entry !== runtime.entry || home !== codexHome())
+          return this.list('changed');
+        this.codexCheck = { generation: runtime.generation, home, login, checkedAt: Date.now() };
+        return this.list();
       }
       if (this.bots.config.externalDispatch.enabled)
         await this.runtime.discover(this.ctx, this.bots.config.externalDispatch, op.op === 'refresh');

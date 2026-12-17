@@ -81,6 +81,13 @@ for (const round of [0, 1, 2]) {
           if (process.argv.includes('--check-codex')) {
             await button('engines.checkCodex').click();
             await panel.getByText(t['engines.loginHelp'], { exact: true }).waitFor();
+            const lastCheck = panel.getByText(t['engines.lastCheck'], { exact: false });
+            await lastCheck.waitFor();
+            const checked = await lastCheck.innerText();
+            await button('engines.scan').click();
+            await settled();
+            await panel.getByText(t['engines.loginHelp'], { exact: true }).waitFor();
+            assert.equal(await lastCheck.innerText(), checked);
             await shot('signed-out');
           }
         }

@@ -407,6 +407,7 @@
     "engines.versions": "已验证的 macOS arm64 版本",
     "engines.check": "核对登录和模型",
     "engines.checkCodex": "核对登录",
+    "engines.lastCheck": "上次核对登录",
     "engines.checkHint": "核对会启动所选 CLI，可能访问服务商，不发送聊天内容。",
     "engines.loginHelp": "请在终端运行 codex login，完成后再次核对。",
     "engine.login.signedIn": "CLI 已登录",
