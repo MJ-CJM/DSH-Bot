@@ -78,7 +78,14 @@ describe('native Codex status questions', () => {
     const receipts = [row({ bot: { ...key, botCreatedAt: 1 } }), row({ bot: { ...key, botId: 'beta' } }),
       row({ executor: 'claude-code' }), row({ sessionId: 'old' }), row({ memoryEpoch: 1 })];
     expect((await respond('Codex status', receipts)).text).toBe(en.ui['statusQuery.empty']);
-    for (const opts of [{ authorized: false }, { enabled: false }, { notOwned: true }, { obsolete: true }, { blocked: true }]) {
+    const noTasks = { authorized: false };
+    const delegated = await respond('Codex 派工进度', [row()], noTasks);
+    expect(delegated.text).toBe(zh.ui['statusQuery.unavailable']);
+    expect(delegated.entries).not.toHaveBeenCalled();
+    const main = await respond('Codex status', [row({chatId:'bound'}),row()], noTasks);
+    expect(main.text).toContain(en.ui['statusQuery.chat']);
+    expect(main.text).not.toContain(en.ui['statusQuery.delegated']);
+    for (const opts of [{ enabled: false }, { notOwned: true }, { obsolete: true }, { blocked: true }]) {
       const result = await respond('Codex status', [row()], opts);
       expect(result.text).toBe(en.ui['statusQuery.unavailable']);
       expect(result.next).not.toHaveBeenCalled();

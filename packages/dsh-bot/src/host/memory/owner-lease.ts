@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hostname } from 'node:os';
-import { resolve, join, parse } from 'node:path';
+import { resolve, join, parse, sep } from 'node:path';
 import { constants, existsSync, lstatSync, readFileSync, realpathSync } from 'node:fs';
 import { mkdir, open, readFile, lstat } from 'node:fs/promises';
 import { z } from 'zod';
@@ -9,7 +9,7 @@ const recordSchema = z.strictObject({ token: z.uuid(), pid: z.number().int().pos
 export async function ensureLeaseDirectory(path: string): Promise<string> {
   const absolute = resolve(path);
   let part = parse(absolute).root;
-  for (const name of absolute.slice(part.length).split('/').filter(Boolean)) {
+  for (const name of absolute.slice(part.length).split(sep).filter(Boolean)) {
     part = join(part, name);
     try { await mkdir(part, { mode: 0o700 }); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e; }
     const stat = await lstat(part);

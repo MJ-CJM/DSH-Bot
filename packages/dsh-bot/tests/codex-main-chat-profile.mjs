@@ -5,17 +5,17 @@ import { CodexThread } from '../lib/host/external-dispatch/codex-thread.js';
 import { DispatchProviders } from '../lib/host/external-dispatch/providers.js';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 
-export async function verifyMainChat(invoke, agent, sessionId, directory) {
+export async function verifyMainChat(invoke, agent, sessionId, directory, fixtureExecutor) {
   const submitted = [];
   const original = CodexThread.prototype.send;
   CodexThread.prototype.send = function(text, ...args) {
     submitted.push(text);
     return original.call(this, text, ...args);
   };
-  try { return await exercise(invoke, agent, sessionId, directory, submitted); }
+  try { return await exercise(invoke, agent, sessionId, directory, submitted, fixtureExecutor); }
   finally { CodexThread.prototype.send = original; }
 }
-async function exercise(invoke, agent, sessionId, directory, submitted) {
+async function exercise(invoke, agent, sessionId, directory, submitted, fixtureExecutor) {
   const page = await invoke({op:'openChat',sessionId,directory});
   assert.ok(page.chatAvailable && page.chat?.id);
   const chatId = page.chat.id;
@@ -47,7 +47,7 @@ async function exercise(invoke, agent, sessionId, directory, submitted) {
   await confirm(second); const two=await read(second.id);
   assert.equal(two.state,'completed');assert.equal(two.output.trim(),marker);
   assert.equal(one.childId,two.childId);assert.notEqual(one.turnId,two.turnId);
-  // B is a counted fixture so this test exercises a second product without using Claude credentials.
+  // Stub only the independent dispatch. The main chat keeps its real Codex thread.
   const lookup=DispatchProviders.prototype.lookup;
   let calls=0;
   const excerpt='quoted-'+randomUUID().slice(0,8);
@@ -55,14 +55,14 @@ async function exercise(invoke, agent, sessionId, directory, submitted) {
   const replaced=new Map();
   DispatchProviders.prototype.lookup=function(id) {
     const connection=lookup.call(this,id);
-    if(id==='claude-code' && connection.status==='verified' && !replaced.has(connection.provider)) {
+    if(id===fixtureExecutor && connection.status==='verified' && !replaced.has(connection.provider)) {
       replaced.set(connection.provider,connection.provider.start);
       connection.provider.start=async()=>{calls++;return {id:randomUUID(),result:Promise.resolve({stopReason:'completed',output:[{type:'text',text:resultText}]}),async dispose(){}};};
     }
     return connection;
   };
   try {
-    const job=(await invoke({op:'prepare',executor:'claude-code',sessionId,directory,text:'Produce the fixture result.',includeInstructions:false})).preview;
+    const job=(await invoke({op:'prepare',executor:fixtureExecutor,sessionId,directory,...(fixtureExecutor==='codex'?{access:'read-only'}:{}),text:'Produce the fixture result.',includeInstructions:false})).preview;
     await confirm(job);const b=await read(job.id);
     assert.equal(b.output,resultText);assert.equal(calls,1);assert.equal(b.chatId,undefined); assert.deepEqual(submitted,[first.text,second.text]);
     assert.equal((await invoke({op:'list'})).rows.filter(r=>r.chatId && r.turnId).length,2);
@@ -224,4 +224,150 @@ export async function verifyEngineBinding(invoke,bot,sessionId,directory) {
       realTurns:inputs.length,onlyFirstTurnIncludesSelectedBotMaterials:true,retainedContext:true,
       writeBindingReplacedReadOnlyThread:true,oldThreadRejected:true,storedWriteGrant:false};
   } finally { CodexThread.prototype.open=open; }
+}
+
+// Real isolated DSH profile + Remote + timeline + memory store. No login or provider turn.
+// Only the synthetic Codex account/transport below is substituted, never the dispatch controller.
+export async function verifyMaterials(invoke, bot, sessionId, directory, memory, messages, agent, flow) {
+  const proto = CodexThread.prototype;
+  const {open,validate,send}=proto;
+  const requests=[];
+  const threads=[];
+  proto.open=async function() {
+    this.id=randomUUID();
+    this.email='offline@example.invalid';
+    this.model='synthetic';
+    this.instructionSources=[];
+    threads.push(this);
+  };
+  proto.validate=async function(){assert.ok(!this.closed);};
+  proto.send=async (text,signal,before,_progress,_usage,received) => {
+    signal.throwIfAborted(); before(); requests.push(text); received();
+    return {turnId:randomUUID(),state:'completed',output:'SYNTHETIC_CODEX_REPLY_'+requests.length};
+  };
+  try {
+    await memory.save({content:'报告格式 REPORT_A17'});
+    await memory.save({content:'测试命名 NAMING_B22'});
+    await memory.save({content:'测试命名 UNSELECTED_R99'});
+    const base={sessionId,directory,access:'read-only'};
+    const inspect=(await invoke({op:'inspectChat',...base,withContext:true})).inspection;
+    const memories=inspect.context.memories.filter(m=>!m.text.includes('UNSELECTED')).map(m=>m.key);
+    assert.equal(memories.length,2);
+    assert.ok(inspect.context.history.some(h=>h.question==='Open acceptance chat'));
+    const active=await invoke({op:'openChat',...base,inspectionId:inspect.inspectionId,
+      expectedAccount:inspect.account,expectedModel:inspect.model,expectedBotRevision:bot.updatedAt,
+      includeRole:true,includeInstructions:true,choice:{dynamic:true,memories,history:inspect.context.history.map(h=>h.key)}});
+    const chatId=active.chat.id;
+    assert.equal(requests.length,0);
+    for(const [index,text] of ['报告格式','测试命名'].entries()){
+      const op={sessionId,chatId,text,operationId:randomUUID()};
+      const draft = await invoke({op:'planChat',previewOnly:true,...op});
+      assert.deepEqual(draft.rows,[]);
+      assert.equal(draft.plan.mode,'confirm');
+      const skip = await invoke({op:'planChat',previewOnly:true,...op,omit:draft.plan.keys});
+      assert.equal(skip.plan.added,0);
+      assert.doesNotMatch(skip.plan.text,/REPORT_A17|NAMING_B22/);
+      const {plan}=await invoke({op:'planChat',...op});
+      assert.equal(plan.stamp,draft.plan.stamp);
+      assert.notEqual(plan.id,draft.plan.id);
+      const follow = await invoke({op:'planChat',previewOnly:true,...op,text:'hello?'});
+      assert.equal(follow.plan.added,0);
+      if (index === 1) assert.equal(follow.plan.mode,'continue');
+      assert.equal(plan.added,1);
+      assert.equal(requests.length,index);
+      const run={...op,op:'sendChat',planId:plan.id};
+      await invoke(run);
+      await invoke(run);
+      let row;
+      for(let n=0;n<100;n++){
+        row=(await invoke({op:'list'})).rows.find(r=>r.operationId===op.operationId);
+        if(row?.state==='completed')break;
+        await delay(30);
+      }
+      assert.equal(row.state,'completed');
+      assert.ok(row.timelineCommandId);
+      assert.equal(row.materials.cumulative,index+1);
+      assert.equal(requests[index],plan.text);
+      assert.doesNotMatch(plan.text,/UNSELECTED_R99/);
+      if(index===1) {
+        const save=await invoke({op:'rememberChat',id:row.id,sessionId,epoch:row.memoryEpoch,content:'REVIEWED_SUGGESTION_73'});
+        assert.equal(save.savedMemory,true);
+        const notes=await memory.list();
+        assert.equal(notes.find(n=>n.content==='REVIEWED_SUGGESTION_73')?.source.by,'model');
+        await flow.inherit(sessionId,{readers:[],originTrust:'candidate',restrictions:['no-egress'],sourceVersions:[],grants:[]});
+        const blocked={op:'rememberChat',id:row.id,sessionId,epoch:row.memoryEpoch,content:'DENIED_NOTE'};
+        assert.equal((await invoke(blocked)).memoryRestricted,true);
+        assert.equal((await memory.list()).length,notes.length);
+        const manual={...blocked,independent:true,content:'INDEPENDENT_NOTE_54'};
+        assert.equal((await invoke(manual)).savedMemory,true);
+        assert.equal((await invoke(manual)).savedMemory,true);
+        const after=await memory.list();
+        assert.equal(after.length,notes.length+1);
+        assert.equal(after.find(n=>n.content===manual.content)?.source.by,'user');
+        assert.deepEqual(flow.label(sessionId).readers,[]);
+      }
+    }
+    assert.equal(requests.length,2);
+    for (const part of ['ROLE_FIXTURE_26','WORK_FIXTURE_26','Open acceptance chat','REPORT_A17']) assert.ok(requests[0].includes(part), part);
+    assert.doesNotMatch(requests[0],/NAMING_B22/);
+    assert.match(requests[1],/NAMING_B22/);
+    assert.doesNotMatch(requests[1],/REPORT_A17|ROLE_FIXTURE_26/);
+    const [last]=(await invoke({op:'list'})).rows;
+    const back=await invoke({op:'closeChat',sessionId,chatId,bringBack:[last.id]});
+    assert.ok(!back.preference && !back.chat);
+    assert.equal(messages.length,1);
+    assert.ok(threads.every(t=>t.closed));
+    const quote=back.rows[0].output;
+    agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'> '+quote+'\n\nContinue'}]}));
+    await agent.whenIdle();
+    assert.equal(messages.length,2);
+    assert.ok(messages[1].includes('SYNTHETIC_CODEX_REPLY_2'));
+    assert.ok(!messages[1].includes('SYNTHETIC_CODEX_REPLY_1'));
+    return {synthetic:true,turns:2,duplicates:0,typingPreview:true,omit:true,continued:true,role:true,instructions:true,history:true,incremental:true,
+      privateExcluded:true,reviewedNote:true,restricted:true,independent:true,returnedQuote:true,closed:threads.length};
+  } finally { Object.assign(proto,{open,validate,send}); }
+}
+
+// Explicit opt-in only. Both turns go to real Codex, each on a new read-only thread.
+export async function verifyLiveNote(invoke, bot, sessionId, directory, memory) {
+  const base = { sessionId, directory, access: 'read-only' };
+  const marker = 'NOTE' + randomUUID().replaceAll('-', '').slice(0, 9);
+  const note = '验收专用索引 ' + marker;
+  let previous;
+  for (const readBack of [false, true]) {
+    const { inspection } = await invoke({ op: 'inspectChat', ...base, withContext: true });
+    const memories = inspection.context.memories.filter(m => m.text.includes(marker)).map(m => m.key);
+    assert.equal(memories.length, readBack ? 1 : 0);
+    const { chat } = await invoke({ op: 'openChat', ...base, inspectionId: inspection.inspectionId,
+      expectedAccount: inspection.account, expectedModel: inspection.model, expectedBotRevision: bot.updatedAt,
+      choice: { dynamic: true, memories, history: [] } });
+    const chatId = chat.id;
+    try {
+      assert.notEqual(chatId, previous);
+      const text = readBack ? '不使用工具。从验收专用索引记忆中提取校验值，只输出以 NOTE 开头的完整字符串。'
+        : '不使用工具，逐字输出以下一行，不附加任何内容：\n' + note;
+      const op = { sessionId, chatId, text, operationId: randomUUID() };
+      const { plan } = await invoke({ op: 'planChat', ...op });
+      assert.equal(plan.added, Number(readBack));
+      await invoke({ op: 'sendChat', ...op, planId: plan.id });
+      let row;
+      for (let i = 0; i < 300; i++) {
+        row = (await invoke({ op: 'list' })).rows.find(r => r.operationId === op.operationId);
+        if (row && ['completed','stopped','failed'].includes(row.state)) break;
+        await delay(300);
+      }
+      assert.equal(row?.state, 'completed');
+      assert.equal(row.output.trim(), readBack ? marker : note);
+      if (!readBack) {
+        const save = { op: 'rememberChat', sessionId, epoch: row.memoryEpoch, id: row.id, content: row.output.trim() };
+        assert.equal((await invoke(save)).savedMemory, true);
+        assert.equal((await invoke(save)).savedMemory, true);
+        const notes = (await memory.list()).filter(m => m.content === note);
+        assert.equal(notes.length, 1);
+        assert.equal(notes[0].source.by, 'model');
+      }
+      previous = chatId;
+    } finally { await invoke({ op: 'closeChat', sessionId, chatId }); }
+  }
+  return { realCodex: true, threads: 2, history: 0, reviewed: 1, duplicateWrites: 0, source: 'model', recall: true };
 }

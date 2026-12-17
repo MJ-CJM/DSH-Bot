@@ -1,5 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -22,7 +24,17 @@ interface Admission {
   beforeStart(): void;
 }
 
-const current = new AsyncLocalStorage<Admission>();
+export const isolatedProviders = new WeakSet<SubagentProvider>();
+const current = new AsyncLocalStorage<Admission & { scratch?:string }>();
+export function assertBoundSpawn(name:string, directory:string) {
+  const admission=current.getStore();
+  if (!admission || admission.target.name!==name || !admission.scratch || join(admission.scratch,'chat')!==directory || admission.access)
+    throw new OperationError('conflict');
+  admission.signal.throwIfAborted();
+  const home = admission.scratch;
+  delete admission.scratch;
+  return home;
+}
 
 /** The verified Codex package launches its official wrapper through the Host spawn service.
  * Pin the sandbox for this process only, independent of the account's project defaults. */
@@ -60,9 +72,23 @@ export async function startBoundActivation(ctx: Context, native: SubagentRuntime
       signal.throwIfAborted();
       if (!admission.target.start || native.getProvider(name) !== bridge) throw new OperationError('conflict');
       admission.beforeStart();
-      const run = await admission.target.start({ ...request, cwd: admission.directory, prompt: [{ type: 'text', text: admission.text }] });
-      forwarded = true;
-      return run;
+      const binding=current.getStore();
+      if (!binding) throw new OperationError('conflict');
+      try {
+        let cwd=admission.directory;
+        if (isolatedProviders.has(admission.target)) {
+          binding.scratch=realpathSync(mkdtempSync(join(tmpdir(),'dsh-bot-task-')));
+          cwd=join(binding.scratch,'chat');
+          mkdirSync(cwd);
+        }
+        const run=await admission.target.start({...request,cwd,prompt:[{type:'text',text:admission.text}]});
+        if(binding.scratch){await run.dispose();throw new OperationError('conflict');}
+        forwarded=true;
+        return run;
+      } finally {
+        // A successful spawn transfers cleanup to the managed child.
+        if(binding.scratch)rmSync(binding.scratch,{recursive:true,force:true});
+      }
     },
   };
   const unsubscribe = ctx.on('subagent/provider-removed', id => { if (id === name) removed.abort(); });

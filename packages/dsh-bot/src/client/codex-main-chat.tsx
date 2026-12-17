@@ -1,3 +1,5 @@
+import { WorkCard } from './work-status.js';
+import { engineName } from '../shared/external-dispatch.js';
 import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import {
@@ -12,12 +14,15 @@ import type { InputState, SessionInput } from '@deepseek-ai/dsh-client-ui-conver
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { BotCatalog, BotCatalogEntry } from './state.js';
 import type { DispatchActions } from './components/ExternalDispatch.js';
+import { EngineUsageBar } from './components/EngineUsage.js';
 import { MainChatToolbarMenu } from './components/MainChatActions.js';
 import { Recovery } from './components/ChatReceipt.js';
+import { selectedAcp } from './components/AcpSwitch.js';
 import { EngineDialog } from './components/MainChatEngine.js';
 import { mainChatState, useMainChatState } from './main-chat-state.js';
 import { codexSetupError, draftBudget, draftKey, quotationSource, knownMain, lastOperation, payloadFingerprint, readDraft,
   rememberMain, reserveOperation, sendDisposition, writeDraft, type Quotation } from './main-chat-draft.js';
+import { canSendPlan, SessionMaterials, TurnMaterials, useTurnMaterials } from './main-chat-materials.js';
 import { watchMainChatQuote } from './main-chat-handoff.js';
 import { hasOperationCode } from '../shared/operation-errors.js';
 import { useStyleSheet } from './use-style-sheet.js';
@@ -25,9 +30,11 @@ import css from './styles/main-chat.module.css?inline';
 import styles from './styles/main-chat.module.css';
 
 type Locale = PropsLocale<'dsh-bot'>;
-function inputFor(ctx: Context, id: string): SessionInput | undefined {
-  const sessions = ctx.get('sessions') as unknown as ISessions | undefined;
-  const scope = sessions?.binding(id as SessionId)?.ctx;
+function nativeBinding(ctx: Context, id: string) {
+  return (ctx.get('sessions') as unknown as ISessions | undefined)?.binding(id as SessionId);
+}
+export function inputFor(ctx: Context, id: string): SessionInput | undefined {
+  const scope = nativeBinding(ctx, id)?.ctx;
   return scope && ctx.get('conversation')?.input.for(scope);
 }
 function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & {
@@ -46,14 +53,14 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
   const [error, setError] = useState<'engine.sendError' | 'engine.sendRejected' | 'engine.quoteChanged' |
     'engine.sendFailed' | ReturnType<typeof codexSetupError>>();
   const [checked, setChecked] = useState<{ id: string; retry: boolean }>();
+  const [detailsFor, setDetailsFor] = useState<string>();
   const [projectDialog, setProjectDialog] = useState<string>();
   const [, redraw] = useState(0);
   const [quote, setQuote] = useState<{ target: string; value: Quotation; epoch: number }>();
-  const chat = entry.bot.allowedExecutors?.includes('codex') && page?.chat?.id === page?.preference?.id ? page?.chat : undefined;
+  const chat = page?.chat?.id === page?.preference?.id ? page?.chat : undefined;
   const target = page?.preference ? chat?.id : page ? 'dsh' : undefined;
   const visibleQuote = quote && quote.target === chat?.id &&
     page && quotationSource(page, entry.bot, sessionId, quote.value)?.memoryEpoch === quote.epoch ? quote.value : undefined;
-  const budget = draftBudget(page, text, visibleQuote);
   useEffect(() => { if (projectDialog !== page?.preference?.id) setProjectDialog(undefined); }, [projectDialog, page?.preference?.id]);
   useEffect(() => quote ? store.pin(`id:${quote.value.id}`) : undefined, [store, quote]);
   useEffect(() => { if (quote && !visibleQuote) setQuote(undefined); }, [quote, visibleQuote]);
@@ -69,7 +76,7 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
   const held = !!text && draft?.target !== target;
   const pending = !held && draft?.pending;
   const recovery = pending && pending.id === checked?.id ? checked : undefined;
-  const quoteTarget = held || busy || pending ? undefined : chat?.id;
+  const quoteTarget = chat?.runtime?.engine==='acp'||held || busy || pending ? undefined : chat?.id;
   const attach = useCallback((destination: string, value: Quotation) => {
     const latest = store.get().page;
     if (locked.current || destination !== quoteTarget || latest?.chat?.id !== destination ||
@@ -88,6 +95,15 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
     });
   }, [sessionId, quoteTarget, attach]);
   const active = page?.rows.find(row => chat && row.chatId === chat.id && ['accepted', 'running', 'stopping'].includes(row.state));
+  const [local,setLocal]=useState<import('../shared/work-status.js').WorkQuery>();
+  const question=!quote && !pending && actions.workStatus ? actions.workQuery?.(text) : undefined;
+  const materials = useTurnMaterials(store, key, chat, text, visibleQuote,
+    !!question || held || busy || !!pending || !!active || !!projectDialog || !!editor?.attachmentIds.length || editor?.phase !== 'plain');
+  const reviewed = materials.preview?.plan;
+  const baseBudget = draftBudget(page, text, visibleQuote);
+  const used = reviewed ? [...reviewed.text].length : baseBudget.used;
+  const budget = { max: baseBudget.max, used, shared: Math.max(0, used - [...text].length),
+    over: baseBudget.max !== undefined && used > baseBudget.max };
   function bindDraft() {
     if (!target || !page || busy) return;
     try {
@@ -109,6 +125,10 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
   async function submit(intent: 'stop' | 'send' | 'check' | 'retry') {
     if (locked.current || !chat || !input || !editor) return;
     if (intent !== 'stop' && (!text.trim() || held || editor.attachmentIds.length || editor.phase !== 'plain')) return;
+    if(intent==='send' && question){
+      setLocal({...question});input.setDraft('');writeDraft(key);return;
+    }
+    setLocal(undefined);
     if (intent === 'retry' && !recovery?.retry) return;
     locked.current = true; setBusy(true); setError(undefined); setChecked(undefined);
     try {
@@ -120,7 +140,8 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
         visible: origin.pending ? ['operation:' + origin.pending.id] : [] });
       if (fresh.chat?.id !== chat.id || fresh.preference?.id !== chat.id) throw new Error('Binding changed');
       const textFingerprint = await payloadFingerprint(text);
-      const fingerprint = visibleQuote ? await payloadFingerprint(text, visibleQuote) : textFingerprint;
+      const fingerprint = visibleQuote || materials.omit
+        ? await payloadFingerprint(text, visibleQuote, materials.omit) : textFingerprint;
       const operationId = origin.pending?.id ?? await reserveOperation(key, origin, fingerprint);
       const stillEditing = () => {
         const current = readDraft(key);
@@ -154,11 +175,30 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
         return;
       }
       if (!validQuote) { setError('engine.quoteChanged'); return; }
-      if (draftBudget(fresh, text, visibleQuote).over) return;
+      if (draftBudget(fresh, text, visibleQuote).over && !materials.omit) return;
       if (origin.pending && (origin.pending.fingerprint !== fingerprint || origin.pending.id !== recovery?.id)) return;
+      const message = { ...(chat.runtime?.engine ? { engine: chat.runtime.engine } : {}),
+        sessionId, chatId: chat.id, operationId, text, receipt: visibleQuote,
+        ...(materials.omit ? { omit: materials.omit } : {}) };
+      let planId: string | undefined;
+      if (fresh.chat.reviewRequired) {
+        // Recompute on submit even if typing already produced a preview. A
+        // different set of sources must be displayed before it can be used.
+        const { plan } = await store.request({ op: 'planChat', ...message });
+        if (!plan || !stillEditing()) throw new Error('Context changed');
+        const knownContext = materials.continuing && plan.mode === 'continue' && !plan.added &&
+          chat.round === fresh.chat.round && plan.received === chat.received &&
+          plan.restrictedHistory === chat.restrictedHistory;
+        if (!knownContext && !canSendPlan(plan, operationId, materials.preview)) {
+          materials.show({ plan, operation: operationId });
+          if (intent === 'retry') setChecked({ id: operationId, retry: true });
+          return;
+        }
+        planId = plan.id;
+      }
       writeDraft(key, { ...origin, pending: { id: operationId, fingerprint, textFingerprint } });
       try {
-        const result = await store.request({ op: 'sendChat', sessionId, chatId: chat.id, operationId, text, receipt: visibleQuote });
+        const result = await store.request({ op: 'sendChat', ...message, ...(planId ? { planId } : {}) });
         if (!reconcile(result.rows)) setError('engine.sendError');
       } catch (reason) {
         // Only a definite refusal may release a pending send without reading the receipt.
@@ -181,11 +221,14 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
     </div>;
   }
   const blocked = !input || !chat || held || !!editor?.attachmentIds.length || editor?.phase !== 'plain' || (!pending && budget.over);
-  const showBudget = !!chat && !held && budget.max !== undefined && (!!text || !!visibleQuote);
-  const canReconnect = page.chatAvailable && entry.bot.allowedExecutors?.includes('codex');
+  const showBudget = !!chat && !held && budget.max !== undefined && budget.used >= budget.max * 0.9;
+  const engine = engineName(page.preference ?? {});
+  const canReconnect = page.preference?.engine === 'acp' ? !!selectedAcp(page) : page.preference?.engine ? page.products?.some(p=>p.engine===page.preference?.engine && (p.status==='ready'||p.status==='identity')) : page.chatAvailable;
   const folderName = chat?.directory.split(/[\\/]/).filter(Boolean).at(-1) ?? chat?.directory;
-  const accessLabel = chat ? t(chat.access === 'workspace-write' ? 'engine.canWrite' : 'engine.readOnly') : undefined;
+  const accessLabel = chat ? t(chat.access === 'workspace-write' ? 'engine.canWrite' : chat.runtime?.engine ? chat.sources.length?'engine.snapshot':'engine.product.ready':'engine.readOnly') : undefined;
   return <section className={styles.composer} data-main-chat-composer="" aria-label={t('engine.composer', { name: entry.bot.name })}>
+    {local&&actions.workStatus&&<WorkCard actions={actions.workStatus} query={local} t={t} close={()=>setLocal(undefined)}/>}
+    {question&&<small>{t('workStatus.localHint')}</small>}
     {!!page.unresolved?.length && <Recovery bot={entry.bot} sessionId={sessionId} actions={actions} page={page} t={t} />}
     <textarea
       ref={textareaRef}
@@ -200,14 +243,17 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
       onChange={e => edit(e.target.value)}
       onKeyDown={e => {
         if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.nativeEvent.keyCode !== 229) {
-          e.preventDefault(); if (!active && !busy && !blocked && !e.repeat) void submit(pending ? 'check' : 'send');
+          e.preventDefault();
+          if (!active && !busy && !blocked && !e.repeat && (pending || reviewed?.mode !== 'confirm'))
+            void submit(pending ? 'check' : 'send');
         }
       }}
     />
+    {chat && !held && !active && <TurnMaterials chat={chat} engine={engine} materials={materials} busy={busy} t={t} />}
     {held && target && (
       <div className={styles.composerBanner} role="status">
         <p>{t('engine.heldDraft')}</p>
-        <Button size="sm" variant="outline" onClick={bindDraft}>{t('engine.adoptDraft', { name: target === 'dsh' ? 'DSH' : 'Codex' })}</Button>
+        <Button size="sm" variant="outline" onClick={bindDraft}>{t('engine.adoptDraft', { name: target === 'dsh' ? 'DSH' : engineName(page.preference??{}) })}</Button>
       </div>
     )}
     {error && <p className={styles.errorBanner} role="alert">{t(error)}</p>}
@@ -218,7 +264,7 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
         onClick={() => void submit('retry')}>{t('engine.retrySend')}</Button>}
     </div>}
     {!chat && page.preference && <div className={styles.composerBanner} role="status">
-      <p>{t(canReconnect ? 'engine.reconnect' : 'engine.codexUnavailable')}</p>
+      <p>{t(page.preference.engine==='acp'?'acp.idle':canReconnect ? 'engine.reconnect' : page.preference.engine ? 'engine.changed':'engine.codexUnavailable')}</p>
       {canReconnect && <Button size="sm" variant="outline" aria-haspopup="dialog" onClick={() => setProjectDialog(page.preference?.id)}>
         {t('engine.reconnectAction')}
       </Button>}
@@ -244,13 +290,14 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
           key={target ?? ''}
           busy={busy}
           bot={entry.bot}
+          binding={nativeBinding(ctx, sessionId)}
           sessionId={sessionId}
           actions={actions}
           page={page}
           onQuote={quoteTarget ? value => attach(quoteTarget, value) : undefined}
           t={t}
         />
-        {chat && (
+        {chat && chat.runtime?.engine!=='acp' && (
           <button
             type="button"
             aria-haspopup="dialog"
@@ -263,6 +310,8 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
             <span className={styles.contextChipText}>{folderName} · {accessLabel}</span>
           </button>
         )}
+        {chat && <button type="button" className={styles.contextChip} aria-expanded={detailsFor === chat.id}
+          onClick={() => setDetailsFor(detailsFor === chat.id ? undefined : chat.id)}>{t('materials.session')}</button>}
       </div>
       <div className={styles.toolbarTrailing}>
         <Button
@@ -273,10 +322,15 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
           disabled={busy || (active ? active.state === 'stopping' : blocked || !text.trim())}
           onClick={() => void submit(active ? 'stop' : pending ? 'check' : 'send')}
         >
-          {t(active ? (active.state === 'stopping' ? 'engine.stopping' : 'engine.stop') : pending ? 'engine.checkSend' : 'engine.send')}
+          {t(active ? (active.state === 'stopping' ? 'engine.stopping' : 'engine.stop') : pending ? 'engine.checkSend'
+            : reviewed?.mode === 'confirm' ? 'materials.confirm' : 'engine.send')}
         </Button>
       </div>
     </div>
+    {chat && detailsFor === chat.id && <SessionMaterials key={'materials-' + chat.id} store={store}
+      chat={chat} engine={engine} access={accessLabel ?? ''} plan={reviewed} t={t} />}
+    {chat && <EngineUsageBar key={chat.id} botName={entry.bot.name} page={page} store={store}
+      sessionId={sessionId} binding={nativeBinding(ctx, sessionId)} running={!!active} t={t} />}
     {projectDialog && projectDialog === page.preference?.id && (
       <EngineDialog
         bot={entry.bot}
@@ -285,7 +339,7 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
         store={store}
         page={page}
         failed={failed}
-        initialTarget="codex"
+        initialTarget={page.preference?.engine ?? 'codex'}
         onClose={() => setProjectDialog(undefined)}
         t={t}
       />
@@ -298,8 +352,7 @@ const emptySnapshot = () => undefined;
 export function registerCodexMainChat(ctx: Context, catalog: BotCatalog, actions: DispatchActions) {
   const owner = (id?: string) => {
     if (!id) return;
-    return catalog.getSnapshot().entries.find(row => row.status?.mainSessionId === id &&
-      (row.bot.allowedExecutors?.includes('codex') || knownMain(id)));
+    return catalog.getSnapshot().entries.find(row => row.status?.mainSessionId === id);
   };
   const native = new Map<string, string>();
   const identifier = (row: BotCatalogEntry) => JSON.stringify([row.bot.id, row.bot.createdAt]);
@@ -384,6 +437,6 @@ export function registerCodexMainChat(ctx: Context, catalog: BotCatalog, actions
   }, function Engine({ sessionId, t }: PropsRuntime<'conversation.input.left'> & Locale) {
     useSyncExternalStore(catalog.observe, catalog.getSnapshot);
     const row = owner(sessionId);
-    return row ? <MainChatToolbarMenu bot={row.bot} sessionId={sessionId} actions={actions} t={t} /> : null;
+    return row ? <MainChatToolbarMenu binding={nativeBinding(ctx, sessionId)} bot={row.bot} sessionId={sessionId} actions={actions} t={t} /> : null;
   })), 'dsh-bot: native composer engine settings');
 }

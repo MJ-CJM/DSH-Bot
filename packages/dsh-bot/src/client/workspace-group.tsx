@@ -28,10 +28,17 @@ import { useStyleSheet } from './use-style-sheet.js';
 import css from './styles/groups.module.css?inline';
 import styles from './styles/groups.module.css';
 
+// Restoring a group runs a no-model setup turn. The native tail can have
+// zero height and still add a gap for every restore. Keep its slot mounted
+// and let the normal spacing return as soon as a provider renders a card.
+const emptyGroupProcess = `[data-conversation-content]:has([data-workspace-group-composer])
+  [data-chat-flow-kind="turn-process"]:has([data-turn-process-messages="0"][data-turn-process-tool-calls="0"][data-turn-process-subagents="0"])`;
 const EMPTY_PROCESS_ROW_CSS = `
-  [data-conversation-content]:has([data-workspace-group-composer])
-  [data-chat-flow-kind="turn-process"]:has([data-turn-process-messages="0"][data-turn-process-tool-calls="0"][data-turn-process-subagents="0"]) {
+  ${emptyGroupProcess} {
     display: none;
+  }
+  ${emptyGroupProcess} + [data-chat-flow-kind="turn-tail"]:has([data-slot="conversation.chat.turnTail"]):not(:has([data-slot="conversation.chat.turnTail"] > :not([data-slot-item]:empty))) {
+    margin-top: 0;
   }
 `;
 const botSourceSchema = z.object({ kind: z.literal('dsh-bot-group'), group: groupKeySchema, turnId: z.string().min(1),

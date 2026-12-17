@@ -39,7 +39,7 @@ export interface GroupDraft {
   uploads: Array<{ id: string; name: string; bytes: number; state: 'uploading' | 'uploaded' | 'uploadFailed'; receiptId?: string }>;
   operation?: { signature: string; request: GroupSend };
   checkRoster?: boolean;
-  sending: boolean; error: boolean; errorCode?: 'memory-text-required' | 'mention-not-member' | 'mention-required' | 'message-too-long' | 'followup-ended' | 'relay-topic-required' | 'guest-ambiguous' | 'guest-unavailable' | 'guest-changed' | 'supergroup-conflict' | 'supergroup-unsupported' | 'group-data-blocked' | 'member-limit' | 'membership-changed' | 'send-invalid' | 'send-unavailable' | 'send-denied' | 'send-unsupported' | 'send-not-found' | 'send-failed' | 'conflict' | 'route-unavailable';
+  sending: boolean; error: boolean; errorCode?: 'memory-text-required' | 'mention-not-member' | 'mention-required' | 'message-too-long' | 'followup-ended' | 'relay-topic-required' | 'guest-ambiguous' | 'guest-unavailable' | 'guest-changed' | 'supergroup-conflict' | 'supergroup-unsupported' | 'group-data-blocked' | 'member-limit' | 'membership-changed' | 'send-invalid' | 'send-unavailable' | 'send-denied' | 'engine-denied' | 'send-unsupported' | 'send-not-found' | 'send-failed' | 'conflict' | 'route-unavailable';
   errorDiagnostic?: string;
 }
 export class GroupRouteUnavailable extends Error {
@@ -57,6 +57,7 @@ export interface MemberEditPending {
   memberRoles?: Array<{ bot: import('../shared/identity.js').BotKey; role: string }>;
 }
 export interface GroupActions {
+  dispatch?: import('./components/ExternalDispatch.js').DispatchActions;
   /** Outstanding member writes survive modal navigation; released with the plugin session. */
   memberEdits?: Map<string, MemberEditPending>;
   readMemberProfile?(bot: BotRecord): Promise<BotRecord>;

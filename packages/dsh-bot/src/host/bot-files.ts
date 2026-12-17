@@ -68,7 +68,7 @@ async function write(path: string, content: string, previous: string | undefined
 }
 
 function instructionsOverview(bot: BotRecord): string {
-  return `# ${bot.name}\n\nBot ID: ${bot.id}\n\nSOUL.md contains the role used by DSH. MEMORY.md indexes topic notes and references saved from Files. DSH chat obtains its authorized long-term memories from the memory service. Open this Bot → Files → Manage memory in DSH to review them.\n\nDefault engine: DSH\nMemory: ${bot.memory.enabled ? 'enabled' : 'disabled'}\nTemplate: ${bot.template}\n\nSee Bot settings for the active main chat engine and permissions. Saved instructions apply on the next DSH turn. Codex receives the role and work instructions only when selected for the first turn of a new connection. Project instructions apply separately in the conversation working directory.\n`;
+  return `# ${bot.name}\n\nBot ID: ${bot.id}\n\nSOUL.md contains the role used by DSH. MEMORY.md indexes topic notes and references saved from Files. DSH chat obtains its authorized long-term memories from the memory service. Open this Bot → Files → Manage memory in DSH to review them.\n\nDefault engine: DSH\nMemory: ${bot.memory.enabled ? 'enabled' : 'disabled'}\nTemplate: ${bot.template}\n\nSee Bot settings for the active main chat engine and permissions. Saved instructions apply on the next DSH turn. A compatible external engine receives the role and work instructions only when selected for the first turn of a new connection. Selected memory versions can be matched per question and reviewed before sending. Project instructions apply separately in the conversation working directory.\n`;
 }
 
 function sources(bot: BotRecord): Record<string, string> {

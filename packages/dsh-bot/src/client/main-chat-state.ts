@@ -2,6 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { BotKey } from '../shared/identity.js';
 import type { DispatchOperation, DispatchPage, DispatchRow } from '../shared/external-dispatch.js';
 import type { DispatchActions } from './components/ExternalDispatch.js';
+import { InitialReads } from './initial-read.js';
 
 interface State { page?: DispatchPage; failed?: boolean; commands?: Map<string, DispatchRow> }
 const active = new Set<MainChatState>();
@@ -27,6 +28,7 @@ export function watchMainChatInvalidations() {
   leases++;
   return () => { if (--leases === 0) { channel?.close(); channel = undefined; } };
 }
+export function refreshMainChats() { for(const store of active) void store.refresh(); }
 export function invalidateMainChats() { discard(); channel?.postMessage('invalidate'); }
 
 export class MainChatState {
@@ -38,8 +40,11 @@ export class MainChatState {
   private mutations = 0;
   private queued = false;
   private stop?: () => void;
+  private startup = new InitialReads();
+  private retriesLeft = 2;
   constructor(private actions: DispatchActions, private bot: BotKey, readonly sessionId: string, readonly historical = false) {}
   get = () => this.value;
+  get idle() { return !this.listeners.size && !this.pins.size && !this.mutations; }
   private publish(value: State) { this.value = value; for (const notify of this.listeners) notify(); }
   private schedule = () => {
     if (this.queued) return;
@@ -47,6 +52,7 @@ export class MainChatState {
     queueMicrotask(() => { this.queued = false; if (this.listeners.size) void this.refresh(); });
   };
   invalidate = () => {
+    this.startup.clear();
     this.revision++;
     this.cursor = undefined;
     this.publish({});
@@ -72,17 +78,33 @@ export class MainChatState {
     // A very long fully expanded transcript must not break the request schema.
     return { cursor: this.cursor, visible: refs.length > 1024 ? ['all'] : refs };
   }
+  // A typing preview is private to one editor. It must not replace the timeline
+  // or advance the revision used for explicit sends, receipt checks and stops.
+  materials = async (operation: Extract<DispatchOperation, { op: 'planChat' | 'readMaterials' }>) => {
+    const current = () => !this.historical && this.sessionId === operation.sessionId &&
+      this.value.page?.chat?.id === operation.chatId && this.value.page.preference?.id === operation.chatId;
+    if (!current()) throw new Error('Inactive conversation');
+    const page = await this.actions.request(this.bot, operation.op === 'planChat' ? { ...operation, previewOnly: true } : operation);
+    if (!current() || page.sessionId !== this.sessionId || page.historical)
+      throw new Error('Stale materials');
+    return page;
+  };
   request = async (operation: DispatchOperation, background = false) => {
+    if (operation.op === 'readMaterials' || (operation.op === 'planChat' && operation.previewOnly))
+      return this.materials(operation);
     const mutate = operation.op !== 'list';
     if (this.historical && mutate) throw new Error('Read-only conversation');
     // Suppress background reads during explicit receipt checks as well as mutations.
     if (!background) this.mutations++;
+    this.startup.clear();
     const ticket = ++this.revision;
     const request = operation.op === 'list'
       ? { ...operation, ...this.window(operation.visible), ...(this.historical ? { sessionId: this.sessionId } : {}) }
       : operation.op === 'sendChat' ? { ...operation, ...this.window() } : operation;
+    let received = false;
     try {
       const page = await this.actions.request(this.bot, request);
+      received = true;
       if (this.sessionId && (page.sessionId !== this.sessionId || !!page.historical !== this.historical))
         throw new Error('Main conversation changed');
       if (ticket !== this.revision) throw new Error('Stale conversation response');
@@ -97,11 +119,17 @@ export class MainChatState {
             row.bot.botCreatedAt === this.bot.botCreatedAt && row.sessionId === this.sessionId)
           commands.set(row.timelineCommandId, row);
       }
+      this.retriesLeft = 0; // A later read failure must immediately retire the previous page.
       // A preview belongs to the dialog that requested it. Never publish it to other consumers.
-      this.publish({ page: { ...page, preview: undefined, inspection: undefined }, commands });
+      this.publish({ page: { ...page, preview: undefined, plan: undefined, receivedMemories: undefined, savedMemory: undefined, memoryRestricted: undefined, inspection: undefined, limits: undefined }, commands });
       return page;
     } catch (error) {
-      if (ticket === this.revision && !mutate) this.publish({ failed: true });
+      if (ticket === this.revision && !mutate) {
+        if (background && !received && this.listeners.size && !this.value.page && !this.value.failed && this.retriesLeft > 0) {
+          this.retriesLeft--;
+          this.startup.retry(this.schedule);
+        } else this.publish({ failed: true });
+      }
       throw error;
     } finally {
       if (!background && --this.mutations === 0 && ticket !== this.revision) this.schedule();
@@ -123,6 +151,7 @@ export class MainChatState {
       this.listeners.delete(notify);
       if (!this.listeners.size) {
         active.delete(this);
+        this.startup.clear(); this.retriesLeft = 2;
         this.stop?.(); this.stop = undefined; this.revision++; this.value = {}; this.cursor = undefined;
       }
     };
@@ -136,6 +165,11 @@ export function mainChatState(actions: DispatchActions, bot: { id: string; creat
   let store = sessions.get(key);
   if (!store) {
     store = new MainChatState(actions, { botId: bot.id, botCreatedAt: bot.createdAt }, sessionId, historical);
+    // Evict only unobserved, unpinned stores. Detached windows already clear their snapshots.
+    for (const [oldKey, old] of sessions) {
+      if (sessions.size < 32) break;
+      if (old.idle) sessions.delete(oldKey);
+    }
     sessions.set(key, store);
   }
   return store;

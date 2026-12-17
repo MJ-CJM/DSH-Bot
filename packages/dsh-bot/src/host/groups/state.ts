@@ -1,3 +1,4 @@
+import { engines } from './engines.js';
 import type { WorkerBinding } from './worker-tool.js';
 import type { SupergroupAuthority, SupergroupExpertHandler } from './supergroup-admission.js';
 import type { Context } from '@deepseek-ai/cordis';
@@ -212,6 +213,7 @@ export class GroupState {
   async putGroup(g: GroupRecord) {
     const previous = this.table('groups').get(g.id);
     await this.table('groups').put(g.id, parse(groupRecordSchema, g));
+    void engines.get(this.registry)?.invalidate();
     this.changed();
     if (previous && (previous.archived !== g.archived || previous.membershipRevision !== g.membershipRevision ||
         previous.state !== g.state)) this.factChanged({ groupId: g.id, groupCreatedAt: g.createdAt });

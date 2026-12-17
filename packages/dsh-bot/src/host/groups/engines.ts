@@ -1,0 +1,302 @@
+import type { EngineUsage } from '../../shared/engine-usage.js';
+import { realpathSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import type { Context } from '@deepseek-ai/cordis';
+import type { GroupDelivery, GroupRecord, GroupView } from '../../shared/groups.js';
+import { sameBot, type BotKey } from '../../shared/identity.js';
+import { followsBot } from '../../shared/group-engine.js';
+import { directoryAccess } from '../common/workspace-write-root.js';
+import { digest, need, OperationError, Serial } from '../common/operations.js';
+import type { DshBotRegistry } from '../registry.js';
+import type { GroupState } from './state.js';
+import type { DispatchProviders } from '../external-dispatch/providers.js';
+import { openEngineThread, type EngineThread } from '../external-dispatch/engine-thread.js';
+import { resolveEngine } from '../external-dispatch/providers.js';
+
+export const engines = new WeakMap<DshBotRegistry, GroupEngines>();
+export { engineKey } from '../external-dispatch/peer.js';
+import { botPreference } from '../external-dispatch/peer.js';
+type Permission = NonNullable<GroupDelivery['codex']>;
+interface Lease {
+  closing?: Promise<boolean>;
+  connectionId?: string; bot: BotKey; group: string; binding: string; thread: EngineThread;
+  controller: AbortController; valid(): boolean; idle?: ReturnType<typeof setTimeout>; busy: boolean; retire?: boolean; lineage?: string;
+}
+
+/** The persisted Bot preference selects the transport only. A group never obtains the private thread. */
+export class GroupEngines {
+  private leases = new Map<string, Lease>();
+  private lanes = new Map<string, { queue: Serial; users: number }>();
+  private shutdown = new AbortController();
+  private readonly nonce = randomUUID();
+  private pending = new Set<Promise<boolean>>();
+  private writes = new Set<string>();
+  // An unconfirmed writer still owns its directory. No timer can prove process exit.
+  private retiringWrites = new Map<string, { thread?: EngineThread; check?: Promise<boolean> }>();
+  constructor(private ctx: Context, private bots: DshBotRegistry, private providers: DispatchProviders,
+    private occupied: (directory:string) => boolean, private open = openEngineThread) {}
+
+  writing(directory:string) { return this.writes.has(directory); }
+  async recoverWrite(directory:string) {
+    const entry = this.retiringWrites.get(directory);
+    if (!entry) return;
+    if (!entry.thread) throw new OperationError('recovery-needed');
+    const thread = entry.thread;
+    entry.check ??= Promise.resolve().then(() => thread.waitForClose()).catch(() => false)
+      .finally(() => { entry.check = undefined; });
+    if (!await entry.check) throw new OperationError('recovery-needed');
+    if (this.retiringWrites.get(directory) === entry) {
+      this.retiringWrites.delete(directory);
+      this.writes.delete(directory);
+    }
+  }
+  private preference(bot: BotKey) {
+    return botPreference(this.bots,bot);
+  }
+
+  inherits(bot: BotKey) { return !!this.preference(bot); }
+  private readonly checks = new Map<string,string>();
+  private checking = new Set<string>();
+  approved(scope:string, proof:string) { return !!scope && this.checks.get(proof)===scope; }
+  async inspect(state:GroupState, g:GroupRecord, scope:string, signal?:AbortSignal) {
+    const route=need(this.options(state,g).find(r=>r.scope && r.scope===scope));
+    const member=need(state.members(g).find(m=>m.id===route.memberId));
+    const p=route.inherited ? need(this.preference(member.bot)) : undefined;
+    const runtime=need(resolveEngine(this.providers,p?.engine,p?.source,p?.runtimeFingerprint));
+    const combined=AbortSignal.any([this.shutdown.signal,state.startup.signal,...(signal?[signal]:[])]);
+    combined.throwIfAborted();
+    if(this.checking.has(scope))throw new OperationError('conflict');
+    this.checking.add(scope);
+    try {
+      return await this.checkAccount(state,g,scope,combined,route.directory,runtime,p?.accountBinding);
+    } finally {this.checking.delete(scope);}
+  }
+  private async checkAccount(state:GroupState,g:GroupRecord,scope:string,combined:AbortSignal,directory:string,
+    runtime:NonNullable<ReturnType<DispatchProviders['codexChat']>>,expected?:string) {
+    const settings=this.bots.config.externalDispatch;
+    const thread=await this.open(runtime,need(this.ctx.get('subprocess')),directory,
+      runtime.model,settings.chatTimeoutMs??180000,'read-only',settings,combined);
+    let exited = false;
+    try {
+      await thread.validate();
+      combined.throwIfAborted();
+      exited=await thread.waitForClose();
+      if(!exited)throw new OperationError('recovery-needed');
+      combined.throwIfAborted();
+      const account=digest([runtime.acp?.live ? runtime.generation : thread.email,thread.model]);
+      if((expected && account!==expected) || !this.options(state,state.record({groupId:g.id,groupCreatedAt:g.createdAt})).some(r=>r.scope===scope))
+        throw new OperationError('conflict');
+      const files=runtime.project?.directory===directory ? thread.instructionSources : [];
+      const proof=digest([this.nonce,scope,account,...files]);
+      if(this.checks.size>=256)this.checks.delete(need(this.checks.keys().next().value));
+      this.checks.set(proof,scope);
+      return { proof, account:thread.email, model:thread.model, source:runtime.source, version:runtime.version };
+    } finally {
+      if(!exited)await thread.waitForClose().catch(()=>false);
+    }
+  }
+
+  options(state:GroupState, g:GroupRecord): NonNullable<GroupView['engines']> {
+    if (g.archived || g.supergroup || g.state !== 'ready') return [];
+    const root = state.roots.get(g.id)?.agent;
+    if (!root) return [];
+    const directory = root.ctx.get('workingDirectory')?.get(root.session);
+    if (!directory) return [];
+    const rows = state.members(g).flatMap(m => {
+      if (!m.enabled || m.removedAt !== undefined) return [];
+      const bot = this.bots.botSnapshot(m.bot.botId,m.bot.botCreatedAt);
+      if (!bot) return [];
+      const p = this.preference(m.bot);
+      // A DSH override must not turn the Bot's saved engine into a one-off grant.
+      if (!(p && followsBot(g, m.id)) && !bot.allowedExecutors?.includes('codex')) return [];
+      return [{m,bot,p}];
+    });
+    if (!rows.length) return [];
+    let inode = '', writable = false;
+    try {
+      const stat = statSync(directory,{bigint:true});
+      if (stat.isDirectory() && realpathSync(directory) === directory) {
+        inode = String(stat.dev) + '/' + String(stat.ino);
+        writable = directoryAccess(root,directory) === 'writable';
+      }
+    } catch { /* Display an unavailable route without substituting a native model. */ }
+    const kernel = this.bots.memoryOutlets?.kernel;
+    return rows.map(({m,bot,p}) => {
+      const inherited = !!p && followsBot(g,m.id);
+      const runtime=resolveEngine(this.providers,inherited?p?.engine:undefined,inherited?p?.source:undefined,inherited?p?.runtimeFingerprint:undefined);
+      const engine=inherited?p?.engine:undefined;
+      const acp = runtime?.acp;
+      // A group is a separate recipient. Bind to the exact approved product, account
+      // and model generation, never a similarly named custom or offline program.
+      const supported = engine === 'acp'
+        ? !!(inherited && acp?.live && acp.record.id === p?.connectionId && acp.record.state === 'auth' &&
+          acp.program.verifiedProduct === acp.live.product && acp.live.models.includes(runtime?.model ?? '') &&
+          acp.live.valid())
+        : !engine || this.providers.runtime.products.supports(engine,'group');
+      const ready=supported && this.bots.config.externalDispatch.enabled && runtime && (!inherited ||
+        (p?.source===runtime.source && p.runtimeFingerprint===runtime.generation && !!p.accountBinding));
+      const project=runtime?.project?.directory===directory?runtime.project:undefined;
+      const canWrite = inherited && writable && engine !== 'acp' &&
+        !bot.tools.deny.some(k => k === 'write' || k === 'edit') &&
+        (!engine || (!!project?.editable && this.providers.runtime.products.supports(engine, 'write')));
+      const scope = !ready || !inode || !kernel || kernel.blocked || bot.tools.deny.some(k=>['read','subagent','subagent_'+(engine??'codex').replaceAll('-','_'),engine??'codex'].includes(k)) ? '' :
+        digest([this.nonce,g.id,g.createdAt,g.membershipRevision,g.modelRevision,g.playbook,g.memberRoles,
+          m.id,m.bot,bot.updatedAt,p?.id,p?.accountBinding,runtime.generation,inherited,directory,inode,writable,canWrite,kernel.epoch,kernel.policyRevision]);
+      return { ...(engine==='acp'?{engineName:p?.engineName}:{}), ...(engine?{engine,files:project?.files,editable:project?.editable}:{}), memberId:m.id, inherited, scope, directory, writable:canWrite };
+    });
+  }
+
+  private release(key:string, lease:Lease) {
+    if (lease.closing) return lease.closing;
+    clearTimeout(lease.idle);
+    if (this.leases.get(key)===lease) this.leases.delete(key);
+    const exit = Promise.resolve().then(() => lease.thread.waitForClose()).catch(() => false);
+    lease.closing = exit;
+    this.pending.add(exit);
+    void exit.then(ok=>{this.pending.delete(exit);if(!ok)this.ctx.logger.warn('[dsh-bot] Group agent exit unconfirmed');});
+    return exit;
+  }
+  async invalidateConnection(id: string) {
+    const exits = [];
+    for (const [key, lease] of this.leases) {
+      if (lease.connectionId !== id) continue;
+      if (lease.busy) { lease.retire = true; lease.controller.abort(); }
+      else exits.push(this.release(key, lease));
+    }
+    await Promise.all(exits);
+  }
+  async invalidate(bot?:BotKey) {
+    const exits = [];
+    for(const [key,lease] of this.leases) {
+      if(bot && !sameBot(bot,lease.bot))continue;
+      if(!bot && lease.valid())continue;
+      if(lease.busy) { lease.retire=true; lease.controller.abort(); }
+      else exits.push(this.release(key,lease));
+    }
+    await Promise.all(exits);
+  }
+  async close() {
+    this.shutdown.abort();
+    await Promise.all([...this.leases].map(([key,lease])=>this.release(key,lease)));
+    await Promise.all([...this.lanes.values()].map(lane=>lane.queue.close()));
+    await Promise.allSettled([...this.pending]);
+    await Promise.allSettled([...this.retiringWrites.keys()].map(directory => this.recoverWrite(directory)));
+    this.lanes.clear();
+  }
+
+  run(state:GroupState,g:GroupRecord,bot:BotKey,permission:Permission,childId:string,text:string,signal:AbortSignal,
+    publish:(answer:string,thread:string,verify:()=>Promise<void>)=>Promise<boolean>, onUsage?: (usage: EngineUsage) => void) {
+    const key = digest([g.id,g.createdAt,bot,permission.memberId]);
+    const lane = this.lanes.get(key) ?? { queue: new Serial(), users: 0 };
+    lane.users++;
+    this.lanes.set(key,lane);
+    const controller = new AbortController();
+    const combined = AbortSignal.any([signal,this.shutdown.signal,state.startup.signal,controller.signal]);
+    return lane.queue.run(async()=>{
+      combined.throwIfAborted();
+      const config = this.bots.config.externalDispatch;
+      const preference=permission.once?undefined:need(this.preference(bot));
+      if (permission.engine === 'acp' && (permission.once || permission.write || preference?.engine !== 'acp'))
+        throw new OperationError('approval-denied');
+      const source=preference?.source;
+      const connection = need(resolveEngine(this.providers,permission.engine,source,preference?.runtimeFingerprint));
+      const route = () => this.options(state,state.record({groupId:g.id,groupCreatedAt:g.createdAt}))
+        .find(r=>r.memberId===permission.memberId && r.engine===permission.engine && r.scope && r.scope===this.checks.get(permission.scope) && r.inherited!==permission.once && (!permission.write || r.writable));
+      const valid = () => {
+        try {return !state.stopped && !this.shutdown.signal.aborted && !!route() &&
+          resolveEngine(this.providers,permission.engine,source,preference?.runtimeFingerprint)?.generation===connection.generation;}catch{return false;}
+      };
+      const approved = route();
+      if (!approved) throw new OperationError('approval-denied');
+      const {directory} = approved;
+      const revision=need(this.bots.botSnapshot(bot.botId,bot.botCreatedAt)).updatedAt;
+      const kernel = need(this.bots.memoryOutlets).kernel;
+      const policy = [kernel.epoch, kernel.policyRevision, statSync(directory,{bigint:true}).ino];
+      const binding=digest([permission,connection.generation]);
+      const verify=()=>{
+        combined.throwIfAborted();
+        if(!valid())throw new OperationError('conflict');
+      };
+      const old=this.leases.get(key);
+      if(old && (permission.once || old.binding!==binding || old.thread.closed || !old.valid())) {
+        if(!await this.release(key,old))throw new OperationError('recovery-needed');
+      }
+      await this.recoverWrite(directory);
+      if(this.writes.has(directory)||this.occupied(directory))throw new OperationError('conflict');
+      if(permission.write)this.writes.add(directory);
+      let lease=this.leases.get(key),success=false;
+      try {
+        verify();
+        if(!lease) {
+          const thread=await this.open(connection,need(this.ctx.get('subprocess')),directory,
+            connection.model,config.chatTimeoutMs??180000,permission.write?'workspace-write':'read-only',config,combined);
+          lease={connectionId:connection.acp?.record.id,thread,group:g.id,bot,binding,valid,busy:true,controller};
+          this.leases.set(key,lease);
+        }
+        clearTimeout(lease.idle);
+        lease.controller=controller;
+        lease.busy=true;
+        const {thread}=lease;
+        const account=this.preference(bot)?.accountBinding;
+        const actual=digest([connection.acp?.live ? connection.generation : thread.email,thread.model]);
+        const files=connection.project?.directory===directory ? thread.instructionSources : [];
+        if(digest([this.nonce,route()?.scope,actual,...files])!==permission.scope || (!permission.once && account!==actual)) throw new OperationError('conflict');
+        await thread.validate();
+        verify();
+        const flow=need(this.bots.memoryOutlets);
+        if(lease.lineage)await flow.inherit(childId,flow.label(lease.lineage));
+        const envelope=flow.draft('external-dispatch',bot,childId,randomUUID(),{kind:'external',destination:connection.acp?.record.id??permission.engine??'codex'},
+          JSON.stringify({group:g.id,scope:permission.scope,directory,thread:thread.id,permission,text,files}));
+        const grant=flow.checker.grants.issue(envelope.binding,envelope.content);
+        const id=await flow.admit(envelope,grant,combined);
+        const run=await flow.dispatch(id,()=>{
+          verify();
+          const result=thread.send(text,combined,verify,undefined,onUsage,undefined,()=>{
+            verify();
+            if(!permission.write || kernel.blocked || policy[0]!==kernel.epoch || policy[1]!==kernel.policyRevision ||
+              this.bots.botSnapshot(bot.botId,bot.botCreatedAt)?.updatedAt!==revision) throw new OperationError('conflict');
+          });
+          void result.catch(()=>{});
+          return {result};
+        },combined,async()=>{verify();});
+        const result=await run.result;
+        combined.throwIfAborted();
+        if(result.state!=='completed'||!result.output.trim())throw new OperationError('unavailable');
+        const verifyPublish=async()=>{
+          verify();
+          const current=state.record({groupId:g.id,groupCreatedAt:g.createdAt});
+          if(kernel.blocked || policy[0]!==kernel.epoch || policy[1]!==kernel.policyRevision ||
+            realpathSync(directory)!==directory || statSync(directory,{bigint:true}).ino!==policy[2] ||
+            current.archived||current.membershipRevision!==g.membershipRevision ||
+            state.roots.get(g.id)?.agent.ctx.get('workingDirectory')?.get(need(state.roots.get(g.id)).agent.session)!==directory ||
+            this.bots.botSnapshot(bot.botId,bot.botCreatedAt)?.updatedAt!==revision)
+            throw new OperationError('conflict');
+        };
+        await verifyPublish();
+        success=await publish(result.output,thread.id,verifyPublish);
+        lease.lineage=childId;
+
+      } catch (error) {
+        // A failed open can report an unconfirmed child without returning a handle.
+        if (permission.write && !lease && error instanceof OperationError && error.code === 'dsh-bot/recovery-needed')
+          this.retiringWrites.set(directory, {});
+        throw error;
+      } finally {
+        if(lease) {
+          lease.busy=false;
+          if(!success || lease.retire || permission.once || permission.write || !valid()) {
+            const exited = await this.release(key,lease);
+            if (!exited && permission.write) this.retiringWrites.set(directory, { thread: lease.thread });
+          }
+          else {
+            const idle = lease;
+            idle.idle=setTimeout(()=>void this.release(key,idle),config.groupIdleMs??300000);
+          }
+        }
+        if (permission.write && !this.retiringWrites.has(directory)) this.writes.delete(directory);
+      }
+     }).finally(() => {
+      if (--lane.users === 0) this.lanes.delete(key);
+    });
+  }
+}

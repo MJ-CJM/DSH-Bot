@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { SessionListState, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
+import { useWorkStatus,workLabel,type WorkActions } from '../work-status.js';
 import { useEffect, useState } from 'react';
 import type { BotCatalog, BotCatalogEntry } from '../state.js';
 import { requiresRestart } from '../restart-required.js';
@@ -25,6 +26,7 @@ export interface BotSessionsSidebarInjected extends ChatLauncherActions {
     activity: Pick<ActivityCatalog, 'getSnapshot' | 'subscribe'>;
     workspaceCatalog: Context['workspaces']['list'];
   };
+  workStatus?:WorkActions;
   sessionLimit: number;
   onOpenSession(id: SessionId): Promise<void>;
   onManage(): void;
@@ -68,6 +70,7 @@ export function BotSessionsSidebar({
   useSessions,
   useCatalog,
   useActivity,
+  workStatus,
   useWorkspaceCatalog,
   sessionLimit,
   onStart,
@@ -86,6 +89,7 @@ export function BotSessionsSidebar({
   const restart = requiresRestart([snapshot.error, activity.error]);
   const workspaces = useWorkspaceCatalog((value) => value);
   const [open, setOpen] = useState(false);
+  const {rows:workRows}=useWorkStatus(workStatus,open?{topic:'team-overview'}:undefined,true);
   const catalogFailing = Boolean(snapshot.error);
   // The restart hint has no retry button, and an observer never reads by itself: poll while the
   // open list shows the failure, and release the lease once the catalog recovers or the list closes.
@@ -241,6 +245,7 @@ export function BotSessionsSidebar({
                 workspaces.archivedSessionIds,
                 workspaces.items,
               );
+              const summary=workRows?.find(r=>r.bot.botId===bot.id && r.bot.botCreatedAt===bot.createdAt);
               const botUnread = activity.bots.find((item) => item.botId === bot.id)?.unreadCount ?? 0;
               const limit = limits[bot.id] ?? sessionLimit;
               const expanded = !collapsed.has(bot.id);
@@ -265,6 +270,7 @@ export function BotSessionsSidebar({
                         {expanded ? '⌄' : '›'}
                       </span>
                       <BotIdentity bot={bot} size={28} disambiguate={entries.filter(entry => entry.bot.name === bot.name).length > 1} />
+                      {summary&&<small title={summary.engine+' · '+workLabel(summary,t)}>{workLabel(summary,t)}</small>}
                       {botUnread > 0 && (
                         <span
                           className={styles.unreadCount}

@@ -7,7 +7,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { auditArtifact, auditInstalled, sha256 } from '../p34-artifact.mjs';
 
 /** Real DSH Web profile and shipped Client; all data and credentials paths are isolated under .dsh-dev. */
-export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig = [], { offline = true, mockRoute, mockModel = true, artifactAudit, preserveProfile = false, compatArtifact, additionalBundles = [], seedProfile, nativeAccountHomes, hostTimeoutMs = 300000 } = {}) {
+export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig = [], { offline = true, mockRoute, localModelFixture = false, mockModel = true, artifactAudit, preserveProfile = false, compatArtifact, additionalBundles = [], seedProfile, nativeAccountHomes, hostTimeoutMs = 300000 } = {}) {
   const root = process.cwd(), commands = [], children = new Set(), profile = 'b4-browser';
   const env = { PATH: process.env.PATH, USER: nativeAccountHomes ? process.env.USER : 'synthetic', SHELL: process.env.SHELL,
     ...(process.env.DSH_BOT_DSH_BIN ? { DSH_BOT_DSH_BIN: process.env.DSH_BOT_DSH_BIN } : {}),
@@ -33,6 +33,15 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
   });
   env.DP_MOCK_PORT = String(server.address().port); env.DP_NETWORK_RECEIPT = resolve(dir, 'network-denials.jsonl');
   const endpoint = `http://127.0.0.1:${server.address().port}/capture`;
+  if (localModelFixture) {
+    assert.ok(mockRoute && !nativeAccountHomes && offline);
+    env.LOCAL_MODEL_API_KEY = 'isolated-acceptance';
+    await mkdir(resolve(env.HOME, '.qwen'), {recursive:true});
+    await writeFile(resolve(env.HOME,'.qwen/settings.json'),JSON.stringify({
+      security:{auth:{selectedType:'openai'}}, model:{name:'first'},
+      modelProviders:{openai:['first','second'].map(id=>({id,envKey:'LOCAL_MODEL_API_KEY',baseUrl:new URL(endpoint).origin+'/v1'}))}
+    }),{flag:'wx',mode:0o600});
+  }
   async function command(args, label, live = false) {
     const started = Date.now();
     const child = spawn(resolve(root, 'scripts/dsh'), args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });

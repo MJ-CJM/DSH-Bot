@@ -119,6 +119,11 @@ export const groupsSpec = {
       parameters: [param('group', groupKeySchema), param('input', groupSetConcurrencySchema)],
       result: codec('Group', groupRecordSchema),
     },
+    'dshBot.groups/inspectEngine': {
+      ...base, parameters:[param('group',groupKeySchema),param('scope',z.string().length(64))],
+      result:codec('EngineInspection',z.strictObject({ proof:z.string(), account:z.string(), model:z.string(),
+        source:z.enum(['local','bundled']),version:z.string() })),
+    },
     'dshBot.groups/view': {
       ...base,
       parameters: [param('group', groupKeySchema), param('page', groupPageSchema)],

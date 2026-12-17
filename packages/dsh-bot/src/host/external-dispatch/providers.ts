@@ -1,11 +1,20 @@
+import { CodexRuntimeResolver, type Runtime } from './runtime.js';
+import type { RuntimeSource } from '../../shared/external-dispatch.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { SubagentProvider, SubagentRuntime } from '@deepseek-ai/dsh-subagent';
-import { executorIds, type Executor } from '../../shared/external-dispatch.js';
+import { executorIds, type Executor, type ConnectorDiagnostic } from '../../shared/external-dispatch.js';
 import { mountOfficial, type OfficialBinding } from './official.js';
 
 export type ProviderVerification = (id: Executor, provider: SubagentProvider) => string | undefined;
 
+export function resolveEngine(providers: DispatchProviders, engine: Executor = 'codex', source?:RuntimeSource,option?:string): Runtime | undefined {
+  return engine === 'codex' ? providers.codexChat(source)
+    : source === 'local' ? providers.runtime.products.get(engine,option) : undefined;
+}
+
 export class DispatchProviders {
+  private issues = new Map<Executor, ConnectorDiagnostic>();
+  private productGeneration=new Map<Executor,string>();
   private bindings = new Map<Executor, OfficialBinding>();
   private releases = new Map<Executor, () => unknown>();
   private mounting?: Promise<void>;
@@ -13,7 +22,8 @@ export class DispatchProviders {
   constructor(private native: () => SubagentRuntime | undefined,
     private verification: ProviderVerification = () => undefined) {}
   mount(ctx: Context, config: { codexModel?: string; claudeCodeModel?: string }, refresh = false) {
-    if (refresh && !this.closed) {
+    const changed = (['opencode','claude-code'] as const).some(id=>this.productGeneration.get(id)!==this.runtime.products.get(id)?.generation);
+    if ((refresh || (this.mounting && changed)) && !this.closed) {
       // Retry missing registrations without disturbing a live, attested object.
       const previous = this.mounting;
       this.mounting = previous?.then(() => this.mountMissing(ctx, config)) ?? this.mountMissing(ctx, config);
@@ -23,15 +33,20 @@ export class DispatchProviders {
   }
   private mountMissing(ctx: Context, config: { codexModel?: string; claudeCodeModel?: string }) {
     return Promise.all(executorIds.map(async id => {
-      if (this.closed || this.bindings.has(id)) return;
+      const product=this.runtime.products.get(id);
+      if (this.productGeneration.has(id) && this.productGeneration.get(id)!==product?.generation) this.bindings.delete(id);
+      if (this.closed || this.bindings.has(id) || (id !== 'codex' && id !== 'claude-code' && !this.runtime.products.has(id))) return;
       try {
         const releasePrevious = this.releases.get(id);
         if (releasePrevious) { await releasePrevious(); this.releases.delete(id); }
         if (this.closed) return;
         const release = await mountOfficial(ctx, id, (id === 'codex' ? config.codexModel : config.claudeCodeModel)?.trim() || undefined, value => {
-          if (value && !this.closed) this.bindings.set(id, value);
+          if (value && !this.closed) {
+            if(product)this.productGeneration.set(id,product.generation);
+            this.bindings.set(id, value);
+          }
           else this.bindings.delete(id);
-        });
+        }, issue => this.issues.set(id, issue),product);
         if (release) this.releases.set(id, release);
       } catch { ctx.logger.warn('[dsh-bot] Official dispatch connector unavailable', { id }); }
     })).then(() => {});
@@ -45,6 +60,8 @@ export class DispatchProviders {
   }
   lookup(id: Executor) {
     const official = this.bindings.get(id);
+    if(this.productGeneration.has(id) && this.productGeneration.get(id)!==this.runtime.products.get(id)?.generation)
+      return {status:'unverified' as const};
     if (official) return { status: 'verified' as const, ...official };
     const provider = this.native()?.getProvider(id);
     if (!provider) return { status: 'absent' as const };
@@ -53,6 +70,13 @@ export class DispatchProviders {
       return { status: 'unverified' as const };
     return { status: 'verified' as const, provider, generation, version: undefined, mode: undefined, model: undefined };
   }
-  codexChat() { return this.bindings.get('codex'); }
-  list() { return executorIds.map(executor => ({ executor, status: this.lookup(executor).status })); }
+  readonly runtime = new CodexRuntimeResolver();
+  codexChat(source?:RuntimeSource) { return this.runtime.get(source); }
+  get checked() { return !!this.mounting; }
+  list() {
+    return executorIds.filter(id=>id==='codex'||id==='claude-code'||this.runtime.products.has(id)).map(executor => {
+      const { status,version } = this.lookup(executor);
+      return { executor, status, version, diagnostic: status === 'verified' ? undefined : this.issues.get(executor) };
+    });
+  }
 }

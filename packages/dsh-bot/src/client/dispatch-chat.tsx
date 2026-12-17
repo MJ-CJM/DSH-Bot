@@ -4,23 +4,23 @@ import type { ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conv
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
-import { codexChatTask } from '../shared/codex-chat-task.js';
+import { directedTask } from '../shared/codex-chat-task.js';
 import { ExternalDispatchPanel, type DispatchActions } from './components/ExternalDispatch.js';
 import type { BotCatalog } from './state.js';
 
-interface Draft { messageId: string; task: string }
+interface Draft { executor: import('../shared/external-dispatch.js').Executor; messageId: string; task: string }
 declare module '@deepseek-ai/dsh-client-ui-chat/client' {
   interface ChatNodeDataMap { 'bot-codex-dispatch': Draft }
 }
 const definition: ConversationNodeDefinition<Draft> = {
   kind: 'bot-codex-dispatch', target: 'chat',
-  match: e => e.type === 'user/message' && isAppendSurfaceEvent(e) && codexChatTask(e.data)
+  match: e => e.type === 'user/message' && isAppendSurfaceEvent(e) && directedTask(e.data)
     ? { id: String(e.data.id), role: 'start' } : null,
   start: (_, { event }) => {
     if (event.type !== 'user/message') throw new Error('Expected a human message');
-    const task = codexChatTask(event.data);
+    const task = directedTask(event.data);
     if (!task) throw new Error('Missing Codex task');
-    return { messageId: String(event.data.id), task };
+    return { messageId: String(event.data.id), task:task.text,executor:task.executor };
   },
   update: context => context.state,
   buildViewNode: c => !c.state ? null : {
@@ -37,7 +37,7 @@ export function registerDispatchChatCard(ctx: Context, bots: BotCatalog, actions
           const { bot, historical } = useTurnOwner(bots, actions, sessionId, undefined, node.data.messageId);
           if (!bot) return null;
           return <ExternalDispatchPanel key={JSON.stringify([bot.id,bot.createdAt,sessionId,node.data.messageId])}
-            bot={bot} historical={historical} sessionId={sessionId} initialTask={node.data.task} messageId={node.data.messageId} actions={actions} t={t} />;
+            bot={bot} historical={historical} sessionId={sessionId} initialTask={node.data.task} directed={node.data.executor} messageId={node.data.messageId} actions={actions} t={t} />;
         });
       yield scope.uiConversation.events.register(definition);
     }, 'dsh-bot: dispatch message card')), 'dsh-bot: dispatch chat slot');

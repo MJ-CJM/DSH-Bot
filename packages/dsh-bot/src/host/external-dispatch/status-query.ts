@@ -1,11 +1,11 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import type { DispatchRow } from '../../shared/external-dispatch.js';
+import { executorNames, type Executor, type DispatchRow } from '../../shared/external-dispatch.js';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import type { DshBotRegistry } from '../registry.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 
-type Query = { language: 'en' | 'zh'; scope: 'any' | 'delegated' | 'chat'; latest: boolean };
+type Query = { engine?:Executor; language: 'en' | 'zh'; scope: 'any' | 'delegated' | 'chat'; latest: boolean };
 type Message = { source: { kind: string }; content: readonly { type: string; text?: string }[] };
 
 /** Match a complete human question only. No task parameters or trailing instructions. */
@@ -36,30 +36,44 @@ export function codexStatusQuery(message: Message): Query | undefined {
     latest: /latest|last|most recent/u.test(subject) };
 }
 
+export function engineStatusQuery(message:Message):Query|undefined {
+  const text=message.content[0]?.text;
+  if (!text || text.length>160 || message.content.length!==1) return;
+  const named=/(?:claude[ -]?code|opencode)/iu.exec(text);
+  if (!named) return codexStatusQuery(message);
+  const engine=named[0].toLowerCase()==='opencode'?'opencode':'claude-code';
+  const query=codexStatusQuery({...message,content:[{...message.content[0],type:message.content[0]?.type??'',text:text.replace(named[0],'Codex')}]});
+  if(query)return {...query,engine};
+}
+
 type Candidate = Pick<DispatchRow, 'createdAt' | 'state'> & { chat: boolean; resolved: boolean };
 
 /** A receipt is evidence of the last persisted state only. Never probe a provider from a status question. */
 export function codexStatusReply(query: Query, agent: Agent, registry: DshBotRegistry, bot: BotKey): string {
   const strings = query.language === 'zh' ? zh.ui : en.ui;
-  const unavailable = strings['statusQuery.unavailable'];
+  const executor=query.engine??'codex';
+  const name=(value:string)=>value.replaceAll('Codex',executorNames[executor]);
+  const unavailable = name(strings['statusQuery.unavailable']);
   try {
     const record = registry.botSnapshot(bot.botId, bot.botCreatedAt), kernel = registry.memoryKernel;
     if (!registry.config.externalDispatch.enabled || record?.createdAt !== bot.botCreatedAt ||
-        record.id !== bot.botId || !record.allowedExecutors?.includes('codex') || !kernel ||
+        record.id !== bot.botId || !kernel ||
         !registry.mainSessions?.isBoundLiveMain(bot.botId, bot.botCreatedAt, agent)) return unavailable;
     kernel.assertOwnership();
     kernel.assertReadable();
     if (kernel.blocked) return unavailable;
+    const delegated = record.allowedExecutors?.includes(executor);
+    if (!delegated && query.scope === 'delegated') return unavailable;
     const recent: Candidate[] = [];
     for (const [, row] of kernel.domain.table('external_dispatches').entries()) {
-      if (row.executor !== 'codex' || !sameBot(row.bot, bot) || row.sessionId !== agent.session.id ||
+      if ((!row.chatId && !delegated) || row.group || row.executor !== executor || !sameBot(row.bot, bot) || row.sessionId !== agent.session.id ||
           row.memoryEpoch !== kernel.epoch || (query.scope !== 'any' && (query.scope === 'chat') !== !!row.chatId)) continue;
       recent.push({ chat: !!row.chatId, state: row.state, createdAt: row.createdAt, resolved: row.resolvedAt !== undefined });
       recent.sort((a, b) => b.createdAt - a.createdAt);
       if (recent.length > 3) recent.pop();
     }
     const newest = recent[0];
-    if (!newest) return strings['statusQuery.empty'];
+    if (!newest) return !delegated && query.scope === 'any' ? unavailable : name(strings['statusQuery.empty']);
     const candidates = query.latest ? recent.filter(r => r.createdAt === newest.createdAt) : recent;
     const clock = new Intl.DateTimeFormat(query.language === 'zh' ? 'zh-CN' : 'en-US', { dateStyle: 'short', timeStyle: 'medium' });
     const lines = candidates.map(item => {
@@ -70,7 +84,7 @@ export function codexStatusReply(query: Query, agent: Agent, registry: DshBotReg
           ? strings['statusQuery.provisional'].replace('{state}', status) : status;
       return '- ' + kind + ' · ' + clock.format(item.createdAt) + ' · ' + label;
     });
-    return [strings[candidates.length > 1 ? 'statusQuery.multiple' : 'statusQuery.single'], lines.join('\n'),
-      strings['statusQuery.evidence']].join('\n\n');
+    return name([strings[candidates.length > 1 ? 'statusQuery.multiple' : 'statusQuery.single'], lines.join('\n'),
+      strings['statusQuery.evidence']].join('\n\n'));
   } catch { return unavailable; }
 }

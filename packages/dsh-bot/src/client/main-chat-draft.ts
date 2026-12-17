@@ -1,3 +1,4 @@
+import { executionAllowed } from '../shared/external-dispatch.js';
 import { hasOperationCode } from '../shared/operation-errors.js';
 import type { BotRecord } from '../shared/schema.js';
 import type { DispatchPage, DispatchRow } from '../shared/external-dispatch.js';
@@ -18,7 +19,7 @@ export interface ChatDraft {
 export interface Quotation { id: string; excerpt: string }
 export function canQuote(row: DispatchRow, bot: BotRecord, sessionId: string) {
   return row.state === 'completed' && !!row.output && row.sessionId === sessionId &&
-    row.bot.botId === bot.id && row.bot.botCreatedAt === bot.createdAt && bot.allowedExecutors?.includes(row.executor);
+    row.bot.botId === bot.id && row.bot.botCreatedAt === bot.createdAt && executionAllowed(bot, row);
 }
 export function quotationSource(page: DispatchPage, bot: BotRecord, sessionId: string, value: Quotation) {
   if (!value.excerpt.trim() || page.historical || page.sessionId !== sessionId) return;
@@ -65,8 +66,10 @@ export function lastOperation(rows: readonly { chatId?: string; operationId?: st
   return rows.filter(row => row.chatId === target && row.operationId)
     .sort((a, b) => (b.timelineOrder ?? b.createdAt) - (a.timelineOrder ?? a.createdAt))[0]?.operationId ?? '';
 }
-export async function payloadFingerprint(text: string, quote?: Quotation) {
-  const bytes = new TextEncoder().encode(JSON.stringify([text, quote?.id, quote?.excerpt]));
+export async function payloadFingerprint(text: string, quote?: Quotation, omit?: string[]) {
+  const parts = [text, quote?.id, quote?.excerpt];
+  if (omit?.length) parts.push(JSON.stringify(omit));
+  const bytes = new TextEncoder().encode(JSON.stringify(parts));
   const hash = await crypto.subtle.digest('SHA-256', bytes);
   return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join('');
 }

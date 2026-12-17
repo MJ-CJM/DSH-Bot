@@ -129,3 +129,55 @@ it.each(['unknown', 'failed', 'stopped'] as const)('reports %s independently fro
     expect(details.textContent).not.toContain('dispatch.completed');
   }
 });
+
+it.each([['opencode','OpenCode'],['claude-code','Claude Code'],['codex','Codex']] as const)(
+  'uses the recorded %s executor on the timeline after switching back to DSH',async(executor,label)=>{
+    const {el}=await show([{...chat,executor,startsMainChat:true}]);
+    const reply=requireValue(el.querySelector('[data-bot-main-chat-reply]'));
+    expect(reply.textContent).toContain(label);
+    if(executor!=='codex')expect(reply.textContent).not.toContain('Codex');
+  });
+
+it('shows the Codex extension notice only while the single-task form targets Codex', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const el = document.createElement('div');
+  const root = createRoot(el);
+  const page: DispatchPage = {
+    kind: 'dispatch', online: true, enabled: true, sessionId: 'main', previewChars: 60, rows: [],
+    connections: [
+      { executor: 'codex', status: 'verified', version: '0.3.0-rc.2' },
+      { executor: 'opencode', status: 'verified', version: '0.3.0-rc.2' },
+    ],
+  };
+  const actions: DispatchActions = { request: async () => page, allow: async () => {}, watch: () => () => {} };
+  try {
+    await act(async () => root.render(<ExternalDispatchPanel
+      bot={{ ...owner, allowedExecutors: ['codex', 'opencode'] }} sessionId="main" actions={actions} t={key => key} />));
+    const select = requireValue(el.querySelector('select'));
+    expect(el.textContent).toContain('dispatch.extension');
+    await act(async () => {
+      select.value = 'opencode';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+    });
+    expect(el.textContent).toContain('dispatch.isolated');
+    expect(el.textContent).not.toContain('dispatch.extension');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it('labels the handoff using only acknowledged context on the first reply', async () => {
+  const first = { ...chat, startsMainChat:true, historyCount:3, materials:{ role:true, instructions:true, skills:0, cumulative:0 } };
+  const f = await show([first]);
+  const boundary = () => f.el.querySelector('[data-bot-main-chat-context]')?.textContent;
+  expect(boundary()).toBe('timeline.newContext');
+  const delivered = { ...first, turnId:'received' };
+  await f.refresh([delivered]);
+  expect(boundary()).toBe('timeline.withHistory');
+  await f.refresh([{ ...delivered, historyCount:0 }]);
+  expect(boundary()).toBe('timeline.profileOnly');
+  await f.refresh([{ ...delivered, historyCount:0, memoryCount:1 }]);
+  expect(boundary()).toBe('timeline.noHistory');
+  await f.refresh([{ ...delivered, startsMainChat:false }]);
+  expect(boundary()).toBeUndefined();
+});

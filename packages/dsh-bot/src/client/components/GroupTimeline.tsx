@@ -1,4 +1,5 @@
 /** biome-ignore-all lint/a11y/noNoninteractiveTabindex: The scrollable log must be reachable for keyboard users. */
+import { executorNames } from '../../shared/external-dispatch.js';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconChevronDownOutlineRegular, ImageLightbox, MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -88,6 +89,7 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
     {m.speaker && <BotAvatar bot={{ id: m.speaker.bot.botId, avatar: m.speaker.avatar,
       avatarColor: m.speaker.avatarColor, avatarVariant: m.speaker.avatarVariant }} size={28} label={m.speaker.name} />}
     <strong className={styles.messageAuthor} title={author}>{author}</strong>
+    {m.executor && <small>{executorNames[m.executor]}</small>}
     {m.relayReply && <small data-group-relay-author={m.speaker?.bot.botId}>{t('groups.relay.author')}</small>}
     {m.guestReply && <small data-group-guest-author={m.speaker?.bot.botId}>{t('groups.guest.author')}</small>}
   </>;

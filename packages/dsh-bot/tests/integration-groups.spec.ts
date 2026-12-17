@@ -1,3 +1,4 @@
+import { engines } from '../src/host/groups/engines.js';
 import { need } from '../src/host/common/operations.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -1906,3 +1907,35 @@ describe('member management — durable intent, exact audience and safe removal'
     } finally { await x.close(); }
   });
 });
+
+it.each(['native', 'stale-proof', 'removed', 'dsh-override'])('revalidates group engine grants before admission (%s)', mode =>
+  withIntegrations(async f => {
+    const s = await fixture(f);
+    try {
+      const g = await s.createGroup(), key = groupKey(g);
+      const memberId = need((await s.groups.view(key)).members[0]).id;
+      engines.set(f.registry, {
+        inherits: () => false,
+        options: () => mode === 'removed' || mode === 'native' ? [] : [{
+          memberId, inherited: mode !== 'dsh-override', engine: 'opencode', scope: 'new-binding',
+          writable: false, directory: f.root,
+        }],
+        approved: () => mode === 'dsh-override', invalidate: async () => {}, close: async () => {},
+      } as never);
+      const result = s.groups.send(key, {
+        operationId: 'stale-1', text: 'Review my changes', expectedMembershipRevision: g.membershipRevision,
+        memberIds: [memberId], ...(mode === 'native' ? {} : {
+          engines: [{ engine: 'opencode' as const, memberId, scope: 'previous-binding', write: false, instructions: false }],
+        }),
+      });
+      if (mode === 'native') {
+        await result;
+        await s.settle(g);
+        expect(s.calls).toHaveLength(1);
+      } else {
+        await expect(result).rejects.toThrow('approval-denied');
+        expect(s.calls).toHaveLength(0);
+        expect((await s.groups.view(key)).turns).toHaveLength(0);
+      }
+    } finally { engines.delete(f.registry); await s.close(); }
+  }));

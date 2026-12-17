@@ -18,6 +18,27 @@ const initial: DispatchPage = { enabled: true, online: true, kind: 'dispatch', s
 const cleanup: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of cleanup.splice(0)) await fn(); sessionStorage.clear(); });
 
+it('recovers the first engine read without dispatching and cancels retries when detached', async () => {
+  vi.useFakeTimers();
+  const request = vi.fn<DispatchActions['request']>().mockRejectedValueOnce(new Error('starting')).mockResolvedValue(initial);
+  const actions: DispatchActions = { request, watch: () => () => {}, allow: async () => {} };
+  const store = mainChatState(actions, owner, 'main');
+  let stop = store.subscribe(() => {});
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    expect(store.get().failed).toBeUndefined();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.get().page?.sessionId).toBe('main');
+    stop();
+    request.mockRejectedValue(new Error('unavailable'));
+    stop = store.subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    stop();
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(request.mock.calls.map(([, op]) => op.op)).toEqual(['list', 'list', 'list']);
+  } finally { stop(); vi.useRealTimers(); }
+});
+
 async function show(page = initial, historical = false, copies = 1) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   let next = page;

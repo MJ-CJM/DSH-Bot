@@ -576,3 +576,37 @@ test('reply assembly without initialized tools preserves its public shape withou
     expect(observed).toEqual([{ phase: 'draft', same: false, tools: [] }, { phase: 'reply', same: true }]);
   } finally { await f.service.close(); }
 });
+
+test.each(['codex','opencode'])('one scoped %s reply with a verified progress receipt and no native fallback', async engine => {
+  const {peerEngines} = await import('../src/host/external-dispatch/peer.js');
+  const f = fixture();
+  f.scope.workId = 'peer:exchange';
+  f.scope.text = '进度如何？';
+  const bot = {botId:'beta',botCreatedAt:2};
+  const preference = {bot,engine,id:'first'};
+  const kernel = {epoch:1,policyRevision:2,domain:{table:()=>({get:()=>preference})}};
+  const flow = {kernel,inherit:vi.fn(async()=>{}),draft:()=>({label:{}}),checker:{check:()=>{}},
+    admit:async()=> 'ticket',dispatch:async(_id:string,fn:()=>unknown)=>fn()};
+  Object.assign(f.registry,{memoryKernel:kernel,memoryOutlets:flow});
+  Object.assign(f.registry.config,{messagingEnabled:true});
+  Object.assign(f.ctx.get('dshBotMessaging') ?? {},{peerResult:async()=>({status:'completed',content:'secret old report'})});
+  const run = vi.fn(async (input: {prompt:string;start():void})=>{
+    input.start();
+    return {text:'verified peer reply',usage:{totalTokens:10}};
+  });
+  peerEngines.set(f.registry.config,{run} as never);
+  const args = {topic:'progress',content:'PRIVATE_UNAUTHORIZED'};
+  const prepared = await f.service.prepare(f.owner,'beta','peer-call',args,f.controller.signal);
+  const invoke = ()=>f.service.execute(prepared,args,f.controller.signal);
+  const [value,again] = await Promise.all([invoke(),invoke()]);
+  expect(again).toEqual(value);
+  expect(value).toMatchObject({status:'completed',result:'verified peer reply',engine:engine==='codex'?'Codex':'OpenCode'});
+  expect(run).toHaveBeenCalledOnce();
+  const prompt = run.mock.calls.at(0)?.[0].prompt;
+  expect(prompt).toContain('"previousSharedExchange":"completed"');
+  expect(prompt).not.toMatch(/PRIVATE_UNAUTHORIZED|secret old report/u);
+  expect(f.startActivation).not.toHaveBeenCalled();
+  expect(f.projectScoped).toHaveBeenCalledTimes(2);
+  expect(f.projectScoped).toHaveBeenLastCalledWith(expect.objectContaining({peerEngine:value.engine,peerUsage:{totalTokens:10}}));
+  await f.service.close();
+});

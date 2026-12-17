@@ -95,7 +95,8 @@ it('filters by exact incarnation, permission and memory epoch before counting, w
 
 it('requires Bot identity for direct lookup, rechecks access, reads only the requested row and rejects extra fields', () => {
   const row = receipt(0, { chatId: randomUUID(), timelineCommandId: 'cmd' });
-  const f = fixture([row, receipt(1)]);
+  const task = receipt(0);
+  const f = fixture([row, task, receipt(1)]);
   const direct = { ...query, bot: row.bot, id: row.id };
   expect(capabilityRequest.parse(direct)).toEqual(direct);
   for (const invalid of [{ ...query, id: row.id }, { ...query, limit: 101 }, { ...query, cursor: '0' },
@@ -107,5 +108,6 @@ it('requires Bot identity for direct lookup, rechecks access, reads only the req
   expect(f.service.summary({ ...direct, bot: key(1) }).rows).toEqual([]);
   expect(f.entries).not.toHaveBeenCalled();
   requireValue(f.records.get('bot-0')).allowedExecutors = [];
-  expect(f.service.summary(direct).rows).toEqual([]);
+  expect(f.service.summary(direct).rows).toMatchObject([{ chat: true, timelineCommandId: 'cmd' }]);
+  expect(f.service.summary({ ...direct, id:task.id }).rows).toEqual([]);
 });

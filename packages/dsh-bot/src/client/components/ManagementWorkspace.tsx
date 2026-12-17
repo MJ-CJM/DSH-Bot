@@ -1,3 +1,5 @@
+import { EngineManager } from './EngineManager.js';
+import type { DispatchActions } from './ExternalDispatch.js';
 import { RetainedPanel } from './RetainedPanel.js';
 import { useId, useState, useSyncExternalStore } from 'react';
 import { SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -23,9 +25,10 @@ function NotificationLabel({ actions, t }: { actions: IntegrationActions } & Pro
   return <>{t('notifications.notifications')}{snapshot.unread > 0 && <span role="status" aria-label={t('notifications.unread')}><WhaleGlyph size={14} />{snapshot.unread}</span>}</>;
 }
 
-type Tab = 'records' | 'connectors' | 'notifications' | 'routines' | 'collaboration' | 'im';
+type Tab = 'engines' | 'records' | 'connectors' | 'notifications' | 'routines' | 'collaboration' | 'im';
 const noSubscribe = () => () => {};
 export function ManagementWorkspace({
+  engines,
   management,
   integrations,
   routines,
@@ -38,7 +41,7 @@ export function ManagementWorkspace({
 }: Pick<
   BotsPageInjected,
   'management' | 'integrations' | 'routines' | 'collaboration' | 'createMemoryPanel' | 'onOpenSession'
-> & { bots: BotRecord[]; initialBot?: BotRecord } & PropsLocale<'dsh-bot'>) {
+> & { engines?:DispatchActions['engines']; bots: BotRecord[]; initialBot?: BotRecord } & PropsLocale<'dsh-bot'>) {
   const selection = useBotSelection(bots, initialBot);
   const imInstalled = useSyncExternalStore(
     collaboration?.im.subscribe ?? noSubscribe,
@@ -46,6 +49,7 @@ export function ManagementWorkspace({
     () => false,
   );
   const navigation = useSettingsNavigation(t);
+  const enginesNavigation = useSettingsNavigation(t);
   const uid = useId();
   const identity = selection.bot ? `${selection.bot.id}:${selection.bot.createdAt}` : 'none';
   const guardedSelection = {
@@ -59,6 +63,7 @@ export function ManagementWorkspace({
     integrations ? 'connectors' : management ? 'records' : routines ? 'routines' : 'collaboration',
   );
   const labels = {
+    engines:'engine.settings',
     records: 'manage.memoryTools',
     connectors: 'connectors.connectors',
     notifications: 'notifications.notifications',
@@ -69,6 +74,7 @@ export function ManagementWorkspace({
   const tabs: Tab[] = [
     ...(management ? (['records'] as const) : []),
     ...(integrations ? (['connectors', 'notifications'] as const) : []),
+    ...(engines ? (['engines'] as const) : []),
     ...(routines || management ? (['routines'] as const) : []),
     ...(collaboration ? (['collaboration'] as const) : []),
     // IM is only a status page until a compatible dsh-im is installed; hide it otherwise.
@@ -80,15 +86,26 @@ export function ManagementWorkspace({
     <SettingsDrafts.Provider value={navigation.registry}>
     <SettingsBotContext.Provider value={guardedSelection}>
     <section aria-label={t('manage.navigation')} className={settingsStyles.workspace}>
-      <ManagementHeader title={t('settings.botContext')} contextSelector
-        selector={{ bots, value: selection.bot?.id ?? '', onChange: selection.select }} t={t} />
-      {!selection.bot && <p role="status">{t(bots.length ? 'settings.botUnavailable' : 'settings.noBots')}</p>}
+      {tab!=='engines'&&<ManagementHeader title={t('settings.botContext')} contextSelector
+        selector={{ bots, value: selection.bot?.id ?? '', onChange: selection.select }} t={t} />}
+      {tab!=='engines'&&!selection.bot && <p role="status">{t(bots.length ? 'settings.botUnavailable' : 'settings.noBots')}</p>}
       <div className={settingsStyles.tabStrip}>
-        <SegmentedTabs label={t('manage.navigation')} value={tab} onChange={setTab}
+        <SegmentedTabs label={t('manage.navigation')} value={tab} onChange={value => {
+          // Only the global engine editor unmounts on a tab change. Retained editors
+          // clear secret inputs on blur while keeping their non-secret drafts.
+          if (tab === 'engines' && value !== tab) enginesNavigation.leave(() => setTab(value));
+          else setTab(value);
+        }}
           items={tabs.map(key => ({ value: key, id: `${uid}-${key}`, panelId: `${uid}-${key}-panel`,
             label: key === 'notifications' && integrations ? <NotificationLabel actions={integrations} t={t} /> : t(labels[key]),
           })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Tab>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Tab>[]]} />
       </div>
+      {engines && tab==='engines'&&<div role="tabpanel" id={uid+'-engines-panel'} aria-labelledby={uid+'-engines'}>
+        <SettingsDrafts.Provider value={enginesNavigation.registry}>
+          <EngineManager request={engines} t={t} />
+        </SettingsDrafts.Provider>
+        {enginesNavigation.confirmation}
+      </div>}
       <div key={identity} data-settings-bot={identity}>
       {management && (
         <RetainedPanel active={tab === 'records'} id={`${uid}-records-panel`} labelledBy={`${uid}-records`}>

@@ -2,6 +2,7 @@ import { z } from 'zod';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ISessions, SessionBinding, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
+import { engineName } from '../shared/external-dispatch.js';
 import type { GroupDelivery, GroupTurn, GroupView } from '../shared/groups.js';
 
 const count = z.number().finite().nonnegative();
@@ -10,14 +11,22 @@ const usageSchema = z.object({ uncachedInputTokens: count, cacheReadTokens: coun
 const modelSchema = z.object({ provider: z.string(), model: z.string() });
 const modelSelectionSchema = z.object({ lastUsed: modelSchema.nullable(), next: modelSchema.nullable() });
 const pressureSchema = z.object({ projectedTokens: count.optional(), pressureTokens: count.optional(), contextWindow: count.positive().optional() });
-export type Usage = z.output<typeof usageSchema>;
+export type Usage = z.output<typeof usageSchema> & { cacheUnreported?: true };
+export const deliveryEngine = (row: GroupDelivery) => row.codex ? engineName(row.codex) : 'DSH';
 export interface ChildStatistics {
   state: 'loading' | 'ready' | 'unavailable';
   activity?: z.output<typeof activitySchema>;
-  usage?: Usage;
+  usage?: Usage & { reasoningTokens?: number };
+  codex?: boolean;
   pressure?: z.output<typeof pressureSchema>;
   binding?: SessionBinding;
   modelSelection?: z.output<typeof modelSelectionSchema>;
+}
+export function codexStatistics(delivery: GroupDelivery): ChildStatistics {
+  const usage = delivery.codexUsage;
+  if (!usage) return { state: delivery.state === 'running' ? 'loading' : 'unavailable', codex: true };
+  return { state: 'ready', codex: true, usage,
+    pressure: { projectedTokens: usage.contextUsed, contextWindow: usage.contextWindow } };
 }
 export const loadingStatistics: ChildStatistics = { state: 'loading' };
 const parsed = <T>(schema: z.ZodType<T>, value: unknown): T | undefined => {
@@ -33,8 +42,15 @@ export function readStatistics(binding: SessionBinding): ChildStatistics {
 export const tokenTotal = (usage: Usage) => usage.uncachedInputTokens + usage.cacheReadTokens + usage.cacheWriteTokens + usage.outputTokens;
 export const cachePercent = (usage: Usage) => {
   const input = tokenTotal(usage) - usage.outputTokens;
-  return input > 0 ? usage.cacheReadTokens / input * 100 : undefined;
+  return !usage.cacheUnreported && input > 0 ? usage.cacheReadTokens / input * 100 : undefined;
 };
+// A real but small share of a large context window must not display as zero.
+export function formatUsagePercent(value: number, locale?: string) {
+  const bounded = Math.max(0, Math.min(100, value));
+  const tiny = bounded > 0 && bounded < 0.01;
+  const text = (tiny ? 0.01 : bounded).toLocaleString(locale, { maximumFractionDigits: bounded < 1 ? 2 : 1 });
+  return tiny ? '<' + text : text;
+}
 export const contextPercent = (snapshot: Pick<ChildStatistics, 'modelSelection' | 'pressure'>) => {
   const last = snapshot.modelSelection?.lastUsed, next = snapshot.modelSelection?.next;
   if (last && next && (last.provider !== next.provider || last.model !== next.model)) return undefined;
@@ -50,10 +66,24 @@ export function aggregateStatistics(rows: ChildStatistics[]) {
     reported: usages.filter(row => tokenTotal(row) > 0).length,
     usage: usages.length ? usages.reduce((a, b) => ({ uncachedInputTokens: a.uncachedInputTokens + b.uncachedInputTokens,
       cacheReadTokens: a.cacheReadTokens + b.cacheReadTokens, cacheWriteTokens: a.cacheWriteTokens + b.cacheWriteTokens,
-      outputTokens: a.outputTokens + b.outputTokens })) : undefined,
+      outputTokens: a.outputTokens + b.outputTokens,
+      ...(a.cacheUnreported || b.cacheUnreported ? { cacheUnreported: true as const } : {}) })) : undefined,
     activity: activities.length ? { turns: activities.reduce((n, row) => n + row.turns, 0), steps: activities.reduce((n, row) => n + row.steps, 0) } : undefined,
     activityComplete: activities.length === rows.length,
   };
+}
+
+/** Reuse the already deduplicated and authorized readings in display order. */
+export function statisticsByEngine(rows: Array<{ delivery: GroupDelivery }>, values: ChildStatistics[]) {
+  const groups = new Map<string, ChildStatistics[]>();
+  rows.forEach(({ delivery }, i) => {
+    if (['pending', 'starting'].includes(delivery.state) || (!delivery.codex && !delivery.childSessionId)) return;
+    const name = deliveryEngine(delivery);
+    const items = groups.get(name) ?? [];
+    items.push(values[i] ?? loadingStatistics);
+    groups.set(name, items);
+  });
+  return [...groups].map(([name, items]) => ({ name, count: items.length, ...aggregateStatistics(items) }));
 }
 
 /** Receipts are not workers. Reject a child claimed by different questions/members. */
@@ -79,7 +109,7 @@ export function groupStatisticsWorkers(view: Pick<GroupView, 'deliveries' | 'tur
   const active = new Set(view.turns.filter(turn => ACTIVE_TURN.includes(turn.state)).map(turn => turn.id));
   const rows = new Map<string, { delivery: GroupDelivery; childId: string; live: boolean }>();
   for (const delivery of view.deliveries) {
-    const childId = delivery.childSessionId;
+    const childId = delivery.codex ? 'codex:' + delivery.id : delivery.childSessionId;
     if (!childId || isMessageReceipt(delivery) || delivery.joinedDeliveryId || ['pending', 'starting'].includes(delivery.state) || rows.has(childId)) continue;
     rows.set(childId, { delivery, childId, live: active.has(delivery.turnId) || ['running', 'unknown'].includes(delivery.state) });
   }

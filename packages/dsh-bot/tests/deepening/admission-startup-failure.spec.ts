@@ -68,6 +68,15 @@ describe('MemoryAdmission permanent startup failure', () => {
     await expect(consume(stream(listeners)(foreign(), respond))).rejects.toThrow('Memory admission blocked');
   });
 
+  it('keeps unrelated sessions usable when startup rollback closes before reporting failure', async () => {
+    const { ctx, listeners } = stubCtx('standard');
+    const admission = new MemoryAdmission(ctx);
+    await admission.close();
+    admission.markStartupFailed();
+    await consume(stream(listeners)(foreign(), respond));
+    expect(admission.denied).toBe(0);
+  });
+
   it('gates again once stopped, even after a permanent startup failure', async () => {
     const { ctx, listeners } = stubCtx();
     const admission = new MemoryAdmission(ctx);

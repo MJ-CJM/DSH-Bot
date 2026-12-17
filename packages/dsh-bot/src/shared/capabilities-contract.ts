@@ -1,3 +1,4 @@
+import { acpOperation, engineDirectory } from './acp.js';
 import { dispatchOperation, dispatchPage } from './external-dispatch.js';
 import { dispatchSummaryPage, dispatchSummaryRequest } from './dispatch-summary.js';
 import { fileOperation, filePage } from './bot-files.js';
@@ -11,6 +12,7 @@ export const skillName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
 export const directoryAccessSchema = z.enum(['writable', 'needsGrant', 'readOnly', 'unsupported', 'unknown']);
 export type DirectoryAccess = z.infer<typeof directoryAccessSchema>;
 export const capabilityRequest = z.discriminatedUnion('action', [
+  z.strictObject({ action:z.literal('engines'), operation:acpOperation }),
   dispatchSummaryRequest,
   z.strictObject({ action: z.literal('dispatch'), bot: botKeySchema, operation: dispatchOperation }),
   z.strictObject({ action: z.literal('dispatchOwner'), sessionId: z.string().min(1),
@@ -47,7 +49,7 @@ export type WorkspaceSummary = z.output<typeof workspaceSummary>;
 const fileLocations = z.object({ kind: z.literal('fileLocations'), home: z.string().nullable(), files: z.string().nullable() });
 export type BotFileLocations = z.output<typeof fileLocations>;
 export const capabilityResult = z.discriminatedUnion('kind', [
-  dispatchPage, dispatchSummaryPage, workspaceSummary, filePage, fileLocations,
+  engineDirectory, dispatchPage, dispatchSummaryPage, workspaceSummary, filePage, fileLocations,
   z.object({ kind: z.literal('dispatchOwner'), bot: botKeySchema }),
   z.object({ kind: z.literal('models'), providers: z.array(z.object({ id: z.string(), name: z.string(), available: z.boolean(), models: z.array(model) })) }),
   z.object({ kind: z.literal('modelInfo'), model: model.extend({ reasoning: z.object({ efforts: z.array(z.object({ id: z.string(), name: z.string() })) }).optional() }) }),

@@ -1,6 +1,8 @@
 import { roleAliases } from '../shared/builtin-team.js';
 import { builtinTeam } from './registry/builtin-seed.js';
 import { installBuiltinSchema, type InstallBuiltin } from '../shared/schema.js';
+import { workStatus } from './work-status.js';
+import type { WorkQuery } from '../shared/work-status.js';
 import { teamUsage } from './messaging/team-usage.js';
 import { MemoryConsolidation } from './memory/consolidation.js';
 import { nativeConsolidation } from './memory/consolidation-native.js';
@@ -375,6 +377,12 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   @Remote
   async openConversation(botId: string) {
     return this.openMainConversation(botId);
+  }
+
+  @Remote
+  async workStatus(query: WorkQuery) {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
+    return workStatus(this.ctx,this,query);
   }
 
   @Remote

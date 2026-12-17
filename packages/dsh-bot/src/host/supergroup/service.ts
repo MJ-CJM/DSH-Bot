@@ -1,3 +1,4 @@
+import { peerRoute } from '../external-dispatch/peer.js';
 import { requiresScopedExchange } from '../memory/exchange-lease.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -250,7 +251,15 @@ export class Supergroup {
     const directory = await this.registry.list();
     const bot = directory.find(row => row.id === targetId);
     if (!bot || bot.id === human.owner.botId) throw new OperationError('invalid');
-    if (bot.builtinRole === 'sidekick') {
+    const external = peerRoute(this.registry,{botId:bot.id,botCreatedAt:bot.createdAt});
+    if ((args as {topic?:string}).topic === 'report' || external && (args as {action?:string}).action === 'query') {
+      const tools = (/\p{Script=Han}/u.test(human.text) ? zh : en).tools;
+      return {target:{botId:bot.id,botCreatedAt:bot.createdAt}, messageId:human.messageId,
+        inputDigest:hash(human.text),text:tools[(args as {topic?:string}).topic==='report'?'bot_message.requestReport':'bot_message.queryProgress']};
+    }
+    if (bot.builtinRole === 'sidekick' && external && freeRouteRequired(human.text))
+      throw new Error((/\p{Script=Han}/u.test(human.text) ? zh : en).ui['teamUsage.free']);
+    if (bot.builtinRole === 'sidekick' && !external) {
       const strings = (/\p{Script=Han}/u.test(human.text) ? zh : en).ui;
       // Give the main Bot the real choices, so it never proposes a route this Host cannot run.
       if (!bot.model) {
@@ -264,7 +273,7 @@ export class Supergroup {
     const samePeer = prior?.to.botId === targetId && prior.to.botCreatedAt === bot.createdAt;
     const aliases = samePeer ? [...directory, ...['他', '她', '对方', 'them'].map(name => ({ id: targetId, name }))] : directory;
     let addressed = addressedPeerTask(human.text, targetId, aliases);
-    if (addressed && human.bot.builtinRole === 'chief' && bot.builtinRole === 'sidekick') {
+    if (!external && addressed && human.bot.builtinRole === 'chief' && bot.builtinRole === 'sidekick') {
       const material = addressedPeerTask(human.text, targetId, aliases, true);
       if (!material) throw new OperationError('approval-denied');
       if (material !== addressed) {
@@ -640,6 +649,20 @@ export class Supergroup {
     const row = workId ? rows.find(row => row.id === workId) : rows[0];
     if (!row) throw new OperationError('not-found');
     return row;
+  }
+  workSnapshot(bot:BotKey,children:Set<string>) {
+    const items:import('../../shared/work-status.js').WorkItem[]=[];
+    for(const [,work] of this.domain.table('works').entries()){
+      for(const op of work.collaboration?.operations??[]){
+        if(op.childId)children.add(op.childId);
+        if(!same(op.target,bot) || op.state!=='prepared')continue;
+        const active=this.collaboration?.workActivity(work.id,op.id);
+        if(active?.child)children.add(active.child);
+        items.push({kind:'peer',at:work.updatedAt,engine:active?.engine,
+          state:!active||work.state!=='running'?'unknown':active.started?'running':'queued'});
+      }
+    }
+    return items;
   }
   async invoke(agent: Agent, input: SupergroupInput, signal: AbortSignal): Promise<unknown> {
     signal.throwIfAborted();

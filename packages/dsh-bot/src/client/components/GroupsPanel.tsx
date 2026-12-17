@@ -1,4 +1,7 @@
 import { builtinName } from '../../shared/builtin-team.js';
+import { engineName } from '../../shared/external-dispatch.js';
+import { explicitEngineTask } from '../../shared/group-engine.js';
+import { GroupEngineConsent, type GroupEngineReview, type InspectedEngine } from './GroupEngineConsent.js';
 import { GroupExportQueue } from './GroupExportQueue.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { ExecutionBridge } from '../group-execution.js';
@@ -81,6 +84,7 @@ const draftErrorText = {
   'send-invalid': 'groups.sendInvalid',
   'send-unavailable': 'groups.sendUnavailable',
   'send-denied': 'groups.sendDenied',
+  'engine-denied': 'groups.engineDenied',
   'send-unsupported': 'groups.sendUnsupported',
   'send-not-found': 'groups.sendNotFound',
   'send-failed': 'groups.export.sendFailed',
@@ -267,6 +271,7 @@ function GroupWorkspaceField({ cwd, onChange, workspaces = [], onPickDirectory, 
   cwd: string; onChange(value: string): void; workspaces?: readonly GroupWorkspaceChoice[];
   onPickDirectory?: () => Promise<string | null>; disabled: boolean;
 } & Localized) {
+  const [manual, setManual] = useState(false);
   const [open, setOpen] = useState(false), [pickFailed, setPickFailed] = useState(false);
   const hintId = useId();
   const alive = useRef(true);
@@ -276,12 +281,13 @@ function GroupWorkspaceField({ cwd, onChange, workspaces = [], onPickDirectory, 
     { id: 'default', label: t('groups.workspaceUseDefault') },
     ...(known.length ? [{ type: 'label' as const, id: 'known', text: t('groups.workspaceKnown') },
       ...known.map((row, index) => ({ id: `workspace:${index}`, label: <PathLabel path={row.path} /> }))] : []),
-    ...(onPickDirectory ? [{ type: 'separator' as const, id: 'pick-separator' }, { id: 'pick', label: t('groups.workspaceOtherFolder') }] : []),
+    ...(onPickDirectory ? [{ type: 'separator' as const, id: 'pick-separator' }, { id: 'pick', label: t('groups.workspaceOtherFolder') }, { id: 'type-path', label: t('groups.workspaceType') }] : []),
   ];
   const selectedIndex = known.findIndex(row => row.path === cwd);
   const choose = (id: string) => {
     setOpen(false); setPickFailed(false);
     if (disabled) return;
+    setManual(id === 'type-path');
     if (id === 'default') onChange('');
     else if (id.startsWith('workspace:')) { const row = known[Number(id.slice('workspace:'.length))]; if (row) onChange(row.path); }
     else if (id === 'pick' && onPickDirectory) void onPickDirectory().then(path => { if (alive.current && path) onChange(path); },
@@ -296,7 +302,7 @@ function GroupWorkspaceField({ cwd, onChange, workspaces = [], onPickDirectory, 
         anchor={<Button variant="outline" size="sm" disabled={disabled} aria-haspopup="menu" aria-expanded={open && !disabled}
           onClick={() => setOpen(!open)}>{t('groups.workspaceChoose')}</Button>} />
     </div>
-    {!onPickDirectory && <input aria-label={t('groups.workspacePath')} disabled={disabled} value={cwd} onChange={(e) => onChange(e.target.value)} />}
+    {(!onPickDirectory || manual || pickFailed) && <input placeholder={t('groups.workspacePath')} aria-label={t('groups.workspacePath')} disabled={disabled} value={cwd} onChange={(e) => onChange(e.target.value)} />}
     {pickFailed && <p role="alert">{t('groups.workspacePickFailed')}</p>}
     <p id={hintId} className={styles.workspaceHint}>{t('groups.workspaceHint')}</p>
   </fieldset>;
@@ -759,7 +765,7 @@ export function GroupConversation({
   }, [actions, catalog, groupId, groupCreatedAt, readSeq, readRevision, view?.unread]);
   const [mentionIssues, setMentionIssues] = useState<ReturnType<typeof resolveGroupMentions>['issues']>([]);
   const mentionAlerts = new Map(mentionIssues.map(issue => [issue.reason + ':' + issue.mention, issue]));
-  const [guestIssue, setGuestIssue] = useState<'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
+  const [guestIssue, setGuestIssue] = useState<'acp.groupUnavailable' | 'groupCode.unsupported' | 'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
   const rootId = summary.group.rootSessionId;
   const dispatchLifetime = useRef(new AbortController());
   useEffect(() => {
@@ -952,7 +958,12 @@ export function GroupConversation({
     },
     run(name) { if ((GROUP_COMMANDS as readonly string[]).includes(name)) runRef.current(name as GroupCommandName); },
   }));
-  const submit = (round: boolean) => {
+  const [review, setReview] = useState<GroupEngineReview>();
+  const [approved, setApproved] = useState<{ scope: string; proof:string; instructions: boolean }[]>([]);
+  const explicit = explicitEngineTask(draft);
+  const targetIds = resolveMentions(draft).memberIds;
+  const selectedEngine = targetIds.length === 1 && view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited);
+  const submit = (round: boolean, consent?: GroupEngineReview, reopen = false) => {
     // A bare command typed as the whole draft runs as the command, never as a message, as in the
     // native composer. Like its Enter path, wait for the root's catalog rather than guess from the menu.
     const services = commandServices;
@@ -1007,7 +1018,65 @@ export function GroupConversation({
       return;
     }
     const reference = replyTo ?? suggestedQuote;
+    const recipient = addressedMember ? addressed.bot : replyAuthor;
+    const routes = automaticGroup || guest || memoryIntent || sharedDraft.memoryStatusOnly ? [] :
+      (view.engines ?? []).filter(route => {
+        if (!route.inherited && !explicit) return false;
+        if (round) return true;
+        if (resolved.memberIds.length) return resolved.memberIds.includes(route.memberId);
+        if (recipient) return mentionTargets.find(m => m.id === route.memberId)?.botId === recipient.id;
+        return view.group.mode !== 'mention';
+      });
+    if (routes.some(route => route.engine === 'acp' && !route.scope)) {
+      setGuestIssue('acp.groupUnavailable');
+      return;
+    }
+    const once = routes.some(r => !r.inherited);
+    if ((routes.length && (routes.some(r => !r.scope) || uploads.length)) ||
+        (explicit && !automaticGroup && (round || resolved.memberIds.length !== 1 || routes.length !== 1 || (routes[0]?.engine??'codex')!==explicit.executor || reference))) {
+      setGuestIssue('groupCode.unsupported'); return;
+    }
+    const consentKey = JSON.stringify([rootId, draft, round, routes, reference?.id, resolved.memberIds]);
+    const canWrite = !once && !round && resolved.memberIds.length === 1 && routes.length === 1 && !!routes[0]?.writable;
+    if (consent && consent.key !== consentKey) { setReview(undefined); setGuestIssue('groupCode.unsupported'); return; }
+    if (routes[0] && !consent && (reopen || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
+      const recipients = routes.map(route => {
+        const target = mentionTargets.find(m => m.id === route.memberId);
+        const bot = memberBots.find(b => b.id === target?.botId);
+        return { route, name: target?.name ?? route.memberId, avatar: {
+          id: bot?.id ?? route.memberId, avatar: bot?.avatar, avatarColor: bot?.avatarColor, avatarVariant: bot?.avatarVariant,
+        } };
+      });
+      const next: GroupEngineReview = {
+        key: consentKey, round, once, canWrite, write: false, recipients, directory: routes[0].directory,
+        instructions: !once && routes.every(r => approved.some(a => a.scope === r.scope && a.instructions)),
+      };
+      setReview(next);
+      void (async () => {
+        const checks: InspectedEngine[] = [];
+        for (const { route, name } of recipients) {
+          try {
+            const actual = unwrapGroup(await actions.remote().inspectEngine(groupKey(view.group), route.scope));
+            checks.push({ scope: route.scope, ...actual });
+          } catch {
+            setReview(old => old === next ? { ...next, failure: name } : old);
+            return;
+          }
+        }
+        setReview(old => old === next ? { ...next, checks } : old);
+      })();
+      return;
+    }
+    const grants=consent?.checks ?? approved;
+    const proof=(scope:string)=>grants.find(r=>r.scope===scope)?.proof ?? '';
+    if(routes.some(r=>!proof(r.scope)))return;
+    if (consent) {
+      setReview(undefined);
+      if (!once) setApproved(routes.map(r => ({ scope: r.scope, proof:proof(r.scope), instructions: consent.instructions })));
+    }
     const base = {
+      ...(routes.length ? { engines: routes.map(r => ({...(r.engine?{engine:r.engine}:{}),memberId: r.memberId, scope: proof(r.scope), write: canWrite && !!consent?.write,
+        instructions: consent?.instructions ?? approved.find(a => a.scope === r.scope)?.instructions ?? false })) } : {}),
       expectedMembershipRevision: view.group.membershipRevision,
       ...(sharedDraft.followup ? { followup: sharedDraft.followup } : {}),
       ...(!automaticGroup && !sharedDraft.followup && (memoryIntent || !replyTo && sharedDraft.memoryStatusOnly) ? { memoryStatusOnly: true as const } : {}),
@@ -1021,6 +1090,7 @@ export function GroupConversation({
       fileReceiptIds: uploads.flatMap(row => row.receiptId ? [row.receiptId] : []),
     };
     const signature = JSON.stringify({
+      engines: base.engines,
       followup: base.followup,
       memoryStatusOnly: base.memoryStatusOnly,
       text: base.text,
@@ -1051,6 +1121,11 @@ export function GroupConversation({
       try {
         ({ turnId } = await actions.send(groupKey(view.group), pending.request, dispatchLifetime.current.signal));
       } catch (cause) {
+        if (pending.request.engines?.length && hasOperationCode(cause, 'approval-denied')) {
+          setApproved([]);
+          actions.patchDraft(rootId, current => ({ ...current, errorCode: 'engine-denied' }));
+          void catalog?.refresh();
+        }
         const confirmFreshView = (): Promise<GroupView | undefined> => {
           const signal = dispatchLifetime.current.signal;
           if (signal.aborted || !alive.current) return Promise.resolve(undefined);
@@ -1280,6 +1355,8 @@ export function GroupConversation({
         t={t}
       />
       </>}
+      {review && <GroupEngineConsent review={review} canSend={canSend} t={t} onChange={setReview}
+        onClose={() => setReview(undefined)} onSend={() => submit(review.round, review)} />}
       <form
         className={styles.composer}
         onSubmit={(e) => {
@@ -1359,6 +1436,8 @@ export function GroupConversation({
             data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineMedium size={14} /></Button>
           {permissionState && permissionState.rootSessionId === rootId && <GroupPermissionControl state={permissionState} cwd={view.group.cwd} disabled={busy || view.group.archived || view.group.state !== 'ready'} openRequest={permissionOpen || undefined} t={t} />}
           {directoryControl}
+          {selectedEngine && approved.some(a => a.scope === selectedEngine.scope) && <Button type="button" variant="ghost" size="sm" title={t('groupCode.review')} disabled={busy}
+            onClick={() => submit(false, undefined, true)}>{t('groupCode.read', { engine: engineName(selectedEngine) })}</Button>}
           {!directoryControl && <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>}
           {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}
           <div className={styles.sendActions}>

@@ -6,7 +6,7 @@ import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 import { BOT_PANEL_ID, BOT_PANEL_KIND, BotRightPanel, panelEntry, type BotRightPanelProps } from '../../src/client/components/BotRightPanel.js';
 import type { SessionBotBadgeProps } from '../../src/client/components/SessionBotBadge.js';
-import { ChatEngineProfile } from '../../src/client/components/BotMaterialsWorkspace.js';
+import { BotMaterialsWorkspace, type MaterialsWorkspaceActions, ChatEngineProfile } from '../../src/client/components/BotMaterialsWorkspace.js';
 import { mainChatState } from '../../src/client/main-chat-state.js';
 import type { DispatchActions } from '../../src/client/components/ExternalDispatch.js';
 import type { DispatchPage } from '../../src/shared/external-dispatch.js';
@@ -56,6 +56,91 @@ afterEach(async () => {
 });
 
 describe('Compact Bot details preview', () => {
+  it('waits for the new file and catalog revision before reviewing Codex, without sending', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const container = document.createElement('div'), root = createRoot(container);
+    document.body.append(container);
+    cleanups.push(async () => { await act(async () => root.unmount()); container.remove(); });
+    const record = bot({ id: 'alpha-bot', name: 'Alpha Bot', workInstructions: 'Original instructions' });
+    const page: DispatchPage = { kind: 'dispatch', enabled: true, online: true, previewChars: 50, connections: [], rows: [],
+      sessionId: 'alpha-main', chatAvailable: true, preference: { id: 'codex-1', directory: '/approved',
+        bot: { botId: record.id, botCreatedAt: record.createdAt } } };
+    const operations: string[] = [];
+    let revision = record.updatedAt;
+    let text = record.workInstructions ?? '';
+    const actions: MaterialsWorkspaceActions = {
+      dispatch: { request: async (_, op) => { operations.push(op.op); return page; }, watch: () => () => {}, allow: async () => {} },
+      work: {} as MaterialsWorkspaceActions['work'], read: vi.fn(), onSaveRole: vi.fn(), onDismissUnsavedRole: vi.fn(),
+      files: async (_, op) => {
+        if (op.op === 'write') { revision++; text = op.content; }
+        return { kind: 'files', root: '/private', paths: ['AGENTS.md'], file: op.op === 'list' ? undefined :
+          { path: 'AGENTS.md', generated: true, revision, content: text, workInstructions: text, hash: 'version-' + revision } };
+      },
+    };
+    const render = () => act(async () => root.render(<BotMaterialsWorkspace actions={actions}
+      entry={{ bot: { ...record, updatedAt: revision, workInstructions: text }, status: statuses[0] }}
+      t={key => (en.ui as Record<string,string>)[key] ?? key} />));
+    await render();
+    await click(button(container, 'AGENTS.md'));
+    await fill(field(container, en.ui['files.workInstructions']), 'Reviewed change');
+    expect(container.textContent).toContain('Original instructions');
+    await click(button(container, en.ui['materials.saveReview']));
+    expect(text).toBe('Reviewed change');
+    expect(document.querySelector('dialog')).toBeNull();
+    await render();
+    expect(document.querySelector('dialog')?.textContent).toContain(en.ui['engine.settings']);
+    expect(new Set(operations)).toEqual(new Set(['list']));
+  });
+
+  it.each(['en', 'zh'] as const)('checks the selected ACP revision and live chat in the overview (%s)', async language => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const labels = language === 'zh' ? zh.ui : en.ui;
+    const record = bot({ id: 'researcher', name: 'Researcher' });
+    const container = document.createElement('div'), root = createRoot(container);
+    cleanups.push(async () => { await act(async () => root.unmount()); });
+    const connection = { id: 'acp:one', name: 'Offline', option: 'generation1', state: 'ready' as const };
+    const preference = { id: 'chat', bot: { botId: record.id, botCreatedAt: record.createdAt }, directory: '/private',
+      engine: 'acp' as const, connectionId: connection.id, runtimeFingerprint: connection.option, engineName: connection.name };
+    const runtime = { source: 'local' as const, engine: 'acp' as const, version: 'v1', location: '/private', connectionId: connection.id };
+    const chat = { id: preference.id, runtime, account: 'anonymous', directory: '/private', model: 'local',
+      sources: [], access: 'read-only' as const, includeRole: false, includeInstructions: false };
+    let page: DispatchPage = { kind: 'dispatch', enabled: true, online: true, previewChars: 50, connections: [], rows: [],
+      sessionId: 'main', chatAvailable: false, products: [], preference, chat, acp: [connection] };
+    const actions: DispatchActions = { request: async () => page, watch: () => () => {}, allow: async () => {} };
+    const store = mainChatState(actions, record, 'main');
+    await act(async () => { root.render(<ChatEngineProfile bot={record} sessionId="main" actions={actions}
+      t={key => (labels as Record<string, string>)[key] ?? key} />); });
+    expect(container.textContent).toContain(labels['acp.ready']);
+    expect(container.textContent).toContain(labels['acp.limit']);
+    expect(container.textContent).not.toContain(labels['engine.changed']);
+    expect(container.textContent).not.toContain('/private');
+    expect(container.textContent).not.toContain(labels['profile.codexContext']);
+    const live = { endpoint:'local', provider:'provider', variable:'TEST', models:[
+      { id:'default', option: connection.option }, {id:'alternate',option:'second'}] };
+    for(const {id:model,option} of live.models) {
+      page = { ...page, preference:{...preference,runtimeFingerprint:option}, acp:[{...connection,live}],
+        chat:{...chat,live:true,model,includeRole:true} };
+      await act(async () => { await store.refresh(); });
+      expect(container.textContent).toContain(model);
+      expect(container.textContent).not.toContain(labels['acp.limit']);
+      expect(container.textContent).not.toContain(labels['engine.changed']);
+    }
+    page = { ...page, preference, acp:[connection] };
+    for (const inactive of [undefined, { ...chat, id: 'other' },
+      { ...chat, runtime: { ...runtime, connectionId: 'acp:other' } }]) {
+      page = { ...page, chat: inactive };
+      await act(async () => { await store.refresh(); });
+      expect(container.textContent).toContain(labels['acp.idle']);
+      expect(container.textContent).not.toContain(labels['acp.ready']);
+    }
+    for (const unavailable of [[], [{ ...connection, option: 'replaced' }], [{ ...connection, state: 'disabled' as const }]]) {
+      page = { ...page, chat, acp: unavailable };
+      await act(async () => { await store.refresh(); });
+      expect(container.textContent).toContain(labels['engine.changed']);
+      expect(container.textContent).not.toContain(labels['acp.ready']);
+    }
+  });
+
   it.each(['en', 'zh'] as const)('distinguishes the current Codex grants, stale preference and DSH defaults (%s)', async language => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const labels = language === 'zh' ? zh.ui : en.ui;

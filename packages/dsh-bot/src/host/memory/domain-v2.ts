@@ -1,3 +1,4 @@
+import { acpRecord } from '../../shared/acp.js';
 import { dispatchRow, mainChatPreference } from '../../shared/external-dispatch.js';
 import { consolidationRunSchema } from '../../shared/memory-consolidation.js';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
@@ -10,7 +11,7 @@ import { forgetJobSchema } from '../../shared/memory-forget.js';
 import { groupRecallReadsSchema } from '../../shared/group-recall-reads.js';
 
 export const memoryDomain = defineDomain({ name: 'dsh_bot_memory', version: 3, compatibleVersions: [2], layout: 'per-record', tables: {
-  layout: domainTable(z.strictObject({ phase: z.enum(['copied', 'ready']), extensionVersion: z.literal(3).optional() })),
+  layout: domainTable(z.strictObject({ phase: z.enum(['copied', 'ready']), extensionVersion: z.literal(3).optional(), acpVersion:z.literal(1).optional() })),
   meta: domainTable(metaSchema), ops: domainTable(opSchema), payloads: domainTable(payloadSchema),
   // Disposable cache rows cannot prevent recovery of a valid authoritative log.
   projections: domainTable(z.unknown()), barriers: domainTable(barrierSchema),
@@ -19,6 +20,7 @@ export const memoryDomain = defineDomain({ name: 'dsh_bot_memory', version: 3, c
   migration: domainTable(migrationSchema), migration_items: domainTable(migrationItemSchema),
   forget_jobs: domainTable(forgetJobSchema),
   flows: domainTable(flowRecordSchema), flow_sessions: domainTable(flowSessionSchema),
+  acp_connections: domainTable(acpRecord),
   external_main_chats: domainTable(mainChatPreference),
   external_dispatches: domainTable(dispatchRow),
   consolidation_runs: domainTable(consolidationRunSchema),

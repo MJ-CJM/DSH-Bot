@@ -15,6 +15,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm';
+import { observeReport } from './timeline-health.js';
 import { TimelineRequests, timelineRequest } from './timeline-request.js';
 import { matchesNativeAuxiliary } from './native-auxiliary.js';
 import { preserveInbox } from './preserve-inbox.js';
@@ -474,6 +475,17 @@ export class MemoryAdmission {
   }
   private async *stream(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>,
     capturedEpoch: number | undefined): AsyncIterable<StreamChunk> {
+    const owner = options.sessionId && this.agents.get(options.sessionId);
+    if (owner && timelineRequest(options)) {
+      let admitted = false;
+      const source = this.authorizedStream(options, () => { admitted = true; return next(); }, capturedEpoch);
+      yield* observeReport(owner, options.signal, source, () => admitted);
+      return;
+    }
+    yield* this.authorizedStream(options, next, capturedEpoch);
+  }
+  private async *authorizedStream(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>,
+    capturedEpoch: number | undefined): AsyncIterable<StreamChunk> {
     if (this.auditRequest(options)) { yield { type: 'finish', reason: { kind: 'stop' } }; return; }
     const agent = options.sessionId ? this.agents.get(options.sessionId) : undefined;
     if (agent && displayOnlyRequest(agent, options)) {
@@ -500,7 +512,7 @@ export class MemoryAdmission {
       } catch {
         // Ownership stays unknown; the gate below still applies.
       }
-      if (this.startupFailed && !this.stopped && presetKnown && !preset?.startsWith(this.presetPrefix)) {
+      if (this.startupFailed && presetKnown && !preset?.startsWith(this.presetPrefix)) {
         yield* next(); return;
       }
       // During startup, unknown ownership, a pending cleanup or shutdown, block the whole runtime.
@@ -549,6 +561,7 @@ export class MemoryAdmission {
     finally { this.leases.delete(id); finish(); }
   }
   async close(): Promise<void> {
+    this.startupFailed = false;
     this.stopped = true; this.changed();
     if (this.kernel) this.kernel.listeners.delete(this.changed);
     await Promise.all([...this.leases.values()].map(l => l.done));

@@ -97,6 +97,10 @@ export class GroupsRemote extends TypertRemoteService {
   @Remote async setConcurrency(group: GroupKey, input: unknown) {
     this.owner(); return this.groups.setConcurrency(group, input);
   }
+  @Remote async inspectEngine(group:GroupKey, scope:string) {
+    this.owner();
+    return this.groups.inspectEngine(group,scope,this.ctx.invocation?.signal);
+  }
   @Remote async view(group: GroupKey, page: unknown) {
     return this.groups.view(group, page);
   }

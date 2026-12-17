@@ -1,3 +1,5 @@
+import { executor } from './external-dispatch.js';
+import { engineUsage } from './engine-usage.js';
 import { z } from 'zod';
 import { botKeySchema, resourceId } from './integrations.js';
 import { botRecordFields, utf8Bytes } from './schema.js';
@@ -172,7 +174,14 @@ export const groupFailureSchema = z.strictObject({
   status: z.number().int().optional(),
   message: z.string().max(GROUP_FAILURE_MESSAGE_MAX),
 });
+const codexPermission = z.strictObject({
+  engine: executor.optional(),
+  memberId: resourceId, scope: z.string().min(1).max(128), write: z.boolean(), instructions: z.boolean(),
+});
 export const groupDeliverySchema = z.strictObject({
+  codex: codexPermission.extend({ engineName: z.string().max(48).optional(), once: z.boolean() }).optional(),
+  codexThread: z.string().optional(),
+  codexUsage: engineUsage.optional(),
   id: resourceId,
   /** Monotonic committed delivery revision; absent on records written before 0.6.6. */
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -253,6 +262,7 @@ export const groupMemberEditResultSchema = z.strictObject({
 }).refine(row => row.status === 'saved' ? Boolean(row.group) : row.group === undefined);
 export type GroupMemberEditResult = z.infer<typeof groupMemberEditResultSchema>;
 export const groupSendSchema = z.strictObject({
+  engines: z.array(codexPermission).max(16).optional(),
   expectedGuest: botKeySchema.optional(),
   expectedRelay: botKeySchema.optional(),
   relayTopic: z.string().trim().min(1).max(2048).optional(),
@@ -298,6 +308,7 @@ export function groupMessageAttachment(value: unknown, recoverLegacyUpload: bool
   return canonical ?? (recoverLegacyUpload ? legacyWrappedUpload.safeParse(value).data?.attachment : undefined);
 }
 export const groupMessageSchema = z.strictObject({
+  executor: executor.optional(),
   id: z.string(),
   seq: z.number().int(),
   at: z.number(),
@@ -342,6 +353,9 @@ const groupViewDeliverySchema = groupDeliverySchema.extend({
   staleExportClosedAt: z.number().int().nonnegative().optional(),
 });
 export const groupViewSchema = groupSummarySchema.extend({
+  engines: z.array(z.strictObject({
+    engine: executor.optional(), engineName: z.string().max(48).optional(), files:z.array(z.string()).optional(),editable:z.string().optional(), memberId: resourceId, scope: z.string(), inherited: z.boolean(), directory: z.string(), writable: z.boolean(),
+  })).optional(),
   /** Computed by the current Host; older responses omit it. */
   memberLimit: z.number().int().min(2).max(GROUP_MEMBER_LIMIT).optional(),
   /** Plugin default used when the group has no `concurrentMembers`; older Hosts omit it. */

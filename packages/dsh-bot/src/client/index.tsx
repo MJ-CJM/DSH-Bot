@@ -1,3 +1,7 @@
+import { inputFor } from './codex-main-chat.js';
+import { sessionStatusStore } from './session-status.js';
+import { registerWorkCards,type WorkActions } from './work-status.js';
+import { resolveWork } from '../shared/work-status.js';
 import { locateReceipt, revealForm } from './receipt-locator.js';
 import { proactiveStatusSchema } from '../shared/proactive/protocol.js';
 import { invalidateMainChats, mainChatState, onReceiptInvalidated, watchMainChatInvalidations } from './main-chat-state.js';
@@ -10,7 +14,8 @@ import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
 import type { BotKey } from '../shared/identity.js';
 import { CAPABILITIES_REMOTE, capabilityResult } from '../shared/capabilities-contract.js';
-import { createModelCatalog, readDispatchSummary, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles } from './model-catalog-state.js';
+import { refreshMainChats } from './main-chat-state.js';
+import { createModelCatalog, readDispatchSummary, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles, requestEngines } from './model-catalog-state.js';
 import { sharedPollingScheduler } from './polling-scheduler.js';
 import { createBackgroundActions } from './background-work-state.js';
 import NATIVE_SUBAGENTS_REMOTE from '@deepseek-ai/dsh-subagent/remote';
@@ -160,7 +165,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const town = createTownActions(ctx, config, async () => {
     await Promise.all([catalog.refresh(), activity.refresh(), baseGroups.catalog.refresh()]);
   }, () => (t('activity.locale').startsWith('zh') ? 'zh' : 'en'));
-  const groups = { ...baseGroups, followUp,
+  const groups = { ...baseGroups, followUp, dispatch: undefined as NonNullable<BotsPageInjected['materialsWorkspace']>['dispatch'],
     async saveToTown(group: GroupKey) {
       await town.captureGroup({ group });
     },
@@ -548,9 +553,42 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
   });
   ctx.effect(watchMainChatInvalidations, 'dsh-bot: retire external results across windows');
+  const workStatus:WorkActions={
+    read:async query=>{
+      const rows=unwrap(await remote().workStatus(query));
+      const native=sessionStatusStore(ctx)?.getSnapshot();
+      for(const row of rows){
+        if(!row.main||query.topic==='runtime')continue;
+        if(!native){row.partial=true;continue;}
+        const pending=native.get(row.main)?.pendingInteraction;
+        if(pending){
+          const item=row.items.find(i=>i.session===row.main && i.kind==='chat' && i.engine==='DSH');
+          const state=pending==='question'?'input':'approval';
+          if(item)item.state=state;
+          else row.items.push({kind:'chat',engine:'DSH',session:row.main,state});
+        }
+      }
+      return rows;
+    },
+    open:id=>openSession(id),
+    draft:(id,text)=>{
+      const input=inputFor(ctx,id);
+      const current=input?.state.getSnapshot();
+      if(!input||!current||current.draft||current.attachmentIds.length||current.phase!=='plain')return false;
+      input.setDraft(text);return true;
+    },
+    watch:refresh=>ctx.effect(()=>sharedPollingScheduler(ctx,config).register({polling:true,refresh:async()=>{await refresh();return undefined;}}),'dsh-bot: visible work status'),
+  };
   const materialsWorkspace: NonNullable<BotsPageInjected['materialsWorkspace']> = {
     dispatch: {
+      workStatus,
+      workQuery:text=>resolveWork(text,catalog.getSnapshot().entries.map(e=>e.bot)),
       request: (owner, op) => requestDispatch(ctx, owner, op),
+      engines: async op=>{
+        const result=await requestEngines(ctx,op);
+        if(op.op!=='list'&&op.op!=='catalog'&&!result.problem)refreshMainChats();
+        return result;
+      },
       owner: (session, anchor) => dispatchOwner(ctx, session, anchor),
       insertQuote: (bot, session, excerpt) => {
         if (!catalog.getSnapshot().entries.some(row => row.bot.id === bot.id &&
@@ -592,8 +630,10 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     onDismissUnsavedRole: ({ botId }, at) => mutate(() => remote().dismissUnsavedRole(botId, at)),
   };
+  groups.dispatch = materialsWorkspace.dispatch;
   page.materialsWorkspace = materialsWorkspace;
   if (materialsWorkspace.dispatch) {
+    registerWorkCards(ctx,catalog,workStatus);
     registerDispatchChatCard(ctx, catalog, materialsWorkspace.dispatch);
     registerCodexMainChat(ctx, catalog, materialsWorkspace.dispatch);
     registerMainChatTimeline(ctx, catalog, materialsWorkspace.dispatch);
@@ -836,6 +876,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'dsh-bot-sessions', order: 20, locale: namespace,
     inject: (): BotSessionsSidebarInjected => ({
+      workStatus,
       hooks: {
         catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe },
         activity,

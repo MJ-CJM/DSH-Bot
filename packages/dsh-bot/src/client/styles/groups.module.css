@@ -1,3 +1,17 @@
+.codingTask {
+  flex: 0 0 auto;
+  max-height: 40vh;
+  overflow: auto;
+  padding: 6px 14px;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.codingTask summary { cursor: pointer; }
+.codingTask textarea, .codingTask select { color: inherit; background: inherit; font: inherit; border: 1px solid currentColor; border-radius: 6px; padding: 6px; }
+.codingTask textarea { display: block; box-sizing: border-box; width: 100%; }
+.codingTask article, .codingTask select, .codingTask button { margin-block: 6px; }
+.codingTask pre { white-space: pre-wrap; font: inherit; }
+
 .panel {
   color: var(--dsw-alias-label-primary);
   background: var(--dsw-alias-bg-base);

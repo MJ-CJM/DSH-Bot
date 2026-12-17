@@ -1,3 +1,7 @@
+import zh from "../../../locale/zh.json" with { type: "json" };
+import { reportCounts, workStatus } from '../work-status.js';
+import { peerEngines, peerRoute, type PeerRoute } from '../external-dispatch/peer.js';
+import type { EngineUsage } from '../../shared/engine-usage.js';
 import { addressedPeerMaterial, asksForSpecificReply } from './peer-task.js';
 import { requiresScopedExchange, EXCHANGE_FAILED, reserveExchangeSource } from '../memory/exchange-lease.js';
 import type { Context } from '@deepseek-ai/cordis';
@@ -50,6 +54,7 @@ export interface CollaborationResult {
   childId: string;
   status: string;
   result: string;
+  engine?: string;
   actualRequest?: string;
   from?: BotKey;
   to?: BotKey;
@@ -84,6 +89,9 @@ export interface ScopedCollaborationBinding {
 export interface CollaborationPrepared {
   agent: Agent;
   target: BotKey;
+  route?: PeerRoute;
+  progress?: boolean;
+  report?: boolean;
   revision: number;
   presetId: string;
   senderPresetId: string;
@@ -203,6 +211,13 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
 export class ScopedCollaboration {
   private readonly lifetime = new AbortController();
   private readonly sources = new WeakMap<CollaborationPrepared, Array<() => void>>();
+  // Keep a live reference only until the attempt settles. Never retain the agent in the replay cache.
+  private readonly inflight = new Map<string,CollaborationPrepared>();
+  workActivity(workId:string,operationId:string){
+    const active=this.inflight.get(workId+'/'+operationId);
+    if(!active)return;
+    return {started:!!active.recipientStarted,child:active.childId,engine:active.route?.name??'DSH'};
+  }
   private readonly operations = new Map<string, { digest: string; promise: Promise<CollaborationResult> }>();
   private readonly preparations = new WeakMap<Agent, Map<string, { target: string; digest: string; task: Promise<CollaborationPrepared> }>>();
   private readonly activations = new Set<SubagentActivation>();
@@ -264,6 +279,7 @@ export class ScopedCollaboration {
     const from = getBotBinding(agent), parent = getScopedCollaborationBinding(agent);
     if (!from || parent && (parent.agent !== agent || parent.phase === 'draft')) throw new OperationError('approval-denied');
     const target = await this.registry.get(targetBotId), to = { botId: target.id, botCreatedAt: target.createdAt };
+    const route = peerRoute(this.registry,to);
     const path = parent?.path ?? [from];
     if (path.some(key => same(key, to))) throw new OperationError('route-loop');
     if (path.length >= effectiveGroupMemberLimit(this.registry.config.supergroup.maxMembers)) throw new OperationError('member-limit');
@@ -282,7 +298,7 @@ export class ScopedCollaboration {
       const question = typeof proposed.task === 'string' ? proposed.task : typeof proposed.content === 'string' ? proposed.content : '';
       // Only an exact clean worker may supply a narrower question. Its data-flow label is checked again at dispatch.
       const promptText = parent ? question : scope.text;
-      return { agent, target: to, revision: target.updatedAt, presetId: status.presetId, senderPresetId: senderStatus.presetId, scope, callId,
+      return { agent, target: to, route, report:(args as {topic?:string}).topic==='report', progress:['progress','report'].includes((args as {topic?:string}).topic??''), revision: target.updatedAt, presetId: status.presetId, senderPresetId: senderStatus.presetId, scope, callId,
         argumentDigest: digest(args), path: [...path, to], promptText, ...(!parent && userAnswers.length ? { userAnswers } : {}),
         maxDepth, mode: proposed.mode === 'notify' ? 'notify' : 'ask' };
     } catch (error) {
@@ -306,6 +322,7 @@ export class ScopedCollaboration {
     }
     const releases: Array<() => void> = [];
     this.sources.set(prepared, releases);
+    this.inflight.set(key,prepared);
     const task = this.run(prepared, signal).catch(async error => {
       const aborted = signal.aborted || prepared.scope.signal.aborted || this.lifetime.signal.aborted;
       // A failure before the recipient's execution was accepted (for example an unavailable
@@ -322,6 +339,7 @@ export class ScopedCollaboration {
       throw error;
     }).finally(() => {
       for (const release of releases) release();
+      this.inflight.delete(key);
       this.sources.delete(prepared);
     });
     this.operations.set(key, { digest: prepared.argumentDigest, promise: task });
@@ -336,7 +354,7 @@ export class ScopedCollaboration {
       if (!(scope.workId.startsWith('peer:') ? this.registry.config.messagingEnabled : this.enabled())) throw new OperationError('approval-denied');
       await scope.check();
       const current = await committedBot(this.registry, target);
-      if (!current || current.updatedAt !== prepared.revision) throw new OperationError('conflict');
+      if (!current || current.updatedAt !== prepared.revision || peerRoute(this.registry,target)?.stamp !== prepared.route?.stamp) throw new OperationError('conflict');
     };
     await check();
     const from = getBotBinding(agent);
@@ -360,8 +378,26 @@ export class ScopedCollaboration {
       }
     }
     let actualRequest = prepared.promptText; let labelSessionId: string = agent.session.id;
+    const external = prepared.mode === 'ask' ? prepared.route : undefined;
     const drafted = !getScopedCollaborationBinding(agent);
-    if (drafted) {
+    let progress: string | undefined;
+    if (external) {
+      const flow = outlets(this.registry);
+      if (!flow || flow.kernel.blocked || !peerEngines.has(this.registry.config)) throw new OperationError('unavailable');
+      // Do not send the sender model's draft. Only the work owner's checked task is eligible.
+      if (drafted) {
+        if (prepared.userAnswers?.length) actualRequest = JSON.stringify({request:scope.text,userAnswers:prepared.userAnswers});
+        labelSessionId = SessionId(randomUUID());
+        await flow.inherit(labelSessionId, { readers:[...scope.readers],originTrust:'candidate',sourceVersions:[],restrictions:[],grants:[] });
+      }
+      if (peer && (prepared.progress || /进度|进展|在忙|在做什么|状态|\b(progress|status)\b/iu.test(actualRequest))) {
+        // Only the settlement of the previous shared exchange is disclosable, never the DM or its files.
+        prepared.progress = true;
+        const prior = await messaging.peerResult(agent,target.botId,undefined,true);
+        const latest = prior.status === 'ambiguous' ? prior.candidates[0] : undefined;
+        progress = latest ? (await messaging.peerResult(agent,target.botId,latest.requestId,true)).status : prior.status;
+      }
+    } else if (drafted) {
       // A clean sender creates the actual outbound question. The main chat's private proposal is not a payload.
       const draftPrompt = JSON.stringify({ kind: 'dsh-bot-message-draft', mode: prepared.mode,
         instruction: en.tools['bot_supergroup.messageDraftInstructions'], ...identities,
@@ -382,7 +418,7 @@ export class ScopedCollaboration {
     await check();
     const request = await messaging.projectScoped({ workId: scope.workId, operationId: scope.operationId,
       origin: { bot: scope.owner, sessionId: scope.origin.session.id, userMessageId: scope.messageId },
-      from, to: target, content: actualRequest, kind: 'request', mode: prepared.mode, labelSessionId, drafted,
+      peerEngine:external?.name, from, to: target, content: actualRequest, kind: 'request', mode: prepared.mode, labelSessionId, drafted,
       readers: scope.readers, check, signal: workSignal });
     prepared.requestMessageId = request.messageId;
     if (prepared.mode === 'notify') {
@@ -391,18 +427,25 @@ export class ScopedCollaboration {
         actualRequest, from, to: target, requestMessageId: request.messageId, deliveryMode: 'notify' };
       await check(); await this.hooks.finish(scope, notified); return notified;
     }
+    let verifiedWork:ReturnType<typeof reportCounts>|undefined;
+    if (peer && prepared.report && drafted) {
+      const [row] = await workStatus(this.ctx,this.registry,{topic:'progress',bot:target});
+      await check();
+      verifiedWork = row && reportCounts(row);
+    }
     const receiverPrompt = JSON.stringify({ kind: 'dsh-bot-message-request',
-      instruction: en.tools['bot_supergroup.messageReceiverInstructions'], ...identities, question: actualRequest });
+      instruction: en.tools['bot_supergroup.messageReceiverInstructions'], ...identities, question: actualRequest,
+      ...(verifiedWork ? {currentWorkCounts:verifiedWork,scopeNote:(/\p{Script=Han}/u.test(scope.text)?zh:en).tools['bot_message.reportScope']} : progress ? {previousSharedExchange: progress, evidenceLimit: en.tools['bot_message.progressEvidence']} : {}) });
     const answer = await this.child(prepared, workSignal, target, prepared.presetId, receiverPrompt, 'reply', labelSessionId);
     const result: CollaborationResult = { workId: scope.workId, operationId: scope.operationId,
-      childId: answer.childId, status: answer.status, result: answer.text, actualRequest, from, to: target, deliveryMode: 'ask',
+      ...(external ? {engine:external.name} : {}), childId: answer.childId, status: answer.status, result: answer.text, actualRequest, from, to: target, deliveryMode: 'ask',
       ...(request ? { requestMessageId: request.messageId } : {}),
       ...(answer.errorCode ? { errorCode: answer.errorCode } : {}), ...(answer.diagnostic ? { diagnostic: answer.diagnostic } : {}) };
     const flow = outlets(this.registry);
     await check();
     const reply = await messaging.projectScoped({ workId: scope.workId, operationId: scope.operationId,
       origin: { bot: scope.owner, sessionId: scope.origin.session.id, userMessageId: scope.messageId },
-      from: target, to: from, content: answer.status === 'completed' ? answer.text
+      peerEngine:external?.name, peerModel:answer.model,peerUsage:answer.usage, from: target, to: from, content: answer.status === 'completed' ? answer.text
         : [answer.diagnostic || en.tools['bot_supergroup.messageEmptyReply'], answer.text].filter(Boolean).join('\n\n'), kind: 'reply',
       ...(request ? { requestId: request.messageId } : {}), labelSessionId: answer.childId,
       readers: scope.readers, check, signal: workSignal });
@@ -418,7 +461,7 @@ export class ScopedCollaboration {
   /** Native task execution with an exact reservation and a checked source label. */
   private async child(prepared: CollaborationPrepared, signal: AbortSignal, bot: BotKey, presetId: string,
     promptText: string, phase: 'draft' | 'reply', sourceSessionId?: string): Promise<{
-      childId: string; status: string; text: string; errorCode?: string; diagnostic?: string;
+      model?:string; usage?: EngineUsage; childId: string; status: string; text: string; errorCode?: string; diagnostic?: string;
     }> {
     const { scope, agent } = prepared;
     const check = async () => { signal.throwIfAborted(); await scope.check(); };
@@ -446,6 +489,18 @@ export class ScopedCollaboration {
         `${scope.operationId}:${phase}`, { kind: 'bot', bot }, JSON.stringify(prompt));
       flow.checker.check(input, undefined, undefined, signal, scope.readers);
       inputId = await flow.admit(input, undefined, signal); await flow.inherit(childId, input.label);
+    }
+    if (phase === 'reply' && prepared.route) {
+      const engine = peerEngines.get(this.registry.config);
+      if (!engine || !inputId || !flow) throw new OperationError('unavailable');
+      const route = prepared.route;
+      await this.hooks.reserve(scope);
+      // Do not hold the managed dispatch lock during an external model turn.
+      const accepted = await flow.dispatch(inputId, () => true, signal, check);
+      if (!accepted) throw new OperationError('approval-denied');
+      const answer = await engine.run({agent,bot,revision:prepared.revision,route,childId,signal,check,
+        prompt:promptText,start:()=>{prepared.recipientStarted=true;}});
+      return {childId,status:'completed',text:answer.text,model:answer.model,usage:answer.usage};
     }
     reservations.set(childId, binding);
     const releaseDelegate = reserveDelegate(childId, agent, from, bot, presetId);

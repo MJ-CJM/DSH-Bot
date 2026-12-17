@@ -13,6 +13,9 @@ import css from '../styles/bot-panel.module.css?inline';
 import styles from '../styles/bot-panel.module.css';
 
 export interface DispatchActions {
+  workStatus?:import('../work-status.js').WorkActions;
+  workQuery?(text:string):import('../../shared/work-status.js').WorkQuery|undefined;
+  engines?(operation:import('../../shared/acp.js').AcpOperation):Promise<import('../../shared/acp.js').EngineDirectory>;
   owner?(sessionId: string, anchor: { commandId?: string; messageId?: string }): Promise<BotKey>;
   insertQuote?(bot: BotRecord, sessionId: string, excerpt: string): boolean;
   request(owner: BotKey, operation: DispatchOperation): Promise<DispatchPage>;
@@ -22,13 +25,13 @@ export interface DispatchActions {
 }
 
 type PanelProps = PropsLocale<'dsh-bot'> & {
-  onNavigate?(): void; historical?: boolean; messageId?: string; initialTask?: string; bot: BotRecord; actions: DispatchActions; settings?: boolean; sessionId?: string; hideTitle?: boolean;
+  directed?:Executor; onNavigate?(): void; historical?: boolean; messageId?: string; initialTask?: string; bot: BotRecord; actions: DispatchActions; settings?: boolean; sessionId?: string; hideTitle?: boolean;
 };
 export function ExternalDispatchPanel(props: PanelProps) {
   const { bot, sessionId, messageId, historical } = props;
   return <DispatchForm key={JSON.stringify([bot.id, bot.createdAt, sessionId, messageId, historical])} {...props} />;
 }
-function DispatchForm({ bot, actions, settings, sessionId, initialTask, messageId, hideTitle, historical = false, onNavigate, t }: PanelProps) {
+function DispatchForm({ directed="codex", bot, actions, settings, sessionId, initialTask, messageId, hideTitle, historical = false, onNavigate, t }: PanelProps) {
   useStyleSheet('bot-panel', css);
   const uid = useId();
   const store = mainChatState(actions, bot, sessionId ?? '', historical);
@@ -48,6 +51,10 @@ function DispatchForm({ bot, actions, settings, sessionId, initialTask, messageI
     alive.current = true;
     return () => { alive.current = false; };
   }, []);
+  useEffect(()=>{
+    if (!historical && page?.enabled && page.tasksChecked===false && !hasChatRequest)
+      void store.request({op:'refreshConnections',target:'task'}).catch(()=>{if(alive.current)setError('dispatch.error');});
+  },[store,historical,page?.enabled,page?.tasksChecked,hasChatRequest]);
   const validPreview = preview && rows.find(row => row.id === preview.id && row.state === 'review');
   useEffect(() => { if (!validPreview) setPreview(undefined); }, [validPreview]);
   async function perform(operation: DispatchOperation) {
@@ -80,8 +87,8 @@ function DispatchForm({ bot, actions, settings, sessionId, initialTask, messageI
     <Button size="sm" variant="ghost" onClick={() => void store.refresh()}>{t('bots.refresh')}</Button></div> : null;
   if (historical && !rows.length) return null;
   if (!settings && ((!page.enabled && !page.rows.length) || page.sessionId !== sessionId)) return null;
-  if (messageId && !rows.length && (!page.enabled || !allowed.includes('codex'))) return null;
-  const choices = page.connections.filter(c => (!messageId || c.executor === 'codex') && c.status === 'verified' && allowed.includes(c.executor));
+  if (messageId && !rows.length && (!page.enabled || !allowed.includes(directed))) return null;
+  const choices = page.connections.filter(c => (!messageId || c.executor === directed) && c.status === 'verified' && allowed.includes(c.executor));
   const selected = choices.find(c => c.executor === executor)?.executor ?? choices[0]?.executor;
   const prefix = includeInstructions && bot.workInstructions;
   const used = [...text].length + (prefix ? [...prefix].length + 2 : 0);
@@ -103,10 +110,14 @@ function DispatchForm({ bot, actions, settings, sessionId, initialTask, messageI
   return <section data-dispatch-message={messageId} data-dispatch-session={sessionId} tabIndex={messageId ? -1 : undefined} aria-label={t('dispatch.title')} className={styles.section}>
     {!hideTitle && <h3>{t(settings ? 'dispatch.settings' : 'dispatch.title')}</h3>}
     {error && <p role="alert" className={styles.warning}>{t(error)}</p>}
+    {page.enabled && !historical && (settings || (validPreview?.executor ?? selected ?? directed) === 'codex') && allowed.includes('codex') && page.connections.filter(c=>c.executor==='codex').map(c=>
+      <p key={c.executor} className={styles.notice}>{c.status==='verified' ? t('dispatch.extension') + ' · ' + (c.version ?? '—') :
+        t('dispatch.extensionMissing')}{c.status!=='verified' && c.diagnostic && ' '+t(`engine.issue.${c.diagnostic.reason}`)}</p>)}
     {settings ? <div className={styles.dispatchChecks}>
+      <p className={styles.notice}>{t('dispatch.permissionsHint')}</p>
       {page.sessionId && <Recovery bot={bot} sessionId={page.sessionId} page={page} actions={actions} t={t} />}
       {!page.enabled && <p className={styles.notice}>{t('dispatch.disabled')}</p>}
-      {page.enabled && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void perform({op:'refreshConnections'})}>{t('dispatch.rescan')}</Button>}
+      {page.enabled && <Button variant="ghost" size="sm" disabled={busy} onClick={() => void perform({op:'refreshConnections',...(page.runtimes?{target:'task' as const}:{})})}>{t('dispatch.rescan')}</Button>}
       {page.connections.map(c => (
         <Checkbox
           key={c.executor}
@@ -127,7 +138,7 @@ function DispatchForm({ bot, actions, settings, sessionId, initialTask, messageI
         <strong>{executorNames[preview.executor]}</strong> <code>{preview.directory}</code>
         {preview.version && <p>{t('dispatch.binding', { version: preview.version, mode: preview.mode ?? '' })}{preview.model && ' · ' + preview.model}</p>}
         {preview.access && <p>{t(`dispatch.${preview.access}`)}</p>}
-        <pre className={styles.persona}>{preview.text}</pre>{!preview.access && <p>{t('dispatch.permissions')}</p>}
+        <pre className={styles.persona}>{preview.text}</pre>{!preview.access && <p>{t(preview.version==='0.3.0-rc.2'?'dispatch.isolated':'dispatch.permissions')}</p>}
         {!page.online && <p>{t('dispatch.openMain')}</p>}
         <div className={styles.dispatchActions}>
           <Button size="sm" variant="primary" disabled={busy || !page.online || !page.rows.some(r => r.id === preview.id && r.state === 'review')} onClick={() => void perform({ op: 'confirm', id: preview.id, digest: preview.digest })}>{t('dispatch.confirm')}</Button>
@@ -140,6 +151,7 @@ function DispatchForm({ bot, actions, settings, sessionId, initialTask, messageI
             {choices.map(c => <option key={c.executor} value={c.executor}>{executorNames[c.executor]}</option>)}
           </select>
         </div>
+        {selected && selected!=='codex' && choices.find(c=>c.executor===selected)?.version==='0.3.0-rc.2' && <p>{t('dispatch.isolated')}</p>}
         {selected === 'codex' && (
           <Checkbox checked={access === 'workspace-write'} onChange={checked => setAccess(checked ? 'workspace-write' : 'read-only')} label={t('dispatch.workspace-write')} />
         )}

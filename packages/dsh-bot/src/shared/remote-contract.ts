@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { forgetSelectionSchema, forgetPreviewSchema, forgetChoiceSchema, cleanupStatusSchema,
   rootInstructionsSchema } from './memory-forget.js';
 import { botIdSchema, memoryIdSchema } from './ids.js';
+import { workQuery, workSummary } from './work-status.js';
 import { botKeySchema } from './identity.js';
 import { activityListResultSchema, activitySessionIdSchema, activitySessionSchema } from './activity.js';
 export type { ActivityRecord, ActivitySession, ActivityListResult } from './activity.js';
@@ -213,6 +214,9 @@ export const dshBotRemoteSpec = {
     'dshBot/status': { ...owner, parameters: [], result: codec('BotStatus[]', z.array(botStatusSchema)) },
     'dshBot/get': { ...owner, parameters: [id], result: bot },
     'dshBot/installBuiltin': { ...owner, parameters: [parameter('input', 'InstallBuiltin', installBuiltinSchema)], result: bot },
+    'dshBot/workStatus': {
+      ...owner, parameters:[parameter('query','WorkQuery',workQuery)],result:codec('WorkSummary[]',z.array(workSummary)),
+    },
     'dshBot/teamUsage': {
       ...owner, parameters: [parameter('requestId', 'string', z.string().min(1)), parameter('sessionId', 'string', z.string().min(1)),
         parameter('language', 'string', z.enum(['zh', 'en']))], result: codec('string', z.string()),

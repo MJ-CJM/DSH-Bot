@@ -20,11 +20,13 @@ try {
  const panel=page.locator('[data-bot-panel="binding-check"]:visible').first();
  if(!await panel.isVisible()) await page.getByRole('button',{name:'Open Binding Check details',exact:true}).click();
  await panel.getByRole('tab',{name:'Tasks',exact:true}).click();
+ const form = panel.locator('[data-bot-work-form]');
+ if (await form.getAttribute('open') === null) await form.locator(':scope > summary').click();
  const executors=process.argv.includes('--codex-only') ? ['codex'] : ['codex','claude-code'];
  const matched=[];
  for(const executor of executors){
    const product=executor==='codex'?'Codex':'Claude Code';
-   await panel.locator('select').selectOption(executor);
+   await form.getByLabel('Executor', {exact:true}).selectOption(executor);
    await panel.getByLabel('Working directory',{exact:true}).fill(directory);
    await panel.getByLabel('Task text',{exact:true}).fill('Read receipt.txt in the selected working directory. Reply with its exact contents only. Do not modify files.');
    await panel.getByRole('button',{name:'Preview dispatch',exact:true}).click();
@@ -47,7 +49,10 @@ try {
      }
      assert.equal(await confirm.isVisible(),false,'Preview was never confirmed');
    }else await confirm.press('Enter');
-   const card=panel.locator('article').filter({has:page.locator('strong').filter({hasText:new RegExp('^'+product+' · (Result returned|Failed|Result unknown|Stopped)$','i')})}).first();
+   const past = form.locator('summary').filter({hasText:/^Past tasks/});
+   await past.waitFor({timeout:130000});
+   if (await past.locator('..').getAttribute('open') === null) await past.click();
+   const card=form.locator('article').filter({has:page.locator('strong').filter({hasText:new RegExp('^'+product+' · (Result returned|Failed|Result unknown|Stopped)$','i')})}).first();
    try{
      await card.waitFor({timeout:130000});
      const summary=card.locator('summary');if(await summary.count())await summary.click();

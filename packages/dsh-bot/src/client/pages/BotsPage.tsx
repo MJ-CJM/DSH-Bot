@@ -98,6 +98,7 @@ export function BotsPage(page: BotsPageProps) {
             <p className={styles.subtitle}>{t('simple.settingsHint')}</p>
             <SettingsDrafts.Provider value={settings.registry}>
             <ManagementWorkspace
+              engines={page.materialsWorkspace?.dispatch?.engines}
               management={management}
               integrations={integrations}
               routines={routines}

@@ -1,4 +1,4 @@
-import { registerWorkerExternalCapabilities } from '../groups/worker-capabilities.js';
+import { ownsWorkerCapability, registerWorkerExternalCapabilities } from '../groups/worker-capabilities.js';
 import { isAdmittedSupergroupInput } from '../supergroup/input-capability.js';
 import { graphCapability } from './graph-capability.js';
 import { connectorDestination, connectorDispatch } from './connector-boundary.js';
@@ -87,6 +87,8 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
     }, { prepend: true });
     const guard = agent.ctx.tools.guard(exec => {
       if (exec.agent !== agent) return 'Wrong data-flow owner';
+      if (exec.name === 'bot_dispatch_agent' && (exec.parent !== undefined || !ownsWorkerCapability(agent, exec.name)))
+        return 'External delegation requires the original top-level Bot tool';
       if (exec.name === 'bot_message' && exec.parent !== undefined) return 'bot_message disabled inside run_code';
       if (isOwnedGroupTool(agent, exec.name)) return exec.parent === undefined ? undefined : 'group_message disabled inside run_code';
       if (local.has(exec.name) || graphCapability(agent, exec.callId)) return;

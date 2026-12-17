@@ -16,6 +16,9 @@ export { scopedMessageId };
 
 /** Internal Host capability. Never accepted from model arguments or a Remote. */
 export interface ScopedMessageProjection {
+  peerEngine?: string;
+  peerModel?: string;
+  peerUsage?: import('../../shared/engine-usage.js').EngineUsage;
   workId: string;
   operationId: string;
   origin: { bot: BotKey; sessionId: string; userMessageId: string };
@@ -96,7 +99,7 @@ export class MessagingProjection extends MessagingRouting {
       input.signal.throwIfAborted(); await input.check();
       const invocation = scopedMessageId(input.workId, input.operationId, input.kind);
       const invocationDigest = digest([input.workId, input.operationId, input.kind, input.from, input.to, input.content, input.requestId,
-        input.kind === 'request' ? input.mode ?? 'ask' : 'reply']);
+        input.kind === 'request' ? input.mode ?? 'ask' : 'reply', ...(input.peerEngine ? [input.peerEngine,input.peerUsage,...(input.peerModel?[input.peerModel]:[])] : [])]);
       const prior = this.store.byInvocation(invocation, invocationDigest);
       if (prior) {
         // Receipt recovery is read-only. An uncertain display is never automatically re-appended.
@@ -128,6 +131,7 @@ export class MessagingProjection extends MessagingRouting {
       const source = { messageId: id, threadId: envelope.threadId, ...(parent ? { replyTo: parent.envelope.id } : {}),
         from: input.from, to: input.to, fromSessionId: fromMain.sessionId, toSessionId: toMain.sessionId,
         hop: envelope.hop, mode, priority: 'normal' as const,
+        ...(input.peerEngine ? { peerEngine:input.peerEngine,...(input.peerModel?{peerModel:input.peerModel}:{}), ...(input.peerUsage ? {peerUsage:input.peerUsage} : {}) } : {}),
         ...(relay ? { groupRelayReceipt: true as const } : {}),
         displaySnapshots: { from: envelope.fromDisplay, to: envelope.toDisplay } };
       const nativeInput = nativeMessageSchema.parse(createUserMessage({ source: { ...source, kind: 'dsh-bot-message', form: 'relay' },

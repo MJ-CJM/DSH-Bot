@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+<title>研究员 · 发送前的资料确认</title>
+<style>
+:root {
+ color-scheme: light dark;
+ --bg:var(--dsw-alias-bg-base,Canvas);
+ --fg:var(--dsw-alias-label-primary,CanvasText);
+ --sub:var(--dsw-alias-label-secondary,color-mix(in srgb,var(--fg) 72%,var(--bg)));
+ --rule:var(--dsw-alias-border-l2,color-mix(in srgb,var(--fg) 18%,var(--bg)));
+ --quiet:var(--dsw-alias-bg-layer-1,color-mix(in srgb,var(--fg) 6%,var(--bg)));
+ --hover:var(--dsw-alias-bg-layer-2,color-mix(in srgb,var(--fg) 11%,var(--bg)));
+ --focus:var(--dsw-alias-state-business-primary,Highlight);
+}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--fg);font:15px/1.65 system-ui,"PingFang SC",sans-serif;margin:0}
+main{width:min(760px,100% - 36px);margin:clamp(20px,6vh,64px) auto}
+header,nav,.row,footer{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,footer{justify-content:space-between}
+h1{font-size:clamp(23px,4vw,30px);margin:10px 0 8px;line-height:1.35}
+h2{font-size:16px;margin:0}
+p{margin:5px 0}
+small,footer,header,details,.sub{font-size:13px;color:var(--sub)}
+button,textarea{font:inherit;color:inherit}
+button,summary{cursor:pointer}
+button{font-size:14px;padding:6px 12px;border:1px solid transparent;background:transparent;border-radius:9px}
+button:hover,button[aria-pressed=true]{background:var(--hover)}
+button[aria-pressed=true]{font-weight:600;border-color:var(--rule)}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--focus);outline-offset:3px}
+button:disabled{cursor:default;opacity:.55}
+nav{margin:20px 0 26px;padding-bottom:17px;border-bottom:1px solid var(--rule)}
+.hint{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--sub);margin:18px 0}
+.hint:before,.hint:after{content:"";height:1px;background:var(--rule);flex:1}
+.message{background:var(--quiet);padding:9px 15px;width:fit-content;max-width:90%;margin:10px 0 16px auto;border-radius:16px;white-space:pre-wrap;overflow-wrap:anywhere}
+article{padding:2px 0 22px}
+article span{font-weight:400;color:var(--sub);font-size:13px;margin-left:8px}
+.composer{border:1px solid var(--rule);border-radius:18px;padding:13px;display:grid;gap:9px;min-width:0}
+.composer:focus-within{border-color:var(--sub)}
+textarea{width:100%;resize:vertical;min-height:76px;border:0;outline:none;background:transparent;padding:3px 5px}
+textarea:focus-visible{outline:1px solid var(--focus);outline-offset:2px;border-radius:6px}
+.row{color:var(--sub);font-size:13px;gap:5px 10px}
+.row button{font-size:13px;padding:5px 7px}
+.row .send{margin-left:auto;padding:7px 15px;background:var(--fg);color:var(--bg);font-weight:600;font-size:14px}
+#notice{background:var(--quiet);padding:11px 13px;border-radius:10px;font-size:14px}
+#notice p{overflow-wrap:anywhere}
+#notice button{border-color:var(--rule);padding:3px 9px;margin-top:5px}
+#info{margin:0;padding:10px 6px;border-top:1px solid var(--rule);color:var(--sub);font-size:14px}
+#info p{margin:3px 0}
+#result{padding:11px 6px 2px;font-size:14px}
+footer{border-top:1px solid var(--rule);margin-top:26px;padding-top:14px;align-items:baseline}
+footer div{flex:1;min-width:190px}
+footer strong{color:var(--fg);font-size:14px}
+[hidden]{display:none!important}
+@media(max-width:500px){main{width:calc(100% - 26px)} nav{gap:4px}nav button{padding:6px 9px}.row{gap:6px}.row .send{padding:6px 10px}.composer{padding:10px}.row button{padding-inline:4px}footer{display:grid}}
+</style>
+</head>
+<body>
+<main>
+<header><span>DSH Bot　/　交互方案预览</span><span>仅用示例数据，不调用模型</span></header>
+<h1>切换引擎后，怎么发下一句话？</h1>
+<p class="sub">选一个场景，试试直接发送、查看资料或移除本轮记忆。</p>
+<nav aria-label="示例场景">
+<button data-case="follow">普通追问</button><button data-case="private">新增私人记忆</button>
+<button data-case="reuse">已经带过</button><button data-case="changed">资料有变</button>
+</nav>
+<div class="hint" id="scope"></div>
+<div class="message" id="question"></div>
+<article><h2>研究员<span>Codex</span></h2><p id="reply"></p></article>
+<section class="composer" aria-label="研究员输入区">
+<textarea rows="2" id="draft" aria-label="发给研究员的消息"></textarea>
+<div id="notice" hidden aria-live="polite"></div>
+<div class="row"><span>Codex</span><span>tmp · 可修改</span>
+<button id="more" aria-controls="info" aria-expanded="false">会话资料</button>
+<button id="send" class="send">发送</button></div>
+<div id="info" hidden></div>
+</section>
+<p id="result" role="status"></p>
+<footer><div><strong>当前实现</strong><p id="old"></p></div>
+<div><strong>建议交互</strong><p id="idea"></p></div>
+<button id="reset">重试本例</button></footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const cases = {
+ follow: ['你还记得我们前面聊了什么吗？','这轮没有新增资料，直接发。'],
+ private: ['按我的报告格式，整理一下刚才的结论。','先在本地列出命中的记忆。看过内容后，可一键带上，或移除再发。'],
+ reuse: ['再精简成三行。','沿用当前线程，显示已接收的受限资料。不会重复附加同一条记忆。'],
+ changed: ['用最新版偏好重写摘要。','旧版本已失效，先停下。确认新范围并新开上下文后再发送，草稿保留。']
+};
+let mode, excluded, pending, sent, timer, renewed;
+const draft=byId('draft'), send=byId('send'), more=byId('more'), info=byId('info'), notice=byId('notice');
+const memory='报告先写结论，再列证据，最后说明不确定性。';
+function view(){
+ const changed=mode==='changed' && !renewed;
+ const held=mode==='reuse';
+ const matched=!changed && !excluded && !held && /报告|格式|偏好|摘要/.test(draft.value);
+ const add=matched && !pending;
+ const item=renewed?'报告开头用一句话概括结论，然后列出来源。':memory;
+ notice.replaceChildren();
+ notice.hidden=false;
+ const line=(tag,text)=>{const n=document.createElement(tag);n.textContent=text;notice.append(n);return n};
+ if(changed){
+   line('strong','报告偏好已更新，旧上下文已停用');
+   line('p','继续时会新开上下文，保留当前草稿。');
+   const next=line('button','查看新版本');
+   next.onclick=()=>{renewed=true;byId('scope').textContent='研究员 · Codex · 拟开启新上下文';view();send.focus()};
+ }else if(pending)line('span','正在本地匹配资料…');
+ else if(add){
+   line('strong',renewed?'拟向 Codex 发送新版私人记忆':'拟向 Codex 发送 1 条私人记忆');
+   line('p',item);
+   line('button','本轮不带这条').onclick=()=>{excluded=true;byId('result').textContent='';view();send.focus()};
+ }else if(held){
+   line('span','Codex 已接收 1 条私人记忆，本轮不重复附加。');
+   const details=line('details','');
+   const summary=document.createElement('summary');summary.textContent='查看已接收的内容';
+   details.append(summary,document.createTextNode(item));
+ }else if(excluded){
+   line('span','本轮将跳过这条记忆。');
+   line('button','恢复').onclick=()=>{excluded=false;view()};
+ }else notice.hidden=true;
+ send.textContent=changed?'请先核对':pending?'发送':add?'确认并发送':held?'继续发送':renewed?'新开并发送':'发送';
+ send.disabled=changed||sent||!draft.value.trim();
+ info.replaceChildren();
+ for (const text of [
+  '接收方为 Codex，工作目录为 tmp，当前允许修改项目。',
+  changed?'资料有变，暂不发送。':renewed?'新上下文只带入研究员的身份和工作指令。':'本段已带入研究员的身份、工作指令和 2 轮问答。',
+  held?'本段已接收的报告偏好为「'+memory+'」':'已选 1 条候选记忆，本段尚未发送私人记忆。',
+  changed?'重新核对后才可继续。':pending?'正在准备本轮内容。':add?'本轮新增 1 条，需确认后才会发送。':'本轮没有新增记忆。',
+  '缩减已经共享的范围时需要新开上下文。',
+  '演示中使用「报告、格式、偏好、摘要」匹配示例记忆。'
+ ]){const p=document.createElement('p');p.textContent=text;info.append(p)}
+ function submit(fromDraft){
+  if(send.disabled||sent)return;
+  const wasPending=pending;
+  if(pending){clearTimeout(timer);pending=false;view()}
+  if(((matched||renewed)&&(wasPending||fromDraft)) || (wasPending&&held)){
+   byId('result').textContent='资料已列出，请使用「'+send.textContent+'」确认。';
+   return;
+  }
+  sent=true;send.disabled=true;draft.readOnly=true;
+  byId('result').textContent='模拟已发送一次。'+(add?'本轮附带 1 条私人记忆。':held?'继续使用已收到的资料，没有重复发送记忆。':'本轮未附带新记忆。');
+  notice.hidden=true;more.disabled=true;info.hidden=true;more.setAttribute('aria-expanded','false');send.textContent='已模拟发送';
+ }
+ send.onclick=()=>submit(false);
+ draft.onkeydown=e=>{
+  if(e.key!=='Enter'||e.shiftKey||e.isComposing)return;
+  e.preventDefault();
+  if(!e.repeat)submit(true);
+ };
+}
+function choose(key){
+ clearTimeout(timer);mode=key;sent=pending=excluded=renewed=false;
+ draft.value=cases[mode][0];draft.readOnly=false;more.disabled=false;
+ byId('scope').textContent='研究员 · Codex · 已带入 2 轮问答';
+ byId('question').textContent='继续整理上面的技术调研。';
+ byId('reply').textContent=mode==='reuse'?'已按你的报告格式整理，下面可以继续精简。':'好的。我们刚才比较了两种分页实现，还要核对最后一页不足整页的情况。';
+ byId('result').textContent='';
+ byId('old').textContent=mode==='changed'?'需要重新核对资料范围。':'即使本轮没有新增记忆，仍要先点「核对资料」，再点「确认发送」。';
+ byId('idea').textContent=cases[mode][1];
+ more.setAttribute('aria-expanded','false');info.hidden=true;
+ for(const b of document.querySelectorAll('[data-case]'))b.setAttribute('aria-pressed',String(b.dataset.case===mode));
+ view();
+}
+more.onclick=()=>{info.hidden=!info.hidden;more.setAttribute('aria-expanded',String(!info.hidden))};
+draft.oninput=()=>{
+ clearTimeout(timer);pending=true;byId('result').textContent='';view();
+ timer=setTimeout(()=>{pending=false;view()},300);
+};
+for(const b of document.querySelectorAll('[data-case]'))b.onclick=()=>choose(b.dataset.case);
+byId('reset').onclick=()=>choose(mode);
+choose('follow');
+</script>
+</body>
+</html>

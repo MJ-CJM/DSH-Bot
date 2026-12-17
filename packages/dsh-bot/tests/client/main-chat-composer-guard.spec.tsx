@@ -16,12 +16,12 @@ import { requireValue } from './test-required.js';
 
 const release: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of release.splice(0)) await fn(); sessionStorage.clear(); vi.unstubAllGlobals(); });
-async function mount(withRoute = false) {
+async function mount(withRoute = false, delegated = true, engines?: DispatchActions['engines'], workStatus?: DispatchActions['workStatus']) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('crypto', webcrypto);
   const knownSessions = new Map<string, string>();
   vi.stubGlobal('localStorage', { getItem: (key: string) => knownSessions.get(key) ?? null, setItem: (key: string, value: string) => knownSessions.set(key, value) });
-  const record = bot({ id: 'researcher', name: 'Researcher', allowedExecutors: ['codex'] });
+  const record = bot({ id: 'researcher', name: 'Researcher', ...(delegated ? {allowedExecutors: ['codex'] as ['codex']} : {}) });
   record.persona.prefix = 'Role'; record.workInstructions = 'Work';
   const snapshot = { entries: [{ bot: record, status: { mainSessionId: 'main' } }], loaded: true };
   const catalog = { getSnapshot: () => snapshot, observe: () => () => {} } as unknown as BotCatalog;
@@ -36,6 +36,8 @@ async function mount(withRoute = false) {
   type Refusal = 'lost' | 'invalid' | 'projection' | 'sign-in' | 'projected';
   let refusal: Refusal | undefined;
   const actions: DispatchActions = {
+    engines, workStatus,
+    workQuery:text=>text==='研究员的进度'?{topic:'progress',bot:owner}:undefined,
     allow: async () => {},
     watch: fn => { changes.add(fn); return () => changes.delete(fn); },
     request: async (_, op) => {
@@ -44,7 +46,21 @@ async function mount(withRoute = false) {
       if (op.op === 'refreshConnections') page = { ...page, chatAvailable: true };
       if (op.op === 'inspectChat') return { ...page, inspection: {
         account: 'client', model: 'test', directory: op.directory, sources: [], inspectionId: 'verified',
+        ...page.inspection,
       } };
+      if (op.op === 'readMaterials') return { ...page, receivedMemories:['Previously sent'] };
+      if (op.op === 'planChat') {
+        const memory = 'Selected memory for ' + op.text;
+        const added = op.text.startsWith('ordinary') || op.omit?.includes('selected') ? 0 : 1;
+        const received = page.chat?.received ?? 0;
+        const restrictedHistory = page.chat?.restrictedHistory;
+        const needsConsent = added || (restrictedHistory && !page.chat?.contextSent);
+        return { ...page, plan: {
+          id: (op.previewOnly ? 'draft-' : 'approved-') + op.operationId, stamp: op.operationId + page.chat?.model,
+          text: added ? memory : op.text, added, received, memories: added ? [memory] : [],
+          restrictedHistory, keys: added ? ['selected'] : [], mode: needsConsent ? 'confirm' : received || restrictedHistory ? 'continue' : 'direct',
+        } };
+      }
       if (op.op === 'sendChat') {
         const outcome = refusal;
         refusal = undefined;
@@ -110,6 +126,21 @@ async function mount(withRoute = false) {
   return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, select, snapshot, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
     input: () => requireValue(el.querySelector('textarea')) };
 }
+it('keeps the owner work card local and refreshes without a chat send or material preview',async()=>{
+  const read=vi.fn(async()=>[{name:'Researcher',bot:{botId:'researcher',botCreatedAt:5},engine:'OpenCode',at:1,
+    partial:false,items:[{kind:'group' as const,state:'running' as const,title:'Progress test'}]}]);
+  const app=await mount(false,true,undefined,{read,open:vi.fn(),draft:vi.fn(),watch:vi.fn()});
+  await fill(app.input(),'研究员的进度');
+  expect(app.el.textContent).toContain('workStatus.localHint');
+  await click(button(app.el,'engine.send'));
+  expect(app.el.textContent).toContain('Progress test');
+  expect(app.input().value).toBe('');
+  expect(readDraft(app.key)).toBeUndefined();
+  expect(read).toHaveBeenCalledOnce();
+  await click(button(app.el,'workStatus.refresh'));
+  expect(read).toHaveBeenCalledTimes(2);
+  expect(app.calls.every(op=>op.op==='list')).toBe(true);
+});
 it('reconciles a lost reply on entry after remount and never sends a second request', async () => {
   const app = await mount();
   await fill(app.input(), 'fix pagination');
@@ -171,9 +202,8 @@ it('keeps a revoked Codex draft out of DSH and restores the native composer afte
   expect(app.select({ sessionId: 'main' })).toEqual({id: 'main'});
   expect(button(app.el, 'engine.send').disabled).toBe(true);
   expect(app.el.querySelector('[aria-label="engine.actions"]')).toBeNull();
-  expect(button(app.el, 'engine.settings').getAttribute('aria-haspopup')).toBe('dialog');
-  await click(button(app.el, 'engine.settings'));
-  const dialog = requireValue(app.el.querySelector('dialog'));
+  expect(button(app.el, 'engine.settings').getAttribute('aria-haspopup')).toBe('menu');
+  const dialog = await menu(app, 'DSH');
   const codexTab = requireValue([...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(el => el.textContent === 'Codex'));
   const dshTab = requireValue([...dialog.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(el => el.textContent === 'DSH'));
   expect(codexTab.disabled).toBe(true);
@@ -203,10 +233,66 @@ it('renders a single engine menu button in the native composer without a duplica
   expect(buttons[0]?.textContent).not.toContain('＋');
   await click(requireValue(buttons[0]));
   const items = [...app.el.querySelectorAll('[role="menuitem"]')].map(el => el.textContent);
-  expect(items).toEqual(['DSH', 'Codex', 'engine.newTask']);
+  expect(items).toEqual(['DSH', 'Codex', 'statistics.engines', 'engine.newTask']);
+});
+
+it('shows both engines without offering task delegation on a Bot with no allowlist', async () => {
+  const app = await mount(true, false);
+  await app.patch({chat: undefined, preference: undefined});
+  await app.renderLeft();
+  await click(button(app.el, 'engine.settings'));
+  const items = [...app.el.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];
+  expect(items.map(i => i.textContent)).toEqual(['DSH','Codex','statistics.engines']);
+  const codex = requireValue(items.find(i => i.textContent === 'Codex'));
+  expect(codex.disabled).toBe(false);
+  await click(codex);
+  const dialog = requireValue(app.el.querySelector('dialog'));
+  expect(dialog.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Codex');
 });
 
 type App = Awaited<ReturnType<typeof mount>>;
+it('opens the same account review from an engine row and the menu without changing the Bot on cancel', async () => {
+  const app = await mount(false, false, async () => ({
+    kind: 'engines', available: true, connections: [], builtins: [
+      {engine: 'codex', status: 'ready', users: []},
+      {engine: 'opencode', status: 'identity', users: ['Researcher']},
+    ],
+  }));
+  await app.patch({products: [
+    {engine: 'opencode', status: 'identity', project: false, write: false, group: false},
+  ]});
+  const list = await menu(app, 'acp.manage');
+  expect(list.querySelector('[aria-current=true]')?.textContent).toContain('Codex');
+  const choice = requireValue([...list.querySelectorAll('button')].find(b => b.textContent?.includes('acp.verify')));
+  await click(choice);
+  const review = requireValue(app.el.querySelector('dialog'));
+  expect(review.textContent).toContain('engine.product.detect');
+  const content = review.textContent;
+  await click(button(review, 'actions.cancel'));
+  const direct = await menu(app, 'OpenCode');
+  expect(direct.textContent).toBe(content);
+  await click(button(direct, 'actions.cancel'));
+  expect(button(app.el, 'engine.settings').textContent).toContain('Codex');
+  expect(app.calls.every(op => op.op === 'list')).toBe(true);
+});
+
+it('blocks a switch if a turn starts while the picker is open and allows viewing details', async () => {
+  const app = await mount(false, false, async () => ({
+    kind: 'engines', available: true, connections: [], builtins: [{engine: 'codex', status: 'ready', users: []}],
+  }));
+  const list = await menu(app, 'acp.manage');
+  const dsh = requireValue([...list.querySelectorAll('button')].find(b => b.textContent?.startsWith('DSH')));
+  expect(dsh.disabled).toBe(false);
+  await app.patch({rows: [{chatId: 'A', state: 'running'} as DispatchRow]});
+  expect(dsh.disabled).toBe(true);
+  await click(button(list, 'acp.detailsFor'));
+  expect(button(list, 'acp.use').disabled).toBe(true);
+  await click(button(list, 'acp.back'));
+  await app.patch({rows: []});
+  await click(requireValue([...list.querySelectorAll('button')].find(b => b.textContent?.startsWith('DSH'))));
+  await click(button(requireValue(app.el.querySelector('dialog')), 'engine.useDsh'));
+  expect(app.calls.filter(op => op.op !== 'list').map(op => op.op)).toEqual(['closeChat']);
+});
 async function send(app: App, text: string) {
   await fill(app.input(), text);
   await click(button(app.el, 'engine.send'));
@@ -302,10 +388,14 @@ it('keeps disconnected input read-only with a reconnect action and can rediscove
   await click(button(app.el, 'engine.reconnectAction'));
   expect(app.el.querySelector('dialog')?.textContent).toContain('engine.verify');
   await click(button(app.el, 'actions.cancel'));
-  await app.patch({ chatAvailable: false });
+  await app.patch({ chatAvailable: false, connections: [{ executor: 'codex', status: 'unverified',
+    diagnostic: { host: '0.3.0-rc.3', extension: '0.3.0-rc.3', reason: 'unreviewed' } }] });
   const modal = await menu(app, 'Codex');
+  expect(modal.textContent).toContain('engine.issue.unreviewed');
+  expect(modal.textContent).toContain('engine.versions');
   await click(button(modal, 'engine.probe'));
   expect(app.calls.filter(op => op.op === 'refreshConnections')).toHaveLength(1);
+  expect(modal.textContent).not.toContain('engine.issue.unreviewed');
   expect(modal.textContent).toContain('engine.verify');
   expect(app.calls.some(op => op.op === 'openChat')).toBe(false);
 });
@@ -411,4 +501,285 @@ it('shows the first-turn room before a restart and needs confirmation to replace
   expect(app.calls.some(op => op.op === 'openChat')).toBe(false);
   await click(button(dialog, 'engine.useCodex'));
   expect(app.calls.find(op => op.op === 'openChat')).toMatchObject({ restart: true, replaceChatId: 'A', inspectionId: 'verified' });
+});
+
+it.each(['Codex', 'Qwen Code'])('selects just the previewed exchanges for %s and allows exceptions before confirmation', async engine => {
+  const app = await mount();
+  const id = 'acp:test';
+  const history = Array.from({ length: 6 }, (_, i) => ({ key: 'h' + i, question: 'Q' + i, answer: 'A' + i }));
+  await app.patch({
+    acp: [{ id, name: 'Qwen Code', state: 'ready', option: 'default',
+      live: { provider: 'local', endpoint: 'local', variable: 'TEST', models: [{ id: 'test', option: 'default' }] } }],
+    inspection: {
+      account: 'client', model: 'test', directory: '/project', sources: [], inspectionId: 'verified',
+      runtime: engine === 'Codex' ? undefined : { engine: 'acp', connectionId: id, version: '1', source: 'local', location: 'test' },
+      context: { history, historyRestricted: true, omitted: 56, memoryItems: 1, memoryChars: 100,
+        memories: [{ key: 'private', scope: 'private', text: 'Do not select' }] },
+    },
+  });
+  const dialog = await menu(app, engine);
+  if (engine === 'Codex') {
+    await click(button(dialog, 'engine.restart'));
+    await click(button(dialog, 'engine.verify'));
+  }
+  const pairs = () => [...dialog.querySelectorAll('label')]
+    .filter(label => label.textContent === 'engine.includePair')
+    .map(label => requireValue(label.querySelector('input')));
+  const checked = () => pairs().filter(input => input.checked).length;
+  expect(pairs()).toHaveLength(6);
+  expect(checked()).toBe(0);
+  expect(dialog.textContent).toContain('materials.restricted');
+  await click(button(dialog, 'engine.selectPairs'));
+  expect(checked()).toBe(6);
+  await click(button(dialog, 'engine.clearPairs'));
+  expect(checked()).toBe(0);
+  await click(requireValue(pairs()[3]));
+  await click(button(dialog, 'engine.selectPairs'));
+  await click(requireValue(pairs()[1]));
+  expect(checked()).toBe(5);
+  expect(app.calls.some(op => op.op === 'openChat' || op.op === 'sendChat')).toBe(false);
+  await click(button(dialog, engine === 'Codex' ? 'engine.useCodex' : 'engine.product.confirm'));
+  expect(app.calls.find(op => op.op === 'openChat')).toMatchObject({
+    choice: { history: ['h0', 'h2', 'h3', 'h4', 'h5'], memories: [] },
+  });
+});
+
+it('presents the exact model proposal and confirms once without a standing grant by default', async () => {
+  const app = await mount(true);
+  await app.patch({ preference: undefined, chat: undefined });
+  await app.renderLeft();
+  const review = { id: 'review-1', digest: 'a'.repeat(64), directory: '/project', text: 'Check boundary cases',
+    access: 'read-only' as const, expires: Date.now() + 60000 };
+  await app.patch({ toolReview: review });
+  const dialog = requireValue(app.el.querySelector('dialog'));
+  expect(dialog.textContent).toContain('/project');
+  expect(dialog.textContent).toContain('Check boundary cases');
+  expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+  await click(button(dialog, 'dispatch.confirm'));
+  expect(app.calls.filter(op => op.op !== 'list')).toEqual([{ op: 'confirm', id: review.id, digest: review.digest }]);
+});
+
+async function waitForMatch(app: App) {
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+  expect(app.el.textContent).toContain('materials.confirm');
+}
+
+it('matches only the last draft, invalidates the preview on edit and requires a visible confirmation', async () => {
+  const app = await mount();
+  await app.patchChat({ dynamic:true, memoryCount:2, reviewRequired:true });
+  await fill(app.input(), 'earlier');
+  await fill(app.input(), 'report');
+  await waitForMatch(app);
+  expect(app.calls.filter(op => op.op === 'planChat')).toMatchObject([{previewOnly:true, text:'report'}]);
+  expect(app.el.textContent).toContain('Selected memory for report');
+  await enter(app);
+  expect(app.calls.some(op => op.op === 'sendChat')).toBe(false);
+  await fill(app.input(), 'change');
+  expect(app.el.textContent).not.toContain('Selected memory for report');
+  await enter(app);
+  await act(async () => { await vi.waitFor(() => expect(app.calls.filter(op => op.op === 'planChat')).toHaveLength(2)); });
+  await enter(app);
+  expect(app.calls.some(op => op.op === 'sendChat')).toBe(false);
+  await click(button(app.el,'materials.confirm'));
+  await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
+  const calls = app.calls.filter(op => op.op === 'sendChat');
+  expect(calls).toHaveLength(1);
+  expect(calls[0]?.planId).toBe('approved-' + calls[0]?.operationId);
+  expect(calls[0]?.text).toBe('change');
+  expect(app.input().value).toBe('');
+});
+
+it.each(['codex', 'claude-code', 'opencode', 'acp'] as const)('sends an ordinary %s follow-up once on fast Enter without a second click', async engine => {
+  const app = await mount();
+  await app.patch({ maxTaskChars:8192 });
+  await app.patchChat({ dynamic:true, reviewRequired:true, remainingTaskChars:7500, memoryCount:1, historyCount:2,
+    runtime: { engine, source:'local', version:'1', location:'CLI' } });
+  await fill(app.input(), 'ordinary follow-up');
+  expect(app.el.textContent).not.toContain('engine.sharedCost');
+  await click(button(app.el,'materials.session'));
+  expect(app.el.textContent).toContain('materials.planned');
+  await enter(app);
+  await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
+  expect(app.calls.filter(op => op.op === 'sendChat')).toMatchObject([{engine, text:'ordinary follow-up'}]);
+  expect(app.input().value).toBe('');
+});
+
+it('skips an individual item only for this send and supports restoring the match', async () => {
+  const app = await mount();
+  await app.patchChat({ dynamic:true, memoryCount:1, reviewRequired:true });
+  await fill(app.input(), 'report');
+  await waitForMatch(app);
+  await click(button(app.el,'materials.omit'));
+  expect(app.el.textContent).not.toContain('Selected memory for report');
+  await click(button(app.el,'materials.restore'));
+  await waitForMatch(app);
+  await click(button(app.el,'materials.omit'));
+  await enter(app);
+  await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
+  expect(app.input().value).toBe('');
+  expect(app.calls.filter(op => op.op === 'sendChat')).toMatchObject([{omit:['selected']}]);
+  await fill(app.input(), 'report');
+  await waitForMatch(app);
+});
+
+it('keeps prior memories out of the composer before fast Enter and never includes a new match silently', async () => {
+  const app = await mount();
+  await app.patchChat({ dynamic:true, memoryCount:2, reviewRequired:true, received:1, contextSent:true, round:1 });
+  await fill(app.input(), 'ordinary follow-up');
+  expect(app.el.textContent).not.toContain('materials.raw');
+  expect(button(app.el,'engine.send').disabled).toBe(false);
+  await enter(app);
+  await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
+  await fill(app.input(), 'sensitive follow-up');
+  await enter(app);
+  await act(async () => { await vi.waitFor(() => expect(app.calls.filter(op => op.op === 'planChat')).toHaveLength(2)); });
+  expect(app.el.textContent).toContain('materials.confirm');
+  expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(1);
+});
+
+it('requires confirmation for the first six restricted exchanges, then keeps their disclosure in session materials', async () => {
+  const app = await mount();
+  await app.patchChat({ dynamic:true, reviewRequired:true, historyCount:6, restrictedHistory:true, contextSent:false, round:0, received:0 });
+  await fill(app.input(), 'ordinary first');
+  await enter(app);
+  await act(async () => { await vi.waitFor(() => expect(app.calls.some(o=>o.op==='planChat')).toBe(true)); });
+  expect(app.el.textContent).toContain('materials.sendHistory');
+  expect(app.calls.some(o=>o.op==='sendChat')).toBe(false);
+  await click(button(app.el,'materials.confirm'));
+  await act(async () => { await vi.waitFor(() => expect(app.calls.some(o=>o.op==='sendChat')).toBe(true)); });
+  expect(app.input().value).toBe('');
+  await app.patchChat({ contextSent:true, round:1 });
+  await fill(app.input(), 'ordinary next');
+  expect(app.el.textContent).not.toContain('materials.heldHistory');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+  expect(app.el.textContent).not.toMatch(/materials\.(raw|heldHistory|sendHistory|confirm)/);
+  await click(button(app.el,'materials.session'));
+  expect(app.el.textContent).toContain('materials.heldHistory');
+  expect(app.el.textContent).toContain('materials.raw');
+  await click(button(app.el,'materials.session'));
+  await enter(app);
+  await act(async () => { await vi.waitFor(() => expect(app.calls.filter(o=>o.op==='sendChat')).toHaveLength(2)); });
+  await fill(app.input(), 'sensitive next');
+  await waitForMatch(app);
+  expect(app.el.textContent).toContain('materials.confirm');
+  expect(app.el.textContent).not.toMatch(/materials\.(heldHistory|sendHistory)/);
+});
+
+it('requires an updated preview after a scope change and shows retained sources only on the matching thread', async () => {
+  const app = await mount();
+  await app.patchChat({ dynamic:true, memoryCount:2, reviewRequired:true, received:1, contextSent:true });
+  await fill(app.input(), 'ordinary continuation');
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+  expect(app.el.textContent).not.toContain('materials.raw');
+  await app.patchChat({ model:'different' });
+  await click(button(app.el,'engine.send'));
+  await act(async () => { await vi.waitFor(() => expect(app.calls.filter(op => op.op === 'planChat')).toHaveLength(2)); });
+  expect(app.calls.some(op => op.op === 'sendChat')).toBe(false);
+  expect(app.el.textContent).toContain('materials.rechecked');
+  await click(button(app.el,'engine.send'));
+  await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
+  expect(app.input().value).toBe('');
+  expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(1);
+  await fill(app.input(), 'next question');
+  await waitForMatch(app);
+  await app.toggle('B');
+  expect(app.el.textContent).not.toContain('Selected memory');
+  expect(app.input().value).toBe('next question');
+  expect(app.input().readOnly).toBe(true);
+});
+
+it('keeps legacy bindings on the bundled CLI until an explicit source choice resets write access',async()=>{
+  const app=await mount();
+  const bundled={source:'bundled' as const,version:'0.153.4',location:'extension'};
+  const local={source:'local' as const,version:'0.172.0',location:'nvm'};
+  await app.patchChat({access:'workspace-write',runtime:bundled});
+  await app.patch({runtimes:[local,bundled],connections:[{executor:'codex',status:'absent'}]});
+  const dialog=await menu(app,'Codex');
+  const options=[...dialog.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
+  expect(options.map(r=>r.checked)).toEqual([false,true]);
+  await click(requireValue(options[0]));
+  expect(dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')?.checked).toBe(false);
+  await click(button(dialog,'engine.verify'));
+  expect(app.calls.find(op=>op.op==='inspectChat')).toMatchObject({source:'local',access:'read-only'});
+  expect(app.calls.some(op=>op.op==='openChat'||op.op==='sendChat')).toBe(false);
+  await click(requireValue(options[1]));
+  expect(dialog.textContent).not.toContain('engine.useCodex');
+});
+
+it.each(['opencode','claude-code','acp'] as const)('submits exactly once to %s without a Codex runtime or a delegation grant',async engine=>{
+  const app=await mount(false,false);
+  const record=requireValue(app.snapshot.entries[0]).bot;
+  await app.patch({chatAvailable:false,preference:{id:'A',directory:'/project',engine,source:'local',
+    bot:{botId:record.id,botCreatedAt:record.createdAt}},products:[{engine,status:'ready',project:false,group:true,write:false}]});
+  await app.patchChat({runtime:{engine,version:'fixture',source:'local',location:'test'}});
+  await fill(app.input(),'continue');
+  await click(button(app.el,'engine.send'));
+  await act(async()=>{await vi.waitFor(()=>expect(app.calls.some(o=>o.op==='sendChat')).toBe(true));});
+  expect(app.calls.filter(o=>o.op==='sendChat')).toEqual([expect.objectContaining({engine,chatId:'A',text:'continue'})]);
+  expect(app.calls.some(o=>o.op==='prepare')).toBe(false);
+});
+
+it('keeps model selection scoped to one engine and invalidates an earlier preview',async()=>{
+  const app=await mount();
+  await app.patch({runtimes:[],products:[{engine:'opencode',status:'ready',login:'profile',project:false,write:false,group:true,
+    defaultModel:'zhipuai-coding-plan/glm-5.4',options:[
+      {auth:'cli',option:'a',model:'zhipuai-coding-plan/glm-5.4',preferred:true},
+      {auth:'cli',option:'b',model:'deepseek/deepseek-v4-pro',preferred:false},
+      {auth:'api',option:'c',model:'anthropic/claude-test',preferred:true},
+    ]}]});
+  const modal=await menu(app,'OpenCode');
+  const [account,models]=modal.querySelectorAll('select');
+  expect(models?.value).toBe('a');
+  await click(button(modal,'engine.product.inspect'));
+  await fill(requireValue(models),'b');
+  await click(button(modal,'engine.product.inspect'));
+  await fill(requireValue(account),'api');
+  await click(button(modal,'engine.product.inspect'));
+  expect(app.calls.filter(o=>o.op==='inspectChat').map(o=>o.option)).toEqual(['a','b','c']);
+  expect(app.calls.some(o=>o.op==='openChat'||o.op==='sendChat')).toBe(false);
+});
+
+it('keeps past Codex measurements visible on OpenCode without querying another engine for limits', async () => {
+  const app = await mount(true);
+  await app.patchChat({ runtime: { engine: 'opencode', source: 'local', version: '1', location: 'local' } });
+  await app.patch({
+    preference: { id: 'A', engine: 'opencode', bot: { botId: 'researcher', botCreatedAt: 1 }, directory: '/project' },
+    engineTotals: [{ id: 'codex', name: 'Codex', turns: 2, reported: 1, tokens: 57, input: 50, output: 7,
+      failed: 0, unknown: 0, stopped: 1, sources: [], recent: [] }],
+  });
+  await app.renderLeft();
+  await click(button(app.el, 'engine.settings'));
+  await click(requireValue([...app.el.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(i => i.textContent === 'statistics.engines')));
+  const dialog = requireValue(app.el.querySelector('dialog'));
+  expect(dialog.textContent).toContain('57 tok');
+  await click(requireValue([...dialog.querySelectorAll('button')].find(i => i.textContent === 'Codex')));
+  expect(dialog.textContent).toContain('statistics.quotaHint');
+  expect(dialog.textContent).not.toContain('statistics.limits');
+  expect(app.calls.some(op => op.op === 'readLimits')).toBe(false);
+});
+
+it('preserves declined ACP sections, model and fixed memory limits across reconnect', async()=>{
+  const app=await mount();
+  const id='acp:fixture';
+  await app.patch({
+    preference:{id:'A',directory:'/project',bot:{botId:'researcher',botCreatedAt:1},engine:'acp',
+      connectionId:id,runtimeFingerprint:'second',roleDisabled:true,instructionsDisabled:true},
+    features:{dynamicMemory:false,skillGuidance:false,memorySuggestions:true,returnQuotes:false},
+    acp:[{ id,name:'Qwen Code',state:'ready',option:'first',live:{ provider:'local',endpoint:'local',variable:'TEST',
+      models:[{id:'default',option:'first'},{id:'alternate',option:'second'}]}}],
+    inspection:{account:'client',model:'alternate',directory:'/project',sources:[],inspectionId:'verified',
+      runtime:{engine:'acp',connectionId:id,version:'1',source:'local',location:'test'},
+      context:{history:[],omitted:0,memoryItems:1,memoryChars:50,
+        memories:[{key:'a',scope:'private',text:'First'},{key:'b',scope:'private',text:'Second'}]}},
+  });
+  const dialog=await menu(app,'Qwen Code');
+  const fields=Array.from(dialog.querySelectorAll<HTMLInputElement>('input[type=checkbox]'));
+  expect(fields.map(f=>f.checked)).toEqual([false,false,false,false]);
+  expect(dialog.querySelector('select')?.value).toBe('second');
+  await click(requireValue(fields[2]));
+  expect(fields[3]?.disabled).toBe(true);
+  await click(button(dialog,'engine.product.confirm'));
+  const op=app.calls.find(op=>op.op==='openChat');
+  expect(op).toMatchObject({includeRole:false,includeInstructions:false,choice:{memories:['a']}});
+  expect(op?.choice?.dynamic).toBeUndefined();
 });

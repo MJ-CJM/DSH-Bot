@@ -77,7 +77,11 @@ it('chooses the group workspace from native Workspaces or the Host picker; the d
     expect(group.querySelector('input')).toBeNull();
     await click(button(group, en.ui['groups.workspaceChoose']));
     const rows = [...group.querySelectorAll('[role="menu"] [role="menuitem"]')].map(row => row.textContent);
-    expect(rows).toEqual([en.ui['groups.workspaceUseDefault'], '/work/alpha', '/work/beta', en.ui['groups.workspaceOtherFolder']]);
+    expect(rows).toEqual([en.ui['groups.workspaceUseDefault'], '/work/alpha', '/work/beta', en.ui['groups.workspaceOtherFolder'], en.ui['groups.workspaceType']]);
+    await click(button(group, en.ui['groups.workspaceType']));
+    await fill(group.querySelector('input') as HTMLInputElement, '/manual/project');
+    expect(group.querySelector('[data-path-label]')?.textContent).toBe('/manual/project');
+    await click(button(group, en.ui['groups.workspaceChoose']));
     await click(button(group, '/work/beta'));
     expect(group.querySelector('[data-path-label]')?.textContent).toBe('/work/beta');
     await click(button(group, en.ui['groups.workspaceChoose'])); await click(button(group, en.ui['groups.workspaceOtherFolder']));

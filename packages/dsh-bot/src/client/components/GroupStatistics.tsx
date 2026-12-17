@@ -5,7 +5,7 @@ import type { GroupDelivery, GroupTurn, GroupView } from '../../shared/groups.js
 import type { BotRecord } from '../../shared/schema.js';
 import type { ExecutionBridge } from '../group-execution.js';
 import { type GroupActivityFocus, guestQuestionStatus } from '../group-management.js';
-import { aggregateStatistics, cachePercent, contextPercent, defaultStatisticsTurn, groupStatisticsWorkers, loadingStatistics, readStatisticsOnce, statisticsDeliveries, tokenTotal, type ChildStatistics } from '../group-statistics.js';
+import { deliveryEngine, formatUsagePercent, statisticsByEngine, codexStatistics, aggregateStatistics, cachePercent, contextPercent, defaultStatisticsTurn, groupStatisticsWorkers, loadingStatistics, readStatisticsOnce, statisticsDeliveries, tokenTotal, type ChildStatistics } from '../group-statistics.js';
 import { formatDateTime, formatNumber } from '../format.js';
 import { turnExportStatus } from './GroupExportReview.js';
 import styles from '../styles/groups.module.css';
@@ -28,13 +28,13 @@ const activeTurn = (turn: GroupTurn) => ['accepted', 'running', 'paused'].includ
 function workerStatus({ delivery, conflict }: Worker, item = loadingStatistics) {
   if (conflict) return 'conflict';
   if (queued(delivery)) return 'waiting';
-  if (!delivery.childSessionId) return 'unavailable';
+  if (!delivery.codex && !delivery.childSessionId) return 'unavailable';
   return item.state === 'ready' ? undefined : item.state;
 }
 /** No reads for reserved IDs. Reset the visible snapshot synchronously on scope changes. */
 function useStatistics(bridge: ExecutionBridge, parentId: string, workers: Worker[]) {
   const signature = JSON.stringify(workers.map(({ delivery, conflict }) =>
-    delivery.childSessionId && !conflict && !queued(delivery) ? delivery.childSessionId : null));
+    !delivery.codex && delivery.childSessionId && !conflict && !queued(delivery) ? delivery.childSessionId : null));
   const sources = useMemo(() => (JSON.parse(signature) as Array<string | null>).map(childId =>
     childId ? bridge.statistics?.source(parentId, childId) : undefined), [bridge, parentId, signature]);
   const [state, setState] = useState<{ sources: typeof sources; values: ChildStatistics[] }>();
@@ -44,7 +44,8 @@ function useStatistics(bridge: ExecutionBridge, parentId: string, workers: Worke
     const off = sources.map(source => source?.subscribe(refresh)); refresh();
     return () => { live = false; for (const dispose of off) dispose?.(); };
   }, [sources]);
-  return state?.sources === sources ? state.values : sources.map(() => loadingStatistics);
+  return workers.map(({ delivery, conflict }, i) => delivery.codex && !conflict && !queued(delivery)
+    ? codexStatistics(delivery) : state?.sources === sources ? state.values[i] ?? loadingStatistics : loadingStatistics);
 }
 /** Settled sessions read concurrently while the whole-group scope loads. */
 const READ_AT_ONCE = 4;
@@ -59,7 +60,7 @@ function useGroupTotals(bridge: ExecutionBridge, parentId: string, rows: GroupRo
   const liveValues = useStatistics(bridge, parentId, enabled ? live.map(row => ({ delivery: row.delivery, conflict: false })) : []);
   const settled = useRef(new Map<string, ChildStatistics>());
   const [, setRevision] = useState(0);
-  const signature = JSON.stringify(enabled ? rows.filter(row => !row.live).map(row => row.childId) : []);
+  const signature = JSON.stringify(enabled ? rows.filter(row => !row.live && !row.delivery.codex).map(row => row.childId) : []);
   useEffect(() => {
     const cache = settled.current, statistics = bridge.statistics;
     // A failed read is retried each time the scope is entered or the settled set changes.
@@ -78,7 +79,7 @@ function useGroupTotals(bridge: ExecutionBridge, parentId: string, rows: GroupRo
     return () => controller.abort();
   }, [bridge, parentId, signature]);
   if (!enabled) return [];
-  return rows.map(row => row.live ? liveValues[live.indexOf(row)] ?? loadingStatistics : settled.current.get(row.childId) ?? loadingStatistics);
+  return rows.map(row => row.delivery.codex ? codexStatistics(row.delivery) : row.live ? liveValues[live.indexOf(row)] ?? loadingStatistics : settled.current.get(row.childId) ?? loadingStatistics);
 }
 const number = (value: number, locale: string) => formatNumber(value, locale, { maximumFractionDigits: 1 });
 /**
@@ -110,12 +111,18 @@ function UsageDetails({ value, aggregate = false, t }: { value: UsageView; aggre
     {!aggregate && value.modelSelection?.lastUsed && <><dt>{t('statistics.model')}</dt><dd>{value.modelSelection.lastUsed.provider} / {value.modelSelection.lastUsed.model}</dd></>}
     {value.activity && <><dt>{t('statistics.activity')}</dt><dd>{t('statistics.counts', value.activity)}</dd></>}
     {value.usage && tokenTotal(value.usage) > 0 ? <>
+      <dt>{t('statistics.usage')}</dt><dd>{number(tokenTotal(value.usage), locale)} tok</dd>
+      {value.usage.cacheUnreported ? <>
+        <dt>{t('statistics.gross')}</dt><dd>{number(tokenTotal(value.usage) - value.usage.outputTokens, locale)}</dd>
+      </> : <>
       <dt>{t('statistics.input')}</dt><dd>{number(value.usage.uncachedInputTokens, locale)}</dd>
       <dt>{t('statistics.read')}</dt><dd>{number(value.usage.cacheReadTokens, locale)}</dd>
       <dt>{t('statistics.write')}</dt><dd>{number(value.usage.cacheWriteTokens, locale)}</dd>
+      </>}
       <dt>{t('statistics.output')}</dt><dd>{number(value.usage.outputTokens, locale)}</dd>
+      {value.usage.reasoningTokens !== undefined && <><dt>{t('statistics.reasoning')}</dt><dd>{number(value.usage.reasoningTokens, locale)}</dd></>}
     </> : <><dt>{t('statistics.usage')}</dt><dd>{t('statistics.noUsage')}</dd></>}
-    {!aggregate && <><dt>{t('statistics.context')}</dt><dd>{context === undefined ? t('statistics.noEstimate') : t('statistics.contextEstimate', { percent: number(context, locale) })}</dd></>}
+    {!aggregate && <><dt>{t('statistics.context')}</dt><dd>{context === undefined ? t('statistics.noEstimate') : t('statistics.contextEstimate', { percent: formatUsagePercent(context, locale) })}</dd></>}
   </dl>;
 }
 export function GroupMemberStatistics({ bridge, parentId, workers, t }: { bridge: ExecutionBridge; parentId: string; workers: Worker[] } & Localized) {
@@ -131,22 +138,23 @@ export function GroupMemberStatistics({ bridge, parentId, workers, t }: { bridge
   const partial = statuses.some(Boolean);
   const missing = single ? statuses[0] : undefined;
   return <div className={styles.memberStatistics} data-group-member-statistics={workers[0]?.delivery.childSessionId ?? workers[0]?.delivery.id}>
+    {!missing && single && workers[0] && <span>{deliveryEngine(workers[0].delivery)}</span>}
     {missing ? <span>{t(`statistics.${missing}`)}</span> : <>
       {!single && <span>{t('statistics.executions', { count: workers.length })}</span>}
       {mode === 'detailed' && sum.activity && <span>{t('statistics.counts', sum.activity)}</span>}
       {single && value.activity && value.activity.decodeMs > 0 && <span title={t('statistics.speed')}>{number(value.activity.decodeTokens / (value.activity.decodeMs / 1000), locale)} tok/s</span>}
       {sum.usage && tokenTotal(sum.usage) > 0 ? <>
         {mode === 'detailed' && <span>{compactTokens(tokenTotal(sum.usage), t)} tok</span>}
-        {cache !== undefined && <span>{t('statistics.cache', { percent: number(cache, locale) })}</span>}
+        {cache !== undefined && <span>{t('statistics.cache', { percent: formatUsagePercent(cache, locale) })}</span>}
       </> : <span>{t('statistics.noUsage')}</span>}
-      {single && <span title={t('statistics.lastEstimate')}>{context === undefined ? t('statistics.noEstimate') : t('statistics.contextEstimate', { percent: number(context, locale) })}</span>}
+      {single && <span title={t('statistics.lastEstimate')}>{context === undefined ? t('statistics.noEstimate') : t('statistics.contextEstimate', { percent: formatUsagePercent(context, locale) })}</span>}
       {partial && <span>{t('statistics.incomplete')}</span>}
       <button type="button" className={styles.statPill} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{t('statistics.details')}</button>
       {open && <Modal open title={t('statistics.details')} closeLabel={t('actions.close')} description={t('statistics.scope')}
         className={styles.statisticsDialog} contentClassName={styles.statisticsContent} onClose={() => setOpen(false)}
         footer={<Button size="sm" onClick={() => setOpen(false)}>{t('actions.close')}</Button>}>
         {workers.map((worker, i) => <section className={styles.statisticsSection} key={worker.delivery.childSessionId ?? worker.delivery.id}>
-          {!single && <h3>{t('statistics.execution', { count: i + 1 })} · {t(`groups.${worker.delivery.state}`)}</h3>}
+          <h3>{deliveryEngine(worker.delivery)}{!single && <> · {t('statistics.execution', { count: i + 1 })} · {t(`groups.${worker.delivery.state}`)}</>}</h3>
           {statuses[i] ? <p>{t(`statistics.${statuses[i]}`)}</p> : <UsageDetails value={values[i] ?? loadingStatistics} t={t} />}
         </section>)}
       </Modal>}
@@ -186,7 +194,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
   const readable = members.filter(id => workers.every((row, i) => row.delivery.memberId !== id || (!row.conflict && values[i]?.state === 'ready'))).length;
   const expected = new Set([...(turn?.orderedMemberIds ?? []), ...members]).size;
   const sessionsReady = groupValues.filter(value => value.state === 'ready').length;
-  const partial = (whole ? sessionsReady < groupRows.length : readable < expected) || values.some(value => !value.activity || !value.usage);
+  const partial = (whole ? sessionsReady < groupRows.length : readable < expected) || values.some(value => (!value.activity && !value.codex) || !value.usage);
   const coverage = whole ? t('statistics.sessionsReadable', { count: sessionsReady, total: groupRows.length }) : t('statistics.partial', { count: readable, total: expected });
   // Names what the numbers cover, on hover of the activity and usage readings.
   const scope = whole ? t('statistics.groupScopeHint', { questions: view.turns.length, count: sessionsReady, total: groupRows.length })
@@ -237,7 +245,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
     if (own.some(value => value.state === 'loading')) return t('statistics.loading');
     if (!usage) return t(total.readable ? 'statistics.noUsage' : 'statistics.unavailable');
     const hit = cachePercent(usage);
-    return [`${compactTokens(tokenTotal(usage), t)} tok`, hit === undefined ? '' : t('statistics.cache', { percent: number(hit, locale) })].filter(Boolean).join(' · ');
+    return [`${compactTokens(tokenTotal(usage), t)} tok`, hit === undefined ? '' : t('statistics.cache', { percent: formatUsagePercent(hit, locale) })].filter(Boolean).join(' · ');
   };
   return <div className={styles.statisticsBar} data-group-statistics-bar data-statistics-turn={whole ? undefined : turn?.id} data-statistics-scope={whole ? 'group' : 'question'}>
     {/* Portaled so the panel's bordered-button default never reaches the native rows; it opens upward from the page foot. */}
@@ -260,7 +268,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
         <IconDatabaseOutlineRegular />
         {tokenCount !== undefined && <span data-group-token-total={tokenCount}>{compactTokens(tokenCount, t)} tok</span>}
         {tokenCount !== undefined && cache !== undefined && <span className={`${styles.statSep} ${styles.statisticsWide}`} aria-hidden="true">·</span>}
-        {cache !== undefined && <span className={styles.statisticsWide}>{t('statistics.cache', { percent: number(cache, locale) })}</span>}
+        {cache !== undefined && <span className={styles.statisticsWide}>{t('statistics.cache', { percent: formatUsagePercent(cache, locale) })}</span>}
       </span>}
       {!receiptOnly && tokenCount === undefined && !sum.reported && <span className={styles.statItem}>{t(`statistics.${emptyState}`)}</span>}
       {!receiptOnly && partial && <span className={`${styles.statItem} ${styles.statisticsWide}`}>{t('statistics.incomplete')} · {coverage}</span>}
@@ -269,6 +277,15 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
       {!receiptOnly && open && <Modal open title={t('statistics.details')} closeLabel={t('actions.close')} description={t(whole ? 'statistics.groupScope' : 'statistics.scope')}
         className={styles.statisticsDialog} contentClassName={styles.statisticsContent} onClose={() => setOpen(false)}
         footer={<Button size="sm" onClick={() => setOpen(false)}>{t('actions.close')}</Button>}>
+        <section className={styles.statisticsSection} data-statistics-engines="">
+          <h3>{t('statistics.byEngine')}</h3>
+          <dl className={`${styles.statisticsDetails} ${styles.statisticsBreakdown}`}>
+            {statisticsByEngine(whole ? groupRows : workers, values).map(e => <div key={e.name}>
+              <dt>{e.name} · {t('statistics.reported', { count: e.reported, total: e.count })}</dt>
+              <dd>{e.reported && e.usage ? number(tokenTotal(e.usage), locale) + ' tok' : t('statistics.noUsage')}</dd>
+            </div>)}
+          </dl>
+        </section>
         {whole ? <>
           <p className={styles.statisticsQuestion}>{t('statistics.wholeGroup')} · {t('statistics.questionCount', { count: view.turns.length })}</p><p className={styles.statisticsCoverage}>{coverage}</p>
           <section className={styles.statisticsSection}><UsageDetails value={{ usage: sum.usage, activity: sum.activity }} aggregate t={t} /></section>
@@ -277,7 +294,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
           </section>
         </> : turn && <>
           <p className={styles.statisticsQuestion}>{text(turn)}</p><p className={styles.statisticsCoverage}>{coverage}</p>
-          {workers.map((worker, i) => <section className={styles.statisticsSection} key={worker.delivery.childSessionId ?? worker.delivery.id}><h3>{label(worker.delivery)} · {t(`groups.${worker.delivery.state}`)}</h3>
+          {workers.map((worker, i) => <section className={styles.statisticsSection} key={worker.delivery.childSessionId ?? worker.delivery.id}><h3>{label(worker.delivery)} · {deliveryEngine(worker.delivery)} · {t(`groups.${worker.delivery.state}`)}</h3>
             {statuses[i] ? <p>{t(`statistics.${statuses[i]}`)}</p> : <UsageDetails value={values[i] ?? loadingStatistics} t={t} />}
           </section>)}
         </>}

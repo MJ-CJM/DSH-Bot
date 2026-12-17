@@ -1,3 +1,4 @@
+import { engineName } from '../../shared/external-dispatch.js';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -7,7 +8,8 @@ import type { BotRecord } from '../../shared/schema.js';
 import type { BotCatalogEntry } from '../state.js';
 import { WorkMaterials, type WorkMaterialsActions } from '../work-materials.js';
 import { useStyleSheet } from '../use-style-sheet.js';
-import { MainChatEngine } from './MainChatEngine.js';
+import { AcpSwitch, selectedAcp } from './AcpSwitch.js';
+import { EngineDialog, MainChatEngine } from './MainChatEngine.js';
 import { mainChatState, useMainChatState } from '../main-chat-state.js';
 import { BotFileBrowser } from './BotFileBrowser.js';
 import type { FileOperation, FilePage } from '../../shared/bot-files.js';
@@ -33,10 +35,55 @@ type WorkspaceProps = PropsLocale<'dsh-bot'> & {
   onSettings?(): void;
 };
 export function BotMaterialsWorkspace(props: WorkspaceProps) {
+  const sessionId = props.entry.status?.mainSessionId;
+  const dispatch = props.actions.dispatch;
   if (props.actions.files) return <BotFileBrowser key={JSON.stringify([props.entry.bot.id, props.entry.bot.createdAt])}
+    engineReview={dispatch && sessionId ? (path, revision, editing, save) =>
+      <FileEngineReview key={JSON.stringify([sessionId, path])} bot={props.entry.bot} sessionId={sessionId} actions={dispatch}
+        path={path} revision={revision} editing={editing} save={save} t={props.t} /> : undefined}
     entry={props.entry} watch={props.actions.watchFiles} request={props.actions.files} onMemory={props.onMemory} onSettings={props.onSettings ?? props.onSkills} t={props.t} />;
   return <WorkspaceDiagnostics {...props} />;
 }
+// Saving a file never grants egress. Wait for both the new catalog record and
+// the retired thread before offering an inspection of the new Bot configuration.
+function FileEngineReview({ bot, sessionId, actions, path, revision, editing, save, t }: PropsLocale<'dsh-bot'> & {
+  bot: BotRecord; sessionId: string; actions: NonNullable<MaterialsWorkspaceActions['dispatch']>;
+  path: string; revision: number; editing: boolean; save?: () => Promise<boolean>;
+}) {
+  const store = mainChatState(actions, bot, sessionId);
+  const { page, failed } = useMainChatState(store);
+  const [review, setReview] = useState<{ target: string; before?: number }>();
+  const target = page?.preference?.id;
+  const active = page?.chat;
+  const shared = path === 'SOUL.md' ? active?.includeRole : active?.includeInstructions;
+  const ready = !!review && target === review.target && !editing && !active &&
+    revision === bot.updatedAt && (review.before === undefined || review.before !== revision);
+  useEffect(() => {
+    if (page && review && target !== review.target) setReview(undefined);
+  }, [page, review, target]);
+  if (!page) return failed ? <p role="alert">{t('engine.connectError')}</p> : null;
+  if (!target) return <p>{t('materials.next')}</p>;
+  const acp = selectedAcp(page);
+  if (page.preference?.engine === 'acp' && !acp?.live && !acp?.profileOnly)
+    return <p>{engineName(page.preference)} · {t(acp ? 'acp.limit' : 'engine.changed')}</p>;
+  return <>
+    <p>{engineName(page.preference??{})} · {t(editing ? 'materials.changed' : !active ? 'engine.reconnect' : !shared ?
+      'profile.notShared' : active.contextSent ? 'profile.sharedOnFirstTurn' : 'profile.shareOnFirstTurn')}</p>
+    {editing && <Button size="sm" variant="ghost" disabled={!save} onClick={async () => {
+      if (await save?.()) {
+        setReview({ target, before: revision });
+        await store.refresh();
+      }
+    }}>{t('materials.saveReview')}</Button>}
+    {!editing && !active && <Button size="sm" variant="ghost" disabled={revision !== bot.updatedAt}
+      onClick={() => setReview({ target })}>{t('materials.review')}</Button>}
+    {ready && acp && <AcpSwitch bot={bot} sessionId={sessionId} store={store} entry={acp} page={page}
+      onClose={() => setReview(undefined)} t={t} />}
+    {ready && !acp && <EngineDialog bot={bot} sessionId={sessionId} actions={actions} store={store} page={page} failed={failed}
+      initialTarget={page.preference?.engine ?? 'codex'} onClose={() => setReview(undefined)} t={t} />}
+  </>;
+}
+
 /** Display runtime grants only in the owning Bot's live settings, never in generated files. */
 export function ChatEngineProfile({ bot, sessionId, actions, t }: PropsLocale<'dsh-bot'> & {
   bot: BotRecord; sessionId: string; actions: NonNullable<MaterialsWorkspaceActions['dispatch']>;
@@ -44,8 +91,19 @@ export function ChatEngineProfile({ bot, sessionId, actions, t }: PropsLocale<'d
   useStyleSheet('bot-panel', css);
   const store = mainChatState(actions, bot, sessionId);
   const { page, failed } = useMainChatState(store);
-  const authorized = bot.allowedExecutors?.includes('codex') && page?.chatAvailable;
-  const chat = authorized && page?.preference?.id === page?.chat?.id ? page?.chat : undefined;
+  const preference = page?.preference;
+  // ACP connections live outside the built-in product list. A replaced program may
+  // retain its connection ID, so require the selected revision and the live chat.
+  const acp = preference?.engine === 'acp' ? preference : undefined;
+  const ready = selectedAcp(page);
+  const active = acp && ready && page?.chat?.id === acp.id &&
+    page.chat.runtime?.engine === 'acp' && page.chat.runtime.connectionId === acp.connectionId;
+  const authorized = preference?.engine
+    ? page?.products?.some(p => p.engine === preference.engine && p.status === 'ready')
+    : page?.chatAvailable;
+  const chat = acp
+    ? active && ((ready?.live && page?.chat?.live) || ready?.profileOnly) ? page?.chat : undefined
+    : authorized && preference?.id === page?.chat?.id ? page?.chat : undefined;
   const sharing = (enabled: boolean, present: boolean) => {
     if (!present) return t('profile.notConfigured');
     if (!enabled) return t('profile.notShared');
@@ -55,23 +113,34 @@ export function ChatEngineProfile({ bot, sessionId, actions, t }: PropsLocale<'d
   return <section className={styles.section} data-chat-engine-profile="">
     <div className={styles.sectionHeader}>
       <h3>{t('profile.engine')}</h3>
-      {page && (page.preference || authorized)
+      {page
         ? <MainChatEngine bot={bot} sessionId={sessionId} actions={actions} t={t} />
-        : page ? <span>DSH</span> : failed
+        : failed
           ? <Button size="sm" variant="ghost" onClick={() => void store.refresh()}>{t('bots.refresh')}</Button>
           : <span role="status">{t('bots.loading')}</span>}
     </div>
     {failed && <p className={styles.warning} role="alert">{t('engine.connectError')}</p>}
-    {page?.preference && !chat && <p className={styles.notice} role="status">{t(authorized ? 'engine.reconnect' : 'engine.codexUnavailable')}</p>}
+    {acp && !failed && !chat && <p className={styles.notice} role="status">
+      {active && !ready?.live ? <>{t('acp.ready')} · {t('acp.limit')}</> : t(ready ? 'acp.idle' : 'engine.changed')}
+    </p>}
+    {!acp && preference && !chat && <p className={styles.notice} role="status">
+      {t(authorized ? 'engine.reconnect' : preference.engine ? 'engine.changed' : 'engine.codexUnavailable')}
+    </p>}
     {chat && <>
       <dl className={styles.facts}>
+        {chat.runtime && <><dt>{t('engine.source')}</dt><dd>{chat.runtime.engine ? engineName(chat.runtime) : t(`engine.${chat.runtime.source}`)} · {chat.runtime.version}</dd></>}
         <dt>{t('profile.connectedModel')}</dt><dd>{chat.model}</dd>
-        <dt>{t('dispatch.directory')}</dt><dd>{chat.directory}</dd>
+        {!acp && <><dt>{t('dispatch.directory')}</dt><dd>{chat.directory}</dd></>}
         <dt>{t('timeline.access')}</dt><dd>{t(`dispatch.${chat.access}`)}</dd>
         <dt>{t('persona.title')}</dt><dd>{sharing(chat.includeRole, !!bot.persona.prefix)}</dd>
         <dt>{t('files.workInstructions')}</dt><dd>{sharing(chat.includeInstructions, !!bot.workInstructions)}</dd>
+        <dt>{t('engine.history')}</dt><dd>{t(chat.contextSent ? 'engine.brought' : 'engine.previewCount',
+          { history: chat.historyCount ?? 0, memories: (chat.contextSent ? chat.received : chat.memoryCount) ?? 0 })}</dd>
+        <dt>{t('materials.title')}</dt><dd>{t('materials.count', { selected: chat.memoryCount ?? 0, received: chat.received ?? 0 })}</dd>
+        <dt>{t('capabilities.title')}</dt><dd>{t('materials.skills', { count: chat.skillCount ?? 0 })}</dd>
       </dl>
-      <p className={styles.notice}>{t('profile.codexContext')}</p>
+      {!ready?.profileOnly && <p className={styles.notice}>{t('profile.codexContext')}</p>}
+      {acp && <p className={styles.notice}>{t(ready?.profileOnly ? 'acp.profileOnly' : 'acp.singleOnly')}</p>}
     </>}
   </section>;
 }

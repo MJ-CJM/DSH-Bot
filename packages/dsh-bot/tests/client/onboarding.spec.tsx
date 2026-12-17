@@ -34,6 +34,14 @@ function props(language: 'en' | 'zh' = 'en', selectedBot = record): SessionBotBa
   return { sessionId, useCatalog: (selector: Parameters<SessionBotBadgeProps['useCatalog']>[0]) => selector({ ...catalog, entries: [{ ...catalog.entries[0]!, bot: selectedBot }] }), useActivity: (selector: Parameters<SessionBotBadgeProps['useActivity']>[0]) => selector(emptyActivity),
     t: (key: keyof typeof en.ui) => (language === 'en' ? en.ui : zh.ui)[key], onMarkRead: vi.fn(), onOpenBot: vi.fn() } as unknown as SessionBotBadgeProps;
 }
+it('explains an exhausted greeting budget without inviting a duplicate model call', async () => {
+  const { root, container } = await surface();
+  await act(async () => root.render(<FirstChatHint {...props('zh')} onOnboardingStatus={async () => ({
+    botId: record.id, operationId, sessionId, state: 'failed', reason: 'welcome-output-limit', retryable: false,
+  })} onRetryOnboarding={vi.fn()} />));
+  expect(container.textContent).toContain(zh.ui['onboarding.outputLimit']);
+  expect(container.querySelector('button')).toBeNull();
+});
 it('uses the manual-create command and starts only after successful native navigation; model failure preserves navigation', async () => {
   const app = await mountClient(); disposers.push(app.dispose);
   const page = app.main.inject?.() as unknown as BotsPageInjected;

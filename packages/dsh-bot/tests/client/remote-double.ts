@@ -304,6 +304,7 @@ export function remoteDouble(initial: BotRecord[] = []) {
       if (!group || key.groupId !== group.id || key.groupCreatedAt !== group.createdAt) throw new Error('No group fixture');
       return { ok: true, value: { sessionId: group.rootSessionId, cwd: path } };
     }),
+    inspectEngine: vi.fn<GroupMethods['inspectEngine']>(),
     setConcurrency: vi.fn<GroupMethods['setConcurrency']>(async (key, input) => {
       const current = data.groupView?.group;
       if (!current || key.groupId !== current.id || key.groupCreatedAt !== current.createdAt) throw new Error('No matching group fixture');

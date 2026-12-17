@@ -1,0 +1,68 @@
+// Cold upgrade and whole-profile restore. No real credentials or model endpoints.
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rename, writeFile } from 'node:fs/promises';
+import { join, relative, resolve } from 'node:path';
+import { webHost } from './deepening/b4-web-host.mjs';
+import { auditArtifact, command, sha256 } from './p34-artifact.mjs';
+
+const root = process.cwd(), home = resolve('.dsh-dev');
+assert.equal(process.env.DSH_HOME, home);
+assert.equal(process.argv.length, 4, 'Use scripts/v080-upgrade.mjs <published-0.7.10.tgz> <candidate-0.8.0.tgz>');
+const [old, next] = await Promise.all(process.argv.slice(2).map(file => realpath(file)));
+for (const file of [old, next]) assert.ok(file.startsWith(root + '/'));
+const hash = 'e35af4f8c03007057b73c1f012ac40a560ed27d172e0e5fc833e1276930f9d46';
+assert.equal(sha256(await readFile(old)), hash, 'Expected the original 0.7.10 release asset');
+const run = await mkdtemp(join(home, 'upgrade-080-'));
+console.log(run);
+const dir = join(run, 'profile'), backup = join(run, 'backup');
+const artifact = await auditArtifact(root, next, run);
+assert.equal(artifact.version, '0.8.0');
+const exec = async (file, args, options) => {
+  const { code, output } = await command(file, args, options);
+  assert.equal(code, 0, output);
+  return output;
+};
+const at = (...parts) => join(dir, ...parts);
+await mkdir(at('project'), { recursive: true });
+await exec('cc', ['-O1', 'packages/dsh-bot/tests/fixtures/offline-acp.c', '-o', at('offline')], { env: { ...process.env, TMPDIR: dir } });
+const baseline = { name: artifact.name, sha256: hash, files: [] };
+await exec('/usr/bin/tar', ['-xzf', old, '-C', run]);
+const extracted = join(run, 'package');
+for (const entry of await readdir(extracted, { recursive: true, withFileTypes: true })) {
+  if (entry.isDirectory()) continue;
+  assert.ok(entry.isFile());
+  const path = join(entry.parentPath, entry.name);
+  baseline.files.push({ file: relative(extracted, path), sha256: sha256(await readFile(path)) });
+}
+const fixture = resolve('packages/dsh-bot/tests/v080-upgrade-profile.mjs');
+async function boot(stage) {
+  await writeFile(at('stage'), stage);
+  const candidate = stage === 'upgrade' || stage === 'reopen';
+  const host = await webHost(dir, 'cold-upgrade', candidate ? next : old, fixture, [], {
+    offline: true, preserveProfile: stage !== 'seed', artifactAudit: candidate ? artifact : baseline,
+  });
+  try {
+    const report = JSON.parse(await readFile(at(stage + '.json')));
+    assert.equal(report.status, 'PASS');
+    console.log(stage, report);
+    return host.env;
+  } finally { await host.stop(); }
+}
+const env = await boot('seed');
+const copy = { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true };
+await cp(dir, backup, copy);
+const profile = at('home', 'profiles', 'b4-browser');
+await exec(resolve('scripts/dsh'), ['plugin', '--profile', 'b4-browser', 'add', next], { env });
+const patch = join(profile, 'cordis.patch.yml');
+await writeFile(patch, await readFile(patch, 'utf8') + '\n- id: dsh-bot\n  config:\n    externalDispatch:\n      enabled: true\n');
+await boot('upgrade');
+const fence = at('storage', 'dsh_bot_memory', 'layout', 'acp-fence.json');
+assert.equal(JSON.parse(await readFile(fence)).record.acpVersion, 1);
+await boot('reopen');
+// Restore at the original absolute path, preserving the entire upgraded copy.
+await rename(dir, join(run, 'upgraded'));
+await cp(backup, dir, copy);
+await assert.rejects(readFile(fence), { code: 'ENOENT' });
+await boot('restore');
+await writeFile(join(run, 'result.json'), JSON.stringify({ old: hash, candidate: artifact.sha256, status: 'PASS' }));
+console.log('PASS cold 0.7.10 → 0.8.0 → ACP → restart → complete 0.7.10 restore', artifact.sha256);

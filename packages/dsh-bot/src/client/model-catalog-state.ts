@@ -34,6 +34,11 @@ export async function dispatchOwner(ctx: Context, sessionId: string, anchor: { c
   if (result.kind !== 'dispatchOwner') throw new Error('Missing historical Bot');
   return result.bot;
 }
+export async function requestEngines(ctx:Context,operation:import('../shared/acp.js').AcpOperation) {
+  const result=await requestCapability(ctx,{action:'engines',operation});
+  if(result.kind!=='engines')throw Error('Unexpected engine directory');
+  return result;
+}
 export async function requestDispatch(ctx: Context, bot: import('../shared/identity.js').BotKey, operation: import('../shared/external-dispatch.js').DispatchOperation) {
   const result = await requestCapability(ctx, { action: 'dispatch', bot, operation });
   if (result.kind !== 'dispatch') throw new Error('Unexpected dispatch receipt');

@@ -80,8 +80,8 @@ export class ManagedOutlets {
     if (!labels.length) throw new Error('Unknown session lineage');
     return mergeLabels(...labels);
   }
-  draft(outlet: Outlet, bot: BotKey, sessionId: string, call: string, target: EgressTarget, content: string): FlowEnvelope {
-    const label = this.label(sessionId), ids = [...new Set(label.sourceVersions)];
+  draft(outlet: Outlet, bot: BotKey, sessionId: string, call: string, target: EgressTarget, content: string, extraVersions: string[] = []): FlowEnvelope {
+    const label = extraVersions.length ? mergeLabels(this.label(sessionId), new MemoryLineage(this.kernel).label(extraVersions)) : this.label(sessionId), ids = [...new Set(label.sourceVersions)];
     const committed = new MemoryLineage(this.kernel).versions(ids);
     const sourceRefs = ids.flatMap(id => committed.get(id)?.sourceRefs ?? []);
     return flowEnvelopeSchema.parse({ outlet, content, label, binding: {

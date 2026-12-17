@@ -1,3 +1,5 @@
+import { peerRoute } from '../external-dispatch/peer.js';
+import { digest } from '../common/operations.js';
 import { requiresScopedExchange, EXCHANGE_FAILED, scopedDelegateCalls } from '../memory/exchange-lease.js';
 import { startDelegate } from '../data-flow/delegation.js';
 import { registerWorkerCapability } from '../groups/worker-capabilities.js';
@@ -19,6 +21,14 @@ export const BOT_DELEGATE_TOOL_NAME = 'bot_delegate';
 export function registerDelegateTool(owner: Agent): () => void {
   const ctx = owner.ctx;
   const approved = new WeakMap<ToolExecution, { id: string; createdAt: number; updatedAt: number }>();
+  const routes = new WeakMap<ToolExecution, {stamp?:string; binding:string}>();
+  const route = async (args: ReturnType<typeof read>) => {
+    const registry = ctx.get('dshBots');
+    if (!registry) throw new HarnessError('Bot registry is unavailable','automation/unavailable');
+    const target = await registry.get(args.targetBotId);
+    const key = {botId:target.id,botCreatedAt:target.createdAt};
+    return {stamp:peerRoute(registry,key)?.stamp,binding:digest([key,target.updatedAt,args])};
+  };
   const automatic = new WeakMap<ToolExecution, string>();
   const lifetime = new AbortController();
   const starts = new Set<Promise<SubagentActivation>>();
@@ -61,7 +71,11 @@ export function registerDelegateTool(owner: Agent): () => void {
         const decision = await next();
         if (decision.kind === 'deny' || decision.kind === 'cancel') return decision;
         const collaboration = ctx.get('dshBotCollaboration');
-        if (decision.kind !== 'ask' && collaboration?.enabled()) {
+        const selected = await route(args);
+        routes.set(exec,selected);
+        if (selected.stamp && (!collaboration || exec.parent !== undefined))
+          throw new HarnessError(en.tools['bot_message.engineScope'].replace('{engine}','Bot'),'automation/dispatch-scope');
+        if (selected.stamp || decision.kind !== 'ask' && collaboration?.enabled()) {
           const callId = JSON.stringify([owner.session.snapshotEvents().findLast(event => event.type === 'step/start' || event.type === 'turn/start')?.seq, exec.rootCallId, exec.callId]);
           automatic.set(exec, callId);
           scopedDelegateCalls.add(exec);
@@ -116,7 +130,7 @@ export function registerDelegateTool(owner: Agent): () => void {
               type: 'object',
               additionalProperties: false,
               properties: {
-                childId: { type: 'string', required: true },
+                engine:{type:'string'}, childId: { type: 'string', required: true },
                 status: { type: 'string', required: true },
                 workId: { type: 'string' }, operationId: { type: 'string' }, result: { type: 'string' },
                 actualRequest: { type: 'string' }, diagnostic: { type: 'string' }, errorCode: { type: 'string' },
@@ -130,17 +144,26 @@ export function registerDelegateTool(owner: Agent): () => void {
           },
           async execute(_args, exec) {
             const args = read(exec);
+            const selection = routes.get(exec), current = await route(args);
+            if (!selection || selection.binding !== current.binding || selection.stamp !== current.stamp)
+              throw new HarnessError('Recipient or engine changed','automation/conflict');
             const callId = automatic.get(exec);
             if (callId) {
               const collaboration = ctx.get('dshBotCollaboration');
               if (!collaboration) throw new HarnessError('Native delegation unavailable', 'automation/unavailable');
               try {
-                const prepared = await collaboration.prepare(owner, args.targetBotId, callId, args, exec.signal);
+                const prepared = selection.stamp
+                  ? await collaboration.preparePeer(owner,args.targetBotId,callId,args,exec.signal)
+                  : await collaboration.prepare(owner, args.targetBotId, callId, args, exec.signal);
+                if (!prepared || prepared.route?.stamp !== selection.stamp)
+                  throw new HarnessError(en.tools['bot_message.engineScope'].replace('{engine}','Bot'),'automation/dispatch-scope');
                 const value = await collaboration.execute(prepared, args, exec.signal);
                 if (requiresScopedExchange(ctx.get('dshBots')?.memoryKernel) && value.status !== 'completed') throw new Error(EXCHANGE_FAILED);
                 return value;
               } catch (error) {
                 if (requiresScopedExchange(ctx.get('dshBots')?.memoryKernel)) throw new HarnessError(EXCHANGE_FAILED, 'automation/unavailable');
+                if (selection.stamp && !(error instanceof HarnessError) && !exec.signal.aborted)
+                  throw new HarnessError(en.tools['bot_message.engineFailed'].replace('{engine}','Bot'),'automation/peer-engine');
                 throw error;
               }
             }

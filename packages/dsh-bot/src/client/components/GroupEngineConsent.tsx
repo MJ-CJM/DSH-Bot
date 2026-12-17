@@ -1,0 +1,73 @@
+import { Button, Checkbox, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives';
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import { engineName, type RuntimeSource } from '../../shared/external-dispatch.js';
+import type { GroupView } from '../../shared/groups.js';
+import { BotAvatar, type BotAvatarProps } from './BotAvatar.js';
+import { Modal } from './Modal.js';
+import { useStyleSheet } from '../use-style-sheet.js';
+import dialogStyles from '../styles/bots.module.css';
+import css from '../styles/group-engine-consent.module.css?inline';
+import styles from '../styles/group-engine-consent.module.css';
+
+type Route = NonNullable<GroupView['engines']>[number];
+export type InspectedEngine = {
+  scope: string; proof: string; account: string; model: string; source: RuntimeSource; version: string;
+};
+export type GroupEngineReview = {
+  key: string; round: boolean; once: boolean; directory: string; canWrite: boolean; write: boolean; instructions: boolean;
+  recipients: { route: Route; name: string; avatar: BotAvatarProps['bot'] }[];
+  checks?: InspectedEngine[]; failure?: string;
+};
+
+export function GroupEngineConsent({ review, canSend, onChange, onClose, onSend, t }: PropsLocale<'dsh-bot'> & {
+  review: GroupEngineReview; canSend: boolean; onChange(value: GroupEngineReview): void; onClose(): void; onSend(): void;
+}) {
+  useStyleSheet('group-engine-consent', css);
+  const ready = !review.failure && review.recipients.length > 0 &&
+    review.recipients.every(({ route }) => review.checks?.some(check => check.scope === route.scope && check.proof));
+  const write = review.canWrite && review.write;
+  return <Modal title={t(review.once ? 'groupCode.taskTitle' : 'groupCode.consentTitle')} t={t} onClose={onClose} className={styles.consentDialog}>
+    <div className={styles.engineConsent} data-group-engine-consent="">
+      <div className={styles.consentRecipients}>
+        {review.recipients.map(({ route, name, avatar }) => {
+          const check = review.checks?.find(item => item.scope === route.scope);
+          return <div className={styles.consentRecipient} key={route.memberId}>
+            <BotAvatar bot={avatar} size={32} />
+            <div>
+              <div className={styles.consentIdentity}>
+                <strong>{name}</strong>
+                <span>{route.engine || !check ? engineName(route) : t(`engine.${check.source}`)} {check?.version}</span>
+              </div>
+              {check && <div className={styles.consentRuntime}>
+                <span>{check.model}</span><span>{check.account}</span>
+              </div>}
+              {route.engine && check && <p>{route.files?.length ? `${t('engine.snapshot')} · ${route.files.join(', ')}` : t('engine.product.ready')}
+                {route.editable && ` · ${t('engine.canWrite')} ${route.editable}`}</p>}
+            </div>
+          </div>;
+        })}
+      </div>
+      {review.failure ? <div role="alert">{review.failure} · {t('engine.changed')}</div>
+        : !ready && <p role="status">{t('engine.product.checking')}</p>}
+      <div className={styles.consentDirectory}>
+        <div><IconFolderOpenOutlineRegular size={16} />{t('dispatch.directory')}
+          <span data-write={write}>{t(write ? 'groupCode.writable' : 'groupCode.readOnly')}</span>
+        </div>
+        <code dir="auto">{review.directory}</code>
+      </div>
+      {!review.once && <div className={styles.consentChoices}>
+        <Checkbox disabled={!ready} checked={review.instructions} label={t('groupCode.instructions')}
+          onChange={instructions => onChange({ ...review, instructions })} />
+        {review.canWrite && <Checkbox disabled={!ready} checked={write} label={t('groupCode.writeOnce')}
+          onChange={value => onChange({ ...review, write: value })} />}
+      </div>}
+      <p>{t(review.once ? 'groupCode.once' : 'groupCode.share')}</p>
+    </div>
+    <footer className={dialogStyles.dialogFooter}>
+      <Button type="button" variant="ghost" onClick={onClose}>{t('actions.cancel')}</Button>
+      <Button type="button" variant="primary" disabled={!canSend || !ready} onClick={onSend}>
+        {t(write ? 'groupCode.sendWrite' : 'groupCode.sendRead')}
+      </Button>
+    </footer>
+  </Modal>;
+}

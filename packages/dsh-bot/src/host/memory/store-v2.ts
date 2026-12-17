@@ -1,3 +1,4 @@
+import type { SaveOrigin } from './port.js';
 import { consolidationReadable } from './consolidation-source.js';
 import { MemoryLineage } from '../data-flow/lineage.js';
 import { mergeLabels } from '../data-flow/labels.js';
@@ -73,18 +74,23 @@ export class V2MemoryStore {
   }
   countByBot(botId: string): number { return this.records(botId).length; }
   async add(input: MemoryAddInput): Promise<MemoryRecord> { return (await this.persist(input, false)).record; }
-  async saveUnique(input: MemoryAddInput, signal?: AbortSignal, origin?: 'manual') {
+  async saveUnique(input: MemoryAddInput, signal?: AbortSignal, origin?: SaveOrigin) {
     const result = await this.persist(input, true, signal, origin);
     return { id: result.record.id, deduplicated: result.deduplicated };
   }
-  private persist(input: MemoryAddInput, deduplicate: boolean, signal?: AbortSignal, origin?: 'manual') {
+  private persist(input: MemoryAddInput, deduplicate: boolean, signal?: AbortSignal, origin?: SaveOrigin) {
     const fields = parseInput(memoryAddSchema, input);
     return this.mutate(async () => {
       signal?.throwIfAborted();
       const owner = this.owner(fields.botId);
+      if (typeof origin === 'object') origin.validate();
       const previous = deduplicate ? this.records(fields.botId).filter(r =>
         normalizeMemoryContent(r.content) === normalizeMemoryContent(fields.content))
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0] : undefined;
+      if (previous && typeof origin === 'object') {
+        // A repeated review must not overwrite the existing record's original source or trust.
+        return { record: previous, deduplicated: true };
+      }
       const record = memorySchema.parse(previous ? { ...previous, tags: [...new Set([...previous.tags, ...fields.tags])],
         pinned: previous.pinned || fields.pinned, updatedAt: nextTimestamp(previous.updatedAt) }
         : { ...fields, id: randomUUID(), createdAt: Date.now(), updatedAt: Date.now() });
@@ -92,7 +98,7 @@ export class V2MemoryStore {
       return { record, deduplicated: !!previous };
     });
   }
-  private async put(record: MemoryRecord, owner: BotKey, origin?: 'manual'): Promise<void> {
+  private async put(record: MemoryRecord, owner: BotKey, origin?: SaveOrigin): Promise<void> {
     const previous = this.kernel.snapshot.versions.get(record.id);
     if (previous?.consolidation) throw new Error('Use consolidation review for derived memories');
     const next = privateVersion(this.kernel, record, owner, { memoryId: record.id,
@@ -129,7 +135,12 @@ export class V2MemoryStore {
       if (session) version.labels = mergeLabels(version.labels, session.label);
     }
     const opId = randomUUID();
-    if (!previous && origin === 'manual') version.sourceRefs.push({ managementOpId: opId });
+    if (typeof origin === 'object') {
+      if (version.labels.readers === 'shared' || !version.labels.readers.some(key => sameBot(key, owner)) ||
+          version.labels.groupCopies?.length || version.labels.restrictions.some(r => r !== 'no-egress'))
+        throw new Error('Reviewed note is not readable by its owner');
+    }
+    if (!previous && (origin === 'manual' || (typeof origin === 'object' && origin.reviewed === 'independent'))) version.sourceRefs.push({ managementOpId: opId });
     await this.kernel.commit({ opId, kind: previous ? 'revise' : 'propose', subjectIds: [record.id],
       expectedRevision: this.kernel.seq, forgetEpoch: this.kernel.epoch, versions: [version], payloads: { [version.contentRef]: payload } });
   }

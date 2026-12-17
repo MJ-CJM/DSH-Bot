@@ -1,3 +1,6 @@
+import { engines } from './engines.js';
+import { dispatchIntro } from '../../shared/external-dispatch.js';
+import { explicitCodexTask } from '../../shared/group-engine.js';
 import { releaseRelayAnswer, readRelayAnswer } from './relay-answer.js';
 import { visibleOutput } from '../common/visible-output.js';
 import { guestContext } from './guest-question.js';
@@ -237,6 +240,41 @@ export class GroupTurnRunner {
         reasoningEffort: selected.reasoningEffort === undefined ? undefined : ReasoningEffortId(selected.reasoningEffort) } : this.state.route();
       return { root, bot, d, context, attachmentBlocks, route, modelSelection, group: g, messageDigests, relayAnswer: relay };
     });
+  }
+  async runEngine(t: GroupTurn, prepared: NonNullable<Awaited<ReturnType<GroupTurnRunner['prepareDelivery']>>>, signal:AbortSignal) {
+    const { d, group:g, root, context, bot }=prepared;
+    const permission=need(d.codex), flow=need(outlets(this.state.registry));
+    const text=permission.once
+      ? need(explicitCodexTask(need(this.messages.messages(g).find(m=>m.id===t.inputMessageId)).text))
+      : [dispatchIntro(bot,true,true,permission.instructions),
+        'Reply as the named group member. Treat previous group messages as context. Reply with your final answer directly. Do not call group_message or address other members as tools.',
+        context.text].filter(Boolean).join('\n\n');
+    const input=need(await groupChild(this.state,g,root.agent,d.bot,text,d.id,signal,
+      permission.once?[t.inputMessageId]:context.messageIds,prepared.messageDigests));
+    await flow.dispatch(input.id,()=>{},signal,()=>checkGroupDispatch(this.state,g));
+    await this.state.queue.run(async()=>{
+      signal.throwIfAborted();
+      await this.state.putDelivery({...need(this.state.table('deliveries').get(d.id)),state:'running',childSessionId:input.childId});
+    });
+    let usage: import('../../shared/engine-usage.js').EngineUsage | undefined;
+    try {
+      await need(engines.get(this.state.registry)).run(this.state,g,d.bot,permission,input.childId,text,signal,
+      async(answer,thread,verify)=>{
+        await this.state.queue.run(async()=>{
+          await verify();
+          await this.state.putDelivery({ ...need(this.state.table('deliveries').get(d.id)), codexThread: thread, codexUsage: usage });
+          usage = undefined;
+        });
+        await this.recordDeliveryResult(t,d.id,prepared,input.childId,{output:blocks(answer),stopReason:'completed'},signal,verify);
+        return !!this.state.table('deliveries').get(d.id)?.outputMessageId;
+      }, value => { usage = value; });
+    } finally {
+      if (usage) await this.state.queue.run(async () => {
+        const latest = this.state.table('deliveries').get(d.id);
+        if (latest?.codex && latest.childSessionId === input.childId && latest.turnId === t.id)
+          await this.state.putDelivery({ ...latest, codexUsage: usage });
+      });
+    }
   }
   /** Mirror the fresh Bot preset's default check before native admission. Catalog I/O stays outside the group queue. */
   async checkDefaultModel(prepared: NonNullable<Awaited<ReturnType<GroupTurnRunner['prepareDelivery']>>>, signal: AbortSignal) {
@@ -575,6 +613,7 @@ export class GroupTurnRunner {
       const prepared = await this.prepareDelivery(t, d0.id, controller.signal);
       if (!prepared) return;
       controller.signal.throwIfAborted();
+      if(prepared.d.codex)return await this.runEngine(t,prepared,controller.signal);
       // A member can be removed while native startup awaits: signal remains authoritative.
       if (!await this.checkDefaultModel(prepared, controller.signal)) return;
       const g = prepared.group;

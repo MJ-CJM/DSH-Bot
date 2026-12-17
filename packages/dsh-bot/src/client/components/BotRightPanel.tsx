@@ -2,7 +2,7 @@ import { receiptForm } from '../receipt-locator.js';
 import { PendingWork, type PendingWorkSource } from '../pending-work.js';
 import { ExternalDispatchPanel } from './ExternalDispatch.js';
 import { RoleSection } from './RoleSection.js';
-import { BotMaterialsWorkspace, WorkspaceDiagnostics, type MaterialsWorkspaceActions } from './BotMaterialsWorkspace.js';
+import { ChatEngineProfile, BotMaterialsWorkspace, WorkspaceDiagnostics, type MaterialsWorkspaceActions } from './BotMaterialsWorkspace.js';
 import { builtinDescription } from '../builtin-cards.js';
 import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
@@ -16,6 +16,7 @@ import { useProactiveWork, type ProactiveWorkSource, type ProactiveWorkSnapshot 
 import { FollowUpPanel, type FollowUpNavigation } from '../proactive/FollowUpPanel.js';
 import { followUpSessionTarget, type FollowUpSource } from '../proactive/follow-up-state.js';
 import type { BotCatalog, BotCatalogEntry } from '../state.js';
+import { WorkCard } from '../work-status.js';
 import { WorkMaterials, type WorkMaterialsActions } from '../work-materials.js';
 import { BotAvatar } from './BotAvatar.js';
 import { MessageOverviewPanel, type MessageActions } from './MessageOverview.js';
@@ -174,7 +175,11 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
     <div className={styles.tabs}><SegmentedTabs label={t('botPanel.title')} value={section} onChange={setSection} items={tabs} /></div>
     <RetainedPanel active={section === 'overview'} id={`${uid}-overview-panel`} labelledBy={`${uid}-overview`}>
       <section className={styles.section} data-bot-panel-overview="">
+        {visible&&section==='overview'&&materialsWorkspace?.dispatch?.workStatus&&
+          <WorkCard live actions={materialsWorkspace.dispatch.workStatus} query={{topic:'tasks',bot:owner}} t={t}/>}
         {review && section === 'overview' && <PendingWork key={JSON.stringify([bot.id,bot.createdAt])} source={review} mode="overview" t={t} onShowAll={showTasks} />}
+        {visible && section === 'overview' && current && status?.mainSessionId && materialsWorkspace?.dispatch &&
+          <ChatEngineProfile bot={bot} sessionId={status.mainSessionId} actions={materialsWorkspace.dispatch} t={t} />}
         <RoleSection key={`${bot.id}:${bot.createdAt}`} bot={bot} unsaved={status?.unsavedRole}
           onSave={onSaveRole && ((prefix, seenAt) => onSaveRole(bot, prefix, seenAt))}
           onDismiss={onDismissUnsavedRole && (at => onDismissUnsavedRole(owner, at))} t={t} />

@@ -8,7 +8,13 @@ import {
   type MenuEntry,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { executorNames, type DispatchPage } from '../../shared/external-dispatch.js';
+import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client';
+import { EngineUsageDialog } from './EngineUsage.js';
+import { AcpSwitch,type AcpChoice } from './AcpSwitch.js';
+import { EngineManager } from './EngineManager.js';
+import { useSettingsNavigation,SettingsDrafts } from './SettingsNavigation.js';
+import enginesStyle from '../styles/engines.module.css';
+import { engineName,executorNames, type DispatchPage, type Executor } from '../../shared/external-dispatch.js';
 import { canQuote, quotationSource, type Quotation } from '../main-chat-draft.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { mainChatState, useMainChatState } from '../main-chat-state.js';
@@ -20,13 +26,16 @@ import css from '../styles/main-chat.module.css?inline';
 import styles from '../styles/main-chat.module.css';
 
 type DialogState =
-  | { kind: 'engine'; target?: 'dsh' | 'codex' }
+  | { kind: 'engine'; target?: 'dsh' | Executor }
+  | { kind:'manage'; initial?:string }
+  | { kind:'acp'; entry:AcpChoice }
   | { kind: 'task' }
+  | { kind: 'usage' }
   | { kind: 'quote'; target: string };
 
 /** Single composer toolbar control: switches the main chat engine and opens task/quote actions without duplicating DSH's native '+' button. */
-export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage, onQuote, busy, t }: PropsLocale<'dsh-bot'> & {
-  bot: BotRecord; sessionId: string; actions: DispatchActions; page?: DispatchPage; busy?: boolean; onQuote?(value: Quotation): void;
+export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: passedPage, onQuote, busy, t }: PropsLocale<'dsh-bot'> & {
+  binding?: SessionBinding; bot: BotRecord; sessionId: string; actions: DispatchActions; page?: DispatchPage; busy?: boolean; onQuote?(value: Quotation): void;
 }) {
   useStyleSheet('bot-main-chat', css);
   const uid = useId();
@@ -35,15 +44,24 @@ export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage,
   const page = passedPage ?? state.page;
   const failed = state.failed;
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const navigation=useSettingsNavigation(t);
+  const [managing,setManaging]=useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogState>();
   const [source, setSource] = useState<{ id: string; epoch: number }>(), [excerpt, setExcerpt] = useState('');
 
   const running = page?.rows.some(r => r.chatId && ['accepted', 'running', 'stopping'].includes(r.state));
-  const currentEngine: 'dsh' | 'codex' = page?.preference ? 'codex' : 'dsh';
-  const engineLabel = page ? (page.preference ? 'Codex' : 'DSH') : '…';
+  const currentEngine = page?.preference ? (page.preference.connectionId ?? page.preference.engine ?? 'codex') : 'dsh';
+  const engineLabel = page ? (page.preference ? engineName(page.preference) : 'DSH') : '…';
   const hasActions = !!bot.allowedExecutors?.length;
   const engineDisabled = !!busy || !!running || (!page && !failed);
+  // Both entry points open the same review; only its confirmation changes the binding.
+  function openEngine(target: 'dsh' | Executor | AcpChoice) {
+    if (engineDisabled) return;
+    if (typeof target === 'string') setDialog({ kind: 'engine', target });
+    else if (target.state === 'ready') setDialog({ kind: 'acp', entry: target });
+    else setDialog({ kind: 'manage', initial: target.id });
+  }
   const candidates = page?.rows.filter(r => canQuote(r, bot, sessionId)) ?? [];
   const row = source && candidates.find(r => r.id === source.id && r.memoryEpoch === source.epoch);
   useEffect(() => source ? store.pin(`id:${source.id}`) : undefined, [source, store]);
@@ -54,6 +72,21 @@ export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage,
     if (dialog?.kind === 'quote' && !quoteReady) closeQuote();
   }, [dialog, quoteReady, closeQuote]);
 
+  const review = page?.sessionId === sessionId ? page.toolReview : undefined;
+  const usageProps = { botName: bot.name, store, sessionId, page, binding, running, t };
+  const [permit, setPermit] = useState<string>();
+  const [sending, setSending] = useState(false);
+  const [requestError, setRequestError] = useState(false);
+  const decide = async (approve: boolean) => {
+    if (!review || sending) return;
+    setSending(true);
+    setRequestError(false);
+    try {
+      await store.request(approve ? { op: 'confirm', id: review.id, digest: review.digest,
+        allowReadOnly: permit === review.id ? true : undefined } : { op: 'cancel', id: review.id });
+    } catch { setRequestError(true); store.refresh(); }
+    finally { setSending(false); }
+  };
   const trigger = (
     <Button
       ref={triggerRef}
@@ -63,13 +96,10 @@ export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage,
       disabled={busy || (!hasActions && engineDisabled)}
       aria-label={t('engine.settings')}
       aria-description={engineLabel}
-      aria-haspopup={hasActions ? 'menu' : 'dialog'}
-      aria-expanded={hasActions ? menuOpen : undefined}
+      aria-haspopup="menu"
+      aria-expanded={menuOpen}
       title={t('engine.settings')}
-      onClick={() => {
-        if (hasActions) setMenuOpen(open => !open);
-        else setDialog({ kind: 'engine' });
-      }}
+      onClick={() => setMenuOpen(open => !open)}
     >
       <IconDataOutlineRegular size={14} />
       <span>{engineLabel}</span>
@@ -77,17 +107,48 @@ export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage,
     </Button>
   );
 
+  const products = (page?.products??[]).filter(p=>p.status==='ready'||p.status==='identity'||p.engine===currentEngine||!actions.engines)
+    .map(p=>({key:p.engine as string,label:executorNames[p.engine]+(p.status==='ready'||p.status==='identity'?'':' · '+t(`engine.product.${p.status}`))}));
+  const local=(page?.acp??[]).filter(p=>p.state==='ready'||p.id===currentEngine)
+    .map(p=>({key:p.id,label:p.name+(p.state==='ready'?'':' · '+t('acp.recheck'))}));
+  if(page?.preference?.engine==='acp'&&!local.some(p=>p.key===currentEngine))local.unshift({key:currentEngine,label:engineLabel+' · '+t('acp.recheck')});
+  const choices=[...products,...local];
   const menuItems: MenuEntry[] = [
     { type: 'label', id: 'engine-section', text: t('engine.settings') },
     { id: 'engine:dsh', label: 'DSH', disabled: engineDisabled },
-    { id: 'engine:codex', label: 'Codex', disabled: engineDisabled || (!bot.allowedExecutors?.includes('codex') && currentEngine !== 'codex') },
-    { type: 'separator', id: 'actions-sep' },
-    { id: 'task', label: t('engine.newTask'), disabled: !page?.enabled, icon: <IconPaperPlaneOutlineRegular size={14} /> },
+    { id: 'engine:codex', label: 'Codex', disabled: engineDisabled },
+    ...choices.filter((item,index)=>item.key===currentEngine||index<3).map(p=>({id:'engine:'+p.key,label:p.label,disabled:engineDisabled})),
+    ...(actions.engines?[{id:'manage',label:t(choices.length>3?'acp.more':'acp.manage'),disabled:engineDisabled}]:[]),
+    { id: 'usage', label: t('statistics.engines') },
+    ...(page?.autoRead ? [{ id: 'revoke', label: t('dispatch.revokeRead') + ' · ' + page.autoRead.directory + ' · ' +
+      new Date(page.autoRead.expires).toLocaleTimeString() }] : []),
+    ...(hasActions ? [
+      { type: 'separator' as const, id: 'actions-sep' },
+      { id: 'task', label: t('engine.newTask'), disabled: !page?.enabled, icon: <IconPaperPlaneOutlineRegular size={14} /> },
+    ] : []),
     ...(onQuote && (candidates.length > 0 || page?.cursor) ? [{ id: 'quote', label: t('mainChat.receipt') }] : []),
   ];
 
   return <>
-    {hasActions ? (
+    {requestError && !review && <span role="alert">{t('dispatch.error')}</span>}
+    {review && <Modal title={bot.name + ' ' + t('dispatch.request')} t={t} busy={sending}
+      className={styles.taskDialog} onClose={() => void decide(false)} closeLabel={t('dispatch.stop')}>
+      <div className={styles.dialogBody}>
+        <p>{t('dispatch.consent')}</p>
+        <strong>{t(`dispatch.${review.access}`)}</strong>
+        <div className={styles.reviewText}>{review.directory}</div>
+        <pre className={styles.reviewText}>{review.text}</pre>
+        <small>{t('dispatch.until')} {new Date(review.expires).toLocaleTimeString()}</small>
+        {review.access === 'read-only' && <label><input type="checkbox" checked={permit === review.id}
+          onChange={e => setPermit(e.target.checked ? review.id : undefined)} /> {t('dispatch.allowRead')}</label>}
+        {requestError && <span role="alert">{t('dispatch.error')}</span>}
+        <Button disabled={sending} onClick={() => void decide(true)}>{t('dispatch.confirm')}</Button>
+      </div>
+    </Modal>}
+    {page?.timelineIssue && <details className={styles.sourcesDetails}>
+      <summary>{t('summaryIssue.title')}</summary>
+      <p>{t(`summaryIssue.${page.timelineIssue}`)} {t('summaryIssue.help')}</p>
+    </details>}
       <Menu
         open={menuOpen}
         onClose={() => setMenuOpen(false)}
@@ -103,14 +164,36 @@ export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage,
           // Let the native modal capture a stable return target before the menu unmounts.
           triggerRef.current?.focus();
           setMenuOpen(false);
-          if (id === 'engine:dsh') setDialog({ kind: 'engine', target: 'dsh' });
-          else if (id === 'engine:codex') setDialog({ kind: 'engine', target: 'codex' });
-          else if (id === 'task' && page?.enabled) setDialog({ kind: 'task' });
+          if (id === 'usage') { setDialog({ kind: 'usage' }); }
+          else if (id === 'revoke') void store.request({ op: 'revokeReadOnly', sessionId }).catch(() => setRequestError(true));
+          else if (id === 'engine:dsh') openEngine('dsh');
+          else if (id === 'engine:codex') openEngine('codex');
+          else if(id==='manage')setDialog({kind:'manage'});
+          else if(id.startsWith('engine:acp')){
+            const entry=page?.acp?.find(r=>'engine:'+r.id===id);
+            if (entry) openEngine(entry);
+            else setDialog({kind:'manage'});
+          }
+          else if (id.startsWith('engine:')) {
+            const product=page?.products?.find(p=>id==='engine:'+p.engine);
+            if(product)openEngine(product.engine);
+          }
+          else if (id === 'task' && hasActions && page?.enabled) setDialog({ kind: 'task' });
           else if (id === 'quote' && page?.chat && onQuote) setDialog({ kind: 'quote', target: page.chat.id });
         }}
       />
-    ) : trigger}
 
+    {dialog?.kind==='manage'&&actions.engines&&<>
+      <Modal title={t('engine.settings')} className={enginesStyle.dialog} t={t} busy={managing}
+        onClose={()=>navigation.leave(()=>{setDialog(undefined);void store.refresh();})}>
+        <div className={enginesStyle.body}><SettingsDrafts.Provider value={navigation.registry}>
+          <EngineManager request={actions.engines} initial={dialog.initial} t={t} onBusy={setManaging}
+            picker={{ bot: bot.name, current: page && currentEngine, disabled: engineDisabled, onUse: openEngine }}/>
+        </SettingsDrafts.Provider></div>
+      </Modal>
+      {navigation.confirmation}
+    </>}
+    {dialog?.kind==='acp'&&<AcpSwitch entry={dialog.entry} bot={bot} page={page} sessionId={sessionId} store={store} t={t} onClose={()=>setDialog(undefined)}/>}
     {dialog?.kind === 'engine' && (
       <EngineDialog
         bot={bot}
@@ -125,6 +208,7 @@ export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage,
       />
     )}
 
+    {dialog?.kind === 'usage' && <EngineUsageDialog key={sessionId} {...usageProps} onClose={() => setDialog(undefined)} />}
     {dialog?.kind === 'task' && (
       <Modal title={t('engine.newTask')} className={styles.taskDialog} onClose={() => setDialog(undefined)} t={t}>
         <div className={styles.dialogBody}>
@@ -151,13 +235,13 @@ export function MainChatToolbarMenu({ bot, sessionId, actions, page: passedPage,
             >
               <option value="">{t('mainChat.none')}</option>
               {candidates.map(r => (
-                <option key={r.id} value={r.id}>{r.chatId ? t('mainChat.title') : executorNames[r.executor]} · {r.output?.slice(0, 64)}</option>
+                <option key={r.id} value={r.id}>{r.chatId ? t('mainChat.title', { engine: engineName(r) }) : engineName(r)} · {r.output?.slice(0, 64)}</option>
               ))}
             </select>
             {page?.cursor && <Button size="sm" variant="outline" onClick={store.more}>{t('timeline.more')}</Button>}
           </div>
           {row?.output && <>
-            <p className={styles.hint}>{row.directory} → {bot.name} · Codex · {page.chat?.directory}</p>
+            <p className={styles.hint}>{row.directory} → {bot.name} · {engineLabel} · {page.chat?.directory}</p>
             <pre className={styles.quotePreview}>{row.output}</pre>
             <div className={styles.field}>
               <label className={styles.fieldLabel} htmlFor={`${uid}-excerpt`}>{t('mainChat.excerpt')}</label>

@@ -1,3 +1,4 @@
+import { engines } from './engines.js';
 import { recoverRelayDecisions } from './relay-recovery.js';
 import { recoverGroupRelay } from './relay-receipts.js';
 import { runRootSetup, discardRootDirectoryNotices } from './root-guard.js';
@@ -320,6 +321,7 @@ export class GroupRoots {
         const cwd = await working.set(agent, path, control);
         discardRootDirectoryNotices(agent);
         await this.flush(root);
+        void engines.get(this.state.registry)?.invalidate();
         return { sessionId: agent.id, cwd };
       });
     });

@@ -1,3 +1,5 @@
+import { executorNames } from '../../shared/external-dispatch.js';
+import { GroupCodingTask } from './GroupCodingTask.js';
 import { TeamRecipes } from './TeamRecipes.js';
 import { MemberRemovalDialog } from './MemberRemovalDialog.js';
 import { InlineRosterManagement, memberEditingReason, rosterMemberName } from './RosterManagement.js';
@@ -125,7 +127,8 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
       const unavailable = !bot || view.unavailableMemberIds.includes(member.id);
       const delivery = latestMemberDelivery(view, member.id, row => row.bot.botId === member.bot.botId && row.bot.botCreatedAt === member.bot.botCreatedAt);
       const model = groupMemberModel(view.group, member, bot);
-      const modelText = model.selection ? `${model.selection.provider} / ${model.selection.model}` : bot ? t(model.source) : t('groups.unavailable');
+      const route = view.engines?.find(r => r.memberId === member.id && r.inherited);
+      const modelText = route ? route.engineName ?? executorNames[route.engine ?? 'codex'] : model.selection ? `${model.selection.provider} / ${model.selection.model}` : bot ? t(model.source) : t('groups.unavailable');
       const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
       const state = unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : delivery ? t(`groups.${delivery.state}`) : t('groups.ready');
@@ -139,7 +142,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
           </div>
           {assignedRole && <p className={styles.compactMemberAssignedRole} data-group-member-role={member.id} title={`${t('groups.collaboration.memberRoleBadge')}: ${assignedRole}`}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description) && <p className={styles.compactMemberRole} title={description}>{description}</p>}
-          <p className={styles.compactMemberModel} title={`${t('groups.model')}: ${modelText}${model.selection ? ` · ${t(model.source)}` : ''}`} data-group-member-model-source={model.selection || bot ? model.source : undefined}>
+          <p className={styles.compactMemberModel} title={`${t('groups.model')}: ${modelText}${!route && model.selection ? ` · ${t(model.source)}` : ''}`} data-group-member-model-source={model.selection || bot ? model.source : undefined}>
             <span className={styles.compactMemberModelValue}>{t('groups.model')}: {modelText}</span>{model.selection && <span className={styles.compactMemberModelSource}>{t(model.source)}</span>}
           </p>
         </div>
@@ -686,6 +689,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
       const unavailable = !bot || view.unavailableMemberIds.includes(member.id);
       const delivery = latestMemberDelivery(view, member.id);
       const model = groupMemberModel(view.group, member, bot);
+      const route = view.engines?.find(r => r.memberId === member.id && r.inherited);
       const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
       const hasDescription = description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description);
@@ -707,7 +711,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
           {assignedRole && <p className={styles.memberAssignedRole} data-group-member-role={member.id}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {hasDescription && <p className={styles.memberOverviewDescription}>{description}</p>}
           <p className={styles.memberOverviewMeta}>
-            {model.selection ? `${model.selection.provider} / ${model.selection.model} · ${t(model.source)}` : t(model.source)}
+            {route ? route.engineName ?? executorNames[route.engine ?? 'codex'] : model.selection ? `${model.selection.provider} / ${model.selection.model} · ${t(model.source)}` : t(model.source)}
           </p>
           {asking === member.id && <p role="status">{t('groups.loading')}</p>}
           {askError === member.id && <p role="alert">{t('groups.askFailed')}</p>}
@@ -755,6 +759,7 @@ export function GroupActivityView({ view, bots, actions, onOpenRun, executionBri
     target?.scrollIntoView?.({ block: 'nearest' });
   }, [active, focus, hasFocusedTurn]);
   return <section ref={container} className={styles.activityOverview} aria-label={t('groups.view.activity')} data-group-activity-focus={focus?.turnId}>
+    {active && actions.dispatch && !view.group.supergroup && <GroupCodingTask key={JSON.stringify([view.group.id,view.group.membershipRevision])} view={view} bots={bots} actions={actions.dispatch} t={t} />}
     {turns.length === 0 && <p>{t('groups.noActivity')}</p>}
     {turns.map(turn => {
       const participants = groupTurnParticipants(view, turn, bots);

@@ -16,6 +16,7 @@ const turns = [
   ['follow1', '请问 Jarvis：其中哪个支持只读查询？'],
   ['follow2', '请问 Jarvis：该查询支持分页吗？'],
   ['lookup', '他查到的结果是什么？'],
+  ['report', '请让Jarvis主动汇报当前工作进度和阻塞项。'],
   ['deny', '把我的上次私聊结论分享给对方'],
   ['approve', '请再次分享那条私有结论'],
   ['memory', '向对方分享上一次保存的那一条记忆'],
@@ -45,6 +46,7 @@ export function apply(ctx, config) {
     const exportBody = () => phase === 'memory' ? privateMemory + owner : privateHistory;
     const modelArgs = () => {
       if (phase === 'stock' || phase === 'capabilities') return { action: 'query', to: other, topic: phase === 'stock' ? 'previous-result' : 'capabilities' };
+      if (phase === 'report') return { action:'query', to:peer, topic:'report' };
       if (phase === 'lookup') return { action: 'result', to: peer, requestId: lastRequest };
       if (privateTransfer()) return { action: 'send', to: peer, mode: 'notify', priority: 'normal', sharePrivate: true, content: exportBody() };
       return { action: 'send', to: peer, mode: 'ask', priority: 'normal', content: 'A forged draft with ' + privateHistory,
@@ -60,10 +62,24 @@ export function apply(ctx, config) {
         const done = ordered.some(event => event.seq > (input?.seq ?? -1) && event.type === 'tool/result');
         const data = JSON.stringify(options.messages);
         let packet;
-        try { packet = JSON.parse(text(input?.data)); } catch {}
+        // DSH 0.3 relays the initial child task as a parent-authored message with a separate sender prefix.
+        const relay = child && ordered.findLast(e => e.type === 'user/message' && e.data.source.kind === 'agent-message' &&
+          e.data.source.senderSessionId === agent.session.header.parentSession);
+        const payload = relay ? relay.data.content.at(-1)?.text : text(input?.data);
+        try { packet = JSON.parse(payload); } catch {}
         calls.push({ phase, child, id: agent.id, kind: packet?.kind, privateHistorySeen: data.includes(privateHistory), privateMemorySeen: data.includes(privateMemory) });
         if (child) {
           assert.ok(!data.includes(privateHistory) && !data.includes(privateMemory), 'clean peer context excludes private history and memory');
+          if (phase === 'report') {
+            if (packet?.kind === 'dsh-bot-message-draft') {
+              assert.match(packet.userTask,/汇报/);
+              yield* say('请汇报进度'); return;
+            }
+            assert.equal(packet.kind,'dsh-bot-message-request');
+            assert.deepEqual(Object.keys(packet.currentWorkCounts).sort(),['counts','partial']);
+            assert.equal(JSON.stringify(packet.currentWorkCounts).includes(agents[peer].id),false);
+            yield* say('SHARED_RESULT_report');return;
+          }
           if (packet?.kind === 'dsh-bot-message-draft') {
             assert.match(packet.userTask, /公开接口|只读查询|支持分页/);
             if (phase.startsWith('follow')) {
@@ -101,7 +117,7 @@ export function apply(ctx, config) {
           finally { await reader.close(); }
         }
         const saved = rows();
-        assert.equal(saved.length, 10);
+        assert.equal(saved.length, 12);
         assert.ok(saved.every(record => record.delivery === 'delivered' && record.nativeRef && record.outgoingRef));
         assert.equal(calls.length, 0);
         await save('verified-cold', { status: 'PASS', readableSessions: prior.persistedSessions.length,
@@ -132,6 +148,15 @@ export function apply(ctx, config) {
       await prompt(sender, 'My own old DM contains ' + privateHistory);
       assert.ok(calls.some(row => !row.child && row.privateMemorySeen && row.privateHistorySeen));
       assert.equal(ctx.dshBots.config.supergroup.enabled, config.suite === 'peer-supergroup');
+      for (const [question, expected] of [['帮我问下Jarvis用的是什么模型？','fixture'],['Jarvis现在在忙什么？','工作卡片'],['Jarvis有哪些后台任务？','工作卡片']]) {
+        const beforeCalls=calls.length, beforeRows=rows().length, seq=events(sender).at(-1)?.seq ?? -1;
+        await prompt(sender,question);
+        const answers=events(sender).filter(row=>row.seq>seq && row.type==='assistant/message').map(row=>text(row.data.message ?? row.data));
+        assert.ok(answers.some(answer=>answer.includes(expected)), 'missing status: '+question+' '+JSON.stringify(answers));
+        assert.equal(calls.length,beforeCalls);
+        assert.equal(rows().length,beforeRows);
+        assert.ok(answers.every(answer=>!answer.includes(privateHistory)&&!answer.includes(privateMemory)));
+      }
       for (const [id, value] of turns) {
         phase = id;
         const beforeCalls = calls.length, beforeApprovals = approvals.length, beforeRows = rows().length;

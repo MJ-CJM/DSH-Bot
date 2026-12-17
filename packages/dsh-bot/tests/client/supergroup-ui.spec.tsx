@@ -150,6 +150,24 @@ it('keeps native peer replies, hides their completed card, and preserves the con
   } finally { await f.close(); }
 });
 
+it('retries unavailable initial projections only twice and stops after unsubscribe', async () => {
+  const f = await fixture();
+  vi.useFakeTimers();
+  const source = f.bridge.source('origin', 'input');
+  f.remote.forSession.mockRejectedValue(new Error('starting'));
+  const off = source.subscribe(() => {});
+  try {
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(f.remote.forSession).toHaveBeenCalledTimes(3);
+    expect(source.getSnapshot().failed).toBe(true);
+    const detach = f.bridge.source('other', 'input').subscribe(() => {});
+    await vi.advanceTimersByTimeAsync(0);
+    detach();
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(f.remote.forSession).toHaveBeenCalledTimes(4);
+  } finally { off(); vi.useRealTimers(); await f.close(); }
+});
+
 it('an unlinked ordinary input renders no collaboration and failed refresh retains a labelled prior result', async () => {
   const f = await fixture();
   try {

@@ -1,3 +1,6 @@
+import { workEvidencePolicy, workReceipts } from './work-evidence.js';
+import { asksAboutOwnWork } from './groups/guest-question.js';
+import { registerAgentDispatch } from './external-dispatch/tool.js';
 import { registerDispatchChat } from './external-dispatch/chat.js';
 import { requiresScopedExchange } from './memory/exchange-lease.js';
 import { directoryAccess } from './common/workspace-write-root.js';
@@ -219,7 +222,7 @@ export function apply(ctx: Context, config: Config): void {
             'The user is asking about your own previous work. You are the subject. This fresh task has no private chat transcript.',
             'For a broad status question, first use bot_memory_list if available. It includes your own readable saved records by default. For specific topics use bot_memory_search. Respect explicit limits on tools and sources.',
             'Use only relevant dated evidence. Distinguish earlier work from current activity. Missing evidence does not establish inactivity. Do not share private identifiers, paths or unrelated details.',
-            groupBinding.recentActivity ?? '',
+            workEvidencePolicy, groupBinding.recentActivity ?? '',
           ].join(' ') : [
             'Answer from the supplied question, topic and any answer already provided. Consult published shared facts when needed.',
             'Use a targeted private memory search only when the question depends on your own saved knowledge or experience.',
@@ -260,6 +263,18 @@ export function apply(ctx: Context, config: Config): void {
                 id: current.id, name: current.name, description: current.description,
               }));
             } }));
+          if (!groupChild && !child && !cleanTask) {
+            releases.push(agent.ctx.systemPrompt.context({ name: 'dsh-bot:work-evidence', order: memorySectionOrder,
+              interpolate: false, text: () => {
+                const last = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && !isNativeAmbientMessage(e.data));
+                if (last?.type !== 'user/message' || last.data.source.kind !== 'user' ||
+                    last.data.content.length !== 1 || last.data.content[0]?.type !== 'text' ||
+                    !asksAboutOwnWork(last.data.content[0].text) ||
+                    !ctx.dshBots.mainSessions?.isBoundLiveMain(botId, bot.createdAt, agent)) return '';
+                return [workEvidencePolicy, 'Check bot_memory_list and a targeted bot_memory_search when permitted. Use the requested time window.',
+                  workReceipts(ctx.dshBots, { botId, botCreatedAt: bot.createdAt }, agent.session.id)].join(' ');
+              } }));
+          }
           // Native 0.3 names whole-tree tools even when the current step omits them.
           const workspaceRoot = !child && typeof (agent.ctx.tools as { setRoot?: unknown }).setRoot === 'function';
           if (groupBinding || scoped || workspaceRoot) releases.push(agent.ctx.systemPrompt.context({
@@ -336,7 +351,10 @@ export function apply(ctx: Context, config: Config): void {
             }
           }
           bindings.set(agent, binding);
-          if (!child && !groupChild && !scoped) releases.push(registerDispatchChat(agent, ctx.dshBots, binding));
+          if (!child && !groupChild && !scoped) {
+            releases.push(registerDispatchChat(agent, ctx.dshBots, binding));
+            releases.push(registerAgentDispatch(agent, ctx.dshBots, binding));
+          }
           if (!child && !groupChild && !scoped) releases.push(protectMainEntry(ctx, agent, binding));
           if (!readOnlyGroupFollowUp && !bot.tools.deny.includes('bot_supergroup') && !agent.session.header.parentSession) {
             releases.push(registerSupergroupTool(agent));

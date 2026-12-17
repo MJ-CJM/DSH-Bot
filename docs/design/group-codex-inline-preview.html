@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>群内 @ 成员委派 Codex · 交互提案</title>
+<style>
+:root{
+ color-scheme:light dark;
+ --dsw-alias-bg-base:Canvas;--dsw-alias-label-primary:CanvasText;
+ --dsw-alias-label-secondary:color-mix(in srgb,CanvasText 65%,Canvas);
+ --dsw-alias-bg-layer-1:color-mix(in srgb,CanvasText 4%,Canvas);
+ --dsw-alias-bg-layer-2:color-mix(in srgb,CanvasText 8%,Canvas);
+ --dsw-alias-border-l3:color-mix(in srgb,CanvasText 14%,Canvas);
+ --dsw-alias-state-business-primary:color-mix(in srgb,LinkText 62%,CanvasText);
+ --dsw-alias-bg-selected:color-mix(in srgb,LinkText 7%,Canvas);
+ font:15px/1.6 -apple-system,BlinkMacSystemFont,'PingFang SC',system-ui,sans-serif;
+ color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-layer-1)
+}
+*{box-sizing:border-box}body{margin:0}button,textarea{font:inherit;color:inherit}
+button{cursor:pointer;line-height:1.5;border:0;border-radius:9px;background:transparent;padding:6px 11px;white-space:nowrap;font-size:13px}
+button:hover,button[aria-pressed=true]{background:var(--dsw-alias-bg-layer-2)}
+button[aria-pressed=true]{font-weight:600;color:var(--dsw-alias-label-primary)}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary)}
+button:disabled{opacity:.35;cursor:default}button.primary{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);font-weight:550}
+.wrap{max-width:1020px;margin:auto;padding:20px 24px}
+aside,header,nav,.actions,.tools,.by,.who,.stage{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+aside,header,.tools{justify-content:space-between}aside{margin-bottom:14px}
+h1{font-size:17px;margin:0;letter-spacing:.02em}small,.quiet,nav,time,.tools,details{font-size:13px;color:var(--dsw-alias-label-secondary)}
+nav{gap:2px}main{border:1px solid var(--dsw-alias-border-l3);border-radius:19px;background:var(--dsw-alias-bg-base);display:flex;flex-direction:column;height:clamp(550px,calc(100dvh - 170px),820px);overflow:hidden}
+header{border-bottom:1px solid var(--dsw-alias-border-l3);padding:14px 23px}
+header strong{font-weight:620}.icon{border-radius:9px;width:32px;height:32px;display:grid;place-items:center;background:var(--dsw-alias-bg-layer-2);font-size:14px;font-weight:550;flex:none}
+header .icon,.research{background:var(--dsw-alias-bg-selected);color:var(--dsw-alias-state-business-primary)}
+#thread{overflow-y:auto;flex:1;padding:18px clamp(16px,6vw,85px);overflow-wrap:anywhere}
+.date{text-align:center;font-size:12px;color:var(--dsw-alias-label-secondary);margin:4px 0 18px}
+.msg{display:flex;align-items:flex-start;gap:12px;margin-bottom:21px}.body{max-width:min(89%,640px)}
+.by{font-size:14px;margin:3px 0 4px;gap:9px}.by strong{font-weight:600}.by time{font-size:12px}
+.me{display:flex;flex-direction:column;align-items:flex-end;gap:6px;margin:18px 0}
+.bubble{max-width:90%;background:var(--dsw-alias-bg-layer-2);padding:10px 16px;border-radius:17px 17px 5px 17px;white-space:pre-wrap}
+mark{color:var(--dsw-alias-state-business-primary);background:transparent;font-weight:550}
+code{font: .93em ui-monospace,monospace;background:var(--dsw-alias-bg-layer-1);border-radius:5px;padding:1px 4px}
+blockquote{border-left:2px solid var(--dsw-alias-border-l3);margin:5px 0 9px;padding-left:10px;color:var(--dsw-alias-label-secondary);font-size:13px}
+.actions{gap:5px;margin-top:7px}.actions button:not(.primary){padding-inline:7px;color:var(--dsw-alias-label-secondary)}.stage{gap:7px;font-size:14px;margin-top:7px}
+summary{cursor:pointer;max-width:max-content}details{margin-top:7px}details p{white-space:pre-line;margin:5px 0}
+#composer{margin:0 clamp(10px,3.6vw,46px) 18px;padding:13px 15px 11px;border:1px solid var(--dsw-alias-border-l3);border-radius:21px;box-shadow:0 4px 16px color-mix(in srgb,CanvasText 4%,transparent)}
+#composer:focus-within{border-color:var(--dsw-alias-label-secondary)}
+textarea{resize:none;display:block;outline:0;width:100%;background:transparent;border:none;line-height:1.55;padding:2px 4px;min-height:56px}
+.tools{gap:5px}.who{gap:14px}.tools svg{vertical-align:-3px}.tools button{border-radius:50%;width:34px;height:34px;display:grid;place-items:center;padding:0}
+footer{display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;margin-top:13px;gap:6px;font-size:13px;color:var(--dsw-alias-label-secondary)}
+#guide{color:var(--dsw-alias-label-primary);font-weight:500}
+.dot{width:7px;height:7px;background:var(--dsw-alias-state-business-primary);border-radius:50%}
+@media(max-width:660px){.wrap{padding:10px 6px}aside{padding:0 5px;margin-bottom:8px}header{padding:10px 14px}nav{width:100%;flex-wrap:nowrap;overflow-x:auto}nav button{padding:5px 8px}main{height:clamp(440px,calc(100dvh - 190px),780px)}.who{gap:6px}.tools{font-size:12px}.bubble{max-width:98%}.msg{gap:8px}.body{min-width:0}.icon{width:28px;height:28px}footer{padding:0 7px}.tools .who{flex:1}#composer{padding:9px 10px}}
+</style>
+<div class="wrap">
+<aside><div><h1>群内委派 · 交互提案</h1><small>场景切换仅供演示</small></div><nav aria-label="原型场景"></nav></aside>
+<main>
+<header><div class="who"><span class="icon" aria-hidden="true">研</span><strong>研发讨论组</strong><small>3 位成员</small></div><small>研究员 · 测试员 · 助手</small></header>
+<section id="thread" aria-label="群消息"><div class="date">今天　10:18</div>
+<div class="msg"><span class="icon">测</span><div class="body"><div class="by"><strong>测试员</strong><time>10:18</time></div>分页用例还有一个失败。7 条记录，每页 3 条，最后一页没有显示。</div></div>
+<div id="events" aria-live="polite"></div>
+</section>
+<div id="composer">
+<textarea rows="2" aria-label="群消息输入" placeholder="发消息，@ 选择成员，/ 调用指令" maxlength="500"></textarea>
+<div class="tools"><div class="who" id="hint"></div><button aria-label="发送" id="send" class="primary"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17V3m-6 6 6-6 6 6"/></svg></button></div>
+</div>
+</main>
+<footer><span id="guide" role="status"></span><span>本地模拟 · 无网络、无模型调用，结果为固定示例</span></footer>
+</div>
+<script>
+const $=s=>document.querySelector(s), box=$('textarea'), events=$('#events'), nav=$('nav'), thread=$('#thread');
+const demo='@研究员 让 Codex 检查 pagination.py，为什么最后一页会漏掉？';
+const follow='@测试员 根据研究员刚才的结论，应该补哪些测试？';
+const scenes={idle:'日常群聊',draft:'输入委派',wait:'待确认',run:'执行中',done:'已回复',review:'需审核',stopped:'已停止'};
+const notes={idle:'试着输入 @研究员 让 Codex 检查分页，或选择「输入委派」。',draft:'点发送，查看原消息下的确认方式。',wait:'请求已在群里，确认后才调用 Codex。',run:'可以停止，也可以等 5 秒查看模拟结果。',done:'点「回复」填入示例草稿，再发送。',review:'此时只有你能预览，审核通过才会发布到群里。',stopped:'没有发布部分结果。重新发起前仍需确认。',cancel:'已取消，原群消息保留，未执行任务。',reject:'Codex 已完成，但未向群里发布结果。',follow:'后续成员可基于已发布的回答继续讨论。',normal:'普通消息沿用原来的群路由。'};
+const pattern=/^@研究员[，,：:\s]+(?:请\s*)?(?:让|用|交给|委托)\s*codex(?=[\s:：，,\u3400-\u9fff])[\s:：，,]*(.+)$/iu;
+let timer, state='', sent=demo;
+const esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+const format=s=>esc(s).replace(/^(@研究员|@测试员)/,'<mark>$1</mark>');
+const mine=t=>'<div class="me"><div class="bubble">'+format(t)+'</div></div>';
+const action=(id,name,primary=false)=>'<button data-go="'+id+'" class="'+(primary?'primary':'')+'">'+name+'</button>';
+const from=(name,body,tag='')=>'<div class="msg"><span class="icon '+(tag?'research':'')+'">'+name[0]+'</span><div class="body"><div class="by"><strong>'+name+'</strong><small>'+tag+'</small><time>10:19</time></div>'+body+'</div></div>';
+const result='根因在 <code>page_count</code>。现在用 <code>total // size</code> 向下取整，7 条记录每页 3 条只得到 2 页，漏了最后 1 条。建议改为向上取整。';
+const detail='<details><summary>执行详情</summary><p>Codex · 只读 · 项目 pagination-demo<br>示例用时 5 秒。未修改文件，未运行测试。</p></details>';
+function hint(){
+ const s=box.value.trim(),match=pattern.exec(s);
+ $('#hint').innerHTML= match?'<span>研究员 · Codex</span><span>只读</span><span>发送到群后确认执行</span>':'<span>＋</span><span>工作区内修改 ⌄</span><span>pagination-demo ⌄</span><span>各 Bot 的模型 ⌄</span>';
+ $('#send').disabled=!s;
+}
+function draw(next){
+ clearTimeout(timer);state=next;$('#guide').textContent=notes[next];
+ nav.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.scene===state)));
+ let out=['idle','draft'].includes(next)?'':mine(sent);
+ const task=esc(sent.match(pattern)?.[1]||'检查分页');
+ if(next==='wait')out+='<div class="me"><div class="quiet">仅你可见 · 研究员 · Codex · 只读 · pagination-demo · 获准的答复将发到本群</div><details><summary>核对发送内容与回群范围</summary><p>仅将以下任务正文发给 Codex\n'+task+'\n工作目录 ~/projects/pagination-demo\n不附带群历史或私人记忆。获准的最终答复将发回本群。</p></details><div class="actions">'+action('cancel','取消')+action('run','确认执行',true)+'</div></div>';
+ if(next==='run'){out+=from('研究员','<div class="stage"><i class="dot"></i>正在用 Codex 检查项目… '+action('stopped','停止')+'</div>','Codex');timer=setTimeout(()=>draw('done'),5000)}
+ if(['done','follow'].includes(next))out+=from('研究员','<blockquote>回复你 · '+task+'</blockquote>'+result+detail,'Codex');
+ if(next==='done')out+='<div class="actions">'+action('fill','回复')+'</div>';
+ if(next==='review')out+='<div class="me"><div class="quiet">仅你可见 · 研究员已完成，等你审核后回群</div><details><summary>预览本次回复</summary><p>'+result+'</p><div class="actions">'+action('reject','不发布')+action('done','允许发到本群',true)+'</div></details></div>';
+ if(['cancel','reject','stopped'].includes(next))out+='<div class="quiet">'+({cancel:'已取消 · 未调用 Codex',reject:'已完成 · 未发布',stopped:'研究员 · Codex · 已停止'})[next]+'</div>';
+ if(next==='follow')out+=mine(follow)+from('测试员','建议覆盖零条、整页、不足一页和超大整数。先加一个断言，7 条记录每页 3 条时应返回 3 页。');
+ if(next==='normal')out+=from('研究员','收到。这是一条普通群消息，没有调用 Codex。');
+ events.innerHTML=out;thread.scrollTop=thread.scrollHeight;hint();
+}
+for(const [k,title] of Object.entries(scenes)){
+ const b=document.createElement('button');b.dataset.scene=k;b.textContent=title;
+ b.onclick=()=>{sent=demo;box.value=k==='draft'?demo:'';draw(k)};nav.append(b)
+}
+events.onclick=e=>{const k=e.target.closest('button')?.dataset.go;if(!k)return;
+ if(k==='fill'){if(!box.value)box.value=follow;box.focus();hint();return}draw(k)};
+events.addEventListener('toggle',e=>{if(e.target.open)thread.scrollTop=thread.scrollHeight},true);
+box.oninput=hint;
+function send(){
+ const s=box.value.trim();if(!s)return;
+ if(['run','wait','review'].includes(state)){$('#guide').textContent='此演示只模拟一项任务，请先处理当前示例。';return}
+ if(state==='done'&&s===follow){box.value='';draw('follow');return}
+ if(!pattern.test(s)&&/codex/i.test(s)){$('#guide').textContent='演示仅支持 @研究员 让 Codex 检查分页。';return}
+ sent=s;box.value='';draw(pattern.test(s)?'wait':'normal');
+}
+$('#send').onclick=send;
+box.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing&&!e.shiftKey&&e.keyCode!==229){e.preventDefault();send()}};
+box.value=demo;draw('draft');
+</script>
+</html>

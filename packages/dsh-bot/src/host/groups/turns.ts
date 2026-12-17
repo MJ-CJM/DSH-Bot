@@ -1,3 +1,5 @@
+import { engines } from './engines.js';
+import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
 import { relayPreference } from './relay-approval.js';
 import { roleKeywords } from '../../shared/builtin-team.js';
 import { followupInput, groupInput, checkGroupDispatch } from './data-flow.js';
@@ -199,6 +201,32 @@ export class GroupTurns {
         if (guest) throw new OperationError('guest-unavailable');
         throw error;
       }
+      const engineRoutes = !restricted && !guest && !g.supergroup && !input.memoryStatusOnly
+        ? engines.get(this.state.registry)?.options(this.state,g) ?? [] : [];
+      const explicit = !restricted && !guest && !g.supergroup && ownerInput && !input.memoryStatusOnly && explicitEngineTask(input.text);
+      if (explicit && (mentions?.memberIds.length!==1 || selected.length!==1 || input.round ||
+        input.replyTo || !engineRoutes.some(r=>r.memberId===selected[0]?.id && (r.engine??'codex')===explicit.executor))) throw new OperationError('approval-denied');
+      // On-demand selection can narrow the recipients after the UI requested consent.
+      // Validate even the unused proofs, so a changed route never falls through to DSH.
+      const runtime = engines.get(this.state.registry);
+      const consents = new Map(input.engines?.map(c => [c.memberId, c]));
+      if (consents.size !== (input.engines?.length ?? 0)) throw new OperationError('approval-denied');
+      for (const consent of consents.values()) {
+        const route = engineRoutes.find(r => r.memberId === consent.memberId);
+        if (!ownerInput || !route?.scope || (!route.inherited && !explicit) || consent.engine !== route.engine ||
+          !runtime?.approved(route.scope, consent.scope)) throw new OperationError('approval-denied');
+      }
+      const codex = new Map<string,NonNullable<import('../../shared/groups.js').GroupDelivery['codex']>>();
+      for(const m of selected){
+        const route=engineRoutes.find(r=>r.memberId===m.id);
+        if(!route && !restricted && !guest && !g.supergroup && !input.memoryStatusOnly &&
+            followsBot(g,m.id) && runtime?.inherits(m.bot)) throw new OperationError('approval-denied');
+        if(!route || (!route.inherited && !explicit))continue;
+        const consent=consents.get(m.id);
+        if(!consent || input.fileReceiptIds.length || (consent.write && (!route.writable || !route.inherited || input.round || mentions?.memberIds.length!==1 || selected.length!==1)))
+          throw new OperationError('approval-denied');
+        codex.set(m.id,{...consent,...(route.engineName ? { engineName:route.engineName } : {}),once:!route.inherited});
+      }
       const provider = this.state.ctx.subagents.getProvider('spawn');
       if (proactive) await proactive.check();
       else if (!owner && (
@@ -356,6 +384,7 @@ export class GroupTurns {
             id: `${id}:${ordinal}`,
             turnId: id,
             memberId: m.id,
+            ...(codex.has(m.id)?{codex:codex.get(m.id)}:{}),
             ordinal,
             bot: m.bot,
             botRevision: bot.updatedAt,

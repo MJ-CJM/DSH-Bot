@@ -1,3 +1,4 @@
+import { engines } from './engines.js';
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session';
 import {
   GROUP_ROOT_PRESET,
@@ -61,6 +62,8 @@ export class GroupMessages {
             ...(content.some((b) => b.type !== 'text') ? { hasNonText: true } : {}),
             turnId: s.turnId,
             speaker: s.speaker,
+            ...(!s.guestReply && !s.relayReply && this.state.deliveries(s.turnId).some(d=>d.codex && d.outputMessageId===e.data.id)
+              ? {executor:this.state.deliveries(s.turnId).find(d=>d.outputMessageId===e.data.id)?.codex?.engine ?? 'codex' as const}:{}),
             authorKind: 'bot' as const,
             replyTo: s.replyTo,
             causeId: s.causeId,
@@ -177,6 +180,7 @@ export class GroupMessages {
       const closed = this.state.closedExportReviews(groupKey(g));
       return {
         ...(await this.summary(g, turns, messages)),
+        engines: engines.get(this.state.registry)?.options(this.state,g),
         memberLimit: this.state.memberLimit(Boolean(g.supergroup)),
         // Optional for older Clients; source-only fixtures may omit Host config.
         ...(this.state.registry.config?.groupConcurrentMembers === undefined ? {}
@@ -184,6 +188,10 @@ export class GroupMessages {
         turns,
         deliveries: turns.flatMap(t => this.state.deliveries(t.id).map(delivery => {
           const staleExportClosedAt = closed.get(delivery.id);
+          if(delivery.codex){
+            const {childSessionId, nativeRunId, codexThread, inputFlowId, inputFlowSessionId, ...receipt}=delivery;
+            return {...receipt,...(staleExportClosedAt!==undefined?{staleExportClosedAt}:{})};
+          }
           if (t.guestQuestion) {
             // Only the delivery receipt and approved answer are group-visible. The guest's session
             // handle, raw native errors and input-flow identifiers are private execution details.

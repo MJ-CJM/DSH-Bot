@@ -11,7 +11,7 @@ import { Config as SupergroupSettings, type SupergroupConfig } from './supergrou
 
 export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   memoryConsolidation: import('./memory/consolidation-config.js').Config;
-  externalDispatch: { chatTimeoutMs?: number; chatMaxDurationMs?: number; chatInterruptTimeoutMs?: number; enabled: boolean; maxTaskChars: number; resultPreviewChars: number; codexModel?: string; claudeCodeModel?: string };
+  externalDispatch: { acpProbeTimeoutMs?:number; acpIdleMs?:number; agents?: { id: 'claude-code' | 'opencode' | 'qwen-code' | 'deveco'; path?: string; model?: string; auth?: 'cli' | 'api'; project?: {directory:string;files:string[];editable?:string}; enabled?: boolean }[]; codexRuntime?: { source?: "auto" | "local" | "bundled"; path?: string }; dynamicMemory?: boolean; skillGuidance?: boolean; memorySuggestions?: boolean; returnQuotes?: boolean; groupIdleMs?: number; historyRounds?: number; historyChars?: number; memoryItems?: number; memoryChars?: number; chatTimeoutMs?: number; chatMaxDurationMs?: number; chatInterruptTimeoutMs?: number; enabled: boolean; maxTaskChars: number; resultPreviewChars: number; codexModel?: string; claudeCodeModel?: string };
   supergroup: SupergroupConfig;
   onboardingEnabled: boolean;
   onboardingMaxOutputTokens: number;
@@ -76,10 +76,37 @@ const activityLimit = (name: string, fallback: number) =>
   }).default(fallback);
 const baseConfig = Schema.object({
   externalDispatch: Schema.object({
+    dynamicMemory: Schema.boolean().default(true),
+    skillGuidance: Schema.boolean().default(true),
+    memorySuggestions: Schema.boolean().default(true),
+    returnQuotes: Schema.boolean().default(true),
+    groupIdleMs: Schema.number().min(1000).max(3600000).step(1).default(300000),
+    historyRounds: Schema.number().min(0).max(20).step(1).default(6),
+    historyChars: Schema.number().min(0).max(16000).step(1).default(3000),
+    memoryItems: Schema.number().min(0).max(10).step(1).default(3),
+    memoryChars: Schema.number().min(0).max(4000).step(1).default(800),
+    acpProbeTimeoutMs: Schema.number().min(1000).max(60000).step(1).default(10000),
+    acpIdleMs: Schema.number().min(10000).max(3600000).step(1).default(600000),
     chatTimeoutMs: Schema.number().min(1000).max(3600000).step(1).default(180000),
     chatMaxDurationMs: Schema.number().min(1000).max(86400000).step(1).default(1800000),
     chatInterruptTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(10000),
     enabled: Schema.boolean().default(false),
+    agents: Schema.array(Schema.object({
+      id: Schema.union(['claude-code','opencode','qwen-code','deveco']).required(),
+      enabled: Schema.boolean().default(false),
+      path: Schema.string().min(1).max(4096),
+      auth: Schema.union(['cli','api']),
+      model: Schema.string().min(1).max(160),
+      project: Schema.union([Schema.const(undefined), Schema.object({
+        directory: Schema.string().min(1).max(4096).required(),
+        files: Schema.array(Schema.string().min(1).max(105)).min(1).max(8).required(),
+        editable: Schema.string().min(1).max(105),
+      })]),
+    })).max(4),
+    codexRuntime: Schema.object({
+      source: Schema.union(['auto','local','bundled']).default('auto'),
+      path: Schema.string().max(4096),
+    }),
     codexModel: Schema.string().max(160),
     claudeCodeModel: Schema.string().max(160),
     maxTaskChars: Schema.number().min(1).max(65536).step(1).default(8192),
@@ -88,7 +115,8 @@ const baseConfig = Schema.object({
   memoryConsolidation: ConsolidationConfig,
   supergroup: SupergroupSettings,
   onboardingEnabled: Schema.boolean().default(true),
-  onboardingMaxOutputTokens: Schema.number().min(32).max(2048).step(1).default(256),
+  // Reasoning and visible text can share the same completion budget.
+  onboardingMaxOutputTokens: Schema.number().min(32).max(2048).step(1).default(1024),
   onboardingTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(30000),
   routineOutcomeLimit: Schema.transform(Schema.number().min(1).max(10000), value => {
     if (!Number.isSafeInteger(value)) throw new TypeError('routineOutcomeLimit must be an integer');

@@ -25,6 +25,19 @@ The tarball and installations are removed when the suite finishes. No `dist/` fi
 scripts/pnpm -F dsh-botgroup exec vitest run --config ../../vitest.config.ts tests/deepening/v041-cache.spec.ts tests/deepening/release-fixtures.spec.ts tests/deepening/catalog-validation.spec.ts
 ```
 
+## 0.8.0 cold upgrade and rollback
+
+On an Apple silicon Mac with DSH 0.3.0-rc.2, a C compiler and cached installer dependencies, run from the repository root. Set `OLD` to the [original 0.7.10 archive](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.10/dsh-botgroup-0.7.10.tgz) and `NEW` to the packed 0.8.0 candidate, both inside the repository.
+
+```sh
+export DSH_HOME="$PWD/.dsh-dev"
+node scripts/v080-upgrade.mjs "$OLD" "$NEW"
+```
+
+The script pins the original SHA-256, matches the candidate against the current build and checks installed bytes on each boot. It creates a disposable Web profile with synthetic messages, two Bots, a group and a memory. It upgrades the profile, opens an offline ACP thread, verifies the storage marker, restarts, then restores the entire pre-upgrade snapshot at the original path. Both copies remain under the printed run directory. The test requires no real provider credentials. It covers a different upgrade path from the historical ESM suite below.
+
+For the Web UI checks, pass the same candidate as the optional second argument to `scripts/acp-browser.mjs` (offline C fixture) or `scripts/acp-live-browser.mjs` (supported Qwen CLI with a local synthetic endpoint). Omitting the archive tests the workspace build.
+
 ## Historical release suite
 
 Historical cache/upgrade checks are deliberately excluded from the default configuration and retained in `tests/deepening/v041-cache.release.spec.ts`. Run them explicitly:

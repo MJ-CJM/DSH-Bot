@@ -228,7 +228,8 @@ export class ConcurrentGroups {
       const timeout = this.state.registry.config.groupMemberTimeoutMs;
       if (timeout) timer = setTimeout(() => controller.abort('configured-timeout'), timeout);
       const g = prepared.group;
-      const prior = t.guestQuestion ? undefined : this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && d.childSessionId && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
+      if(prepared.d.codex)return await this.runner.runEngine(t,prepared,controller.signal);
+      const prior = t.guestQuestion ? undefined : this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && !d.codex && d.childSessionId && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
       if (!prior && !await this.runner.checkDefaultModel(prepared, controller.signal)) return;
       const flow = outlets(this.state.registry);
       const input = t.guestQuestion && d0.ordinal === 0 ? await guestQuestionInput(this.state, g, prepared.root.agent, t, d0, prepared.context.text, controller.signal)

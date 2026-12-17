@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { FileTypeIcon, IconChevronRightOutlineRegular, IconChevronDownOutlineRegular, IconRefreshOutlineRegular, IconSearchOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -20,10 +21,11 @@ interface Props extends PropsLocale<'dsh-bot'> {
   watch?(refresh: () => Promise<void>): () => void;
   onMemory?(): void;
   onSettings?(): void;
+  engineReview?(path: string, revision: number, editing: boolean, save?: () => Promise<boolean>): ReactNode;
 }
 // Only edits survive navigation. Managed fact payloads are resolved on every open.
 const hostDrafts = new WeakMap<Props['request'], Map<string, Draft>>();
-export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, t }: Props) {
+export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, engineReview, t }: Props) {
   useStyleSheet('bot-files', css);
   let cache = hostDrafts.get(request);
   if (!cache) { cache = new Map<string, Draft>(); hostDrafts.set(request, cache); }
@@ -205,12 +207,13 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, t 
       .find(el => el.dataset.path === path)?.focus());
   };
   const save = async (closeAfter = false) => {
-    if (!doc || saveDisabled) return;
+    if (!doc || saveDisabled) return false;
     const base = draft?.base ?? doc;
-    if (await load({ op: 'write', path: doc.path, content: draft?.text ?? originalText ?? '',
+    const saved = await load({ op: 'write', path: doc.path, content: draft?.text ?? originalText ?? '',
       ...(workInstructions !== undefined ? { section: 'workInstructions' as const } : {}),
-      seenProposal: draft?.seenProposal, hash: base.hash, revision: base.revision }, { closeAfter }) && closeAfter)
-      setTabs(prev => prev.filter(p => p !== doc.path));
+      seenProposal: draft?.seenProposal, hash: base.hash, revision: base.revision }, { closeAfter });
+    if (saved && closeAfter) setTabs(prev => prev.filter(p => p !== doc.path));
+    return saved;
   };
   const refresh = () => { setHits(undefined); activeRead.current(); };
   const ask = (cmd: typeof command, value = '') => { factRevision.current = page?.memoryRevision; setCommand(cmd); setInput(value); setClosing(false); setError(undefined); };
@@ -338,6 +341,10 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, t 
       </> : doc.generated ? <><p>{t('files.generated')}</p><pre>{doc.content}</pre></> :
         reference ? <p>{page?.facts?.[0]?.content ?? t('files.forgotten')}</p> :
         <textarea aria-label={doc.path} value={draft?.text ?? originalText} disabled={busy} onChange={e => edit(e.target.value)} />}
+      {(doc.path === 'SOUL.md' || workInstructions !== undefined) && <>
+        {draft && <details><summary>{t('materials.previous')}</summary><pre>{originalText}</pre></details>}
+        {engineReview?.(doc.path, doc.revision, !!draft, busy || saveDisabled ? undefined : () => save())}
+      </>}
       <div className={styles.tools}>
         {editable && button(t('files.save'), () => { void save(); }, saveDisabled)}
         {doc.path === 'SOUL.md' && entry.status?.unsavedRole && button(t('botPanel.roleUnsavedEdit'), () => edit(entry.status!.unsavedRole!.prefix, entry.status!.unsavedRole!.at))}

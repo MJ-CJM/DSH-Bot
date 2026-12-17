@@ -1,3 +1,5 @@
+import { engineName } from '../../shared/external-dispatch.js';
+import { engines } from './engines.js';
 import { groupContextId } from './context-flow.js';
 import { sameBot, sameGroupReaders, type BotKey } from '../../shared/identity.js';
 import { getGroupWorkerBinding, installWorkerTools, isLiveGroupWorker, workerReservations } from './worker-tool.js';
@@ -82,6 +84,17 @@ export class Groups {
   setWorkingDirectory(...args: Parameters<GroupRoots['setWorkingDirectory']>) { return this.roots.setWorkingDirectory(...args); }
   open(...args: Parameters<GroupRoots['open']>) { return this.roots.open(...args); }
   /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
+  dispatchDirectory(target: import('../../shared/external-dispatch.js').DispatchGroup, bot: BotKey) {
+    const group = this.state.record({ groupId: target.groupId, groupCreatedAt: target.groupCreatedAt });
+    const agent = this.state.roots.get(group.id)?.agent;
+    return agent && !group.archived && !group.supergroup && group.state === 'ready' &&
+      group.membershipRevision === target.membershipRevision && this.state.members(group).some(m =>
+        m.id === target.memberId && m.enabled && m.removedAt === undefined && sameBot(bot, m.bot))
+        ? agent.ctx.get('workingDirectory')?.get(agent.session) : undefined;
+  }
+  allowsReadOnlyDispatch(target: import('../../shared/external-dispatch.js').DispatchGroup, bot: BotKey, cwd: string) {
+    return this.dispatchDirectory(target, bot) === cwd;
+  }
   isRoot(sessionId: string): boolean {
     return [...this.state.table('groups').entries()].some(([, group]) => group.rootSessionId === sessionId);
   }
@@ -272,6 +285,11 @@ export class Groups {
   list(...args: Parameters<GroupMessages['list']>) {
     return this.messages.list(...args);
   }
+  inspectEngine(key:GroupKey,scope:string,signal?:AbortSignal) {
+    const engine=engines.get(this.state.registry);
+    if(!engine) throw new Error('Engine unavailable');
+    return engine.inspect(this.state,this.state.record(key),scope,signal);
+  }
   view(...args: Parameters<GroupMessages['view']>) {
     return this.messages.view(...args);
   }
@@ -321,6 +339,31 @@ export class Groups {
         generation: JSON.stringify([group.revision, group.membershipRevision, group.modelRevision, member.id, bot.updatedAt, turn.id, delivery.id]),
         sessionId: root.session.id, messageId: input.data.id };
     });
+  }
+  /** Synchronous metadata only. Never open a root or expose a message body. */
+  workSnapshot(bot:BotKey, children:Set<string>) {
+    const items:import('../../shared/work-status.js').WorkItem[]=[];
+    if(this.state.stopped)throw new Error('Unavailable');
+    for(const [,g] of this.state.table('groups').entries()){
+      if(g.archived)continue;
+      const members=this.state.members(g).filter(m=>!m.removedAt && m.enabled && sameBot(m.bot,bot));
+      if(!members.length)continue;
+      for(const turn of this.state.turns(g)){
+        if(turn.group.groupCreatedAt!==g.createdAt || turn.group.groupId!==g.id)continue;
+        for(const row of this.state.deliveries(turn.id)){
+          const m=members.find(member=>member.id===row.memberId);
+          if(!m || !sameBot(row.bot,bot) || turn.createdAt<m.joinedAt || row.joinedDeliveryId ||
+            row.skipped || row.reasonCode?.startsWith('message-'))continue;
+          if(row.childSessionId)children.add(row.childSessionId);
+          if(!['starting','pending','running','unknown'].includes(row.state))continue;
+          const state=g.state!=='ready'||turn.state==='recovery_needed'||row.state==='unknown'?'unknown':
+            row.state==='running'?'running':'queued';
+          items.push({kind:g.supergroup?'team':'group',state,engine:row.codex?engineName(row.codex):'DSH',
+            at:row.startedAt??row.acceptedAt??turn.createdAt,title:g.name,session:g.rootSessionId});
+        }
+      }
+    }
+    return items;
   }
   /** Host-only fact snapshots. No root restoration, model request, or transcript read. */
   followUpFacts(key: GroupKey, request: { turnId?: string; page?: GroupFactPage; since?: number } = {}): Promise<{

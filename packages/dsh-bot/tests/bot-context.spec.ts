@@ -89,10 +89,10 @@ async function fixture() {
   let sequence = 0;
   const agent = (parent?: object, cwd = '/fixture/dsh-bot/bots') => {
     const modelState: { header?: { config: ModelSelection }; pending: ModelSelection | null } = { pending: null };
-    const session = { id: SessionId(`fixture-session-${++sequence}`), header: { cwd }, requestHeader: () => modelState.header };
+    const session = { id: SessionId(`fixture-session-${++sequence}`), header: { cwd }, snapshotEvents: () => [], requestHeader: () => modelState.header };
     modelStates.set(session, modelState);
     const payload = { id: `fixture-${++sequence}`, ctx, session };
-    const subject = payload as Agent;
+    const subject = payload as unknown as Agent;
     let parentBinding = parent ? bindScopeParent(subject, parent) : undefined;
     const scope = createScope(owner, subject);
     payload.ctx = scope.ctx;

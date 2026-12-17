@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { assert, expect, it, vi } from 'vitest';
@@ -100,9 +101,9 @@ it('freezes the displayed list and reading position while additional replies arr
   const f = await mount();
   try {
     await click(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:2"]')!);
-    const reading = f.row(4).querySelector('pre')!, list = f.element.querySelector<HTMLElement>('[id]')!;
+    const reading = required(f.row(4).querySelector('pre')), list = required(f.element.querySelector<HTMLElement>('[id]'));
     reading.focus(); list.scrollTop = 80;
-    f.data.deliveries = [{ ...f.data.deliveries[5]!, id: 'delivery:6', exportFlowId: crypto.randomUUID() }, ...f.data.deliveries];
+    f.data.deliveries = [{ ...required(f.data.deliveries[5]), id: 'delivery:6', exportFlowId: crypto.randomUUID() }, ...f.data.deliveries];
     await f.render();
     expect(f.row(6)).toBeNull();
     expect(document.activeElement).toBe(reading);
@@ -119,12 +120,12 @@ it('freezes the displayed list and reading position while additional replies arr
 it('keeps changed and mismatched-audience replies outside the confirmed selection and reports individual review failures', async () => {
   const f = await mount();
   try {
-    const success = f.reviewExport.getMockImplementation()!;
+    const success = required(f.reviewExport.getMockImplementation());
     f.reviewExport.mockImplementation(async (group, id) => {
       const response = await success(group, id);
       if (!response.ok) return response;
       if (id === 'delivery:4') {
-        response.value.recipients[1] = { ...response.value.recipients[0]! };
+        response.value.recipients[1] = { ...required(response.value.recipients[0]) };
       }
       if (id === 'delivery:5') {
         response.value.deliveryRevision++;
@@ -528,7 +529,7 @@ it.each([0, 1] as const)('reports the exact step %i completed on preference fail
 it('separates a private outside answer for the requesting member from that member’s group report', async () => {
   const f = await mount('zh');
   try {
-    const turn = f.data.turns[0]!, outside = f.data.deliveries[0]!, member = f.data.deliveries[1]!;
+    const turn = required(f.data.turns[0]), outside = required(f.data.deliveries[0]), member = required(f.data.deliveries[1]);
     const via = { name: 'Alpha', bot: member.bot, memberId: member.memberId, botRevision: 1, presetId: member.presetId };
     turn.guestQuestion = { name: 'Jarvis', bot: outside.bot, via };
     await f.render();
@@ -541,7 +542,7 @@ it('separates a private outside answer for the requesting member from that membe
     expect(f.row(0).querySelector('pre')).toBeNull();
     expect(f.row(0).textContent).toContain(f.t('groups.export.receipt.changed'));
     f.reviewExport.mockResolvedValueOnce({ ok: true, value: { token: 'a'.repeat(64), deliveryRevision: 1,
-      flowId: outside.exportFlowId!, groupName: f.data.group.name, recipients: [{ bot: via.bot, name: via.name }], content: 'Only for Alpha' } });
+      flowId: required(outside.exportFlowId), groupName: f.data.group.name, recipients: [{ bot: via.bot, name: via.name }], content: 'Only for Alpha' } });
     await review();
     expect(f.row(0).textContent).toContain(f.t('groups.relay.handoffScope', { sender: via.name }));
     expect(f.row(0).textContent).not.toContain(f.t('groups.export.policySettingsHint'));

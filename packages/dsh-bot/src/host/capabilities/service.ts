@@ -25,6 +25,7 @@ export class Capabilities {
   async close() { await this.queue.close(); await this.dispatch.close(); }
   async request(input: z.input<typeof capabilityRequest>, signal?: AbortSignal) {
     const r = parse(capabilityRequest, input);
+    if (r.action === 'engines') return capabilityResult.parse(await this.dispatch.acp.request(r.operation,signal));
     if (r.action === 'dispatchSummary') return this.dispatch.summary(r);
     if (r.action === 'dispatch') return this.dispatch.request(r.bot, r.operation);
     if (r.action === 'dispatchOwner') return capabilityResult.parse({ kind: 'dispatchOwner',

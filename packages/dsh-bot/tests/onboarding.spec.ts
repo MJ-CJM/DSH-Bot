@@ -11,6 +11,7 @@ import { Onboarding, onboardingDomain, onboardingEvidence, onboardingPrompt } fr
 import { botCreateSchema, botPatchSchema, botSchema } from '../src/shared/schema.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
+import { Config } from '../src/host/registry-config.js';
 
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) {
   const f = await setup(); try { await test(f); } finally { await f.service.close(); await f.ctx.fiber.dispose(); await rm(f.root, { recursive: true, force: true }); }
@@ -26,7 +27,7 @@ async function setup() {
   const agent = { id: 'main', status: 'idle', session: { header: {}, snapshotEvents: () => events },
     inbox: { nextTurn: [], nextStep: [], remove: vi.fn() }, followup: vi.fn(), whenIdle: () => new Promise<void>(() => {}), cancel: vi.fn() };
   const resolveAgent = vi.fn(async () => ({ agent })); ctx.provide('sessionController', { resolveAgent } as unknown as Context['sessionController']);
-  const registry = { config: { onboardingEnabled: true, onboardingTimeoutMs: 30000 }, get: async () => structuredClone(bot),
+  const registry = { config: Config({}), get: async () => structuredClone(bot),
     invalidate: vi.fn(), personaSnapshot: () => bot.persona, onboardingSnapshot: () => bot, mainSessions: { boundSessionId: () => 'main' } };
   const service = new Onboarding(ctx, registry as unknown as ConstructorParameters<typeof Onboarding>[1]); await service.start();
   const table = (ctx.storageDomain.get(onboardingDomain.name) as storageDomain.Domain<typeof onboardingDomain> | undefined)?.table('receipts'); if (!table) throw new Error('No receipt table');
@@ -80,6 +81,31 @@ describe('onboarding durable eligibility and conservative recovery', () => {
     expect(onboardingEvidence(events, msg, 1)).toMatchObject({ state: 'uncertain', ended: false });
     expect(onboardingEvidence(events, msg)).toMatchObject({ state: 'uncertain', ended: false });
   });
+  it('recognizes a reasoning-only opening truncated before any visible text', () => {
+    const msg = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: { kind: 'user' } });
+    const events = [
+      { type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: msg },
+      { type: 'assistant/message', data: { message: { id: 'partial', content: [{ type: 'reasoning', text: '…' }] } } },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'max-tokens' } } },
+    ] as unknown as Parameters<typeof onboardingEvidence>[0];
+    expect(onboardingEvidence(events, msg)).toMatchObject({ state: 'failed', reason: 'welcome-output-limit', assistantId: undefined });
+  });
+  it.each([
+    { prior: undefined, configured: undefined, expected: 1024 },
+    { prior: 8192, configured: undefined, expected: 1024 },
+    { prior: 128, configured: undefined, expected: 128 },
+    { prior: 8192, configured: 256, expected: 256 },
+  ])('bounds the greeting and restores the previous limit after truncation ($prior, $configured)', async ({ prior, configured, expected }) => fixture(async f => {
+    const { add, header, resolveConfig } = await startWelcome(f);
+    f.registry.config = Config({ onboardingMaxOutputTokens: configured });
+    const route = { ...selectedRoute, temperature: 0.4, ...(prior ? { maxTokens: prior } : {}) };
+    const welcome = await f.service.requestConfig(f.agent as unknown as Agent, route, true);
+    expect(welcome).toEqual({ ...route, maxTokens: expected });
+    header(welcome, 'initial');
+    add('turn/end', { turn: 1, reason: { kind: 'max-tokens' } });
+    add('turn/start', { turn: 2 });
+    expect(await resolveConfig(welcome)).toEqual(route);
+  }));
   it('retries restoration after an aborted request and keeps an independent budget on the same model', async () => fixture(async f => {
     const { resolveConfig, header, add, id, controls } = await completeWelcome(f, 8192);
     expect((await resolveConfig(welcomeRoute)).maxTokens).toBe(8192);
@@ -157,24 +183,30 @@ describe('onboarding durable eligibility and conservative recovery', () => {
 const welcomeRoute = { provider: 'fixture-a', model: 'first', maxTokens: 256 };
 const selectedRoute = { provider: 'fixture-b', model: 'second' };
 
-async function completeWelcome(f: Awaited<ReturnType<typeof setup>>, priorMaxTokens?: number) {
+async function startWelcome(f: Awaited<ReturnType<typeof setup>>) {
   const draft = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: {
     kind: 'dsh-bot-onboarding', botId: 'alpha', botCreatedAt: 10, operationId: f.operationId,
     sessionId: 'main', inputId: 'x', context: { form: 'notice', summary: 'Introduction' },
   } });
   const message = { ...draft, source: { ...draft.source, inputId: draft.id } };
-  const controls = { priorMaxTokens, cap: 256, provider: welcomeRoute.provider, model: welcomeRoute.model };
   const id = JSON.stringify(['alpha', 10]);
   await f.table.put(id, { botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main',
-    state: 'completed', updatedAt: 1, input: message, controls });
+    state: 'submitted', updatedAt: 1, input: message });
   const add = (type: string, data: unknown) => f.events.push({ type, data, seq: f.events.length });
   const header = (config: Parameters<Onboarding['requestConfig']>[1], reason = 'change') =>
     add('request/header', { header: { config }, reason });
   add('turn/start', { turn: 1 });
   add('user/message', message);
-  header(welcomeRoute, 'initial');
-  add('turn/end', { turn: 1, reason: { kind: 'completed' } });
   const resolveConfig = (config: Parameters<Onboarding['requestConfig']>[1]) =>
     f.service.requestConfig(f.agent as unknown as Agent, config, false);
-  return { resolveConfig, header, add, id, controls };
+  return { resolveConfig, header, add, id };
+}
+
+async function completeWelcome(f: Awaited<ReturnType<typeof setup>>, priorMaxTokens?: number) {
+  const started = await startWelcome(f);
+  const controls = { priorMaxTokens, cap: 256, provider: welcomeRoute.provider, model: welcomeRoute.model };
+  await f.table.update(started.id, row => ({ ...row, state: 'completed', controls }));
+  started.header(welcomeRoute, 'initial');
+  started.add('turn/end', { turn: 1, reason: { kind: 'completed' } });
+  return { ...started, controls };
 }

@@ -6,8 +6,9 @@ import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots
 import { useState, useSyncExternalStore } from 'react';
 import { useTurnOwner } from './main-chat-owner.js';
 import { mainChatState, useMainChatState } from './main-chat-state.js';
-import { ExecutionDetails, QuoteResult, RunStatus } from './components/ChatReceipt.js';
+import { ExecutionDetails, QuoteResult, RememberReply, RunStatus } from './components/ChatReceipt.js';
 import { receiptAnchor } from './receipt-locator.js';
+import { engineName } from '../shared/external-dispatch.js';
 import { mainChatCommand } from '../shared/main-chat-command.js';
 import type { BotRecord } from '../shared/schema.js';
 import { Modal } from './components/Modal.js';
@@ -32,17 +33,23 @@ export function MainChatRow({ bot, sessionId, commandId, actions, historical, t 
   const lastExternal = !historical && !page.preference && page.rows.find(item => item.timelineCommandId)?.id === row.id;
   const labels = { code: { copyLabel: t('groups.markdownCopy'), copiedLabel: t('groups.markdownCopied') },
     footnotes: t('groups.markdownFootnotes') };
+  const engine = engineName(row);
+  const boundary = !row.turnId ? t('timeline.newContext', { engine })
+    : row.historyCount ? t('timeline.withHistory', { engine, count: row.historyCount })
+    : row.materials?.role && row.materials.instructions && !row.memoryCount && !row.materials.skills
+      ? t('timeline.profileOnly', { engine }) : t('timeline.noHistory', { engine });
   return <article className={styles.turn} data-bot-main-chat-turn={row.operationId}>
-    {row.startsMainChat && <p className={styles.boundary} data-bot-main-chat-context="">{t('timeline.newContext')}</p>}
+    {row.startsMainChat && <p className={styles.boundary} data-bot-main-chat-context="">{boundary}</p>}
     {row.userText && <div className={styles.user} data-bot-main-chat-input="">{row.userText}</div>}
     <div className={styles.reply} data-bot-main-chat-reply="" data-state={row.state} {...receiptAnchor(row, 'conversation')}>
-      <div className={styles.byline}><BotAvatar bot={bot} size={22} /><strong>{bot.name}</strong><span>Codex</span></div>
+      <div className={styles.byline}><BotAvatar bot={bot} size={22} /><strong>{bot.name}</strong><span>{engineName(row)}</span></div>
       {row.output && <div className={styles.body}><MarkdownText text={row.output} labels={labels} /></div>}
       {(row.state !== 'completed' || !output) && <p className={styles.status}>
         {row.state === 'completed' ? t('timeline.unavailable') : <RunStatus row={row} t={t} />}</p>}
       <div className={styles.footer}>
         {output && <button type="button" onClick={async () => setCopyState(await writeClipboard(output))}>
           {t(copyState === true ? 'timeline.copied' : 'timeline.copy')}</button>}
+        {!historical && (row.executor !== 'acp' || row.materials?.verifiedAcp) && <RememberReply key={row.id} {...{ bot, sessionId, actions, page, row, t }} />}
         {!historical && <QuoteResult {...{ bot, sessionId, actions, page, row, t }} />}
         {copyState === false && <span role="status">{t('timeline.copyFailed')}</span>}
         <ExecutionDetails row={row} t={t} />
@@ -72,7 +79,7 @@ function PreviousChat({ bot, sessionId, actions, t }: Locale & {
           <Button size="sm" variant="outline" onClick={store.more}>{t('timeline.more')}</Button>}
         {rows.map(row => <article key={row.id} className={styles.previousRow} data-bot-main-legacy={row.id}>
           {row.sentText && <><h3>{t('timeline.sent')}</h3><div className={styles.verbatim}>{row.sentText}</div></>}
-          <h3>{bot.name} · Codex</h3>
+          <h3>{bot.name} · {engineName(row)}</h3>
           {row.output && <div className={styles.verbatim}>{row.output}</div>}
           {(row.state !== 'completed' || !row.output) && <span>{row.state === 'completed'
             ? t('timeline.unavailable') : t(`timeline.${row.state}`)}</span>}
@@ -116,7 +123,7 @@ export function registerMainChatTimeline(ctx: Context, catalog: BotCatalog, acti
     const bot = entries.find(entry => entry.status?.mainSessionId === sessionId)?.bot;
     return bot && sessionId ? <PreviousChat key={JSON.stringify([bot.id, bot.createdAt, sessionId])}
       bot={bot} sessionId={sessionId} actions={actions} t={t}/> : null;
-  })), 'dsh-bot: previous Codex conversations');
+  })), 'dsh-bot: previous external conversations');
   ctx.inject(['uiConversation'], scope => {
     scope.effect(() => scope.slots.inject('conversation.chat.node', () => scope.effect(function* () {
       yield scope.slots.register({ name: 'conversation.chat.node', key: 'dsh-bot-main-turn', locale: 'dsh-bot' },
