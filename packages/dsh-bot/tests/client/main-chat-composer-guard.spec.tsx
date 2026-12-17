@@ -33,12 +33,6 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
   const inputListeners = new Set<() => void>(), changes = new Set<() => Promise<void>>();
   const calls: DispatchOperation[] = [];
   let loseReply = false;
-  let receiptGate: Promise<void> | undefined;
-  function holdReceipt() {
-    let release!: () => void;
-    receiptGate = new Promise<void>(resolve => { release = resolve; });
-    return release;
-  }
   type Refusal = 'lost' | 'invalid' | 'projection' | 'sign-in' | 'projected';
   let refusal: Refusal | undefined;
   const actions: DispatchActions = {
@@ -48,11 +42,6 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
     watch: fn => { changes.add(fn); return () => changes.delete(fn); },
     request: async (_, op) => {
       calls.push(op);
-      if (receiptGate && op.op === 'list' && op.visible?.some(ref => ref.startsWith('operation:'))) {
-        const gate = receiptGate;
-        receiptGate = undefined;
-        await gate;
-      }
       if (op.op === 'closeChat') page = { ...page, preference: undefined, chat: undefined };
       if (op.op === 'refreshConnections') page = { ...page, chatAvailable: true };
       if (op.op === 'inspectChat') return { ...page, inspection: {
@@ -134,7 +123,7 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
     await update();
   };
   const renderLeft = () => act(async () => { root.render(<LeftControl sessionId="main" t={k => k} />); });
-  return { el, render, renderLeft, patch, patchChat, holdReceipt, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, select, snapshot, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
+  return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, select, snapshot, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
     input: () => requireValue(el.querySelector('textarea')) };
 }
 it('keeps the owner work card local and refreshes without a chat send or material preview',async()=>{
@@ -160,7 +149,8 @@ it('reconciles a lost reply on entry after remount and never sends a second requ
   await act(async () => { await vi.waitFor(() => expect(readDraft(app.key)?.pending).toBeDefined()); });
   await app.render();
   expect(app.input().value).toBe('fix pagination');
-  await checkReceipt(app, () => expect(app.input().value).toBe(''));
+  await checkReceipt(app);
+  expect(app.input().value).toBe('');
   expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(1);
 });
 it('holds a draft on a new binding; adoption alone does not send', async () => {
@@ -308,18 +298,26 @@ async function send(app: App, text: string) {
   await click(button(app.el, 'engine.send'));
   await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
 }
-// The receipt check awaits the Host and Web Crypto. React commits state when
-// act finishes, so polling the DOM inside one long act can never see a late update.
-async function checkReceipt(app: App, assertion: () => void, via: 'click' | 'enter' = 'click') {
-  const release = app.holdReceipt();
-  if (via === 'enter') await enter(app);
-  else await click(button(app.el, 'engine.checkSend'));
-  expect(button(app.el, 'engine.checkSend').disabled).toBe(true);
-  release();
-  await vi.waitFor(async () => {
-    await act(async () => {});
-    assertion();
+// Hold the real fingerprint computation across the click/Enter boundary.
+// Await it inside act, then check the DOM after React commits the receipt.
+async function checkReceipt(app: App, via: 'click' | 'enter' = 'click') {
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  const digest = webcrypto.subtle.digest.bind(webcrypto.subtle);
+  const fingerprint = vi.spyOn(webcrypto.subtle, 'digest').mockImplementationOnce(async (...args) => {
+    await gate;
+    return digest(...args);
   });
+  try {
+    if (via === 'enter') await enter(app);
+    else await click(button(app.el, 'engine.checkSend'));
+    expect(button(app.el, 'engine.checkSend').disabled).toBe(true);
+    expect(fingerprint).toHaveBeenCalled();
+  } finally {
+    const pending = fingerprint.mock.results[0]?.value;
+    fingerprint.mockRestore();
+    await act(async () => { resume(); await pending; });
+  }
 }
 async function enter(app: App) {
   await act(async () => { app.input().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); });
@@ -342,10 +340,12 @@ it('never resends from check or Enter after a lost request; explicit retry reuse
   const app = await mount();
   app.refuse('lost');
   await send(app, 'lost before admission');
-  await checkReceipt(app, () => expect(app.el.textContent).toContain('engine.noReceipt'));
+  await checkReceipt(app);
+  expect(app.el.textContent).toContain('engine.noReceipt');
   expect(app.input().readOnly).toBe(true);
   expect(app.input().value).toBe('lost before admission');
-  await checkReceipt(app, () => expect(app.el.textContent).toContain('engine.retrySend'), 'enter');
+  await checkReceipt(app, 'enter');
+  expect(app.el.textContent).toContain('engine.retrySend');
   expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(1);
   await click(button(app.el, 'engine.retrySend'));
   await act(async () => { await vi.waitFor(() => expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(2)); });
@@ -371,7 +371,8 @@ it('keeps the draft after an unprojected failure and lets the next explicit send
   const app = await mount();
   app.refuse('projection');
   await send(app, 'projection failed');
-  await checkReceipt(app, () => expect(app.input().readOnly).toBe(false));
+  await checkReceipt(app);
+  expect(app.input().readOnly).toBe(false);
   expect(app.input().value).toBe('projection failed');
   expect(app.el.textContent).toContain('engine.sendFailed');
   expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(1);
@@ -395,7 +396,8 @@ it('recognizes failed replies already admitted to the timeline without offering 
   const app = await mount();
   app.refuse('projected');
   await send(app, 'failed after execution');
-  await checkReceipt(app, () => expect(app.input().value).toBe(''));
+  await checkReceipt(app);
+  expect(app.input().value).toBe('');
   expect(readDraft(app.key)).toBeUndefined();
   expect(app.el.textContent).not.toContain('engine.retrySend');
   expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(1);
@@ -467,7 +469,8 @@ it('cannot retry an unacknowledged quoted send without the original selection af
   app.refuse('lost');
   await send(app, 'quoted send');
   await app.render();
-  await checkReceipt(app, () => expect(app.el.textContent).toContain('engine.changedPayload'));
+  await checkReceipt(app);
+  expect(app.el.textContent).toContain('engine.changedPayload');
   expect(app.el.textContent).not.toContain('engine.retrySend');
   await click(button(app.el, 'engine.editDraft'));
   expect(app.input().value).toBe('quoted send');
