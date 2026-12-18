@@ -18,7 +18,7 @@ import {
   type GroupSummary,
 } from '../../shared/groups.js';
 import type { BotKey } from '../../shared/integrations.js';
-import { effectiveGroupMemberLimit } from '../../shared/group-limits.js';
+import { effectiveGroupMemberLimit, effectiveSupergroupMemberLimit } from '../../shared/group-limits.js';
 import type { DshBotRegistry } from '../registry.js';
 import { committedBot } from '../registry/snapshot.js';
 import { OperationError, Serial, need, parse } from '../common/operations.js';
@@ -265,9 +265,8 @@ export class GroupState {
     return b;
   }
   memberLimit(supergroup = false) {
-    return effectiveGroupMemberLimit(supergroup
-      ? Math.min(this.registry.config.groupMaxMembers, this.registry.config.supergroup.maxMembers)
-      : this.registry.config.groupMaxMembers);
+    const limit = effectiveGroupMemberLimit(this.registry.config.groupMaxMembers);
+    return supergroup ? Math.min(limit, effectiveSupergroupMemberLimit(this.registry.config.supergroup.maxMembers)) : limit;
   }
   /** All unremoved members occupy a place, including disabled Bots. */
   checkMemberLimit(keys: readonly BotKey[], supergroup = false, previous?: readonly BotKey[]) {

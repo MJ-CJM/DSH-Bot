@@ -7,7 +7,7 @@ import { outlets } from '../data-flow/tool-guard.js';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type { SubagentPromptRequestId } from '@deepseek-ai/dsh-subagent';
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm';
-import { groupSendSchema, groupUploadedAttachment, ownerFollowUpBindingSchema, type GroupKey, type GroupMessage, type GroupTurn, type OwnerFollowUpBinding } from '../../shared/groups.js';
+import { groupSendSchema, groupUploadedAttachment, ownerFollowUpBindingSchema, sameGroupReplyMode, type GroupKey, type GroupMessage, type GroupTurn, type OwnerFollowUpBinding } from '../../shared/groups.js';
 import { OperationError, digest, need, parse, redactedErrorMetadata } from '../common/operations.js';
 import { memoryOnlyIntent } from '../../shared/group-memory-intent.js';
 import { hasExplicitBotAddress, isAddressedQuestion, isGroupDelegation, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
@@ -105,6 +105,11 @@ export class GroupTurns {
         if (old.requestDigest !== hash) throw new OperationError('conflict');
         return old;
       }
+      // A retried receipt above belongs to the original audience. A new owner
+      // message must agree with the current picker before it can start work.
+      const ordinary = ownerInput && !g.supergroup && !restricted;
+      if (ordinary && !sameGroupReplyMode(input.expectedReplyMode, g.replyMode)) throw new OperationError('conflict');
+      const replyMode = ordinary && !memoryIntent && !input.memoryStatusOnly ? g.replyMode : undefined;
       if (memoryIntent === 'reference' && !input.replyTo && !input.fileReceiptIds.length) throw new OperationError('memory-text-required');
       if (memoryIntent) input = { ...input, memoryStatusOnly: true };
       this.state.checkNewWorkMembers(g);
@@ -186,7 +191,7 @@ export class GroupTurns {
       if (input.relayTopic && !guest) throw new OperationError('invalid');
       const text = input.relayTopic ? input.text + '\n\n' + input.relayTopic : input.text;
       const descriptions = new Map<string, string>();
-      if (g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
+      if (!replyMode && g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
         // Read only public Bot metadata; a missing Bot falls through to existing admission checks.
         for (const member of memberRows) {
           const bot = await this.state.bot(member.bot).catch(() => undefined);
@@ -194,7 +199,7 @@ export class GroupTurns {
         }
       }
       const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false } : g, memberRows, input.text,
-        memberIds, input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions);
+        memberIds, input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions, replyMode);
       const selected = guest ? [{ id: guestDeliveryKey(guest.bot), bot: guest.bot }] : need(choice).selected;
       try { await this.state.validateMembers(selected.map((m) => m.bot)); }
       catch (error) {
@@ -229,7 +234,7 @@ export class GroupTurns {
       }
       const provider = this.state.ctx.subagents.getProvider('spawn');
       if (proactive) await proactive.check();
-      else if (!owner && (
+      else if (!owner && selected.length && (
         !provider ||
         provider.inheritsParentContext ||
         !provider.capabilities.agentPreset ||
@@ -414,6 +419,9 @@ export class GroupTurns {
         phase = 'flush';
         await this.roots.flush(root);
         phase = 'finalize';
+        // An unaddressed message in mentions-only mode is part of the shared
+        // history. Finish after the durable append, without scheduling a worker.
+        if (!selected.length) return await this.state.putTurn({ ...turn, inputSeq, state: 'completed' });
         const accepted = await this.state.putTurn({ ...turn, inputSeq });
         if (restricted) this.state.proactiveChecks.set(id, restricted.check);
         phase = 'schedule';

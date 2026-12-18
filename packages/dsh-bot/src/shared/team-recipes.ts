@@ -14,12 +14,10 @@ export const teamRecipeSchema = z.strictObject({
   roles: z.array(z.strictObject({
     id: z.string().regex(/^role-[0-9]+$/), role: z.string().trim().min(1).max(64),
     preferredBotId: z.string().min(1).max(64), template: z.enum(['standard', 'minimal']),
-  })).min(2).max(16),
+  })).min(2).max(GROUP_MEMBER_LIMIT),
 }).refine(value => new Set(value.roles.map(role => role.id)).size === value.roles.length);
-/** New/imported preferences use the current ceiling; persisted recipes retain their original roles. */
-export const teamRecipeInputSchema = teamRecipeSchema.refine(value => value.roles.length <= GROUP_MEMBER_LIMIT);
 export const savedTeamRecipeSchema = z.strictObject({ id: z.string().min(1), savedAt: z.number(), recipe: teamRecipeSchema });
-export const teamPreviewMappingSchema = z.array(z.strictObject({ roleId: z.string().min(1), bot: botKeySchema })).max(16);
+export const teamPreviewMappingSchema = z.array(z.strictObject({ roleId: z.string().min(1), bot: botKeySchema })).max(GROUP_MEMBER_LIMIT);
 export const teamMappingSchema = teamPreviewMappingSchema.min(2);
 export const teamPreviewSchema = z.strictObject({
   recipe: teamRecipeSchema,

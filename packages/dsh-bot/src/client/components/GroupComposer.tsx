@@ -10,8 +10,8 @@ const emptyMenu: MenuState = { open: false, hit: null, generation: 0, groups: []
 const subscribeEmptyMenu = () => () => {};
 const getEmptyMenu = () => emptyMenu;
 
-export function GroupComposerInput({ sessionId, text, bindings, targets, inputRef, commands, commandLauncher, onCommandMenuOpenChange, onChange, onSubmit, t }: {
-  sessionId: string; text: string; bindings: MentionBinding[]; targets: MentionTarget[]; inputRef: RefObject<HTMLTextAreaElement>;
+export function GroupComposerInput({ sessionId, quiet, text, bindings, targets, inputRef, commands, commandLauncher, onCommandMenuOpenChange, onChange, onSubmit, t }: {
+  sessionId: string; quiet?: boolean; text: string; bindings: MentionBinding[]; targets: MentionTarget[]; inputRef: RefObject<HTMLTextAreaElement>;
   /** Entries of the leading '/' menu; absent leaves '/' as plain text. */
   commands?: GroupCommandSource;
   /** Receives a toggle for the '/' menu, used by the composer's add button. */
@@ -112,7 +112,7 @@ export function GroupComposerInput({ sessionId, text, bindings, targets, inputRe
   }, [commandMenuOpen, onCommandMenuOpenChange]);
   useEffect(() => () => { onCommandMenuOpenChange?.(false); }, [onCommandMenuOpenChange]);
   return <div ref={containerRef} className={styles.mentionInput}>
-    <label><span className={styles.srOnly}>{t('groups.message')}</span><textarea ref={inputRef} rows={1} value={text} placeholder={t(commands ? 'groups.pickCommands' : 'groups.pick')}
+    <label><span className={styles.srOnly}>{t('groups.message')}</span><textarea ref={inputRef} rows={1} value={text} placeholder={t(quiet ? 'groups.replyPicker.quiet' : commands ? 'groups.pickCommands' : 'groups.pick')}
       role="combobox" aria-expanded={menuVisible} aria-haspopup="listbox"
       aria-controls={menuVisible ? menuId : undefined} aria-autocomplete="list" aria-activedescendant={menuVisible && menu.highlight ? `${menuId}-${menu.highlight.source}-${menu.highlight.index}` : undefined}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; track(); }}

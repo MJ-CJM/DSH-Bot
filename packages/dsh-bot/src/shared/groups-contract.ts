@@ -16,6 +16,7 @@ import {
   groupMemberEditResultSchema,
   groupSendSchema,
   groupSetModelSchema,
+  groupSetReplyModeSchema,
   groupExportApprovalSettingsSchema,
   groupPageSchema,
   groupRecordSchema,
@@ -112,6 +113,11 @@ export const groupsSpec = {
     'dshBot.groups/setModel': {
       ...base,
       parameters: [param('group', groupKeySchema), param('input', groupSetModelSchema)],
+      result: codec('Group', groupRecordSchema),
+    },
+    'dshBot.groups/setReplyMode': {
+      ...base,
+      parameters: [param('group', groupKeySchema), param('input', groupSetReplyModeSchema)],
       result: codec('Group', groupRecordSchema),
     },
     'dshBot.groups/setConcurrency': {

@@ -1864,3 +1864,33 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.panel .replyChoice { max-width: min(200px, 36%); }
+.replyPrefix { color: var(--dsw-alias-label-caption); flex: none; }
+.replyMenu { width: min(252px, calc(100vw - 24px)); max-height: min(400px, 60dvh); overflow-y: auto; }
+.replyMember {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--dsw-alias-label-primary);
+}
+.replyMember > span:last-of-type, .replyMember > small {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.replyMember > small { color: var(--dsw-alias-label-secondary); }
+@container group-composer (max-width: 576px) {
+  .workspace .replyPrefix { display: none; }
+  .workspace .replyChoice { flex: 0 0 auto; max-width: 31%; }
+}
+
+@container group-composer (max-width: 360px) {
+  .workspace .composerFooter { gap: 2px; }
+  .workspace .modelTrigger { gap: 2px; padding-inline: 4px; }
+  .workspace .modelChoice + .sendActions { margin-inline-start: auto; }
+  .workspace .modelChoice .modelIcon { display: block; }
+  .workspace .modelChoice .modelTriggerLabel { display: none; }
+}

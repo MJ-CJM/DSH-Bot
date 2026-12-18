@@ -24,7 +24,11 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     proof: 'f'.repeat(64), source: 'local', model: 'fixture-model', version: '1.2.3', account: 'fixture@example.invalid',
   } }));
   const markRead = vi.fn(async () => { data.unread = false; return { ok: true, value: true }; });
-  const remote = { view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
+  const setReplyMode = vi.fn<GroupMethods['setReplyMode']>(async (_key, input) => {
+    data.group = { ...data.group, revision: data.group.revision + 1, replyMode: input.replyMode ?? undefined };
+    return { ok: true, value: data.group };
+  });
+  const remote = { setReplyMode, view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
   ctx.provide('remote.dshBot.groups', remote);
   const actions = createGroupActions(ctx, {}), element = document.createElement('div'); document.body.append(element);
   let root = createRoot(element); const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
@@ -33,13 +37,83 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
     await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy()); };
   await render();
-  return { element, actions, send, cancel, markRead, inspectEngine, t, data,
+  return { element, actions, send, cancel, markRead, inspectEngine, setReplyMode, t, data,
     async remount() { await act(async () => root.unmount()); root = createRoot(element); await render(); },
     async refresh() { await act(async () => { for (const listener of [] as Array<() => void>) listener(); await actions.catalog.refresh(); }); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); },
   };
 }
 describe('workspace group composer and management', () => {
+  it.each(['en', 'zh'] as const)('%s picks a stable member, previews explicit overrides and restores the group rule', async language => {
+    const f = await composer(language);
+    try {
+      const trigger = () => required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]'));
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'A draft');
+      await click(trigger());
+      expect(f.element.querySelectorAll('[data-reply-member]')).toHaveLength(2);
+      const row = () => required(f.element.querySelector('[data-reply-member="member:beta"]')?.closest('button'));
+      expect(row().textContent).toContain('beta');
+      await click(row());
+      expect(f.setReplyMode).toHaveBeenCalledWith({ groupId: f.data.group.id, groupCreatedAt: 1 }, {
+        expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:beta' },
+      });
+      expect(draft.value).toBe('A draft');
+      expect(trigger().textContent).toContain('beta');
+      await fill(draft, '@alpha hello');
+      expect(trigger().textContent).toContain('alpha');
+      await click(trigger());
+      expect(row().hasAttribute('data-menu-selected')).toBe(true);
+      await click(trigger());
+      await fill(draft, '@everyone hello');
+      expect(trigger().textContent).toContain(f.t('groups.replyPicker.all'));
+      await fill(draft, 'A draft');
+      await f.remount();
+      expect(trigger().textContent).toContain('beta');
+      await click(trigger());
+      await click(button(f.element, f.t('groups.replyPicker.mentions')));
+      await click(trigger());
+      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.replyPicker.all') })));
+      expect(f.setReplyMode.mock.calls.at(-1)?.[1]).toEqual({ expectedRevision: 3, replyMode: null });
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('sends the default to the Host without manufacturing a mention or offering project writes', async () => {
+    const f = await composer();
+    try {
+      const mode = { kind: 'member' as const, memberId: 'member:beta' };
+      f.data.group.replyMode = mode;
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/workspace/project', writable: true }));
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Check this');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      expect(f.inspectEngine.mock.calls[0]?.[1]).toBe('1'.repeat(64));
+      expect(document.querySelector('[data-group-engine-consent]')?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: 'Check this', memberIds: [], expectedReplyMode: mode,
+        engines: [{ memberId: 'member:beta', write: false }] });
+    } finally { await f.close(); }
+  });
+  it('keeps the draft on a stale preference and skips engine checks for an unaddressed post', async () => {
+    const f = await composer();
+    try {
+      f.data.group.replyMode = { kind: 'mentions' };
+      f.data.engines = [{ memberId: 'member:alpha', scope: 'a'.repeat(64), inherited: true, directory: '/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'For the record');
+      f.setReplyMode.mockRejectedValueOnce({ code: 'dsh-bot/conflict' });
+      await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
+      await click(button(f.element, f.t('groups.replyPicker.all')));
+      expect(f.element.textContent).toContain(f.t('groups.replyPicker.changed'));
+      expect(draft.value).toBe('For the record');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: draft.value, memberIds: [], expectedReplyMode: { kind: 'mentions' } });
+    } finally { await f.close(); }
+  });
   it('keeps sending disabled when one of several recipients fails inspection', async () => {
     const f = await composer();
     try {
@@ -273,7 +347,7 @@ describe('workspace group composer and management', () => {
       f.send.mockRejectedValueOnce({ code: `dsh-bot/${code}` });
       await fill(field(f.element, f.t('groups.message')), 'keep this draft');
       await click(button(f.element, f.t('groups.send')));
-      expect(f.element.textContent).toContain(f.t(code === 'group-data-blocked' ? 'groups.export.dataBlocked' : code === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit: 6 }));
+      expect(f.element.textContent).toContain(f.t(code === 'group-data-blocked' ? 'groups.export.dataBlocked' : code === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit: 16 }));
       expect(field(f.element, f.t('groups.message')).value).toBe('keep this draft');
       expect(f.send).toHaveBeenCalledTimes(1);
     } finally { await f.close(); }

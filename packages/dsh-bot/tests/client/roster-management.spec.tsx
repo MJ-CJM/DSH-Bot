@@ -56,7 +56,7 @@ it.each(['en', 'zh'] as const)('%s roster includes disabled and deleted Bots, re
   const f = await fixture(language, (data, records) => { required(data.members[0]).enabled = false; data.unavailableMemberIds.push(required(data.members[2]).id); records.splice(2, 1); });
   try {
     expect(f.element.querySelectorAll('[data-roster-member]')).toHaveLength(3);
-    expect(f.element.textContent).toContain(f.t('groups.memberCapacity', { count: 3, limit: 6 }));
+    expect(f.element.textContent).toContain(f.t('groups.memberCapacity', { count: 3, limit: 16 }));
     expect(f.element.querySelector('[data-roster-member="alpha"]')?.textContent).toContain(f.t('navigation.memberDisabled'));
     expect(f.element.querySelector('[data-roster-member="gamma"]')?.textContent).toContain(f.t('groups.unavailable'));
     expect(f.element.querySelector('[data-roster-member="alpha"]')?.textContent).toContain('alpha');
@@ -129,7 +129,10 @@ it('mixed changes show exact new readers and use one explicit confirm click', as
 });
 
 it('can undo a removal from an over-limit legacy roster', async () => {
-  const f = await fixture('en', data => { for (let n = 3; n < 7; n++) data.members.push({ ...required(data.members[0]), id: `member:extra${n}`, bot: { botId: `extra${n}`, botCreatedAt: 1 }, order: n }); });
+  const f = await fixture('en', data => {
+    data.memberLimit = 6;
+    for (let n = 3; n < 7; n++) data.members.push({ ...required(data.members[0]), id: `member:extra${n}`, bot: { botId: `extra${n}`, botCreatedAt: 1 }, order: n });
+  });
   try {
     await f.remove();
     const undo = required(f.element.querySelector<HTMLButtonElement>('[data-roster-member="gamma"] button:last-child'));

@@ -94,6 +94,9 @@ export class GroupsRemote extends TypertRemoteService {
   @Remote async setModel(group: GroupKey, input: unknown) {
     return this.groups.setModel(group, input);
   }
+  @Remote async setReplyMode(group: GroupKey, input: unknown) {
+    this.owner(); return this.groups.setReplyMode(group, input);
+  }
   @Remote async setConcurrency(group: GroupKey, input: unknown) {
     this.owner(); return this.groups.setConcurrency(group, input);
   }

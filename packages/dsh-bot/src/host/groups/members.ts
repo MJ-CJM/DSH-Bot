@@ -11,6 +11,8 @@ import {
   groupMemberEditSchema,
   type GroupMemberEditResult,
   groupSetModelSchema,
+  groupSetReplyModeSchema,
+  sameGroupReplyMode,
   type GroupKey,
   type GroupRecord,
   type GroupMember,
@@ -125,6 +127,27 @@ export class GroupMembers {
         this.state.reasons.set(g.id, 'recovery-needed');
         throw new OperationError('recovery-needed');
       }
+    });
+  }
+  /** Only future owner messages use this preference. Keep existing turns and their recipients intact. */
+  async setReplyMode(key: GroupKey, value: unknown) {
+    const { expectedRevision, replyMode } = parse(groupSetReplyModeSchema, value);
+    return this.state.queue.run(async () => {
+      const g = await this.roots.reconcilePendingRename(this.state.record(key));
+      if (g.supergroup) throw new OperationError('approval-denied');
+      if (g.archived || expectedRevision !== g.revision) throw new OperationError('conflict');
+      if (g.state !== 'ready' || this.state.reasons.has(g.id) || this.state.table('pending_renames').get(g.id)) throw new OperationError('recovery-needed');
+      if (replyMode?.kind === 'member') {
+        const member = this.state.members(g).find(m => m.id === replyMode.memberId && m.enabled && m.removedAt === undefined);
+        if (!member) throw new OperationError('invalid');
+        await this.state.validateMembers([member.bot]);
+      }
+      if (sameGroupReplyMode(g.replyMode, replyMode ?? undefined)) return g;
+      this.state.check();
+      const { replyMode: _old, ...record } = g;
+      const next: GroupRecord = { ...record, ...(replyMode ? { replyMode } : {}), revision: g.revision + 1, updatedAt: Date.now() };
+      await this.state.putGroup(next);
+      return next;
     });
   }
   /** A group-local override: never changes the Host default or active worker selections. */
@@ -277,6 +300,8 @@ export class GroupMembers {
       // Write intent revision first. A partial multi-table failure makes the group unavailable until reconciled.
       const next = {
         ...record,
+        // Losing a chosen recipient must never silently redirect the next message to the whole group.
+        ...(g.replyMode?.kind === 'member' && !retainedMemberIds.has(g.replyMode.memberId) ? { replyMode: { kind: 'mentions' as const } } : {}),
         ...(memberSelections?.length ? { memberModelSelections: memberSelections } : {}),
         ...(removedMembers || removedSelections ? { modelRevision: (g.modelRevision ?? 0) + 1 } : {}),
         name: input.name,

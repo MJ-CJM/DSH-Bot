@@ -157,11 +157,11 @@ const baseConfig = Schema.object({
   }),
   referenceMemoryTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(30000),
   referenceMemoryMaxFileBytes: Schema.number().min(1024).max(67108864).step(1).default(8388608),
-  groupMaxMembers: Schema.transform(Schema.number().min(2).max(16).step(1), value => {
+  groupMaxMembers: Schema.transform(Schema.number().min(2).max(GROUP_MEMBER_LIMIT).step(1), value => {
     if (!Number.isSafeInteger(value)) throw new TypeError('groupMaxMembers must be an integer');
     return effectiveGroupMemberLimit(value);
   }).default(GROUP_MEMBER_LIMIT),
-  groupMaxTurns: Schema.number().min(1).max(32).step(1).default(8),
+  groupMaxTurns: Schema.number().min(1).max(32).step(1).default(GROUP_MEMBER_LIMIT),
   groupMaxDepth: Schema.number().min(1).max(8).step(1).default(1),
   groupContextMaxBytes: Schema.number().min(1024).max(262144).step(1).default(32768),
   groupRoundTimeoutMs: Schema.number().min(1000).max(3600000).step(1).default(300000),

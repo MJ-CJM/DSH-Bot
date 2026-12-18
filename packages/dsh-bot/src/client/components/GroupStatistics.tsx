@@ -166,6 +166,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
   focusRequest?: GroupActivityFocus;
   active?: boolean;
 } & Localized) {
+  const turns = view.turns.filter(row => row.routing?.reason !== 'unmentioned');
   const [selected, setSelected] = useState<string | undefined>(focusRequest?.turnId);
   const [pinned, setPinned] = useState(!!focusRequest), [whole, setWhole] = useState(false), [menu, setMenu] = useState(false), [open, setOpen] = useState(false);
   const [appliedFocus, setAppliedFocus] = useState(focusRequest);
@@ -175,11 +176,12 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
     setAppliedFocus(focusRequest);
     if (focusRequest) { setSelected(focusRequest.turnId); setPinned(true); setWhole(false); setMenu(false); setOpen(false); }
   }
-  useEffect(() => { if (selected === undefined) setSelected(defaultStatisticsTurn(view.turns)?.id); }, [selected, view.turns]);
+  const initialTurn = selected === undefined ? defaultStatisticsTurn(turns) : undefined;
+  useEffect(() => { if (initialTurn) setSelected(initialTurn.id); }, [initialTurn]);
   // Sending a question shows that question, as before; the whole-group scope is left with it.
   useEffect(() => { if (sent) { setSelected(sent.turnId); setPinned(sent.followup); setWhole(false); } }, [sent]);
   useEffect(() => { if (!active) { setMenu(false); setOpen(false); } }, [active]);
-  const turn = view.turns.find(row => row.id === selected) ?? (selected === undefined ? defaultStatisticsTurn(view.turns) : undefined);
+  const turn = turns.find(row => row.id === selected) ?? initialTurn;
   // Guest execution sessions are private. The group has delivery receipts, but no usage stream.
   const receiptOnly = Boolean(turn?.guestQuestion && !whole);
   const workers = turn && !whole && !receiptOnly ? statisticsDeliveries(view, turn.id) : [];
@@ -197,14 +199,14 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
   const partial = (whole ? sessionsReady < groupRows.length : readable < expected) || values.some(value => (!value.activity && !value.codex) || !value.usage);
   const coverage = whole ? t('statistics.sessionsReadable', { count: sessionsReady, total: groupRows.length }) : t('statistics.partial', { count: readable, total: expected });
   // Names what the numbers cover, on hover of the activity and usage readings.
-  const scope = whole ? t('statistics.groupScopeHint', { questions: view.turns.length, count: sessionsReady, total: groupRows.length })
+  const scope = whole ? t('statistics.groupScopeHint', { questions: turns.length, count: sessionsReady, total: groupRows.length })
     : t('statistics.questionScope', { count: readable, total: expected });
   const statuses = workers.map((worker, i) => workerStatus(worker, values[i]));
-  const waiting = whole ? !groupRows.length && view.turns.some(activeTurn)
+  const waiting = whole ? !groupRows.length && turns.some(activeTurn)
     : turn && activeTurn(turn) && (!workers.length || statuses.includes('waiting'));
   const loading = whole ? values.some(value => value.state === 'loading') : statuses.includes('loading');
   const emptyState = loading ? 'loading' : sum.readable ? 'noUsage' : waiting ? 'waiting' : 'unavailable';
-  const other = whole ? 0 : view.turns.filter(row => row.id !== turn?.id && ['accepted', 'running', 'paused'].includes(row.state)).length;
+  const other = whole ? 0 : turns.filter(row => row.id !== turn?.id && ['accepted', 'running', 'paused'].includes(row.state)).length;
   const locale = t('activity.locale');
   const text = (row: GroupTurn) => {
     const message = view.messages.find(message => message.id === row.inputMessageId);
@@ -213,8 +215,8 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
   const title = (row: GroupTurn) => questionLine(text(row));
   const label = (d: GroupDelivery) => bots.find(bot => bot.id === d.bot.botId && bot.createdAt === d.bot.botCreatedAt)?.name ??
     view.messages.find(message => message.speaker?.bot.botId === d.bot.botId && message.speaker.bot.botCreatedAt === d.bot.botCreatedAt)?.speaker?.name ?? d.bot.botId;
-  if (!view.turns.length) return null;
-  const recent = [...view.turns].sort((a, b) => b.createdAt - a.createdAt);
+  if (!turns.length) return null;
+  const recent = [...turns].sort((a, b) => b.createdAt - a.createdAt);
   // Rows are built only while the list shows; each carries the native state dot plus time, status and members.
   const questions = (): MenuEntry[] => {
     const names = new Map<string, string[]>();
@@ -225,7 +227,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
     return [{ id: LATEST, label: t('statistics.followLatest') },
       { id: GROUP, label: <span className={styles.questionOption} data-statistics-scope="group">
         <span className={styles.questionTitle}>{t('statistics.wholeGroup')}</span>
-        <span className={styles.questionMeta}>{t('statistics.wholeGroupHint', { count: view.turns.length })}</span>
+        <span className={styles.questionMeta}>{t('statistics.wholeGroupHint', { count: turns.length })}</span>
       </span> },
       { type: 'separator', id: 'questions' },
       ...recent.map(row => ({ id: row.id, icon: <StateDot state={TURN_DOT[row.state]} />,
@@ -261,7 +263,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
         if (id !== GROUP) { setPinned(id !== LATEST); setSelected(id === LATEST ? recent[0]?.id : id); }
       }} />
     {turn || whole ? <>
-      {whole ? <span className={styles.statisticsStatus} data-statistics-status="group"><span className={styles.statLabel}>{t('statistics.questionCount', { count: view.turns.length })}</span></span>
+      {whole ? <span className={styles.statisticsStatus} data-statistics-status="group"><span className={styles.statLabel}>{t('statistics.questionCount', { count: turns.length })}</span></span>
         : turn && <span className={styles.statisticsStatus} data-statistics-status={turn.state}><StateDot state={exportState === 'groups.export.pending' || exportState === 'groups.export.expiredStatus' ? 'warning' : TURN_DOT[turn.state]} /><span className={styles.statLabel}>{guestQuestionStatus(view, turn, t) ?? t(exportState ?? `statistics.status.${turn.state}`)}</span></span>}
       {mode === 'detailed' && sum.activity && <span className={`${styles.statItem} ${styles.statisticsWide}`} title={scope}><IconGaugeOutlineRegular /><span className={styles.statLabel}>{t('statistics.counts', sum.activity)}</span></span>}
       {(tokenCount !== undefined || cache !== undefined) && <span className={`${styles.statItem} ${tokenCount === undefined ? styles.statisticsWide : ''}`} data-group-usage="" title={scope}>
@@ -287,7 +289,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
           </dl>
         </section>
         {whole ? <>
-          <p className={styles.statisticsQuestion}>{t('statistics.wholeGroup')} · {t('statistics.questionCount', { count: view.turns.length })}</p><p className={styles.statisticsCoverage}>{coverage}</p>
+          <p className={styles.statisticsQuestion}>{t('statistics.wholeGroup')} · {t('statistics.questionCount', { count: turns.length })}</p><p className={styles.statisticsCoverage}>{coverage}</p>
           <section className={styles.statisticsSection}><UsageDetails value={{ usage: sum.usage, activity: sum.activity }} aggregate t={t} /></section>
           <section className={styles.statisticsSection} data-statistics-breakdown=""><h3>{t('statistics.byQuestion')}</h3>
             <dl className={`${styles.statisticsDetails} ${styles.statisticsBreakdown}`}>{recent.map(row => <div key={row.id} data-statistics-breakdown-row={row.id}><dt>{title(row)}</dt><dd>{breakdown(row)}</dd></div>)}</dl>

@@ -556,30 +556,55 @@ it('clears exact proactive group input and result copies while preserving the na
   } finally { await x.close(); }
 });
 describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
-  it('enforces the full roster ceiling on direct create and keeps a smaller owner limit', () => withIntegrations(async f => {
+  it('creates a full 16-Bot group, applies its recipe and delivers to everyone while honoring lower limits', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
-      for (const id of ['gamma', 'delta', 'epsilon', 'zeta', 'eta']) f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
+      for (let i = 3; i <= 16; i++) {
+        const id = `bot-${i}`;
+        f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
+      }
       const members = [...f.bots.values()].map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
-      // Defense in depth: even a caller retaining a raw historical Config cannot raise the hard ceiling.
-      f.registry.config.groupMaxMembers = 16;
-      const six = await s.groups.create({ operationId: 'six', name: 'Six Bots', members: members.slice(0, 6), mode: 'mention', historyConfirmed: true });
-      const fullView = await s.groups.view(groupKey(six));
-      expect(fullView.members).toHaveLength(6);
-      expect(fullView.memberLimit).toBe(6);
+      const full = await s.groups.create({ operationId: 'full', name: 'Full team', members, mode: 'natural', historyConfirmed: true });
+      const key = groupKey(full), fullView = await s.groups.view(key);
+      expect(fullView.members).toHaveLength(16);
+      expect(fullView.memberLimit).toBe(16);
       const before = s.create.mock.calls.length;
-      await expect(s.groups.create({ operationId: 'seven', name: 'Seven Bots', members, mode: 'mention', historyConfirmed: true }))
-        .rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
+      const over = [...members, { botId: 'bot-17', botCreatedAt: 1 }];
+      await expect(s.groups.create({ operationId: 'over', name: 'Too many', members: over, mode: 'mention', historyConfirmed: true }))
+        .rejects.toMatchObject({ code: 'dsh-bot/invalid' });
       expect(s.create).toHaveBeenCalledTimes(before);
+      const recipe = await s.groups.teamRecipes.capture(key, 'Full roster');
+      const preview = await s.groups.teamRecipes.preview(recipe);
+      expect(preview.roles).toHaveLength(16);
+      const target = await s.createGroup('target');
+      const applied = await s.groups.teamRecipes.apply(groupKey(target), recipe,
+        preview.roles.map(row => ({ roleId: row.roleId, bot: need(row.bot) })), target.revision, target.membershipRevision, true);
+      expect((await s.groups.view(groupKey(applied))).members).toHaveLength(16);
+      const mode = { kind: 'all' } as const;
+      await s.groups.setReplyMode(key, { expectedRevision: fullView.group.revision, replyMode: mode });
+      const send = (operationId: string) => s.groups.sendOwner(key, { operationId, text: 'Everyone reply',
+        expectedMembershipRevision: full.membershipRevision, expectedReplyMode: mode });
+      f.registry.config.groupTaskTimeoutMs = 0;
+      const turn = await send('all-sixteen');
+      expect(turn.orderedMemberIds).toEqual(fullView.members.map(row => row.id));
+      await s.groups.waitForTurn(turn.id);
+      expect(new Set(s.calls.map(row => row.preset)).size).toBe(16);
+      const result = await s.groups.view(key);
+      expect(result.deliveries.filter(row => row.state === 'completed')).toHaveLength(16);
+      expect(result.messages.filter(row => row.speaker)).toHaveLength(16);
+      f.registry.config.groupMaxTurns = 8;
+      await expect(send('over-turn-limit')).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+      expect(s.calls).toHaveLength(16);
       f.registry.config.groupMaxMembers = 3;
-      expect((await s.groups.view(groupKey(six))).memberLimit).toBe(3);
+      expect((await s.groups.view(key)).memberLimit).toBe(3);
       await expect(s.groups.create({ operationId: 'four', name: 'Four Bots', members: members.slice(0, 4), mode: 'mention', historyConfirmed: true }))
         .rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
     } finally { await s.close(); }
-  }));
+  }), 15_000);
   it('reopens all legacy members intact, blocks new work even for one selected Bot, and permits only staged subset reductions', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
+      f.registry.config.groupMaxMembers = 6;
       for (const id of ['gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'outsider']) f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
       const original = await s.createGroup('legacy-eight'), key = groupKey(original);
       const initialTurn = await s.groups.send(key, { operationId: 'before-upgrade', expectedMembershipRevision: 1, text: 'Existing work', memberIds: [], round: true });
@@ -617,9 +642,10 @@ describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
       await s.settle(view.group);
     } finally { await s.close(); }
   }));
-  it('retains legacy oversized recipes for reading but rejects importing, previewing or applying a seventh role', () => withIntegrations(async f => {
+  it('retains legacy oversized recipes for reading and respects an explicit six-member limit', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
+      f.registry.config.groupMaxMembers = 6;
       const group = await s.createGroup('recipe-ceiling'), key = groupKey(group);
       const recipe = await s.groups.teamRecipes.capture(key, 'Recipe');
       const base = need(recipe.roles[0]);
@@ -1047,6 +1073,91 @@ it('records only the referenced shared message on an owner memory instruction', 
     expect(result.deliveries.filter(d => d.turnId === turn.id).every(d => d.memoryWriteStatus && !d.outputMessageId)).toBe(true);
     expect((await send('record', '只记下来', previous.inputMessageId)).id).toBe(turn.id);
   } finally { await s.close(); }
+}));
+
+it('uses the saved responder for plain messages without overriding @, @everyone or a quoted Bot', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.groups.create({ operationId: 'picker', name: 'Replies', members: [alpha, beta],
+      mode: 'natural', onDemand: true, historyConfirmed: true });
+    const key = groupKey(g), { members } = await s.groups.view(key);
+    const first = need(members[0]).id, second = need(members[1]).id;
+    const send = async (operationId: string, text: string, expectedReplyMode?: GroupRecord['replyMode'], replyTo?: string) => {
+      const turn = await s.groups.sendOwner(key, { operationId, text, expectedReplyMode, replyTo, expectedMembershipRevision: g.membershipRevision });
+      await s.groups.waitForTurn(turn.id);
+      return turn;
+    };
+    expect((await send('before', 'Hello')).orderedMemberIds).toEqual([first]);
+    const preferred = { kind: 'member' as const, memberId: second };
+    const choose = async (replyMode: GroupRecord['replyMode'] | null) => s.groups.setReplyMode(key, {
+      expectedRevision: (await s.groups.view(key)).group.revision, replyMode,
+    });
+    await choose(preferred);
+    const plain = await send('plain', 'Hello', preferred);
+    expect(plain.orderedMemberIds).toEqual([second]);
+    expect(s.calls.at(-1)?.preset).toBe('bot-beta');
+    const mentioned = await send('mention', '@alpha Your turn', preferred);
+    expect(mentioned.orderedMemberIds).toEqual([first]);
+    const { messages } = await s.groups.view(key);
+    expect(messages.find(row => row.id === plain.inputMessageId)?.text).toBe('Hello');
+    const reply = need(messages.find(row => row.turnId === mentioned.id && row.speaker));
+    expect((await send('reply', 'More details', preferred, reply.id)).orderedMemberIds).toEqual([first]);
+    expect((await send('everyone', '@everyone Discuss', preferred)).orderedMemberIds).toEqual([first, second]);
+    expect((await send('next', 'Continue', preferred)).orderedMemberIds).toEqual([second]);
+    const all = { kind: 'all' as const };
+    await choose(all);
+    expect((await send('all', 'Hello', all)).orderedMemberIds).toEqual([first, second]);
+    expect((await send('override', '@beta Only you', all)).orderedMemberIds).toEqual([second]);
+    await choose(null);
+    expect((await send('restored', 'Hello')).orderedMemberIds).toEqual([first]);
+  } finally { await s.close(); }
+}));
+
+it('records unmentioned text once without a delivery and refuses to retarget stale messages', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.groups.create({ operationId: 'quiet', name: 'Notes', members: [alpha, beta], mode: 'natural', historyConfirmed: true });
+    const key = groupKey(g), quiet = { kind: 'mentions' as const };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: quiet });
+    const input = { operationId: 'note', text: 'A note with `@alpha` as an example', expectedMembershipRevision: g.membershipRevision, expectedReplyMode: quiet };
+    const note = await s.groups.sendOwner(key, input);
+    expect(note).toMatchObject({ state: 'completed', orderedMemberIds: [], routing: { plannedCalls: 0 } });
+    const view = await s.groups.view(key);
+    expect(view.deliveries).toHaveLength(0);
+    expect(view.messages).toMatchObject([{ id: note.inputMessageId, authorKind: 'user', text: input.text }]);
+    expect(s.start).not.toHaveBeenCalled();
+    const asked = await s.groups.sendOwner(key, { ...input, operationId: 'ask', text: '@beta Please review the note' });
+    await s.groups.waitForTurn(asked.id);
+    expect(s.calls).toHaveLength(1);
+    expect(s.calls[0]?.preset).toBe('bot-beta');
+    expect(s.calls[0]?.prompt).toContain(input.text);
+    await s.groups.setReplyMode(key, { expectedRevision: (await s.groups.view(key)).group.revision, replyMode: { kind: 'all' } });
+    expect((await s.groups.sendOwner(key, input)).id).toBe(note.id);
+    await expect(s.groups.sendOwner(key, { ...input, operationId: 'stale' })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect((await s.groups.view(key)).messages.filter(row => row.text === input.text)).toHaveLength(1);
+    expect(s.calls).toHaveLength(1);
+  } finally { await s.close(); }
+}));
+
+it.each(['write', 'one-off'])('keeps a default responder from authorizing an implicit engine %s', mode => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.createGroup(), key = groupKey(g);
+    const memberId = need((await s.groups.view(key)).members[0]).id;
+    const preferred = { kind: 'member' as const, memberId };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: preferred });
+    engines.set(f.registry, {
+      inherits: () => mode === 'write',
+      options: () => [{ memberId, inherited: mode === 'write', engine: 'codex', scope: 'binding', writable: true, directory: f.root }],
+      approved: () => true,
+    } as never);
+    await expect(s.groups.sendOwner(key, { operationId: 'implicit', text: 'Let Codex review the patch',
+      expectedMembershipRevision: g.membershipRevision, expectedReplyMode: preferred,
+      engines: [{ memberId, engine: 'codex', scope: 'approved', write: mode === 'write', instructions: false }],
+    })).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    expect((await s.groups.view(key)).turns).toHaveLength(0);
+    expect(s.start).not.toHaveBeenCalled();
+  } finally { engines.delete(f.registry); await s.close(); }
 }));
 
 it('routes @ by active group membership, including Bot IDs and everyone, while keeping quoted examples as text', () => withIntegrations(async f => {

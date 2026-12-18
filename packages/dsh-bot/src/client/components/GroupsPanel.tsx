@@ -9,6 +9,7 @@ import { GroupStatisticsBar } from './GroupStatistics.js';
 import { SettingsDrafts, useSettingsNavigation, useSettingsDraft, useSettingsLeave } from './SettingsNavigation.js';
 import type { PageIdentity } from '../pages/page-navigation.js';
 import { GroupComposerInput } from './GroupComposer.js';
+import { GroupReplyPicker } from './GroupReplyPicker.js';
 import { GroupModelControl } from './GroupModelControl.js';
 import { GroupPermissionControl } from './GroupPermissionControl.js';
 import type { GroupPermissionState } from '../group-permission-state.js';
@@ -36,6 +37,8 @@ import {
   GROUP_TEXT_MAX_BYTES,
   groupKey,
   groupViewSchema,
+  sameGroupReplyMode,
+  type GroupReplyMode,
   type GroupSummary,
   type GroupView,
   type GroupSend,
@@ -77,6 +80,7 @@ const draftErrorText = {
   'guest-changed': 'groups.guest.changed',
   'group-data-blocked': 'groups.export.dataBlocked',
   'membership-changed': 'groups.sendMembershipChanged',
+  'reply-changed': 'groups.replyPicker.changed',
   'route-unavailable': 'groups.routeUnavailable',
   'supergroup-conflict': 'botMode.inputConflict',
   'supergroup-unsupported': 'botMode.inputUnsupported',
@@ -960,8 +964,43 @@ export function GroupConversation({
   }));
   const [review, setReview] = useState<GroupEngineReview>();
   const [approved, setApproved] = useState<{ scope: string; proof:string; instructions: boolean }[]>([]);
+  const [replyNotice, setReplyNotice] = useState<'changed' | 'failed' | 'refresh'>();
+  const chooseReplyMode = async (replyMode: GroupReplyMode | null) => {
+    if (!view || automaticGroup || lock.current || busy || !usable) return;
+    const key = groupKey(view.group);
+    lock.current = true;
+    setBusy(true);
+    setReplyNotice(undefined);
+    setReview(undefined);
+    let saved = false;
+    try {
+      unwrapGroup(await actions.remote().setReplyMode(key, { expectedRevision: view.group.revision, replyMode }));
+      saved = true;
+      actions.patchDraft(rootId, clearDefinitiveError);
+      await actions.refreshRoster(key);
+    } catch (cause) {
+      if (!saved) await catalog?.refresh();
+      if (alive.current) setReplyNotice(saved ? 'refresh' : hasOperationCode(cause, 'conflict') ? 'changed' : 'failed');
+    } finally {
+      lock.current = false;
+      if (alive.current) {
+        setBusy(false);
+        composer.current?.focus({ preventScroll: true });
+      }
+    }
+  };
   const explicit = explicitEngineTask(draft);
-  const targetIds = resolveMentions(draft).memberIds;
+  const ordinary = !automaticGroup && !guest && !memoryIntent && !sharedDraft.memoryStatusOnly && !sharedDraft.followup;
+  const mode = ordinary ? view?.group.replyMode : undefined;
+  const recipient = addressed?.kind === 'match' && memberBots.includes(addressed.bot) ? addressed.bot : replyAuthor;
+  const direct = recipient && mentionTargets.find(member => member.botId === recipient.id);
+  const tagged = resolveMentions(draft).memberIds;
+  const explicitIds = tagged.length ? tagged : direct ? [direct.id] : [];
+  // Undefined means the Host still has to select (on demand, round robin, or all).
+  // An empty list is the distinct "post without a reply" case.
+  const audience = explicitIds.length ? explicitIds : mode?.kind === 'member' ? [mode.memberId] :
+    mode?.kind === 'mentions' ? [] : mode?.kind === 'all' ? mentionTargets.map(m => m.id) : undefined;
+  const targetIds = ordinary ? audience ?? [] : [];
   const selectedEngine = targetIds.length === 1 && view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited);
   const submit = (round: boolean, consent?: GroupEngineReview, reopen = false) => {
     // A bare command typed as the whole draft runs as the command, never as a message, as in the
@@ -981,6 +1020,7 @@ export function GroupConversation({
     }
     if (!canSend || lock.current || !view) return;
     setGuestIssue(undefined);
+    setReplyNotice(undefined);
     if (new TextEncoder().encode(draft.trim()).length > GROUP_TEXT_MAX_BYTES) {
       actions.patchDraft(rootId, value => ({ ...value, error: true, errorCode: 'message-too-long', errorDiagnostic: undefined }));
       return;
@@ -1011,20 +1051,17 @@ export function GroupConversation({
     }
     setMentionIssues(resolved.issues);
     if (resolved.issues.length) return;
-    const addressedMember = addressed?.kind === 'match' && memberBots.includes(addressed.bot);
-    const mentionMissingTarget = !automaticGroup && !round && !sharedDraft.followup && !sharedDraft.memoryStatusOnly && !memoryIntent && !guest && !addressedMember && !replyAuthor && view.group.mode === 'mention' && resolved.memberIds.length === 0;
+    const mentionMissingTarget = ordinary && !mode && !round && !recipient && view.group.mode === 'mention' && resolved.memberIds.length === 0;
     if (mentions.some(id => !resolved.memberIds.includes(id)) || (sharedDraft.followup && (uploads.length || resolved.memberIds.length || replyTo))) {
       actions.patchDraft(rootId, value => ({ ...value, error: true, errorCode: 'send-invalid', errorDiagnostic: undefined }));
       return;
     }
     const reference = replyTo ?? suggestedQuote;
-    const recipient = addressedMember ? addressed.bot : replyAuthor;
-    const routes = automaticGroup || guest || memoryIntent || sharedDraft.memoryStatusOnly ? [] :
+    const routes = !ordinary ? [] :
       (view.engines ?? []).filter(route => {
         if (!route.inherited && !explicit) return false;
         if (round) return true;
-        if (resolved.memberIds.length) return resolved.memberIds.includes(route.memberId);
-        if (recipient) return mentionTargets.find(m => m.id === route.memberId)?.botId === recipient.id;
+        if (audience) return audience.includes(route.memberId);
         return view.group.mode !== 'mention';
       });
     if (routes.some(route => route.engine === 'acp' && !route.scope)) {
@@ -1036,7 +1073,7 @@ export function GroupConversation({
         (explicit && !automaticGroup && (round || resolved.memberIds.length !== 1 || routes.length !== 1 || (routes[0]?.engine??'codex')!==explicit.executor || reference))) {
       setGuestIssue('groupCode.unsupported'); return;
     }
-    const consentKey = JSON.stringify([rootId, draft, round, routes, reference?.id, resolved.memberIds]);
+    const consentKey = JSON.stringify([rootId, draft, round, routes, reference?.id, resolved.memberIds, view.group.replyMode]);
     const canWrite = !once && !round && resolved.memberIds.length === 1 && routes.length === 1 && !!routes[0]?.writable;
     if (consent && consent.key !== consentKey) { setReview(undefined); setGuestIssue('groupCode.unsupported'); return; }
     if (routes[0] && !consent && (reopen || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
@@ -1078,6 +1115,7 @@ export function GroupConversation({
       ...(routes.length ? { engines: routes.map(r => ({...(r.engine?{engine:r.engine}:{}),memberId: r.memberId, scope: proof(r.scope), write: canWrite && !!consent?.write,
         instructions: consent?.instructions ?? approved.find(a => a.scope === r.scope)?.instructions ?? false })) } : {}),
       expectedMembershipRevision: view.group.membershipRevision,
+      ...(!automaticGroup && !sharedDraft.followup && view.group.replyMode ? { expectedReplyMode: view.group.replyMode } : {}),
       ...(sharedDraft.followup ? { followup: sharedDraft.followup } : {}),
       ...(!automaticGroup && !sharedDraft.followup && (memoryIntent || !replyTo && sharedDraft.memoryStatusOnly) ? { memoryStatusOnly: true as const } : {}),
       text: draft,
@@ -1090,6 +1128,7 @@ export function GroupConversation({
       fileReceiptIds: uploads.flatMap(row => row.receiptId ? [row.receiptId] : []),
     };
     const signature = JSON.stringify({
+      expectedReplyMode: base.expectedReplyMode,
       engines: base.engines,
       followup: base.followup,
       memoryStatusOnly: base.memoryStatusOnly,
@@ -1154,10 +1193,12 @@ export function GroupConversation({
           // Only release the idempotency key after THIS live remote.view() call succeeds
           // while mounted and proves an updated roster with no recorded turn for this exact operation.
           if (fresh && fresh.group.id === view.group.id && fresh.group.createdAt === view.group.createdAt &&
-              fresh.group.membershipRevision > pending.request.expectedMembershipRevision &&
+              (fresh.group.membershipRevision > pending.request.expectedMembershipRevision ||
+                !sameGroupReplyMode(fresh.group.replyMode, pending.request.expectedReplyMode)) &&
               !fresh.turns.some(turn => turn.operationId === pending.request.operationId)) {
             actions.patchDraft(rootId, current => current.operation?.request.operationId === pending.request.operationId
-              ? { ...current, operation: undefined, errorCode: 'membership-changed' } : current);
+              ? { ...current, operation: undefined, errorCode: fresh.group.membershipRevision > pending.request.expectedMembershipRevision
+                ? 'membership-changed' : 'reply-changed' } : current);
             void catalog?.refresh();
           }
         } else if (isPendingRetry && !automaticGroup && pending.request.followup && hasOperationCode(cause, 'unavailable')) {
@@ -1182,7 +1223,7 @@ export function GroupConversation({
         }
         throw cause;
       }
-      if (turnId) setStatisticsSent(previous => ({ turnId, followup: Boolean(pending.request.followup), sequence: (previous?.sequence ?? 0) + 1 }));
+      if (turnId && (round || audience?.length !== 0)) setStatisticsSent(previous => ({ turnId, followup: Boolean(pending.request.followup), sequence: (previous?.sequence ?? 0) + 1 }));
       actions.patchDraft(rootId, value => ({ ...value, mentionBindings: value.text === pending.request.text ? [] : value.mentionBindings,
         memoryReferenceId: value.text === pending.request.text ? undefined : value.memoryReferenceId,
         relayTopic: value.relayTopic?.key === topicKey ? undefined : value.relayTopic,
@@ -1387,7 +1428,7 @@ export function GroupConversation({
           {followupEnded && !(sharedDraft.operation?.request.followup?.deliveryId === sharedDraft.followup.deliveryId && sharedDraft.operation?.request.followup?.turnId === sharedDraft.followup.turnId) && <span> · {t('groups.supplementEndedShort')}</span>}
           <button type="button" onClick={() => actions.patchDraft(rootId, value => clearDefinitiveError({ ...value, followup: undefined }))}>{t('groups.close')}</button>
         </div>}
-        <GroupComposerInput sessionId={rootId} text={draft} bindings={sharedDraft.mentionBindings ?? []} targets={mentionTargets} inputRef={composer} t={t}
+        <GroupComposerInput sessionId={rootId} text={draft} quiet={mode?.kind === 'mentions' && !explicitIds.length} bindings={sharedDraft.mentionBindings ?? []} targets={mentionTargets} inputRef={composer} t={t}
           commands={commands} commandLauncher={commandLauncher} onCommandMenuOpenChange={setCommandMenuOpen}
           onChange={(text, mentionBindings) => {
             actions.patchDraft(rootId, value => clearDefinitiveError({ ...value, text, mentionBindings, mentions: [],
@@ -1424,6 +1465,7 @@ export function GroupConversation({
         </>}
         {guest && !via && replyTo && <p role="status">{t('groups.guest.quoteHint', { name: guest.name })}</p>}
         {guestIssue && <p role="alert">{t(guestIssue)}</p>}
+        {replyNotice && <p role="alert">{t(`groups.replyPicker.${replyNotice}`)}</p>}
         {Array.from(mentionAlerts, ([key, issue]) => (
           <p role="alert" key={key}>
             @{issue.mention} ·{' '}
@@ -1434,6 +1476,8 @@ export function GroupConversation({
         <div className={`${styles.bar} ${styles.composerFooter}`} title={t('groups.keyboardHint')}>
           <Button variant="ghost" size="sm" className={styles.attachAction} aria-label={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} title={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} aria-haspopup="listbox" aria-expanded={commandMenuOpen}
             data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineMedium size={14} /></Button>
+          {ordinary && <GroupReplyPicker group={view.group} members={mentionTargets} bots={memberBots} explicitIds={explicitIds}
+            disabled={busy || !usable || restart || !!review} onChoose={next => void chooseReplyMode(next)} t={t} />}
           {permissionState && permissionState.rootSessionId === rootId && <GroupPermissionControl state={permissionState} cwd={view.group.cwd} disabled={busy || view.group.archived || view.group.state !== 'ready'} openRequest={permissionOpen || undefined} t={t} />}
           {directoryControl}
           {selectedEngine && approved.some(a => a.scope === selectedEngine.scope) && <Button type="button" variant="ghost" size="sm" title={t('groupCode.review')} disabled={busy}

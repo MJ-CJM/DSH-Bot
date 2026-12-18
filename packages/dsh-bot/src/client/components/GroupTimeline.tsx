@@ -176,7 +176,8 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
   const group = { groupId: view.group.id, groupCreatedAt: view.group.createdAt };
   const memberBots = view.members.flatMap(member => { const bot = lookup(member.id); return bot ? [bot] : []; });
   const sourceLabel = view.group.supergroup ? t('groups.collaborationSource') : undefined;
-  const active = view.turns.filter(turn => ['accepted', 'running'].includes(turn.state));
+  const executions = view.turns.filter(turn => turn.routing?.reason !== 'unmentioned');
+  const active = executions.filter(turn => ['accepted', 'running'].includes(turn.state));
   return <>
     {active.length > 0 && <section className={styles.working} aria-label={t('groups.working')}>
       <strong role="status">{t('groups.working')}</strong>
@@ -201,9 +202,9 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
         </div>;
       })}
     </div>
-    {view.turns.length > 0 && <section className={styles.executions} aria-label={t('groups.executionDetails')}>
+    {executions.length > 0 && <section className={styles.executions} aria-label={t('groups.executionDetails')}>
       <h4>{t('groups.executionDetails')}</h4>
-      {view.turns.map(turn => {
+      {executions.map(turn => {
         const open = expanded[turn.id] ?? false;
         const deliveries = view.deliveries.filter(delivery => delivery.turnId === turn.id);
         const exportState = turnExportStatus(view.group, turn, deliveries);

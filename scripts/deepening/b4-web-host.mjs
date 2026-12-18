@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { constants } from 'node:fs';
 import { createServer } from 'node:http';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -75,7 +76,10 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
   };
   try {
     if (seedProfile) {
-      await cp(seedProfile, resolve(env.DSH_HOME, 'profiles', profile), {recursive:true,verbatimSymlinks:true});
+      // Share unchanged dependency blocks on copy-on-write filesystems while keeping each profile independent.
+      await cp(seedProfile, resolve(env.DSH_HOME, 'profiles', profile), {
+        recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE,
+      });
     } else if (!preserveProfile) {
       await command(['--profile', profile, '--from-default-profile', 'web', '--dump-config'], 'initialize');
       await command(['plugin', '--profile', profile, 'add', artifact ?? resolve(root, 'packages/dsh-bot')], 'install');

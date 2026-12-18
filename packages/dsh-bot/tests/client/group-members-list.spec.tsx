@@ -47,11 +47,11 @@ async function fixture(language: 'en' | 'zh' = 'en', onEdit?: (view: GroupView) 
   };
 }
 
-it('uses all six roster places and hides roster edits on archived or automatic groups', async () => {
+it('uses all 16 roster places and hides roster edits on archived or automatic groups', async () => {
   const onEdit = vi.fn(), f = await fixture('zh', onEdit);
   try {
     const data = f.data(), owner = data.members[0]!;
-    for (let n = 2; n < 6; n++) data.members.push({ ...owner, id: `member-${n}`, bot: { ...owner.bot, botId: `bot-${n}` }, order: n, enabled: false });
+    for (let n = 2; n < 16; n++) data.members.push({ ...owner, id: `member-${n}`, bot: { ...owner.bot, botId: `bot-${n}` }, order: n, enabled: false });
     await f.render();
     const entry = () => f.element.querySelector<HTMLButtonElement>('[data-group-edit-members]');
     expect(entry()?.textContent).toBe(f.t('groups.roster.editInline'));

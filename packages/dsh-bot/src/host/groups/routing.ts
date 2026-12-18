@@ -3,13 +3,19 @@ import { OperationError } from '../common/operations.js';
 /** Local, deterministic role matching. It never requests a model or changes execution guards. */
 export function selectOnDemand(group: GroupRecord, members: GroupMember[], text: string, mentions: string[],
   replyMemberId: string | undefined, round: boolean, maxTurns: number,
-  descriptions: Map<string, string> = new Map()) {
+  descriptions: Map<string, string> = new Map(), replyMode?: GroupRecord['replyMode']) {
   const live = members.filter(row => row.enabled && row.removedAt === undefined).sort((a, b) => a.order - b.order);
   const explicit = mentions.length ? mentions : replyMemberId ? [replyMemberId] : [];
   const audit = (selected: GroupMember[], strategy: 'explicit' | 'legacy' | 'local-role' | 'fallback',
-    reason: 'mention' | 'reply' | 'round' | 'disabled' | 'mode' | 'role-match' | 'no-match' | 'failed') => ({ selected,
+    reason: 'mention' | 'reply' | 'round' | 'disabled' | 'mode' | 'role-match' | 'no-match' | 'failed' | 'preference' | 'unmentioned') => ({ selected,
     routing: { strategy, reason, version: 1 as const, candidateMemberIds: live.map(row => row.id),
       selectedMemberIds: selected.map(row => row.id), deciderCalls: 0 as const, plannedCalls: selected.length } });
+  // A composer preference is a fallback, never a synthetic @mention or a write grant.
+  if (replyMode && !explicit.length && !round) {
+    if (replyMode.kind === 'mentions') return audit([], 'explicit', 'unmentioned');
+    const ids = replyMode.kind === 'member' ? [replyMode.memberId] : [];
+    return audit(routeMembers(group, members, ids, replyMode.kind === 'all', maxTurns), 'explicit', 'preference');
+  }
   if (explicit.length || round || !group.onDemand || group.mode !== 'natural' || group.supergroup) {
     const selected = routeMembers(group, members, explicit, round, maxTurns);
     return audit(selected, explicit.length || round ? 'explicit' : 'legacy',

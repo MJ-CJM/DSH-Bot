@@ -226,7 +226,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
     }} />
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="after" t={t} />}
     {jumpUnavailable && <p role="status">{t('groups.quoteUnavailable')}</p>}
-    {node.data.message.authorKind !== 'bot' && turn && snapshot.view && bots && executionBridge && <GroupTurnExecution
+    {node.data.message.authorKind !== 'bot' && turn && turn.routing?.reason !== 'unmentioned' && snapshot.view && bots && executionBridge && <GroupTurnExecution
       key={JSON.stringify([node.data.group.groupId, node.data.group.groupCreatedAt, turn.id])} view={snapshot.view} turn={turn} actions={actions} bots={bots}
       onOpenExecution={executionBridge.open} executionBridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
     {turn?.guestQuestion && snapshot.view && (!bots || !executionBridge) && <p role="status" data-group-guest-status={turn.id}>{guestQuestionStatus(snapshot.view, turn, t)}</p>}
