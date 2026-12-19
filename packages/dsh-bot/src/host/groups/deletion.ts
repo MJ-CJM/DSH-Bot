@@ -166,6 +166,7 @@ export class GroupDeletionService {
     if (read && belongs(read.group)) await this.state.table('read_state').delete(id);
     const pendingRename = this.state.table('pending_renames').get(id);
     if (pendingRename && belongs(pendingRename.group)) await this.state.table('pending_renames').delete(id);
+    await this.state.taskRecords?.table('books').delete(JSON.stringify([id, key.groupCreatedAt]));
     await this.state.exportReviews?.table('closures').delete(JSON.stringify([id, key.groupCreatedAt]));
     await this.state.table('deletions').put(id, { ...receipt, complete: true });
     if (deletedGroupCwd && await this.state.registry.isManagedGroupDirectory?.(deletedGroupCwd).catch(() => false)) {

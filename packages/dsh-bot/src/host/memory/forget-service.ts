@@ -13,6 +13,7 @@ import { isManagedProjection } from './forget-projections.js';
 import { ForgetRunner } from './forget-runner.js';
 import { cleanHistory } from './history.js';
 import { detectRootInstructions, sharedBotsRoot } from './root-instructions.js';
+import { verifyLegacySaveSource } from './legacy-forget-proof.js';
 
 /** Host-owned conservative closure. No user/model-supplied session IDs or verified flags. */
 export class MemoryForgetting {
@@ -63,6 +64,19 @@ export class MemoryForgetting {
         await eraseOutletCopies(ctx, kernel);
       },
       verifyInventory: job => this.verify(job),
+      inspectLegacy: async job => ({
+        sourceVerified: await verifyLegacySaveSource(kernel, job, registry.config.presetIdPrefix, async id => {
+          try {
+            const store = ctx.get('sessionPersistence');
+            if (!store) return;
+            const reader = await store.open(id as Agent['session']['id'], 'read');
+            try { return { header: reader.header, events: (await reader.read()).events }; }
+            finally { await reader.close(); }
+          } catch { return undefined; }
+        }),
+        pendingInbox: registry.memoryAdmission.sessions().some(agent => job.sessionIds.includes(agent.session.id) &&
+          (agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0)),
+      }),
     });
   }
   private async resolveForMaintenance(id: string): Promise<Agent | undefined> {

@@ -14,7 +14,9 @@ export function MemoryCleanupStatus({ statuses, retry, t }: {
     {!status.strong && <p>{t('forget.blocked')}</p>}
     {status.reasons.includes('system-head') && <p>{t('forget.legacyOptions')}</p>}
     {status.reasons.map(reason => <p key={reason}>{t(`forget.reason.${reason}`)}</p>)}
+    {status.legacySourceVerified !== undefined && <p>{t(status.legacySourceVerified
+      ? 'forget.legacySourceVerified' : 'forget.legacySourceUnverified')}</p>}
     {!status.strong && <button type="button" className={styles.button} onClick={() => { void retry(status.id); }}>
-      {t('forget.retry')}</button>}
+      {t(status.reasons.includes('legacy-proof') ? 'forget.verifyLegacy' : 'forget.retry')}</button>}
   </div>)}</div>;
 }

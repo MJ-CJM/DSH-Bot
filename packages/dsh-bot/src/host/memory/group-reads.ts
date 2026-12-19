@@ -1,10 +1,19 @@
 import { sameBot, type BotKey } from '../../shared/identity.js';
-import type { independentPrivateCleanups } from './cleanup-scope.js';
+import { independentPrivateCleanups } from './cleanup-scope.js';
 import { consolidationReadable } from './consolidation-source.js';
 import type { MemoryKernel } from './op-log.js';
 import { effective } from './temporal.js';
 
 type Cleanup = NonNullable<ReturnType<typeof independentPrivateCleanups>>;
+
+/** After recovery the global barrier is open, but workspace admission still
+ * requires independent reads. Apply the same test before ranking or rendering
+ * pinned facts. Once observed, a version cannot be removed from the receipt. */
+export function recoveredMemberReads(kernel: MemoryKernel, owner: BotKey, rootId: string, sessionId: string) {
+  if (!kernel.contextsRecovered || kernel.blocked) return;
+  const cleanup = independentPrivateCleanups(kernel, new Set([owner.botId]), new Set([rootId, sessionId]));
+  return cleanup ? independentGroupReads(kernel, cleanup, owner) : () => false;
+}
 
 /** A read is local to this worker. Never derive permission to read a guest's
  * memory from the grant to receive one particular answer from that guest. */

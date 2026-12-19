@@ -32,6 +32,7 @@ export const botStatusSchema = z.strictObject({
   mainSessionId: z.string().min(1).optional(),
   boundMainSessionId: z.string().min(1).optional(),
   mainSessionState: z.enum(['ready', 'unavailable']).optional(),
+  memoryBlock: z.enum(['pending', 'legacy-proof']).optional(),
   warnings: z.array(z.enum(['avatar/invalid'])).optional(),
   preset: z.strictObject({ state: z.enum(['ok', 'broken', 'missing']), reason: z.string().optional() }),
   /** A role description proposed in chat whose save was not approved (process-local; cleared by any role save). */

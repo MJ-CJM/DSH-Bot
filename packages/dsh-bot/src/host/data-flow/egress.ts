@@ -1,3 +1,4 @@
+import { guardExport } from '../owned-skills/privacy.js';
 import { cleanGroupEnvelope, type GroupPermit } from '../groups/cleanup-admission.js';
 import { cleanExchangeEnvelope } from '../memory/exchange-lease.js';
 import { randomUUID } from 'node:crypto';
@@ -48,6 +49,7 @@ export class EgressChecker {
     if (this.stopped) throw new Error('Egress checker stopped');
     signal?.throwIfAborted(); this.kernel.assertReadable(); this.kernel.assertOwnership();
     const b = flowBindingSchema.parse(envelope.binding), l = dataLabelSchema.parse(envelope.label);
+    guardExport(this.kernel, b.bot, b.target, envelope.content);
     if ((permit && !cleanGroupEnvelope(this.kernel, envelope, permit, !!grant)) ||
         (!permit && this.kernel.blocked && (grant || !cleanExchangeEnvelope(this.kernel, envelope))) || b.userScope !== this.kernel.scope.scope.id || b.epoch !== this.kernel.epoch ||
       b.policyRevision !== this.kernel.policyRevision || !this.currentBot(b.bot) ||

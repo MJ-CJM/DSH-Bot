@@ -1,6 +1,10 @@
+import { ownsSupergroupTool } from '../supergroup/tool.js';
+import { retainedHistoryMessageInput } from '../../shared/messaging.js';
+import { ownsHarmonyTool } from '../supergroup/harmony-tool.js';
+import { hasAssignmentFileTool } from '../supergroup/workspace-files.js';
 import { beginMemberStep, cleanMember, cleanMemberTool, isMemberStep } from '../groups/cleanup-admission.js';
 import { independentGroupReads } from './group-reads.js';
-import { hasGroupParent } from '../groups/worker-tool.js';
+import { hasGroupParent, isOwnedGroupTool } from '../groups/worker-tool.js';
 import type { BotKey } from '../../shared/identity.js';
 import { getScopedCollaborationBinding, isScopedCollaborationInput } from '../supergroup/collaboration.js';
 import { liveExchangeSource, scopedDelegateCalls } from './exchange-lease.js';
@@ -46,7 +50,8 @@ function matchesNativeSurface(agent: Agent, options: GenerateOptions): boolean {
     isDeepStrictEqual(options.toolHistory, agent.session.toolHistory());
 }
 
-const reviewedAfterCleanup = new Set(['bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
+class RetainedHistoryToolError extends Error {}
+const reviewedAfterCleanup = new Set(['bot_knowledge_check', 'bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
   'bot_group_recall', 'mcp__bot_memory_graph__read_graph', 'mcp__bot_memory_graph__search_nodes', 'mcp__bot_memory_graph__open_nodes']);
 
 /** Only a settled "stop" for identifiable private memories can spare unrelated sessions.
@@ -107,11 +112,19 @@ export class MemoryAdmission {
     return !!independentMemoryOwner(this.ctx, agent, kernel, this.presetPrefix,
       this.seen.get(agent.session.id) ?? [], undefined, proof.nextSeq, target);
   }
+  get restrictsHistory(): boolean { return !!this.kernel?.contextsRecovered && !this.kernel.blocked; }
+  private recoveredTool(agent: Agent, name: string) {
+    return this.agents.get(agent.session.id) === agent &&
+      (ownsSupergroupTool(agent, name) || isOwnedGroupTool(agent, name) ||
+       hasAssignmentFileTool(agent, name) || ownsHarmonyTool(agent, name) ||
+       name === 'bot_message' && ownsWorkerCapability(agent, name)) && this.restrictsHistory;
+  }
   assertToolAllowed(exec: { agent?: Agent; callId: string; name: string } & Partial<Omit<ToolExecution, 'callId'>>): void {
     if (this.stopped || !this.ready) throw new Error('Memory admission stopped');
     this.kernel?.assertOwnership();
     if (exec.agent && exec.name === 'mcp__bot_memory_graph__read_graph' && this.cleanupReads.get(exec.callId) === exec.agent) return;
     const agent = exec.agent, kernel = this.kernel;
+    if (agent && kernel?.contextsRecovered) kernel.assertSessionContext(agent.session);
     if (agent && this.archivedChildren.has(agent)) throw new Error('Workspace child authorization expired');
     if (agent && kernel?.snapshot.forgotten.size && this.agents.get(agent.session.id) === agent) {
       const proof = this.chatSteps.get(agent) ?? this.nativeSteps.get(agent);
@@ -138,8 +151,10 @@ export class MemoryAdmission {
     }
     this.assertAllowed();
     if (exec.agent) this.assertDerivedSources(exec.agent.session.id);
+    if (agent && exec.parent === undefined && this.recoveredTool(agent, exec.name) &&
+        (exec.name !== 'bot_message' || retainedHistoryMessageInput(exec.arguments))) return;
     // Raw events are intentionally retained. After forgetting, unreviewed readers and side-effect tools stay closed.
-    if (this.kernel?.snapshot.forgotten.size && !reviewedAfterCleanup.has(exec.name)) throw new Error('Raw history access is restricted after memory cleanup');
+    if (this.kernel?.snapshot.forgotten.size && !reviewedAfterCleanup.has(exec.name)) throw new RetainedHistoryToolError('Raw history access is restricted after memory cleanup');
   }
   /** Native request assembly, captured at final admission without reaching any provider or executing a tool. */
   async verifyRequest(agent: Agent): Promise<GenerateOptions> {
@@ -256,6 +271,7 @@ export class MemoryAdmission {
     return name => {
       if (child) return workspace && allowsWorkspaceChildTool(agent, name);
       if (reviewed && reviewedAfterCleanup.has(name)) return true;
+      if (this.recoveredTool(agent, name)) return true;
       if (member) return cleanMemberTool(agent, name, member.localOnly);
       if (workspace && (name === 'bot_delegate' || name === 'bot_message') && typeof agent.ctx.tools.get === 'function' &&
           ownsWorkerCapability(agent, name)) return true;
@@ -296,6 +312,7 @@ export class MemoryAdmission {
     if (!this.ready || this.stopped || this.agents.get(agent.session.id) !== agent || this.archivedChildren.has(agent) ||
         (workspaceChildOf(agent) && !workspaceChildIsLive(agent))) throw new Error('Memory admission blocked');
     const kernel = this.kernel, proof = this.chatSteps.get(agent);
+    if (kernel?.contextsRecovered) kernel.assertSessionContext(agent.session);
     if (kernel?.blocked && proof?.epoch === kernel.epoch) {
       kernel.assertReadable(); kernel.assertOwnership();
       if (isMemberStep(proof) && cleanMember(kernel, agent, this.seen.get(agent.session.id) ?? [])) return;
@@ -367,6 +384,16 @@ export class MemoryAdmission {
           if (kernel?.snapshot.forgotten.size && decision.kind === 'enter') {
             const independent = independentMemoryOwner(admission.ctx, agent, kernel, admission.presetPrefix, admission.seen.get(id) ?? []);
             let proof = independent && beginWorkspaceStep(admission.ctx, agent, kernel, independent, decision.messages, payload.turn, payload.step);
+            // A prompt preview can observe pinned facts before the first model
+            // request. Persist those dependencies before checking the member's
+            // first step. The same version and cleanup checks still apply.
+            if (!proof && hasGroupParent(agent) && kernel.isFreshAfterRecovery(agent.session)) {
+              const observed = admission.seen.get(id) ?? [];
+              if (observed.length) {
+                const recorded = new Set(new MemoryLineage(kernel).seen(id));
+                if (observed.some(version => !recorded.has(version))) await admission.recordRead(id, observed);
+              }
+            }
             proof ??= beginMemberStep(kernel, agent, admission.seen.get(id) ?? [], decision.messages, payload.turn, payload.step);
             if (!proof && kernel.blocked && liveExchangeSource(kernel, id)) {
               const binding = getScopedCollaborationBinding(agent);
@@ -402,7 +429,9 @@ export class MemoryAdmission {
         yield* next();
       });
       const offTools = agent.ctx.tools.guard(exec => {
-        try { admission.assertToolAllowed(exec); } catch {
+        try { admission.assertToolAllowed(exec); } catch (error) {
+          if (error instanceof RetainedHistoryToolError && admission.restrictsHistory)
+            return en.tools['bot_supergroup.retainedHistoryToolRestriction'];
           // A model may remember an older, broader schema. Do not authorize a
           // lookup or suggest that an unsent question is pending cleanup.
           const action = (exec.arguments as { action?: unknown } | undefined)?.action;

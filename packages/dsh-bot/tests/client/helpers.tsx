@@ -114,7 +114,8 @@ export async function mountClient(
     } as never);
     if (contribution?.package === 'dsh-bot/capabilities') return ctx.provide('remote.dshBot.capabilities', {
       request: vi.fn(async (input: { action: string }) => ({ ok: true, value: input.action === 'models'
-        ? { kind: 'models', providers: [] } : { kind: 'inspect', online: false, skillsAvailable: false, skills: [], tools: [], ownSkills: [], extraDirs: [] } })),
+        ? { kind: 'models', providers: [] } : input.action === 'ownedSkills'
+          ? { kind: 'ownedSkills', readOnly: false, items: [] } : { kind: 'inspect', online: false, skillsAvailable: false, skills: [], tools: [], ownSkills: [], extraDirs: [] } })),
     } as never);
     if (contribution?.package === 'dsh-bot/workspace') {
       const releases = [ctx.provide('remote.dshBot.workspace', remote.workspaceManagement),
@@ -128,7 +129,7 @@ export async function mountClient(
       const endpoints = contribution.descriptors?.map(row => `${row.namespace}/${row.method}`).sort();
       if (JSON.stringify(endpoints) !== JSON.stringify(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
         'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
-        'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory'].map(method => `dshBot.groups/${method}`).sort()))
+        'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].map(method => `dshBot.groups/${method}`).sort()))
         throw new Error('Unexpected Groups fixture Remote contract');
       return ctx.provide('remote.dshBot.groups', remote.groups);
     }

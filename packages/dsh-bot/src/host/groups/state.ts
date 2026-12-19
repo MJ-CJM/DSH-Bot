@@ -79,6 +79,7 @@ export class GroupState {
   public naming = new Set<string>();
   public titles = new Map<string, string>();
   public startup = new AbortController();
+  public taskRecords?: Domain<typeof import('./task-records.js').taskDomain>;
   public exportReviews?: Domain<typeof groupExportReviewsDomain>;
   private deliveryWrites = new Map<string, Promise<void>>();
   private turnIndex: RecordIndex = { byOwner: new Map(), ownerById: new Map() };

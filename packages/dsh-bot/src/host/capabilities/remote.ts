@@ -8,7 +8,7 @@ export class CapabilitiesRemote extends TypertRemoteService {
   constructor(ctx: Context, private capabilities: Capabilities) { super(ctx, 'dshBotCapabilitiesRemote', { namespace: 'dshBot.capabilities' }); }
   @Remote async request(input: Parameters<CapabilitiesMethods['request']>[0]) {
     if (['dispatch', 'dispatchOwner', 'dispatchSummary', 'freshConversation', 'files', 'fileLocations'].includes(input.action) && this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
-    if (input.action === 'engines' || input.action === 'setWorkingDirectory' || input.action === 'directoryAccess') {
+    if (input.action === 'ownedSkills' || input.action === 'previewSkill' || input.action === 'engines' || input.action === 'setWorkingDirectory' || input.action === 'directoryAccess') {
       const invocation = this.ctx.invocation;
       if (invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
       return this.capabilities.request(input, invocation.signal);

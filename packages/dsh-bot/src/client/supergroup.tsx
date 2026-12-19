@@ -294,7 +294,7 @@ export function SupergroupWorkCard({ sessionId, messageId, bridge, actions, bots
     renderFactorySlot={renderFactorySlot} t={t} />;
 }
 
-export async function registerSupergroupSettings(ctx: Context) {
+export async function registerSupergroupSettings(ctx: Context, bots?: BotCatalog) {
   await ctx.effect(async () => await ctx.remote.$mount(SUPERGROUP_REMOTE), 'dsh-bot: Supergroup Remote');
   const settings = createSupergroupSettingsSource({
     async settings() {
@@ -305,7 +305,7 @@ export async function registerSupergroupSettings(ctx: Context) {
       const service = ctx.get('remote.dshBotSupergroup'); if (!service) throw new Error('Supergroup unavailable');
       const result = await service.configure(input); if (!result.ok) throw result.error; return result.value;
     },
-  });
+  }, bots);
   ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config', key: 'dsh-botgroup', locale: 'dsh-bot',
   }, (props: PropsRuntime<'plugins.bundle.config'> & PropsLocale<'dsh-bot'>) => props.view === 'summary'

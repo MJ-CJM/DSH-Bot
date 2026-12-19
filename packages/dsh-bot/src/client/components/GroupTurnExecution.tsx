@@ -85,7 +85,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
       actions.turnExpansion.set(expansionKey, !expanded); setChoice(!expanded);
     }}>
       <span className={styles.executionChevron} aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-      <span>{engines.length > 0 && engines.join(' / ') + ' · '}{t(turn.guestQuestion?.via ? 'groups.relay.marker' : 'groups.executionDetails')}</span><span className={styles.turnSummaryState} data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.orderedMemberIds.length,
+      <span>{engines.length > 0 && engines.join(' / ') + ' · '}{t(turn.guestQuestion?.via ? 'groups.relay.marker' : 'groups.executionDetails')}</span><span className={styles.turnSummaryState} data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.leaderMemberId ? new Set(turnDeliveries.map(row => row.memberId)).size : turn.orderedMemberIds.length,
         state: t(exportState ?? `groups.${turn.state}`) })}{!turn.guestQuestion?.via && <GroupTurnAttention group={view.group} turn={turn} deliveries={turnDeliveries} t={t} />}</span>
     </button>
     {!expanded && runningSupplementable.length > 0 && (

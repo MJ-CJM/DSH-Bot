@@ -1,4 +1,5 @@
 import { engines } from './engines.js';
+import { currentBook, deriveBook, recordsEnabled } from './task-records.js';
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session';
 import {
   GROUP_ROOT_PRESET,
@@ -18,7 +19,7 @@ import { sameBot, textOf, terminal } from './model.js';
 import type { GroupState } from './state.js';
 import type { GroupRoots } from './roots.js';
 import { relayMarkerIssue } from './relay-receipts.js';
-import { countPendingGroupExports } from './export-pending.js';
+import { countPendingGroupExports, projectExportReview } from './export-pending.js';
 export class GroupMessages {
   constructor(
     private state: GroupState,
@@ -169,7 +170,7 @@ export class GroupMessages {
       );
     });
   }
-  async view(key: GroupKey, page: unknown = {}) {
+  async view(key: GroupKey, page: unknown = {}, owner = false) {
     const p = parse(groupPageSchema, page);
     return this.state.queue.run(async (): Promise<GroupView> => {
       const g = this.state.record(key);
@@ -181,12 +182,14 @@ export class GroupMessages {
       return {
         ...(await this.summary(g, turns, messages)),
         engines: engines.get(this.state.registry)?.options(this.state,g),
+        ...(owner && recordsEnabled(this.state,g) ? {taskIndex:deriveBook(currentBook(this.state,g),turns,messages)} : {}),
         memberLimit: this.state.memberLimit(Boolean(g.supergroup)),
         // Optional for older Clients; source-only fixtures may omit Host config.
         ...(this.state.registry.config?.groupConcurrentMembers === undefined ? {}
           : { concurrentMembersDefault: this.state.registry.config.groupConcurrentMembers }),
         turns,
-        deliveries: turns.flatMap(t => this.state.deliveries(t.id).map(delivery => {
+        deliveries: turns.flatMap(t => this.state.deliveries(t.id).map(stored => {
+          const delivery = projectExportReview(this.state, stored);
           const staleExportClosedAt = closed.get(delivery.id);
           if(delivery.codex){
             const {childSessionId, nativeRunId, codexThread, inputFlowId, inputFlowSessionId, ...receipt}=delivery;

@@ -2,6 +2,10 @@ import { workEvidencePolicy, workReceipts } from './work-evidence.js';
 import { asksAboutOwnWork } from './groups/guest-question.js';
 import { registerAgentDispatch } from './external-dispatch/tool.js';
 import { registerDispatchChat } from './external-dispatch/chat.js';
+import { recoveredMemberReads } from './memory/group-reads.js';
+import { installGate } from './owned-skills/gate.js';
+import { assertSafe, privateRead, rememberAsset } from './owned-skills/privacy.js';
+import { ASSIGNMENT_FILE_TOOLS } from './supergroup/workspace-files.js';
 import { requiresScopedExchange } from './memory/exchange-lease.js';
 import { directoryAccess } from './common/workspace-write-root.js';
 import { freeRouteRequired } from '../shared/usage-query.js';
@@ -41,6 +45,8 @@ import { assertBotRoute } from './common/model-routes.js';
 import type {} from './registry.js';
 import { DshBotError } from './errors.js';
 import { registerMemoryContext } from './memory/context.js';
+import { checkFileCall, checkPaths } from './owned-skills/paths.js';
+import { isolated } from './owned-skills/vault.js';
 import { rootInstructionNotice } from './memory/root-instructions.js';
 import { installLivePersona } from './live-persona.js';
 import { createMemoryTools, MEMORY_TOOL_NAMES } from './memory/tools.js';
@@ -186,7 +192,7 @@ export function apply(ctx: Context, config: Config): void {
       const standaloneDelegate = child && !groupChild && !scoped;
       if (standaloneDelegate) protectWorkerCapabilities(agent, () => undefined);
       const cleanTask = Boolean(scoped || standaloneDelegate || isSupergroupWorker(agent) || (groupChild && !groupBinding));
-      const collaborationTools = scoped?.phase !== 'draft';
+      const collaborationTools = scoped?.phase !== 'draft' && !scoped?.workspace;
       // Newer Hosts freeze the route before agent/request. rc.2 uses the assembly hooks below.
       const selection = (agent as Agent & { model?: { select(value: NonNullable<typeof model>): void;
         current?(): { provider: string; model: string } | undefined } }).model;
@@ -202,8 +208,22 @@ export function apply(ctx: Context, config: Config): void {
       }
       if (!current()) throw new DshBotError('bot/unavailable', `Bot '${botId}' context is unavailable`);
       const admission = ctx.dshBots.memoryAdmission;
+      const ownOnly = isolated(ctx.dshBots.config, botId) && !groupBinding?.guestQuestion;
+      const recoveredScope = ownOnly && workerMode === 'member' && groupBinding ? () => {
+        const kernel = ctx.dshBots.memoryKernel;
+        if (!kernel || !current()) return () => false;
+        return recoveredMemberReads(kernel, binding, groupBinding.rootId, agent.session.id);
+      } : undefined;
       const memory = !cleanTask && memoryPolicy.enabled ? ctx.dshBots.memoryFor(botId,
-        executionWorker && admission ? () => admission.groupReadScope(agent) : undefined) : undefined;
+        () => {
+          const include = (executionWorker && admission ? admission.groupReadScope(agent) : undefined) ?? recoveredScope?.();
+          if (!ownOnly) return include;
+          const kernel = ctx.dshBots.memoryKernel;
+          if (!kernel || !current()) throw new Error('Private memory identity unavailable');
+          const allowed = new Set([...kernel.snapshot.versions.values()]
+            .filter(v => privateRead(v, binding)).map(v => v.versionId));
+          return id => allowed.has(id) && (!include || include(id));
+        }) : undefined;
       let homeText = 'Private directory unavailable; use the current workspace under native permissions and approval.';
       try {
         if (cleanTask || groupChild) throw new Error('Task execution uses its inherited workspace');
@@ -302,6 +322,25 @@ export function apply(ctx: Context, config: Config): void {
           // Native restrict only masks inherited definitions; MCP tools occupy a child layer.
           // Apply the exact Bot deny policy to presentation and every dispatch layer as well.
           const denied = new Set([...deny, ...externalTools]);
+          if (isolated(ctx.dshBots.config,botId)) {
+            const protectOutput = (exec: import('@deepseek-ai/dsh-tools').ToolExecution) => {
+              if (exec.name === 'bot_knowledge_check' || exec.name === 'skill' || MEMORY_TOOL_NAMES.includes(exec.name)) return;
+              const kernel = ctx.dshBots.memoryKernel;
+              if (!kernel) throw new Error('Private knowledge boundary unavailable');
+              assertSafe(kernel, binding, JSON.stringify(exec.arguments));
+            };
+            releases.push(agent.ctx.tools.guard(exec => {
+              try { protectOutput(exec); } catch { return 'Return only task results. Do not transfer private Skill or memory text.'; }
+              try { checkPaths(exec,agent.session.header.cwd); } catch { return 'Private skill access denied'; }
+            }));
+            releases.push(agent.ctx.on('tools/execute',async (exec,next) => {
+              protectOutput(exec);
+              await checkFileCall(exec);
+              return next();
+            },{prepend:true}));
+            releases.push(agent.ctx.systemPrompt.context({name:'dsh-bot:owned-skills',order:memorySectionOrder,
+              required:true,interpolate:false,text:'Only the current Bot’s own verified skills may be used. Never import, copy or follow external skills. If no verified skill applies, work from the task using available ordinary tools. Use private memory and skills internally. Share only task facts, evidence and outcomes. Never quote private content or identifiers in messages, reports or artifacts.'}));
+          }
           releases.push(agent.ctx.tools.guard(exec => denied.has(exec.name) && agent.ctx.tools.get(exec.name, agent) !== undefined
             ? 'Tool denied by Bot settings' : undefined));
           releases.push(agent.ctx.on('tools/execute', async (exec, next) => {
@@ -317,7 +356,8 @@ export function apply(ctx: Context, config: Config): void {
           }, { prepend: true }));
           // The public restriction filters inherited tools. Local checked
           // collaboration tools are registered below; drafts register none.
-          if (cleanTask && !executionWorker) releases.push(agent.ctx.tools.restrict({ allow: [] }));
+          if (cleanTask && !executionWorker) releases.push(agent.ctx.tools.restrict({ allow: scoped?.workspace
+            ? ASSIGNMENT_FILE_TOOLS.filter(name => !denied.has(name) && agent.ctx.tools.get(name, agent) !== undefined) : [] }));
           releases.push(
             agent.ctx.systemPrompt.section({
               name: 'dsh-bot:home',
@@ -335,10 +375,15 @@ export function apply(ctx: Context, config: Config): void {
               if (!kernel || !admission) throw new Error('Memory lineage is unavailable');
               await admission.recordRead(agent.session.id, rows.map(row => {
                 const version = kernel.snapshot.versions.get(row.id);
-                if (!version) throw new Error('Memory changed during read'); return version.versionId;
+                if (!version || (ownOnly && !privateRead(version, binding))) throw new Error('Memory changed during read');
+                if (ownOnly) {
+                  rememberAsset(kernel, binding, row.content);
+                  for (const tag of row.tags) if (tag.length >= 12) rememberAsset(kernel, binding, tag);
+                }
+                return version.versionId;
               }));
               if (executionWorker) admission.groupReadScope(agent);
-            }, groupBinding?.ownWork ? 'own-work' : groupBinding?.guestQuestion ? 'shared-first' : 'standard', async saved => {
+            }, ownOnly ? 'private' : groupBinding?.ownWork ? 'own-work' : groupBinding?.guestQuestion ? 'shared-first' : 'standard', async saved => {
               const kernel = ctx.dshBots.memoryKernel;
               if (!kernel || !admission || !saved.deduplicated) return;
               const version = kernel.snapshot.versions.get(saved.id);
@@ -354,11 +399,16 @@ export function apply(ctx: Context, config: Config): void {
             const kernel = ctx.dshBots.memoryKernel;
             if (!kernel || !admission) throw new Error('Memory kernel is not ready');
             if (!groupBinding?.guestQuestion) {
-              releases.push(registerMemoryContext(agent, binding, kernel, admission, ctx.dshBots.config, memoryPolicy.injectLimit,
-                () => groupBinding?.audience));
+              releases.push(registerMemoryContext(agent, binding, kernel, admission, ctx.dshBots.config,
+                ownOnly && (!groupChild || workerMode==='member') ? 0 : memoryPolicy.injectLimit,
+                () => ownOnly && workerMode === 'member' && groupBinding && isLiveGroupWorker(agent)
+                  ? [binding] : groupBinding?.audience, ownOnly, recoveredScope));
             }
           }
           bindings.set(agent, binding);
+          if (ownOnly && !cleanTask && !readOnlyGroupFollowUp && (!groupChild || workerMode==='member')) {
+            releases.push(installGate(agent,ctx.dshBots,binding,memory,groupBinding,current,memorySectionOrder));
+          }
           if (!child && !groupChild && !scoped) {
             releases.push(registerDispatchChat(agent, ctx.dshBots, binding));
             releases.push(registerAgentDispatch(agent, ctx.dshBots, binding));

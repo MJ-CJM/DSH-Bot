@@ -1,5 +1,8 @@
 import { engines } from './engines.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
+import { isolated } from '../owned-skills/vault.js';
+import { refreshPlan } from './task-plan.js';
+import { captureTask } from './task-records.js';
 import { relayPreference } from './relay-approval.js';
 import { roleKeywords } from '../../shared/builtin-team.js';
 import { followupInput, groupInput, checkGroupDispatch } from './data-flow.js';
@@ -142,6 +145,7 @@ export class GroupTurns {
       const replyMember = replied?.speaker && this.state.members(g).find(m =>
         m.bot.botId === replied.speaker?.bot.botId && m.bot.botCreatedAt === replied.speaker.bot.botCreatedAt);
       const memberRows = this.state.members(g);
+      const coordinated = g.leader && g.mode === 'natural' && !g.supergroup && !restricted && !input.memoryStatusOnly;
       const addressable = !g.supergroup && !restricted && !input.round && !input.memoryStatusOnly;
       const checkMentions = ownerInput && !g.supergroup && /[@＠]/u.test(input.text);
       const candidates = checkMentions || addressable && (isAddressedQuestion(input.text) || isGroupDelegation(input.text))
@@ -159,7 +163,7 @@ export class GroupTurns {
       if (mentions?.memberIds.length && input.memberIds.length && (mentions.memberIds.length !== input.memberIds.length ||
         input.memberIds.some(id => !mentions.memberIds.includes(id)))) throw new OperationError('conflict');
       const repliedBot = replied?.speaker && candidates.find(bot => sameBot(replied.speaker!.bot, { botId: bot.id, botCreatedAt: bot.createdAt }));
-      const address = matchGroupAddress(input.text, candidates, replyMember ? repliedBot : undefined, roster.map(row => row.bot));
+      const address = coordinated && !mentions?.memberIds.length ? undefined : matchGroupAddress(input.text, candidates, replyMember ? repliedBot : undefined, roster.map(row => row.bot));
       if (address?.kind === 'nonmember-mention' && (addressable || checkMentions)) throw new OperationError('mention-not-member');
       // An explicit memberId identifies the intermediary only. Never downgrade a failed relay to a member task.
       if (addressable && address?.kind === 'ambiguous' && address.relay) throw new OperationError('guest-ambiguous');
@@ -167,7 +171,7 @@ export class GroupTurns {
       if (addressed?.kind === 'ambiguous') throw new OperationError('guest-ambiguous');
       if ((input.expectedGuest || input.expectedRelay) && !addressed) throw new OperationError('guest-changed');
       const memberIds = !input.memberIds.length && !input.round && mentions ? mentions.memberIds : input.memberIds;
-      if (addressable && !memberIds.length && !addressed && hasExplicitBotAddress(input.text)) throw new OperationError('guest-unavailable');
+      if (!coordinated && addressable && !memberIds.length && !addressed && hasExplicitBotAddress(input.text)) throw new OperationError('guest-unavailable');
       const target = addressed?.kind === 'match' ? { botId: addressed.bot.id, botCreatedAt: addressed.bot.createdAt } : undefined;
       const namedMember = target && memberRows.find(m => m.removedAt === undefined && sameBot(m.bot, target));
       const guest: GroupTurn['guestQuestion'] = target && !namedMember && addressed?.kind === 'match' ? { bot: target, name: addressed.bot.name, ...(addressed.bot.builtinRole ? { builtinRole: addressed.bot.builtinRole } : {}) } : undefined;
@@ -191,19 +195,22 @@ export class GroupTurns {
       if (input.relayTopic && !guest) throw new OperationError('invalid');
       const text = input.relayTopic ? input.text + '\n\n' + input.relayTopic : input.text;
       const descriptions = new Map<string, string>();
-      if (!replyMode && g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
+      if (!replyMode && !coordinated && g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
         // Read only public Bot metadata; a missing Bot falls through to existing admission checks.
         for (const member of memberRows) {
           const bot = await this.state.bot(member.bot).catch(() => undefined);
           if (bot) descriptions.set(member.id, `${bot.name} ${bot.description} ${roleKeywords(bot.builtinRole).join(' ')}`);
         }
       }
-      const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false } : g, memberRows, input.text,
+      const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false, leader: undefined } : g, memberRows, input.text,
         memberIds, input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions, replyMode);
       const selected = guest ? [{ id: guestDeliveryKey(guest.bot), bot: guest.bot }] : need(choice).selected;
+      const leaderMemberId = coordinated && !guest && !input.round && selected.length === 1 &&
+        selected[0] && g.leader && sameBot(selected[0].bot, g.leader) ? selected[0].id : undefined;
       try { await this.state.validateMembers(selected.map((m) => m.bot)); }
       catch (error) {
         if (guest) throw new OperationError('guest-unavailable');
+        if (leaderMemberId) throw new OperationError('leader-unavailable');
         throw error;
       }
       const engineRoutes = !restricted && !guest && !g.supergroup && !input.memoryStatusOnly
@@ -227,6 +234,9 @@ export class GroupTurns {
         if(!route && !restricted && !guest && !g.supergroup && !input.memoryStatusOnly &&
             followsBot(g,m.id) && runtime?.inherits(m.bot)) throw new OperationError('approval-denied');
         if(!route || (!route.inherited && !explicit))continue;
+        // External threads have no native worker on which to run the private
+        // knowledge check. Refuse before starting one, never after its effects.
+        if (isolated(this.state.registry.config, m.bot.botId)) throw new OperationError('approval-denied');
         const consent=consents.get(m.id);
         if(!consent || input.fileReceiptIds.length || (consent.write && (!route.writable || !route.inherited || input.round || mentions?.memberIds.length!==1 || selected.length!==1)))
           throw new OperationError('approval-denied');
@@ -280,6 +290,7 @@ export class GroupTurns {
         membershipRevision: g.membershipRevision,
         orderedMemberIds: [...selected.map(m => m.id), ...(guest?.via ? [guest.via.memberId] : [])],
         ...(!restricted && !g.supergroup && choice ? { routing: choice.routing } : {}),
+        ...(leaderMemberId ? { leaderMemberId } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
         ...(relayApproval ? { relayApprovalId: relayApproval.id } : {}),
         mode: restricted ? 'round-robin' : g.mode,
@@ -360,6 +371,7 @@ export class GroupTurns {
             Boolean(turn.memoryStatusOnly),
             undefined,
             g.playbook,
+            leaderMemberId ? 'lead' : undefined,
           );
         }
       }
@@ -423,6 +435,9 @@ export class GroupTurns {
         // history. Finish after the durable append, without scheduling a worker.
         if (!selected.length) return await this.state.putTurn({ ...turn, inputSeq, state: 'completed' });
         const accepted = await this.state.putTurn({ ...turn, inputSeq });
+        // A metadata write must never turn an accepted user input into a duplicate send.
+        try { await captureTask(this.state,g,()=>this.messages.messages(g)); }
+        catch { this.state.ctx.logger.warn('[dsh-bot] Task linkage will be rebuilt from published turns'); }
         if (restricted) this.state.proactiveChecks.set(id, restricted.check);
         phase = 'schedule';
         this.schedule(accepted);
@@ -589,6 +604,7 @@ export class GroupTurns {
       }
       const active = this.state.deliveries(t.id).some((d) => ['starting', 'running'].includes(d.state));
       const stopped = await this.state.putTurn({ ...t, state: active ? t.state : 'cancelled' });
+      if (this.state.taskRecords && t.leaderMemberId) await refreshPlan(this.state,stopped);
       if (!this.state.chains.has(t.id)) this.state.cancelledTurns.delete(t.id);
       return stopped;
     });

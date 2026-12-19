@@ -1,5 +1,8 @@
+import { isolated, vault } from '../owned-skills/vault.js';
+import { privateRead, rememberAsset } from '../owned-skills/privacy.js';
 import type { MemoryConsolidation } from '../memory/consolidation.js';
 import { resolve } from 'node:path';
+import { hostIO } from '../owned-skills/scope.js';
 import { type Context, Service } from '@deepseek-ai/cordis';
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry';
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
@@ -45,6 +48,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
   static inject = ['storageDomain', 'agentPresets'];
   static Config = Config;
   readonly config: Config;
+  readonly skillHostIO: ReturnType<typeof hostIO>;
   protected consolidationService?: MemoryConsolidation;
   readonly memoryAdmission: MemoryAdmission;
   memoryForget?: MemoryForgetting;
@@ -86,6 +90,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
   ) {
     super(ctx, 'dshBots', { namespace: 'dshBot' });
     this.watchOwner = ctx;
+    this.skillHostIO = hostIO(ctx);
     const parsed = Config(config);
     this.memoryAdmission = new MemoryAdmission(ctx, parsed.presetIdPrefix);
     const home = resolveDshHome();
@@ -204,6 +209,21 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
           botDaily: this.config.autoShareBotDaily, domainDaily: this.config.autoShareDomainDaily, timeZone: this.config.quotaTimeZone });
         const currentBot = (key: import('../../shared/identity.js').BotKey) => this.stores.bots.list()
           .some(b => sameBot({ botId: b.id, botCreatedAt: b.createdAt }, key));
+        // Rebuild the copy guard before recovering pending exports or opening old sessions.
+        const kernel = this.stores.memoryKernel;
+        for (const bot of this.stores.bots.list()) {
+          if (!isolated(this.config, bot.id)) continue;
+          const owner = { botId: bot.id, botCreatedAt: bot.createdAt };
+          await vault(this.config, owner).list(skill => {
+            rememberAsset(kernel, owner, skill.description);
+            rememberAsset(kernel, owner, skill.content);
+          });
+          for (const v of kernel.snapshot.versions.values()) {
+            if (!privateRead(v, owner)) continue;
+            const payload = kernel.domain.table('payloads').get(v.contentRef);
+            if (payload) rememberAsset(kernel, owner, payload.content);
+          }
+        }
         this.memoryConfirmation = new MemoryConfirmation(this.stores.memoryKernel, currentBot, this.config.memoryGrantTtlMs);
         this.memoryEgress = new EgressChecker(this.stores.memoryKernel, this.memoryConfirmation.grants, currentBot);
         this.memoryOutlets = new ManagedOutlets(this.memoryEgress);

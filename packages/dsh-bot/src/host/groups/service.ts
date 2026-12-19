@@ -2,6 +2,9 @@ import { realpathSync } from 'node:fs';
 import { engineName } from '../../shared/external-dispatch.js';
 import { engines } from './engines.js';
 import { groupContextId } from './context-flow.js';
+import { amend, currentBook, deriveBook, recordsEnabled, storeBook, taskDomain } from './task-records.js';
+import { taskChange, type TaskChange, type TaskDetail } from '../../shared/task-records.js';
+import { taskMetrics } from './task-metrics.js';
 import { sameBot, sameGroupReaders, type BotKey } from '../../shared/identity.js';
 import { getGroupWorkerBinding, installWorkerTools, isLiveGroupWorker, workerReservations } from './worker-tool.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -59,12 +62,13 @@ export class Groups {
       const refs = this.proactiveRefs(turns);
       return !!refs && !!await outlets(this.state.registry)?.purgeProactiveGroupCopies(new Set(), refs, mode);
     });
-    this.exportReview = new GroupExportReview(this.state, this.roots, t => this.turns.resumeRelay(t));
     this.exportSettings = new GroupExportSettings(this.state);
     this.membership = new GroupMembers(this.state, this.roots);
     this.teamRecipes = new TeamRecipes(this.state, this.membership);
     this.messages = new GroupMessages(this.state, this.roots);
     const runner = new GroupTurnRunner(this.state, this.roots, this.messages);
+    this.exportReview = new GroupExportReview(this.state, this.roots, t => this.turns.resumeRelay(t),
+      t => runner.queueLeaderSummary(t, this.state.deliveries(t.id)));
     this.state.offWorkers = installWorkerTools(this.state, runner);
     this.turns = new GroupTurns(this.state, this.roots, this.messages, runner);
     this.recallReader = new GroupRecall(this.state);
@@ -79,6 +83,7 @@ export class Groups {
   }
   async start() {
     this.state.exportReviews = await this.state.ctx.storageDomain.open(groupExportReviewsDomain);
+    this.state.taskRecords = await this.state.ctx.storageDomain.open(taskDomain);
     await this.deletion.recover();
     await this.roots.start();
   }
@@ -306,6 +311,40 @@ export class Groups {
     const engine=engines.get(this.state.registry);
     if(!engine) throw new Error('Engine unavailable');
     return engine.inspect(this.state,this.state.record(key),scope,signal);
+  }
+  private taskSnapshot(key:GroupKey) {
+    const g=this.state.record(key);
+    if (!recordsEnabled(this.state,g)) throw new Error('Task records unavailable');
+    const turns=this.state.turns(g), messages=this.messages.messages(g,turns);
+    const book=deriveBook(currentBook(this.state,g),turns,messages);
+    return {g,book,messages};
+  }
+  adjustTask(key:GroupKey,change:TaskChange) {
+    return this.state.queue.run(async()=>{
+      const {g,book}=this.taskSnapshot(key);
+      const next=amend(book,taskChange.parse(change));
+      await storeBook(this.state,g,next);
+      return next;
+    });
+  }
+  async taskDetails(key:GroupKey,root:string,signal?:AbortSignal):Promise<TaskDetail> {
+    const snapshot=()=> {
+      const {g,book,messages}=this.taskSnapshot(key);
+      const ids=new Set(book.rows.filter(r=>r.root===root).map(r=>r.turnId));
+      if (!ids.has(root)) throw new Error('Task unavailable');
+      return {revision:book.revision,parent:g.rootSessionId,
+        published:messages.filter(m=>ids.has(m.turnId) && (m.authorKind==='user'||m.authorKind==='bot'))
+          .map(({id,turnId,text,at})=>({id,turnId,text,at})),
+        deliveries:[...ids].flatMap(id=>this.state.deliveries(id))};
+    };
+    const first=await this.state.queue.run(async()=>snapshot());
+    const metrics=await taskMetrics(this.state.ctx,first.parent,first.deliveries,signal);
+    return this.state.queue.run(async()=>{
+      signal?.throwIfAborted();
+      const {revision,published}=snapshot();
+      if (revision!==first.revision) throw new Error('Task changed');
+      return {root,revision,metrics,published};
+    });
   }
   view(...args: Parameters<GroupMessages['view']>) {
     return this.messages.view(...args);
@@ -587,6 +626,7 @@ export class Groups {
       this.state.shutdownPhase = 'unregistering-preset';
       await attempt(() => this.state.unregister?.());
       this.state.shutdownPhase = 'closing-domain';
+      await attempt(() => this.state.taskRecords?.close());
       await attempt(() => this.state.exportReviews?.close());
       await attempt(() => this.state.domain.close());
       this.state.shutdownPhase = errors.length ? 'failed' : 'closed';

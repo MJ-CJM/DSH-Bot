@@ -1,7 +1,9 @@
 import { isDeepStrictEqual } from 'node:util';
+import { harmonyConfigSchema, type HarmonyConfig } from './harmony-config.js';
 import Schema from '@deepseek-ai/schemastery';
 import { BOT_ID_PATTERN } from '../../shared/ids.js';
 import { effectiveSupergroupMemberLimit } from '../../shared/group-limits.js';
+import { leaderDispatchSchema, type LeaderDispatch } from '../../shared/supergroup.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 
@@ -15,7 +17,14 @@ export interface SupergroupConfig {
   taskMaterialMaxCount: number;
   taskMaterialMaxChars: number;
   taskMaterialMaxTotalChars: number;
+  leaderDispatch?: LeaderDispatch;
+  leaderWorkspace?: string;
+  leaderHarmony?: HarmonyConfig;
 }
+const botKey = Schema.object({
+  botId: Schema.string().pattern(BOT_ID_PATTERN).required(),
+  botCreatedAt: Schema.number().min(0).required(),
+});
 const integer = (minimum: number, maximum: number, fallback: number) => Schema.transform(
   Schema.number().min(minimum).max(maximum), value => {
     if (!Number.isSafeInteger(value)) throw new TypeError('Supergroup limits must be safe integers');
@@ -34,6 +43,11 @@ export const Config: Schema<Partial<SupergroupConfig>, SupergroupConfig> = Schem
     if (value.length > 64 || new Set(value).size !== value.length) throw new TypeError('Supergroup Bot IDs must be unique, with at most 64 entries');
     return value;
   }).default([]),
+  leaderDispatch: Schema.transform(Schema.object({
+    leader: botKey.required(), members: Schema.array(botKey).required(),
+  }), value => leaderDispatchSchema.parse(value)),
+  leaderWorkspace: Schema.string().min(1),
+  leaderHarmony: Schema.transform(Schema.any(), value => harmonyConfigSchema.parse(value)),
 }).i18n({ en: en.config.supergroup, zh: zh.config.supergroup });
 
 /** Only this narrow change is safe for the stable Host's live mode update. */

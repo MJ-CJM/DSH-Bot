@@ -1,6 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import { engines } from './engines.js';
+import { refreshPlan } from './task-plan.js';
 import { recoverRelayDecisions } from './relay-recovery.js';
 import { recoverGroupRelay } from './relay-receipts.js';
 import { runRootSetup, discardRootDirectoryNotices } from './root-guard.js';
@@ -65,6 +66,9 @@ export class GroupRoots {
           });
         if (!terminal(t) || t.state === 'paused' || unresolved.some((d) => d.state !== 'pending'))
           await this.state.putTurn({ ...t, state: 'recovery_needed' });
+        if (this.state.taskRecords && (!terminal(t) || unresolved.length) && t.leaderMemberId) {
+          await refreshPlan(this.state,t);
+        }
         if (t.guestQuestion?.via) await recoverGroupRelay(this.state, g, t).catch(() => {
           this.state.ctx.logger.warn('[dsh-bot] Could not reconcile group handoff receipts');
         });

@@ -23,7 +23,8 @@ export function GroupReplyPicker({ group, members, bots, explicitIds, disabled, 
   const selected = mode?.kind === 'member' ? 'bot:' + mode.memberId : mode?.kind ?? 'default';
   const all = t('groups.replyPicker.all');
   const mentions = t('groups.replyPicker.mentions');
-  const groupRule = group.mode === 'natural' ? group.onDemand ? t('groups.replyPicker.demand') : all : t(`groups.${group.mode}`);
+  const groupRule = group.mode !== 'natural' ? t(`groups.${group.mode}`) :
+    group.leader ? t('groups.leader') : group.onDemand ? t('groups.replyPicker.demand') : all;
   const duplicate = (member: MentionTarget) => members.some(other => other.id !== member.id && other.name === member.name);
   const memberName = (id: string) => {
     const member = members.find(row => row.id === id);

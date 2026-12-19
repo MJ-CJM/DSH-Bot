@@ -91,7 +91,7 @@ describe('I15 preview closure and atomic CAS', () => {
       const preview = await previews.create({ memoryId: saved.id, mode: 'related' });
       if (change === 'log') await f.beta.save({ content: 'NEW_DEPENDENCY' });
       else data.stamp = { changed: change };
-      const runner = new ForgetRunner(f.kernel, previews, { drain: async () => {}, history: async () => [],
+      const runner = new ForgetRunner(f.kernel, previews, { drain: async () => {}, captureHeads: async () => [], history: async () => [],
         copies: async () => {}, verifyInventory: async () => [] });
       await expect(runner.choose({ previewRevision: preview.previewRevision, choice: 'clean' })).rejects.toThrow(/preview|revision/i);
       expect(f.kernel.epoch).toBe(0);

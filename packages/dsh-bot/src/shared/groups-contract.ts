@@ -1,3 +1,4 @@
+import { taskBook, taskChange, taskDetail } from './task-records.js';
 import { relayDetailsRequestSchema, relayDetailsSchema } from './group-relay-details.js';
 import { z } from 'zod';
 import { teamRecipeSchema, savedTeamRecipeSchema, teamPreviewSchema, teamMappingSchema, teamPreviewMappingSchema } from './team-recipes.js';
@@ -42,6 +43,10 @@ const relayParty = z.strictObject({ bot: botKeySchema, name: z.string() });
 export const groupsSpec = {
   package: 'dsh-bot/groups',
   methods: {
+    'dshBot.groups/taskDetails': { ...base, parameters: [param('group', groupKeySchema),param('root',z.string().min(1))],
+      result:codec('TaskDetail',taskDetail) },
+    'dshBot.groups/adjustTask': { ...base, parameters: [param('group',groupKeySchema),param('edit',taskChange)],
+      result:codec('TaskBook',taskBook) },
     'dshBot.groups/getRelayDetails': { ...base, parameters: [param('request', relayDetailsRequestSchema)], result: codec('RelayDetails', relayDetailsSchema) },
     'dshBot.groups/getExportApprovalSettings': { ...base, parameters: [param('group', groupKeySchema)],
       result: codec('ExportApprovalSettings', groupExportApprovalSettingsSchema) },

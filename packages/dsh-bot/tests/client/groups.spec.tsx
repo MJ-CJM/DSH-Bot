@@ -44,6 +44,24 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
   };
 }
 describe('workspace group composer and management', () => {
+  it('previews the configured leader until the owner chooses a different recipient', async () => {
+    const f = await composer();
+    try {
+      f.data.group.leader = required(f.data.members[1]).bot;
+      await f.remount();
+      const picker = () => required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]'));
+      expect(picker().textContent).toContain('beta');
+      await fill(field(f.element, f.t('groups.message')), '@alpha hello');
+      expect(picker().textContent).toContain('alpha');
+      await fill(field(f.element, f.t('groups.message')), 'Next question');
+      await click(picker());
+      await click(button(f.element, f.t('groups.replyPicker.mentions')));
+      expect(picker().textContent).toContain(f.t('groups.replyPicker.mentions'));
+      await click(picker());
+      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.leader') })));
+      expect(picker().textContent).toContain('beta');
+    } finally { await f.close(); }
+  });
   it.each(['en', 'zh'] as const)('%s picks a stable member, previews explicit overrides and restores the group rule', async language => {
     const f = await composer(language);
     try {

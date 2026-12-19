@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm';
 import { normalizeSessionTitle } from '@deepseek-ai/dsh-session-title';
 import type { SessionId } from '@deepseek-ai/dsh-session';
+import { z } from 'zod';
 import {
   GROUP_ROOT_PRESET,
   GROUP_ROOT_SESSION_PREFIX,
@@ -17,7 +18,7 @@ import {
   type GroupRecord,
   type GroupMember,
 } from '../../shared/groups.js';
-import { resourceId } from '../../shared/identity.js';
+import { botKeySchema, resourceId } from '../../shared/identity.js';
 import { groupSetConcurrencySchema } from '../../shared/group-concurrency.js';
 import { OperationError, digest, need, parse, redactedErrorMetadata } from '../common/operations.js';
 import { DshBotError } from '../errors.js';
@@ -27,13 +28,22 @@ import { sameBot, terminal } from './model.js';
 import type { GroupState } from './state.js';
 import type { GroupRoots } from './roots.js';
 import { checkSupergroup, supergroupMetadata, validateSupergroupAuthority, type SupergroupAuthority } from './supergroup-admission.js';
+
+const singleDispatchCreateSchema = groupCreateSchema.extend({ members: z.tuple([botKeySchema]) });
+
 export class GroupMembers {
   constructor(
     private state: GroupState,
     private roots: GroupRoots,
   ) {}
   async create(value: unknown, authority?: SupergroupAuthority) {
-    const input = parse(groupCreateSchema, value);
+    const target = authority?.dispatchTarget;
+    const input = target ? parse(singleDispatchCreateSchema, value) : parse(groupCreateSchema, value);
+    const leader = input.leader;
+    if (leader && (authority || input.mode !== 'natural' || !input.members.some(bot => sameBot(bot, leader))))
+      throw new OperationError('invalid');
+    const first = input.members[0];
+    if (target && (!first || !sameBot(first, target))) throw new OperationError('approval-denied');
     if (input.memberRoles?.some(row => !input.members.some(bot => sameBot(bot, row.bot))) ||
         new Set(input.memberRoles?.map(row => JSON.stringify(row.bot))).size !== (input.memberRoles?.length ?? 0)) throw new OperationError('invalid');
     return this.state.queue.run(async () => {
@@ -81,6 +91,7 @@ export class GroupMembers {
         name: input.name,
         rootSessionId: `${GROUP_ROOT_SESSION_PREFIX}${randomUUID()}`,
         rootPresetId: GROUP_ROOT_PRESET,
+        ...(input.leader ? { leader: input.leader } : {}),
         cwd,
         mode: input.mode,
         ...(input.onDemand !== undefined ? { onDemand: input.onDemand } : {}),
@@ -233,6 +244,7 @@ export class GroupMembers {
     });
   }
   async edit(key: GroupKey, value: unknown, authority?: SupergroupAuthority) {
+    if (authority?.dispatchTarget) throw new OperationError('approval-denied');
     const input = parse(groupEditSchema, value);
     if (input.memberRoles?.some(row => !input.members.some(bot => sameBot(bot, row.bot))) ||
         new Set(input.memberRoles?.map(row => JSON.stringify(row.bot))).size !== (input.memberRoles?.length ?? 0)) throw new OperationError('invalid');
@@ -306,7 +318,13 @@ export class GroupMembers {
       const addedMembers = input.members.some(bot => !old.some(m => m.removedAt === undefined && sameBot(m.bot, bot)));
       const membershipChanged = removedMembers || addedMembers;
       const removedSelections = (memberSelections?.length ?? 0) !== (g.memberModelSelections?.length ?? 0);
-      const { memberModelSelections: _selections, playbook: _oldPlaybook, starterPrompt: _oldStarterPrompt, ...record } = g;
+      const leader = input.mode === 'natural' ? (input.leader === undefined ? g.leader : input.leader) : undefined;
+      if (input.leader && (input.mode !== 'natural' || g.supergroup)) throw new OperationError('invalid');
+      if (leader) {
+        if (!input.members.some(bot => sameBot(bot, leader))) throw new OperationError('leader-unavailable');
+        try { await this.state.validateMembers([leader]); } catch { throw new OperationError('leader-unavailable'); }
+      }
+      const { leader: _previousLeader, memberModelSelections: _selections, playbook: _oldPlaybook, starterPrompt: _oldStarterPrompt, ...record } = g;
       const resolvedPlaybook = input.playbook === undefined ? g.playbook : (input.playbook ?? undefined);
       const resolvedStarterPrompt = input.starterPrompt === undefined ? g.starterPrompt : (input.starterPrompt ?? undefined);
       // Write intent revision first. A partial multi-table failure makes the group unavailable until reconciled.
@@ -314,6 +332,7 @@ export class GroupMembers {
         ...record,
         // Losing a chosen recipient must never silently redirect the next message to the whole group.
         ...(g.replyMode?.kind === 'member' && !retainedMemberIds.has(g.replyMode.memberId) ? { replyMode: { kind: 'mentions' as const } } : {}),
+        ...(leader ? { leader } : {}),
         ...(memberSelections?.length ? { memberModelSelections: memberSelections } : {}),
         ...(removedMembers || removedSelections ? { modelRevision: (g.modelRevision ?? 0) + 1 } : {}),
         name: input.name,

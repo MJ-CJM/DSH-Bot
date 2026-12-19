@@ -12,6 +12,7 @@ import { followUpSessionTarget, useFollowUpPolicyRevision } from '../proactive/f
 import { ProactiveSetup } from '../proactive/ProactiveSetup.js';
 import { Button, SegmentedTabs, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from 'react';
+import { BotSkills } from '../components/BotSkills.js';
 import { CapabilitiesPanel } from '../components/CapabilitiesPanel.js';
 import { MessageOverviewPanel } from '../components/MessageOverview.js';
 import { BackgroundTasksPanel } from '../components/BackgroundTasksPanel.js';
@@ -112,7 +113,12 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   return <SettingsDrafts.Provider value={navigation.registry}>
     <SettingsBotContext.Provider value={{ bot, select: () => {} }}>
     <article className={detailStyles.page} data-bot-detail={bot.id} data-bot-identity={`${bot.id}:${bot.createdAt}`}>
-      <Button ref={model.backElement} variant="ghost" onClick={back} disabled={busy || saving}>{t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'town' ? 'town.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}</Button>
+      <div className={detailStyles.returnBar} data-mac={typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) || undefined}>
+        <button ref={model.backElement} type="button" className={detailStyles.returnButton} data-bot-back="" onClick={back} disabled={busy || saving}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M14 8H2m5-5L2 8l5 5"/></svg>
+          {t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'town' ? 'town.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}
+        </button>
+      </div>
       <header className={detailStyles.header}>
         <BotAvatar bot={bot} size={48} />
         <div className={detailStyles.identity}><h1>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h1>{builtinDescription(bot, t('activity.locale')) && <p>{builtinDescription(bot, t('activity.locale'))}</p>}</div>
@@ -162,6 +168,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
           onSkills={page.models && (() => openFromMaterials('settings'))} t={t} />
       </RetainedPanel>}
       <RetainedPanel active={panel === 'overview'} id={`${uid}-overview-panel`} labelledBy={`${uid}-overview`}>
+        {page.models && panel === 'overview' && <BotSkills key={`${bot.id}:${bot.createdAt}`} bot={bot} actions={page.models} t={t} />}
         {page.followUp && <div className={detailStyles.section}><FollowUpPanel source={page.followUp}
           subject={{ kind: 'bot', bot: { botId: bot.id, botCreatedAt: bot.createdAt } }} mode="summary" active={panel === 'overview'}
           onShowAll={() => { setPanel('work'); document.getElementById(`${uid}-work`)?.focus(); }} t={t} /></div>}

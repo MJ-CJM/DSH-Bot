@@ -19,6 +19,10 @@
     },
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
+    "./owned-skill-scope": {
+      "types": "./lib/host/owned-skills/scope.d.ts",
+      "default": "./lib/host/owned-skills/scope.js"
+    },
     "./bot-context": {
       "types": "./lib/host/bot-context.d.ts",
       "default": "./lib/host/bot-context.js"

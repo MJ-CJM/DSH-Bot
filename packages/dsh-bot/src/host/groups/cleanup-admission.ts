@@ -34,8 +34,8 @@ export function bindRelayPrompt(binding: WorkerBinding, flowId: string, text: st
 /** The retained root log is never the source. Only a projection created by the
  * group bridge and delivered copies for the current audience are eligible. */
 function cleanAudience(state: GroupState, group: GroupRecord, kernel: MemoryKernel, readers: readonly BotKey[], source: string,
-  { privateOwner, guest, worker, observed, result }: { privateOwner?: BotKey | 'approved-relay'; guest?: BotKey;
-    worker?: BotKey; observed?: readonly string[]; result?: FlowEnvelope } = {}) {
+  { privateOwner, guest, worker, observed, result, recoveredWorker }: { privateOwner?: BotKey | 'approved-relay'; guest?: BotKey;
+    recoveredWorker?: boolean; worker?: BotKey; observed?: readonly string[]; result?: FlowEnvelope } = {}) {
   const current = state.record({ groupId: group.id, groupCreatedAt: group.createdAt });
   const audience = guest ? [...readers, guest] : readers;
   const root = state.roots.get(group.id)?.agent;
@@ -44,7 +44,10 @@ function cleanAudience(state: GroupState, group: GroupRecord, kernel: MemoryKern
       root.session.header.parentSession || root.session.header.isSeeded || current.rootSessionId !== group.rootSessionId ||
       current.membershipRevision !== group.membershipRevision || !readers.length ||
       !isDeepStrictEqual(groupReaders(state, current), readers)) return false;
-  const cleanup = independentPrivateCleanups(kernel, new Set(audience.map(r => r.botId)), new Set([current.rootSessionId, source]));
+  // A passive reader's stopped private memory is not an input to a fresh member.
+  // Keep the exact audience, copy hashes and read receipts for every delivery.
+  const owners = recoveredWorker && worker ? [worker] : audience;
+  const cleanup = independentPrivateCleanups(kernel, new Set(owners.map(r => r.botId)), new Set([current.rootSessionId, source]));
   const input = kernel.domain.table('flow_sessions').get(source)?.label;
   if (!cleanup || !input || input.grants.length || (!worker && input.sourceVersions.length) ||
       !verifyGroupReads(kernel, cleanup, source, worker, input.sourceVersions, observed)) return false;
@@ -375,11 +378,12 @@ export function cleanMember(kernel: MemoryKernel, agent: Agent, observed: readon
   const localOnly = !isDeepStrictEqual(label?.readers, guest ? [...readers, guest] : readers);
   const relayOnly = turn.guestQuestion?.via && delivery.ordinal === 1 && label?.readers.length === 0;
   if (group.membershipRevision !== turn.membershipRevision || group.rootSessionId !== binding.rootId) return;
+  const recoveredWorker = !turn.guestQuestion && kernel.isFreshAfterRecovery(agent.session);
   const cleanup = cleanAudience(state, group, kernel, readers, agent.session.id,
-    { privateOwner: relayOnly ? 'approved-relay' : localOnly ? owner : undefined, guest, worker: owner, observed });
+    { privateOwner: relayOnly ? 'approved-relay' : localOnly ? owner : undefined, guest, worker: owner, observed, recoveredWorker });
   if (!cleanup) return;
   const input = memberInput(kernel, state, group, delivery, readers);
-  if (input) return { owner, input, localOnly, binding, cleanup };
+  if (input) return { owner, input, localOnly: localOnly || recoveredWorker, binding, cleanup };
 }
 // Accept only native attachments from the exact published copies selected for
 // this projection. The same file name is insufficient to identify a receipt.

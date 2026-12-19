@@ -77,7 +77,7 @@ async function setup() {
           const record = await alpha.save({ content: `Unrelated memory ${randomUUID()}` });
           const previews = new ForgetPreviews(memory.kernel, async () => ({ sessionIds, historyNodes: sessionIds.length,
             summaries: 0, copies: 0, pendingMessages: 0, conservative: true, rootInstructions: false, stamp: 1 }));
-          const runner = new ForgetRunner(memory.kernel, previews, { drain: async () => {}, history: async () => [],
+          const runner = new ForgetRunner(memory.kernel, previews, { drain: async () => {}, captureHeads: async () => [], history: async () => [],
             copies: async () => {}, verifyInventory: async () => [] });
           try {
             const preview = await previews.create({ memoryId: record.id, mode: 'version' });

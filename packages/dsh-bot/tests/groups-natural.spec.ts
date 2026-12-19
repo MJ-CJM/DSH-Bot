@@ -974,3 +974,113 @@ it('a group with its own simultaneous-member limit runs that many, while a group
     }
   } finally { await s.close(); }
 }));
+
+describe('per-group flexible leader routing', () => {
+  it('persists a leader, gives it quotes and role hits, honors direct mentions and supports opt-out', () => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const request = { operationId: 'flexible', name: 'Team', members: [alpha, beta], mode: 'natural' as const,
+        memberRoles: [{ bot: alpha, role: 'UI 迁移' }], onDemand: true, historyConfirmed: true };
+      const group = await s.groups.create(request), key = groupKey(group);
+      const edit = async (leader: typeof beta | null) => {
+        const { group: g } = await s.groups.view(key);
+        return s.groups.edit(key, { expectedMembershipRevision: 1, expectedRevision: g.revision,
+          name: g.name, members: [alpha, beta], mode: 'natural', leader });
+      };
+      await expect(edit({ ...beta, botCreatedAt: 999 })).rejects.toMatchObject({ code: 'dsh-bot/leader-unavailable' });
+      await edit(beta);
+      await s.reopen();
+      const current = await s.groups.view(key);
+      expect(current.group.leader).toEqual(beta);
+      const primary = need(current.members.find(member => member.bot.botId === beta.botId));
+      const other = need(current.members.find(member => member.bot.botId === alpha.botId));
+      const send = async (text: string, replyTo?: string) => {
+        const turn = await s.groups.sendOwner(key, { operationId: crypto.randomUUID(), text, replyTo, expectedMembershipRevision: 1 });
+        await s.settle(group);
+        return turn;
+      };
+      const direct = await send('@alpha 你好');
+      expect(direct.orderedMemberIds).toEqual([other.id]);
+      expect(direct.leaderMemberId).toBeUndefined();
+      const quote = need((await s.groups.view(key)).messages.find(m => m.turnId === direct.id && m.speaker));
+      for (const text of ['刚才是已经执行了一次完整的迁移吗', '为什么是直接发给了A2H UI迁移@A2H-leader', '请让 alpha 检查 UI 迁移']) {
+        const turn = await send(text, text.startsWith('刚才') ? quote.id : undefined);
+        expect(turn.routing?.reason).toBe('leader');
+        expect(turn.leaderMemberId).toBe(primary.id);
+        expect(turn.orderedMemberIds).toEqual([primary.id]);
+      }
+      expect((await send('@beta 请安排一次检查')).leaderMemberId).toBe(primary.id);
+      expect((await send('@everyone hello')).orderedMemberIds).toEqual([other.id, primary.id]);
+      const quiet = { kind: 'mentions' as const };
+      const setPreference = async (replyMode: typeof quiet | null) => s.groups.setReplyMode(key, {
+        expectedRevision: (await s.groups.view(key)).group.revision, replyMode,
+      });
+      await setPreference(quiet);
+      const silent = await s.groups.sendOwner(key, { operationId: crypto.randomUUID(), text: 'A note',
+        expectedMembershipRevision: 1, expectedReplyMode: quiet });
+      expect(silent.orderedMemberIds).toEqual([]);
+      expect(silent.leaderMemberId).toBeUndefined();
+      await setPreference(null);
+      expect((await send('Continue after clearing preference')).leaderMemberId).toBe(primary.id);
+      await edit(null);
+      expect((await send('看看 UI 迁移')).orderedMemberIds).toEqual([other.id]);
+      await edit(beta);
+      const old = need(f.bots.get('beta'));
+      f.bots.set('beta', { ...old, createdAt: 999 });
+      await expect(send('UI 迁移')).rejects.toMatchObject({ code: 'dsh-bot/leader-unavailable' });
+    } finally { await s.close(); }
+  }));
+
+  it.each([1, 3])('waits for the whole team and publishes exactly one summary with concurrency %s', concurrency => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      f.registry.config.groupConcurrentMembers = concurrency;
+      f.bots.set('gamma', { ...need(f.bots.get('beta')), id: 'gamma', name: 'Gamma' });
+      const g = await s.groups.create({ operationId: 'lead-team', name: 'Team', members: [alpha, beta, { ...beta, botId: 'gamma' }],
+        mode: 'natural', leader: alpha, historyConfirmed: true });
+      const key = groupKey(g), members = (await s.groups.view(key)).members;
+      const done = new Set<string>();
+      s.setOnStart(async (input, index) => {
+        const prompt = need(input.request.prompt[0]).text;
+        const worker = f.createAgent(input.childId); scopes.push(worker.scope);
+        worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(), isSeeded: false,
+          parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
+        Object.assign(worker.value, { inject: vi.fn() });
+        await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
+        await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
+        if (index === 1) {
+          expect(prompt).toContain('You are the group leader');
+          const call = { agent: worker.agent, name: 'group_message', arguments: { action: 'send',
+            targets: members.slice(1).map(m => m.id), text: 'Verify evidence', requestReply: true },
+            callId: ToolCallId('assign'), signal: new AbortController().signal };
+          const result = await worker.agent.ctx.tools.execute(call);
+          expect(result.isError, JSON.stringify(result)).toBe(false);
+          return answer('PRELIMINARY');
+        }
+        expect(isOwnedGroupTool(worker.agent, 'group_message')).toBe(false);
+        if (input.request.agentPreset === 'bot-alpha') {
+          expect(done.size).toBe(2);
+          expect(prompt).toContain('final summary');
+          expect(prompt).toContain('REPORT_bot-beta');
+          expect(prompt).toContain('REPORT_bot-gamma');
+          return answer('FINAL');
+        }
+        expect(prompt).toContain('specialist reporting');
+        if (input.request.agentPreset === 'bot-beta') await new Promise(resolve => setTimeout(resolve, 20));
+        done.add(input.request.agentPreset);
+        return answer(`REPORT_${input.request.agentPreset}`);
+      });
+      const request = { operationId: 'verify', expectedMembershipRevision: 1, text: 'Check and summarize' };
+      await s.groups.sendOwner(key, request);
+      const v = await s.settle(g);
+      expect(v.turns[0]?.state).toBe('idle');
+      expect(v.messages.at(-1)?.text).toBe('FINAL');
+      expect(v.messages.some(m => m.text === 'PRELIMINARY')).toBe(false);
+      expect(v.deliveries.filter(d => d.id.startsWith('group-summary:'))).toHaveLength(1);
+      await s.groups.sendOwner(key, request);
+      expect(s.calls).toHaveLength(4);
+    } finally { await s.close(); for (const scope of scopes) await scope.dispose(); }
+  }));
+});

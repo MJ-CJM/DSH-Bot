@@ -327,7 +327,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     if (!bot || bot.createdAt !== target.owner.botCreatedAt) throw new Error(t('taskSupport.failed'));
     await openSession(target.originSessionId, () => taskFocus.set(target));
   };
-  const supergroupSettings = await registerSupergroupSettings(ctx);
+  const supergroupSettings = await registerSupergroupSettings(ctx, catalog);
   let clearLocation: (() => void) | undefined;
   ctx.effect(() => () => clearLocation?.(), 'dsh-bot: pending work navigation');
   const page: BotsPageInjected = {

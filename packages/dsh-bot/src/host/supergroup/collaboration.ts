@@ -24,6 +24,10 @@ import { compatibleActivationSpec, nativeRelayContent, supportsContinuableSpawn 
 import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { HumanAnswer } from '../common/human-answers.js';
+import { assertAssignmentFile, hasAssignmentFileTool, registerAssignmentWorkspace, type AssignmentWorkspace } from './workspace-files.js';
+import { HARMONY_TOOL, ownsHarmonyTool, registerHarmonyTool } from './harmony-tool.js';
+import type { HarmonyWork } from './harmony-run.js';
+import { installWorkerApproval, workerApprovalMatches } from '../groups/worker-approval.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 
 /** Issued only by the existing Supergroup work owner, never reconstructed from tool arguments. */
@@ -37,6 +41,8 @@ export interface CollaborationScope {
   readers: readonly BotKey[];
   expiresAt: number;
   signal: AbortSignal;
+  workspace?: AssignmentWorkspace;
+  harmony?: HarmonyWork;
   check(): Promise<void>;
   /** Authority check for idempotent receipt reads after execution cleanup. */
   checkReceipt?(signal?: AbortSignal): Promise<void>;
@@ -83,6 +89,7 @@ export interface ScopedCollaborationBinding {
   promptDigest: string;
   input?: { id: string; kind: 'user' | 'agent-message' };
   phase?: 'draft' | 'reply';
+  workspace?: AssignmentWorkspace;
   failureCode?: string;
   agent?: Agent;
   active(): boolean;
@@ -105,6 +112,7 @@ export interface CollaborationPrepared {
   userAnswers?: readonly HumanAnswer[];
   maxDepth: number;
   mode: 'ask' | 'notify';
+  assignment?: boolean;
   childId?: string;
   requestMessageId?: string;
   /** Set once the recipient's native execution was accepted. Before that, nothing ran for the recipient. */
@@ -156,6 +164,15 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
   if (source !== 'startup' || binding.agent || !same(binding.bot, bot)) throw new OperationError('approval-denied');
   binding.agent = agent;
   return agent.ctx.effect(() => {
+    const releaseApproval = binding.workspace ? installWorkerApproval(agent, () =>
+      isLiveScopedCollaboration(agent) ? binding.scope.origin : undefined) : undefined;
+    const releaseWorkspace = binding.workspace ? registerAssignmentWorkspace(agent, binding.workspace, () =>
+      isLiveScopedCollaboration(agent) && workerApprovalMatches(agent)) : undefined;
+    const releaseHarmony = binding.workspace && binding.scope.harmony
+      ? registerHarmonyTool(agent, binding.scope.harmony, {
+        active: () => binding.phase === 'reply' && isLiveScopedCollaboration(agent),
+        signal: binding.scope.signal, check: () => binding.scope.check(),
+      }) : undefined;
     const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
       if (!isLiveScopedCollaboration(agent)) return { kind: 'reject' as const, reason: en.tools['bot_supergroup.collaborationRevoked'] };
       await binding.scope.check();
@@ -185,7 +202,8 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
       // Older Hosts expose initialized schemas here. Newer Hosts may assemble
       // them later: preserve that public shape instead of inventing an empty set.
       return Array.isArray(assembled.tools) ? { ...assembled,
-        tools: assembled.tools.filter(tool => ['bot_message', 'bot_delegate'].includes(tool.name)) } : assembled;
+        tools: assembled.tools.filter(tool => binding.workspace ? hasAssignmentFileTool(agent, tool.name) || ownsHarmonyTool(agent, tool.name) :
+          ['bot_message', 'bot_delegate'].includes(tool.name)) } : assembled;
     }, { prepend: true });
     const offError = agent.ctx.on('agent/error', ({ agent: failed, error }) => {
       if (failed === agent) binding.failureCode ??= safeErrorCode(error);
@@ -199,12 +217,21 @@ export function protectScopedCollaboration(agent: Agent, bot: BotKey, source: st
       catch (error) { binding.failureCode = safeErrorCode(error); throw error; }
       return next();
     }, { prepend: true });
-    // Text-only P0: private memory, files, MCP, native messaging, run_code and external tools cannot taint a shared result.
-    const guard = agent.ctx.tools.guard(exec => exec.agent === agent && exec.parent === undefined &&
-      isLiveScopedCollaboration(agent) && binding.phase !== 'draft' && ['bot_message', 'bot_delegate'].includes(exec.name) &&
-      ownsWorkerCapability(agent, exec.name)
-      ? undefined : en.tools['bot_supergroup.textToolBoundary']);
-    return () => { offStep(); offRequest(); offPrompt(); offError(); guard(); };
+    const guard = agent.ctx.tools.guard(exec => {
+      if (exec.agent !== agent || exec.parent !== undefined || !isLiveScopedCollaboration(agent) || binding.phase === 'draft')
+        return en.tools['bot_supergroup.textToolBoundary'];
+      if (!binding.workspace) return ['bot_message', 'bot_delegate'].includes(exec.name) && ownsWorkerCapability(agent, exec.name)
+        ? undefined : en.tools['bot_supergroup.textToolBoundary'];
+      if (ownsHarmonyTool(agent, exec.name)) return;
+      try { assertAssignmentFile(agent, exec); } catch { return en.tools['bot_supergroup.workspaceToolBoundary']; }
+    });
+    const offFile = binding.workspace ? agent.ctx.on('tools/execute', async (exec, next) => {
+      if (exec.agent !== agent) throw new OperationError('approval-denied');
+      await binding.scope.check();
+      if (!ownsHarmonyTool(agent, exec.name)) assertAssignmentFile(agent, exec);
+      return next();
+    }, { prepend: true }) : undefined;
+    return () => { offFile?.(); offStep(); offRequest(); offPrompt(); offError(); guard(); releaseHarmony?.(); releaseWorkspace?.(); releaseApproval?.(); };
   }, 'dsh-bot: scoped collaboration input and tools');
 }
 
@@ -274,8 +301,15 @@ export class ScopedCollaboration {
     rows.set(callId, { target: targetBotId, digest: argumentDigest, task });
     try { return await task; } catch (error) { rows.delete(callId); throw error; }
   }
-  private async prepareFresh(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal, peer?: PeerTask,
-    userAnswers: readonly HumanAnswer[] = []): Promise<CollaborationPrepared> {
+  async assign(agent: Agent, target: BotKey, scope: CollaborationScope, signal: AbortSignal): Promise<CollaborationResult> {
+    if (!this.enabled() || scope.origin !== agent || !scope.readers.some(reader => same(reader, target))) throw new OperationError('approval-denied');
+    const args = { mode: 'ask' };
+    const prepared = await this.prepareFresh(agent, target.botId, scope.operationId, args, signal, undefined, [], scope);
+    if (!same(prepared.target, target)) throw new OperationError('conflict');
+    return this.execute(prepared, args, signal);
+  }
+  private async prepareFresh(agent: Agent, targetBotId: string, callId: string, args: unknown, signal: AbortSignal,
+    peer?: PeerTask, userAnswers: readonly HumanAnswer[] = [], assignmentScope?: CollaborationScope): Promise<CollaborationPrepared> {
     this.messaging();
     const from = getBotBinding(agent), parent = getScopedCollaborationBinding(agent);
     if (!from || parent && (parent.agent !== agent || parent.phase === 'draft')) throw new OperationError('approval-denied');
@@ -289,7 +323,7 @@ export class ScopedCollaboration {
     const provider = this.ctx.subagents?.getProvider('spawn');
     if (status?.preset.state !== 'ok' || senderStatus?.preset.state !== 'ok' || !provider || !supportsContinuableSpawn(provider) || provider.inheritsParentContext ||
       !provider.capabilities.agentPreset || !provider.capabilities.depthLimit) throw new OperationError('unavailable');
-    const scope = await this.hooks.authorize(agent, targetBotId, callId, signal, digest(args), peer);
+    const scope = assignmentScope ?? await this.hooks.authorize(agent, targetBotId, callId, signal, digest(args), peer);
     try {
       await scope.check();
       if (!scope.readers.some(key => same(key, to))) throw new OperationError('approval-denied');
@@ -301,7 +335,7 @@ export class ScopedCollaboration {
       const promptText = parent ? question : scope.text;
       return { agent, target: to, route, report:(args as {topic?:string}).topic==='report', progress:['progress','report'].includes((args as {topic?:string}).topic??''), revision: target.updatedAt, presetId: status.presetId, senderPresetId: senderStatus.presetId, scope, callId,
         argumentDigest: digest(args), path: [...path, to], promptText, ...(!parent && userAnswers.length ? { userAnswers } : {}),
-        maxDepth, mode: proposed.mode === 'notify' ? 'notify' : 'ask' };
+        ...(assignmentScope ? { assignment: true } : {}), maxDepth, mode: proposed.mode === 'notify' ? 'notify' : 'ask' };
     } catch (error) {
       // An admission revoked between the work receipt and final preflight must not remain forever prepared.
       await this.hooks.finish(scope, { workId: scope.workId, operationId: scope.operationId,
@@ -401,7 +435,7 @@ export class ScopedCollaboration {
     } else if (drafted) {
       // A clean sender creates the actual outbound question. The main chat's private proposal is not a payload.
       const draftPrompt = JSON.stringify({ kind: 'dsh-bot-message-draft', mode: prepared.mode,
-        instruction: en.tools['bot_supergroup.messageDraftInstructions'], ...identities,
+        instruction: en.tools[prepared.assignment ? 'bot_supergroup.assignmentDraft' : 'bot_supergroup.messageDraftInstructions'], ...identities,
         recipient: { ...identities.recipient, description: recipient.description ?? '' },
         userTask: prepared.userAnswers?.length ? JSON.stringify({ request: scope.text, userAnswers: prepared.userAnswers }) : scope.text });
       const draft = await this.child(prepared, workSignal, from, prepared.senderPresetId, draftPrompt, 'draft');
@@ -435,7 +469,13 @@ export class ScopedCollaboration {
       verifiedWork = row && reportCounts(row);
     }
     const receiverPrompt = JSON.stringify({ kind: 'dsh-bot-message-request',
-      instruction: en.tools['bot_supergroup.messageReceiverInstructions'], ...identities, question: actualRequest,
+      instruction: en.tools[prepared.assignment ? 'bot_supergroup.assignmentWorker' : 'bot_supergroup.messageReceiverInstructions'],
+      ...identities, question: actualRequest,
+      ...(prepared.assignment && scope.workspace ? {
+        workspace: scope.workspace.root, workspaceInstruction: en.tools[scope.harmony
+          ? 'bot_harmony_verify.workerWorkspace' : 'bot_supergroup.assignmentWorkspace'],
+        ...(scope.harmony ? { harmonyAction: scope.harmony.deviceAllowed ? 'verify' : 'build', harmonyTool: HARMONY_TOOL } : {}),
+      } : {}),
       ...(verifiedWork ? {currentWorkCounts:verifiedWork,scopeNote:(/\p{Script=Han}/u.test(scope.text)?zh:en).tools['bot_message.reportScope']} : progress ? {previousSharedExchange: progress, evidenceLimit: en.tools['bot_message.progressEvidence']} : {}) });
     const answer = await this.child(prepared, workSignal, target, prepared.presetId, receiverPrompt, 'reply', labelSessionId);
     const result: CollaborationResult = { workId: scope.workId, operationId: scope.operationId,
@@ -469,7 +509,8 @@ export class ScopedCollaboration {
     await check();
     const childId = SessionId(randomUUID()); prepared.childId = childId;
     const prompt = [{ type: 'text' as const, text: promptText }];
-    const binding: ScopedCollaborationBinding = { scope, parent: agent, bot, presetId, phase,
+    const workspace = phase === 'reply' && prepared.assignment ? scope.workspace : undefined;
+    const binding: ScopedCollaborationBinding = { scope, parent: agent, bot, presetId, phase, ...(workspace ? { workspace } : {}),
       path: phase === 'draft' ? [scope.owner] : prepared.path, promptDigest: digest(prompt),
       active: () => !signal.aborted && (scope.workId.startsWith('peer:') ? this.registry.config.messagingEnabled : this.enabled()) };
     const from = getBotBinding(agent); if (!from) throw new OperationError('approval-denied');
@@ -524,7 +565,7 @@ export class ScopedCollaboration {
         }
         return this.ctx.subagents.startActivation(compatibleActivationSpec({ childId, provider: 'spawn', delivery: 'caller',
           label: current.name, signal: dispatchSignal,
-          request: { parent: agent, agentPreset: presetId, ...(agentOptions ? { agentOptions } : {}), prompt, maxDepth: prepared.maxDepth } }));
+          request: { parent: agent, agentPreset: presetId, ...(agentOptions ? { agentOptions } : {}), prompt, maxDepth: prepared.maxDepth, ...(workspace ? { cwd: workspace.root } : {}) } }));
       };
       const accept = async () => {
         await check();

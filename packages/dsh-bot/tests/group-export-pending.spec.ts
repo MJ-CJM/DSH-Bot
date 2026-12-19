@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { countPendingGroupExports } from '../src/host/groups/export-pending.js';
+import { countPendingGroupExports, projectExportReview } from '../src/host/groups/export-pending.js';
 import type { GroupState } from '../src/host/groups/state.js';
 import type { GroupRecord } from '../src/shared/groups.js';
 import { flowFixture, alpha, beta } from './deepening/managed-flow-fixture.js';
@@ -50,5 +50,32 @@ it('keeps an unreadable held reply counted while safe owner discard remains avai
     expect(countPendingGroupExports(state, group)).toBe(1);
     state.deliveries = () => [{ turnId: 'turn', reasonCode: 'export-rejected', revision: 2 }] as never;
     expect(countPendingGroupExports(state, group)).toBe(0);
+  } finally { await f.close(); }
+});
+
+it('retires only bare cancelled legacy reviews from the view without changing the delivery', async () => {
+  const f = await flowFixture();
+  try {
+    const id = crypto.randomUUID(), state = { registry: f.registry() } as GroupState;
+    const delivery = Object.freeze({ id: 'held', turnId: 'turn', reasonCode: 'export-approval-required',
+      revision: 6, state: 'failed', exportFlowId: id }) as import('../src/shared/groups.js').GroupDelivery;
+    const flows = f.f.kernel.domain.table('flows');
+    expect(projectExportReview(state, delivery)).toBe(delivery);
+    for (const row of [{ id, state: 'unknown' }, { id, state: 'dispatching' }, { id, state: 'delivered' },
+      { id, state: 'cancelled', envelopeDigest: 'a'.repeat(64) }, { id, state: 'cancelled', redactedAt: 1 },
+      { id, state: 'cancelled', grantUse: crypto.randomUUID() }] as const) {
+      await flows.put(id, row);
+      expect(projectExportReview(state, delivery)).toBe(delivery);
+    }
+    await flows.put(id, { id, state: 'cancelled' });
+    const seen = projectExportReview(state, delivery);
+    expect(seen.reasonCode).toBe('export-closed');
+    expect(seen.exportFlowId).toBeUndefined();
+    expect(delivery.exportFlowId).toBe(id);
+    expect(flows.get(id)).toEqual({ id, state: 'cancelled' });
+    const published = { ...delivery, outputSeq: 3 };
+    expect(projectExportReview(state, published)).toBe(published);
+    await f.reopen();
+    expect(projectExportReview({ registry: f.registry() } as GroupState, delivery)).toEqual(seen);
   } finally { await f.close(); }
 });

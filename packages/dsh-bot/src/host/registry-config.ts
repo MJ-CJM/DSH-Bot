@@ -21,6 +21,7 @@ export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   groupConcurrentTurns: number;
   groupConcurrentMembers: number;
   groupMemberTimeoutMs: number;
+  groupLeaderStallNoticeMs?: number;
   groupTaskTimeoutMs: number;
   memoryGrantTtlMs: number;
   autoShareEnabled: boolean;
@@ -56,6 +57,7 @@ export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   presetOrder: number;
   /** Files such as skills; storageDomain retains its separately configured backend root. */
   dataDir: string;
+  selfSkillBotIds?: string[];
   maxInjectChars: number;
   privateShare: number;
   sharedShare: number;
@@ -128,6 +130,8 @@ const baseConfig = Schema.object({
     return value;
   }).default(GROUP_CONCURRENT_MEMBERS.default),
   groupTaskTimeoutMs: Schema.number().min(0).max(3600000).step(1).default(0),
+  // A notification only. Zero disables it. The original worker keeps its lease.
+  groupLeaderStallNoticeMs: Schema.number().min(0).max(3600000).step(1).default(180000),
   groupMemberTimeoutMs: Schema.number().min(0).max(3600000).step(1).default(0),
   groupConcurrentTurns: Schema.transform(Schema.number().min(1).max(16), value => {
     if (!Number.isSafeInteger(value)) throw new TypeError('groupConcurrentTurns must be an integer');
@@ -187,6 +191,7 @@ const baseConfig = Schema.object({
     if (!Number.isFinite(value)) throw new TypeError('presetOrder must be finite');
     return value;
   }).default(50),
+  selfSkillBotIds: Schema.array(Schema.string().pattern(/^[a-z0-9][a-z0-9-]{1,31}$/)).default([]),
   dataDir: Schema.string().pattern(/\S/).default('$DSH_HOME/dsh-bot'),
   maxInjectChars: Schema.transform(Schema.number(), (value) => {
     if (!Number.isSafeInteger(value) || value < 0)

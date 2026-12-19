@@ -2,6 +2,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { describe, expect, it, vi } from 'vitest';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import { createGroupActions } from '../../src/client/groups-state.js';
+import { view } from './group-fixture.js';
 const group = { groupId: 'group:one', groupCreatedAt: 1 };
 describe('workspace group navigation ownership', () => {
   it.each(['owner-unmount', 'plugin-unload', 'newer-open'] as const)('never forces late navigation after %s', async reason => {
@@ -28,7 +29,6 @@ describe('workspace group navigation ownership', () => {
 });
 
 it('loads an older quote only from its exact group, then uses public retained session loadThrough', async () => {
-  const { view } = await import('./group-fixture.js');
   const ctx = new Context(), loadThrough = vi.fn(async () => {}), binding = vi.fn(() => ({ session: { loadThrough } }));
   const latest = view(), original = latest.messages[0];
   if (!original) throw new Error('Missing quote fixture');
@@ -49,7 +49,6 @@ it('loads an older quote only from its exact group, then uses public retained se
 });
 
 it('stops quoted-message pagination when the requesting view is cancelled', async () => {
-  const { view } = await import('./group-fixture.js');
   const ctx = new Context(), controller = new AbortController();
   let settle: (result: Awaited<ReturnType<GroupMethods['view']>>) => void = () => {};
   const read = vi.fn<GroupMethods['view']>(() => new Promise(resolve => { settle = resolve; }));
