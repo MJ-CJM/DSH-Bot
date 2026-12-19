@@ -38,6 +38,15 @@ export const peerQueryInputSchema = z.strictObject({ action: z.literal('query'),
 export type PeerQueryInput = z.output<typeof peerQueryInputSchema>;
 export const messageToolInputSchema = z.union([messageInputSchema, peerResultInputSchema, peerQueryInputSchema]);
 export type MessageToolInput = z.output<typeof messageToolInputSchema>;
+/** The host can list the live directory or route a current, explicitly addressed ask after context recovery. */
+export function retainedHistoryMessageInput(input: unknown) {
+  const parsed = messageToolInputSchema.safeParse(input);
+  if (!parsed.success) return;
+  const value = parsed.data;
+  if (value.action === 'list') return value;
+  if (value.action === 'send' && value.mode === 'ask' && value.priority === 'normal' &&
+      !value.sharePrivate && !value.inReplyToContext) return value;
+}
 const display = z.strictObject({
   name: z.string(),
   avatarVariant: avatarVariantSchema.optional(),

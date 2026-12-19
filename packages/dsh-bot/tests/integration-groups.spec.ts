@@ -1,4 +1,8 @@
 import { engines } from '../src/host/groups/engines.js';
+import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
+import { ForgetRunner } from '../src/host/memory/forget-runner.js';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { need } from '../src/host/common/operations.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -17,7 +21,7 @@ import { groupContext, routeMembers, selectOnDemand } from '../src/host/groups/r
 import { groupDeliverySchema, groupKey, groupViewSchema, GROUP_ROOT_PRESET, type GroupMessage, type GroupRecord } from '../src/shared/groups.js';
 import { groupExportReviewStatus } from '../src/shared/group-export-review.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
-import { flowFixture } from './deepening/managed-flow-fixture.js';
+import { beta as memoryBeta, flowFixture } from './deepening/managed-flow-fixture.js';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
 import { getGroupWorkerBinding } from '../src/host/groups/worker-tool.js';
 import { beginMemberStep, cleanMember } from '../src/host/groups/cleanup-admission.js';
@@ -870,6 +874,19 @@ describe('group context and strict Remote boundary', () => {
     expect(result.text).toContain('This group has no implicit lead');
     expect(() => groupContext('g','t',[],msg('q','q'.repeat(10000)),[],[],1024)).toThrow();
   });
+  it('keeps evidence from every contributor when reports exceed the summary context', () => {
+    const msg = (id: string, text: string): GroupMessage => ({ id, text, turnId: 't', seq: 1, at: 0 });
+    const reports = [msg('one', 'FIRST ' + '测试'.repeat(5000)), msg('two', 'SECOND ' + '验证'.repeat(5000))];
+    const result = groupContext('g', 'leader', ['a', 'b'], msg('q', 'summarize'), [msg('old', 'older')], reports,
+      2048, undefined, false, undefined, undefined,
+      { reports: reports.map(m => ({ member: m.id, state: 'completed', outputId: m.id })) });
+    expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(2048);
+    expect(result.truncated).toBe(true);
+    expect(result.outputIds).toEqual(['one', 'two']);
+    expect(result.messageIds).toEqual(['q', 'one', 'two']);
+    expect(result.text).toContain('FIRST');
+    expect(result.text).toContain('SECOND');
+  });
   it('bounds turns and routes round robin to a stable next member', () => {
     const g = { mode: 'round-robin', nextMemberId: 'b' } as GroupRecord;
     const members = [{ id: 'a', order: 0, enabled: true },{ id: 'b', order: 1, enabled: true }] as Parameters<typeof routeMembers>[1];
@@ -944,6 +961,7 @@ describe('OpenMaus reusable team preferences and local routing', () => {
         expect(selectOnDemand(group, members, '数据库', [], undefined, true, 16).selected).toHaveLength(2);
         // No match: one first responder (group order) instead of fanning out to every member.
         expect(selectOnDemand(group, members, 'unknown', [], undefined, false, 1).selected.map(row => row.id)).toEqual([members[0]?.id]);
+        expect(() => selectOnDemand(group, members, '数据库', members.map(member => member.id), undefined, false, 1)).toThrow();
       } finally { await s.close(); }
     });
   });
@@ -2019,7 +2037,7 @@ describe('member management — durable intent, exact audience and safe removal'
   });
 });
 
-it.each(['native', 'stale-proof', 'removed', 'dsh-override'])('revalidates group engine grants before admission (%s)', mode =>
+it.each(['native', 'stale-proof', 'removed', 'dsh-override', 'private-skills'])('revalidates group engine grants before admission (%s)', mode =>
   withIntegrations(async f => {
     const s = await fixture(f);
     try {
@@ -2031,9 +2049,10 @@ it.each(['native', 'stale-proof', 'removed', 'dsh-override'])('revalidates group
           memberId, inherited: mode !== 'dsh-override', engine: 'opencode', scope: 'new-binding',
           writable: false, directory: f.root,
         }],
-        approved: () => mode === 'dsh-override', invalidate: async () => {}, close: async () => {},
+        approved: () => mode === 'dsh-override' || mode === 'private-skills', invalidate: async () => {}, close: async () => {},
       } as never);
-      const result = s.groups.send(key, {
+      if (mode === 'private-skills') f.registry.config.selfSkillBotIds = [alpha.botId];
+      const result = s.groups.sendOwner(key, {
         operationId: 'stale-1', text: 'Review my changes', expectedMembershipRevision: g.membershipRevision,
         memberIds: [memberId], ...(mode === 'native' ? {} : {
           engines: [{ engine: 'opencode' as const, memberId, scope: 'previous-binding', write: false, instructions: false }],
@@ -2050,3 +2069,138 @@ it.each(['native', 'stale-proof', 'removed', 'dsh-override'])('revalidates group
       }
     } finally { engines.delete(f.registry); await s.close(); }
   }));
+it.each([
+  { onDemand: true, count: 1, reason: 'no-match' },
+  { onDemand: false, count: 9, reason: 'disabled' },
+])('sends a plain message in a nine-member natural group with onDemand=$onDemand', ({ onDemand, count, reason }) => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    for (let index = 0; index < 7; index += 1)
+      f.bots.set(`extra-${index}`, { ...need(f.bots.get('alpha')), id: `extra-${index}`, name: `Extra ${index}` });
+    const members = [...f.bots.values()].map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
+    expect(members).toHaveLength(9);
+    const g = await s.groups.create({ operationId: 'natural-roster', name: 'A2H', members, mode: 'natural', onDemand, historyConfirmed: true });
+    const key = groupKey(g);
+    const turn = await s.groups.sendOwner(key, { operationId: 'send:natural-roster', expectedMembershipRevision: g.membershipRevision, text: '你好' });
+    expect(turn.orderedMemberIds).toHaveLength(count);
+    expect(turn.routing?.reason).toBe(reason);
+  } finally { await s.close(); }
+}));
+
+it.each([
+  { ownerExecutes: false, relay: false, pinned: false }, { ownerExecutes: false, relay: true, pinned: false },
+  { ownerExecutes: true, relay: false, pinned: false }, { ownerExecutes: false, relay: false, pinned: true },
+])(
+  'checks group workspace after private history recovery (owner executes: $ownerExecutes, relay: $relay, pinned: $pinned)', async ({ ownerExecutes, relay, pinned }) => {
+  const x = await flowFixture(), worker = ownerExecutes ? alpha : pinned ? memoryBeta : beta;
+  if (!pinned) x.current.set('beta', beta.botCreatedAt);
+  try {
+    const { kernel } = x.f;
+    const pin = pinned ? await x.f.beta.saveManual({ content: 'SAFE_MEMBER_PIN', pinned: true }) : undefined;
+    const version = pin && need(kernel.snapshot.versions.get(pin.id)).versionId;
+    const previews = new ForgetPreviews(kernel, async () => ({ sessionIds: ['old-main'], historyNodes: 1,
+      summaries: 0, copies: 0, pendingMessages: 0, conservative: true, rootInstructions: false, stamp: 1 }));
+    const runner = new ForgetRunner(kernel, previews, { drain: async () => {}, captureHeads: async () => [],
+      history: async () => [], copies: async () => {}, verifyInventory: async () => [] });
+    const preview = await previews.create({ memoryId: x.privateId, mode: 'version' });
+    const stopped = await runner.choose({ previewRevision: preview.previewRevision, choice: 'stop' });
+    const jobs = kernel.domain.table('forget_jobs'), job = need(jobs.get(stopped.id));
+    await jobs.put(job.id, { ...job, contextRecovery: { at: 5, sessions: [{ id: 'old-main', markerId: 'rebuilt' }], projections: [] } });
+    await runner.close();
+    expect(kernel.blocked).toBe(false);
+    expect(kernel.snapshot.forgotten.has(x.privateId)).toBe(true);
+    await withIntegrations(async f => {
+      if (pinned) f.bots.set('beta', { ...need(f.bots.get('beta')), createdAt: memoryBeta.botCreatedAt });
+      const s = await fixture(f), admission = new MemoryAdmission(f.ctx);
+      try {
+        admission.start(kernel);
+        const snapshot = (id: string, at: number) => {
+          const bot = f.bots.get(id); return bot?.createdAt === at ? bot : undefined;
+        };
+        Object.assign(f.registry, x.registry(), { memoryAdmission: admission, botSnapshot: snapshot, onboardingSnapshot: snapshot });
+        const file = join(f.root, 'workspace-probe.txt'), called: string[] = [];
+        for (const name of ['bash', 'glob', 'write', 'read', 'edit']) {
+          f.ctx.tools.register(defineTool({ name, description: 'workspace fixture', parameters: {},
+            output: { schema: { type: 'string' }, render: () => [] }, execute: async () => {
+              called.push(name);
+              if (name === 'write' || name === 'edit') await writeFile(file, name);
+              return name === 'read' ? readFile(file, 'utf8') : name;
+            } }));
+        }
+        const key = groupKey(pinned ? await s.groups.create({ operationId: 'pinned', name: 'Recovered',
+          members: [alpha, memoryBeta], mode: 'mention', historyConfirmed: true }) : await s.createGroup());
+        const memberId = need((await s.groups.view(key)).members.find(m => m.bot.botId === worker.botId)).id;
+        let workerError: unknown;
+        s.start.mockImplementation(async ({ childId, request }) => {
+          const { agent, value, scope } = f.createAgent(need(childId));
+          value.session = Session.create(agent.id, undefined, { version: 4, id: agent.id, createdAt: 6, origin: 'subagent',
+            isSeeded: false, parentSession: request.parent.session.id, agentPreset: request.agentPreset });
+          Object.assign(value, { inbox: { nextStep: [], nextTurn: [] }, inject: vi.fn(), cancel: vi.fn() });
+          await scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { value.ctx = ctx; } }).await();
+          bindings.set(agent, worker);
+          try {
+            const prompt = need(request.prompt[0]).text;
+            expect(prompt).not.toContain('PRIVATE_CANARY');
+            await f.ctx.serial(scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' });
+            admission.protect(agent);
+            protectDataFlow(agent, worker, f.registry);
+            // The desktop Host previews pinned memory before the first pre-step.
+            if (version) admission.observed(agent.session.id, [version]);
+            const root = request.parent.session.id;
+            const message = !relay ? createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] })
+              : createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: root },
+              content: [{ type: 'text', text: `Agent ${root} sent a message: ` }, { type: 'text', text: prompt }] });
+            const signal = new AbortController().signal;
+            const step = (messages: typeof message[], step: number) => f.ctx.waterfall(scopeTarget(agent, agent), 'agent/pre-step',
+              { agent, turn: 1, step, messages, signal }, async () => ({ kind: 'enter' as const, messages }));
+            const invoke = async (name: string, args: Record<string, unknown>, index: number, denied = false) => {
+              const input = index === 1 ? [message] : [];
+              expect((await step(input, index)).kind).toBe('enter');
+              const callId = ToolCallId(crypto.randomUUID()), encoded = JSON.stringify(args);
+              agent.session.append('step/start', { turn: 1, step: index });
+              for (const m of input) agent.session.append('user/message', m, { surfaceOp: 'append' });
+              agent.session.append('assistant/message', { turn: 1, step: index, stream: [], message: createAssistantMessage({
+                source: { provider: 'mock', model: 'mock' }, content: [{ type: 'tool-call', id: callId, name, arguments: encoded }],
+              }) }, { surfaceOp: 'append' });
+              const call = agent.session.append('tool/call', { turn: 1, step: index, name, callId, arguments: encoded });
+              const result = await agent.ctx.tools.execute({ agent, name, arguments: args, callId, signal });
+              expect(result.isError, JSON.stringify(result)).toBe(denied);
+              expect(admission.offersToolDuringCleanup(agent, name)).toBe(!denied);
+              agent.session.append('tool/result', { turn: 1, step: index, message: createToolResultMessage({ callId, isError: result.isError,
+                content: result.content }) }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+              return result.value;
+            };
+            expect(() => admission.assertToolAllowed({ agent, name: 'read', callId: 'forged' })).toThrow();
+            await invoke('bash', {}, 1, ownerExecutes);
+            if (!ownerExecutes) {
+              if (version) {
+                expect(new MemoryLineage(kernel).seen(agent.session.id)).toContain(version);
+                expect(kernel.domain.table('flow_sessions').get(agent.session.id)?.label.sourceVersions).toEqual([]);
+                expect(x.flow.label(agent.session.id).sourceVersions).toContain(version);
+              }
+              await invoke('glob', {}, 2);
+              await invoke('write', {}, 3);
+              expect(await invoke('read', {}, 4)).toBe('write');
+              await invoke('edit', {}, 5);
+              expect(await readFile(file, 'utf8')).toBe('edit');
+              expect(admission.offersToolDuringCleanup(agent, 'web_search')).toBe(false);
+            }
+            return { childId: need(childId), messageId: 'accepted', result: Promise.resolve({
+              output: [{ type: 'text', text: 'workspace result' }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
+          } catch (error) { workerError = error; throw error; }
+          finally { bindings.delete(agent); await scope.dispose(); }
+        });
+        const turn = await s.groups.sendOwner(key, { operationId: 'workspace', expectedMembershipRevision: 1,
+          memberIds: [memberId], text: 'Inspect the shared project' });
+        await s.groups.waitForTurn(turn.id);
+        if (workerError) throw workerError;
+        expect(s.start).toHaveBeenCalledOnce();
+        expect(called).toEqual(ownerExecutes ? [] : ['bash', 'glob', 'write', 'read', 'edit']);
+        if (!ownerExecutes) {
+          expect(s.domain.table('deliveries').get(`${turn.id}:0`)?.reasonCode).toBe('export-approval-required');
+          expect((await s.groups.view(key)).messages.some(m => m.text === 'workspace result')).toBe(false);
+        }
+      } finally { await s.close(); await admission.close(); }
+    });
+  } finally { await x.close(); }
+});

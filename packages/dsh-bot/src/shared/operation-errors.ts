@@ -23,9 +23,13 @@ export const OPERATION_CODES = {
   'memory-text-required': 'dsh-bot/memory-text-required',
   'relay-topic-required': 'dsh-bot/relay-topic-required',
   'guest-ambiguous': 'dsh-bot/guest-ambiguous',
+  'leader-unavailable': 'dsh-bot/leader-unavailable',
   'guest-unavailable': 'dsh-bot/guest-unavailable',
   'guest-changed': 'dsh-bot/guest-changed',
   'group-data-blocked': 'dsh-bot/group-data-blocked',
+  'dispatch-recipient-unconfirmed': 'dsh-bot/dispatch-recipient-unconfirmed',
+  'dispatch-task-unconfirmed': 'dsh-bot/dispatch-task-unconfirmed',
+  'dispatch-material-unapproved': 'dsh-bot/dispatch-material-unapproved',
   'group-export-preference-failed': 'dsh-bot/group-export-preference-failed',
   'group-export-sent-receipt-failed': 'dsh-bot/group-export-sent-receipt-failed',
 } as const;

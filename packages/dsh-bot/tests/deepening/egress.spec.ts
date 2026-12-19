@@ -139,7 +139,7 @@ describe('I40 checker admission/dispatch contract (concrete outlets are B6b)', (
         pendingMessages: 0, conservative: false, rootInstructions: false, stamp: 1,
       }));
       const runner = new ForgetRunner(f.kernel, previews, {
-        drain: async () => {}, history: async () => [], copies: async () => {}, verifyInventory: async () => [],
+        drain: async () => {}, captureHeads: async () => [], history: async () => [], copies: async () => {}, verifyInventory: async () => [],
       });
       const preview = await previews.create({ memoryId: privateOrigId, mode: 'related' });
       expect(preview.targets).toContain(promotedId);

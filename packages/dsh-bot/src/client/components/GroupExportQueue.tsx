@@ -54,6 +54,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
   const [list, setList] = useState<ReviewList>(), [showLater, setShowLater] = useState(false), [busy, setBusy] = useState(false);
   const [batchSending, setBatchSending] = useState(false);
   const [announcement, setAnnouncement] = useState('');
+  const [confirmClear, setConfirmClear] = useState<string[]>();
   const [staleResult, setStaleResult] = useState<StaleResult>();
   const lock = useRef(false), alive = useRef(true), region = useRef<HTMLElement>(null), autoOpenedTurn = useRef<string>(), listId = useId();
   const currentView = useRef(view); currentView.current = view;
@@ -87,7 +88,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       return { ...item, delivery: row, receipt: 'rejected' as const };
     return item;
   };
-  const receiptRows = Object.values(items).map(reconciled).filter(item => statuses.get(item.delivery.id) !== 'pending'
+  const receiptRows = Object.values(items).map(reconciled).filter(item => currentDeliveries.get(item.delivery.id)?.reasonCode !== 'export-closed' && statuses.get(item.delivery.id) !== 'pending'
     && (finished(item.receipt) || item.receipt === 'uncertain' || item.receipt === 'changed'));
   const clearableReceipts = receiptRows.filter(item => finished(item.receipt) || item.receipt === 'changed');
   const rows = [...pendingRows, ...receiptRows.map(item => item.delivery)];
@@ -223,6 +224,48 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       if (document.activeElement === trigger || document.activeElement === document.body) focusReceipt(delivery.id);
     }); } }
   };
+  // A confirmation covers exactly the visible group's original delivery revisions,
+  // including deferred rounds. Never reuse a send token, or retry an uncertain send.
+  const clearable = pending.filter(row => row.exportFlowId && row.revision && current(row).receipt !== 'uncertain');
+  useEffect(() => {
+    if (!pendingCount || view.group.archived) setConfirmClear(undefined);
+  }, [pendingCount, view.group.archived]);
+  const clearPending = async () => {
+    if (lock.current || !confirmClear || view.group.archived) return;
+    lock.current = true;
+    setBusy(true);
+    setAnnouncement('');
+    const removed = new Set<string>();
+    const targets = new Set(confirmClear);
+    try {
+      for (const candidate of clearable) {
+        if (!alive.current) break;
+        const original = identity(candidate, view.group.membershipRevision);
+        if (!targets.has(original)) continue;
+        const latest = currentView.current;
+        const row = latest.deliveries.find(d => d.id === candidate.id);
+        if (latest.group.archived || latest.group.id !== key.groupId || latest.group.createdAt !== key.groupCreatedAt ||
+            !row?.revision || identity(row, latest.group.membershipRevision) !== original ||
+            groupExportReviewStatus(latest.group, latest.turns.find(t => t.id === row.turnId), row) !== 'pending') continue;
+        try {
+          unwrapGroup(await actions.remote().discardExport(key, row.id, row.revision));
+          removed.add(row.id);
+        } catch {
+          // Refresh the host receipt, without replaying any decision.
+        }
+      }
+      await refresh();
+    } finally {
+      lock.current = false;
+      if (alive.current) {
+        setBusy(false);
+        setConfirmClear(undefined);
+        setItems(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !removed.has(id))));
+        setList(undefined);
+        if (removed.size !== targets.size) setAnnouncement(t('groups.export.clearIncomplete', { count: targets.size - removed.size }));
+      }
+    }
+  };
   const closeStale = async () => {
     if (lock.current || view.group.archived || !staleCount) return;
     const trigger = document.activeElement;
@@ -256,7 +299,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
   }));
   // biome-ignore lint/correctness/useExhaustiveDependencies: Only turn/candidate identity gates auto-open so unrelated parent re-renders never cancel the timer.
   useEffect(() => {
-    if (!autoPreviewLatest || view.group.archived || hasOpenPending || !latestTurnId) return;
+    if (!autoPreviewLatest || confirmClear || view.group.archived || hasOpenPending || !latestTurnId) return;
     if (autoOpenedTurn.current === latestTurnId) return;
     const candidates = candidatesFor(latestTurnId);
     if (!candidates.length || lock.current) return;
@@ -266,7 +309,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       void reviewRound(candidates, 1);
     }, 0);
     return () => clearTimeout(timer);
-  }, [autoPreviewLatest, view.group.archived, hasOpenPending, latestTurnId, latestCandidateKey]);
+  }, [autoPreviewLatest, view.group.archived, hasOpenPending, latestTurnId, latestCandidateKey, confirmClear]);
   if (!rows.length && !staleCount && !staleResult) return null;
   const turns = [...new Set(listed.map(row => row.turnId))];
   const outsideCount = list ? pendingRows.filter(row => !list.ids.includes(row.id) && !finished(current(row).receipt)).length : 0;
@@ -282,26 +325,38 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
   return <section ref={region} tabIndex={-1} className={styles.exportQueue} aria-label={t('groups.export.queue')} data-group-export-queue={view.group.id}>
     {rows.length > 0 && <>
       <div className={styles.exportQueueHeader} data-export-queue-header="">
-        <button type="button" className={styles.exportQueueToggle} data-export-queue-toggle="" aria-expanded={Boolean(list)} aria-controls={listId} disabled={busy}
+        <button type="button" className={styles.exportQueueToggle} data-export-queue-toggle="" aria-expanded={Boolean(list && !confirmClear)} aria-controls={listId} disabled={busy}
           onClick={() => {
-            if (list) setList(undefined);
+            setConfirmClear(undefined);
+            if (confirmClear) return;
+            if (list) { autoOpenedTurn.current = latestTurnId; setList(undefined); }
             else if (autoPreviewLatest && latestBatch.length > 0 && latestBatch.length === pendingCount) void reviewRound(latestBatch, 1);
             else openAll();
           }}>{queueLabel}</button>
-        {!list && batchButton(latestBatch)}
-        {list && outsideCount > 0 && <button type="button" className={styles.exportQueuePill} data-other-replies="" disabled={busy} onClick={openAll}>{t('groups.export.showOtherPending', { count: outsideCount })}</button>}
+        {!list && !confirmClear && batchButton(latestBatch)}
+        {list && !confirmClear && outsideCount > 0 && <button type="button" className={styles.exportQueuePill} data-other-replies="" disabled={busy} onClick={openAll}>{t('groups.export.showOtherPending', { count: outsideCount })}</button>}
+        {!confirmClear && clearable.length > 0 && !view.group.archived && <button type="button" className={styles.exportSecondaryBtn}
+          data-clear-pending="" disabled={busy} onClick={() => {
+            autoOpenedTurn.current = latestTurnId;
+            setConfirmClear(clearable.map(row => identity(row, view.group.membershipRevision)));
+          }}>{t('groups.export.clearPending', { count: clearable.length })}</button>}
       </div>
+      {confirmClear && <fieldset className={styles.exportPolicyConfirm} disabled={busy || view.group.archived}>
+        <p>{t('groups.export.clearPrompt', { count: confirmClear.length })}</p>
+        <button type="button" className={styles.exportSecondaryBtn} onClick={() => setConfirmClear(undefined)}>{t('groups.export.policyCancel')}</button>
+        <button type="button" className={styles.exportSecondaryBtn} data-confirm-clear-pending="" onClick={() => { void clearPending(); }}>{t('groups.export.confirmClear')}</button>
+      </fieldset>}
       <span tabIndex={-1} role="status" aria-live="polite" data-export-batch-summary="" className={announcement ? styles.exportQueueSummary : styles.srOnly}>{announcement}</span>
     </>}
     {staleCount > 0 && <div className={styles.exportQueueExpired} data-group-expired-exports="" data-expired-count={staleCount}>
       <div className={styles.exportQueueExpiredCopy}><strong>{t('groups.export.expiredCount', { count: staleCount })}</strong><p>{t('groups.export.expiredReason')}</p></div>
       <button type="button" className={styles.exportSecondaryBtn} data-close-stale-exports="" disabled={busy || view.group.archived} onClick={() => { void closeStale(); }}>{t('groups.export.closeExpired')}</button>
     </div>}
-    {staleResult && <p tabIndex={-1} role={typeof staleResult === 'string' ? 'alert' : 'status'} data-stale-exports-result=""
+    {staleResult && <div className={styles.exportQueueHeader}><p tabIndex={-1} role={typeof staleResult === 'string' ? 'alert' : 'status'} data-stale-exports-result=""
       data-closed-count={typeof staleResult === 'string' ? undefined : staleResult.closed}>
       {typeof staleResult === 'string' ? t(`groups.export.closeExpiredResult.${staleResult}`) : t('groups.export.closeExpiredResult.closed', { count: staleResult.closed })}
-    </p>}
-    {list && listed.length > 0 && <div id={listId} className={styles.exportQueueList}>
+    </p><button type="button" className={styles.exportSecondaryBtn} onClick={() => setStaleResult(undefined)}>{t('groups.close')}</button></div>}
+    {!confirmClear && list && listed.length > 0 && <div id={listId} className={styles.exportQueueList}>
       {showMemberHint && <p className={styles.exportQueueMeta}>{t('groups.export.batchHint')}</p>}
       {turns.map(turnId => {
         const turn = turnsById.get(turnId);
@@ -387,7 +442,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
       })}
       {laterCount > 0 && <button type="button" className={`${styles.exportSecondaryBtn} ${styles.exportQueueLaterBtn}`} onClick={() => setShowLater(value => !value)}>{t(showLater ? 'groups.export.hideLater' : 'groups.export.showLater', { count: laterCount })}</button>}
     </div>}
-    {list && rows.length > 0 && (Boolean(batchPreview) || clearableReceipts.length > 0) && <div className={styles.exportQueueActions}>
+    {!confirmClear && list && rows.length > 0 && (Boolean(batchPreview) || clearableReceipts.length > 0) && <div className={styles.exportQueueActions}>
       {batchPreview && <>
         <button type="button" className={styles.exportPrimaryBtn} data-send-selection={selected.length} disabled={busy || view.group.archived} onClick={() => { void decide(selected, true); }}>
           {t(batchSending ? 'groups.export.batchSending' : 'groups.export.sendSelection', { count: selected.length, group: batchPreview.groupName, readers: batchPreview.recipients.length })}</button>

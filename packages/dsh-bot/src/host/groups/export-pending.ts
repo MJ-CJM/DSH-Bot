@@ -1,7 +1,20 @@
-import type { GroupRecord, GroupTurn } from '../../shared/groups.js';
+import type { GroupDelivery, GroupRecord, GroupTurn } from '../../shared/groups.js';
 import { groupExportReviewStatus } from '../../shared/group-export-review.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import type { GroupState } from './state.js';
+
+/** Old cancellations may leave only {id,state} and an obsolete delivery pointer.
+ * Resolve those in the view only. A digest can mean an approval was consumed,
+ * and a timestamp can mean a recoverable rejection. Neither is a legacy stub. */
+export function projectExportReview(state: GroupState, delivery: GroupDelivery): GroupDelivery {
+  const id = delivery.exportFlowId;
+  if (!id || delivery.state !== 'failed' || delivery.reasonCode !== 'export-approval-required' ||
+      delivery.outputMessageId || delivery.outputSeq !== undefined || delivery.answeredAt !== undefined) return delivery;
+  const row = state.registry.memoryKernel?.domain.table('flows').get(id);
+  if (row?.id !== id || row.state !== 'cancelled' || row.envelope || row.envelopeDigest ||
+      row.grantUse || row.redactedAt !== undefined) return delivery;
+  return { ...delivery, reasonCode: 'export-closed', exportFlowId: undefined };
+}
 
 /** A missing count means the queue couldn't be checked. A group without any
  * eligible deliveries is empty even when the optional memory service is off. */

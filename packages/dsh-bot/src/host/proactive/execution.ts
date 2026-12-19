@@ -440,6 +440,8 @@ export class DirectExecution {
 				signal,
 				setup: async (agentCtx) => {
           const trial = work.methodTrial;
+          if (trial && this.ctx.dshBots.config.selfSkillBotIds?.includes(bot.id))
+            throw new Error('External evaluation methods are disabled for private-skill Bots');
           if (trial) await agentCtx.effect(() => registerMethodSkill(agentCtx, trial), 'dsh-bot: evaluation skill');
 					await agentCtx.effect(() => {
 						const restrict = agentCtx.tools.restrict({ allow: [] });

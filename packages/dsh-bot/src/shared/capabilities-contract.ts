@@ -9,6 +9,9 @@ import { rootInstructionsSchema } from './memory-forget.js';
 import { botKeySchema } from './identity.js';
 import { nativeDirectorySchema } from './schema.js';
 export const skillName = z.string().regex(/^[a-z][a-z0-9-]{0,63}$/);
+// Existing local files keep the legacy name rules. Verified private skills
+// can also use the signed store's longer names.
+const ownedName = z.union([skillName, z.string().regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).max(80)]);
 export const directoryAccessSchema = z.enum(['writable', 'needsGrant', 'readOnly', 'unsupported', 'unknown']);
 export type DirectoryAccess = z.infer<typeof directoryAccessSchema>;
 export const capabilityRequest = z.discriminatedUnion('action', [
@@ -23,6 +26,8 @@ export const capabilityRequest = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('models') }),
   z.strictObject({ action: z.literal('modelInfo'), provider: z.string().min(1), model: z.string().min(1) }),
   z.strictObject({ action: z.literal('workspace'), bot: botKeySchema }),
+  z.strictObject({ action: z.literal('ownedSkills'), bot: botKeySchema }),
+  z.strictObject({ action: z.literal('previewSkill'), bot: botKeySchema, name: ownedName }),
   z.strictObject({ action: z.literal('inspect'), bot: botKeySchema }),
   z.strictObject({ action: z.literal('freshConversation'), bot: botKeySchema, expectedSessionId: z.string().min(1).nullable() }),
   z.strictObject({ action: z.literal('directoryAccess'), bot: botKeySchema, sessionId: z.string().min(1), expectedCwd: nativeDirectorySchema }),
@@ -56,8 +61,11 @@ export const capabilityResult = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('conversation'), sessionId: z.string().min(1) }),
   z.object({ kind: z.literal('directoryAccess'), sessionId: z.string().min(1), cwd: nativeDirectorySchema, access: directoryAccessSchema }),
   z.object({ kind: z.literal('workingDirectory'), sessionId: z.string().min(1), cwd: nativeDirectorySchema }),
+  z.object({ kind: z.literal('ownedSkills'), readOnly: z.boolean(),
+    items: z.array(z.object({ name: ownedName, description: z.string().optional() })) }),
+  z.object({ kind: z.literal('previewSkill'), name: ownedName, content: z.string().max(65536) }),
   z.object({ kind: z.literal('inspect'), mainSessionId: z.string().optional(), dataFlow: dataFlowDiagnosticSchema.default({ state: 'unknown', reasons: ['unavailable'] }), platform: platformSchema, online: z.boolean(), skillsAvailable: z.boolean(), skills: z.array(z.object({ name: z.string(), description: z.string(), provider: z.string() })),
-    ownSkills: z.array(skillName), tools: z.array(z.string()), extraDirs: z.array(z.string()) }),
+    ownSkills: z.array(ownedName), privateSkills: z.boolean().optional(), tools: z.array(z.string()), extraDirs: z.array(z.string()) }),
   z.object({ kind: z.literal('skill'), name: skillName, content: z.string().optional(), hash: z.string().nullable() }),
   z.object({ kind: z.literal('removed') }),
 ]);

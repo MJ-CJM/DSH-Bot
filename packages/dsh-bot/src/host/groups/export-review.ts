@@ -1,3 +1,4 @@
+import { recordReview } from './task-records.js';
 import { relayPreview, rememberRelay, usesPrivateActivity } from './relay-approval.js';
 import { permitGroupEnvelope, type GroupPermit } from './cleanup-admission.js';
 import { assertRelayMember, releaseRelayAnswer } from './relay-answer.js';
@@ -19,10 +20,15 @@ import { sameBot, sameGroupReaders } from './model.js';
 /** Final replies are already outside the native turn. Owner review authorizes only
  * this stored copy; it does not alter native approval policy or memory readers. */
 export class GroupExportReview {
-  constructor(private state: GroupState, private roots: GroupRoots, private resumeRelay: (t: GroupTurn) => void) {}
+  constructor(private state: GroupState, private roots: GroupRoots, private resumeRelay: (t: GroupTurn) => void,
+    private resumeLeader?: (t: GroupTurn) => Promise<boolean>) {}
   private async settle(turnId: string) {
     const t = need(this.state.table('turns').get(turnId));
     if (['accepted', 'running', 'cancelled', 'paused'].includes(t.state)) return;
+    if (t.leaderMemberId && t.state === 'partial' && await this.resumeLeader?.(t)) {
+      this.resumeRelay(t);
+      return;
+    }
     const rows = this.state.deliveries(turnId);
     const failed = rows.some(d => d.state === 'failed' &&
       !(d.reasonCode === 'export-rejected' && d.stopReason === 'completed'));
@@ -134,6 +140,7 @@ export class GroupExportReview {
       try { await flow.rejectReview(d.exportFlowId); }
       catch { throw new OperationError('recovery-needed'); }
       await this.state.putDelivery({ ...d, reasonCode: 'export-rejected', exportFlowId: undefined });
+      await recordReview(this.state,key,turn.id,d.id,false);
       await this.settleAfterDecision(turn.id);
       return true;
     });
@@ -174,6 +181,7 @@ export class GroupExportReview {
       if (!allow) {
         await p.flow.rejectReview(need(p.d.exportFlowId));
         await this.state.putDelivery({ ...p.d, reasonCode: 'export-rejected', exportFlowId: undefined });
+        await recordReview(this.state,key,p.t.id,p.d.id,false);
         await this.settleAfterDecision(p.t.id);
         return true;
       }
@@ -254,6 +262,7 @@ export class GroupExportReview {
       } catch {
         throw new OperationError('group-export-sent-receipt-failed');
       }
+      await recordReview(this.state,key,p.t.id,p.d.id,true);
       try {
         if (saveRelay) await rememberRelay(this.state, p.g, p.t, p.d, allow === 'relay-tools');
         if (allow === 'always') {

@@ -6,7 +6,7 @@ import { addressedPeerTask } from '../supergroup/peer-task.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { registerWorkerCapability } from '../groups/worker-capabilities.js';
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
-import { messageToolInputSchema, type MessageToolInput } from '../../shared/messaging.js';
+import { messageToolInputSchema, retainedHistoryMessageInput, type MessageToolInput } from '../../shared/messaging.js';
 import { digest, OperationError } from '../common/operations.js';
 import { getBotBinding } from '../bot-context.js';
 import { invocation } from './safety.js';
@@ -77,7 +77,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
       const targets = typeof target === 'string' ? [] : [{ botId: target.botId, botCreatedAt: target.botCreatedAt }];
       if (requiresScopedExchange(registry.memoryKernel) && input.action === 'send') scopedOnly.add(exec);
       proposals.set(exec, { digest: await stamp(input, exec, target), targets });
-      if (input.action === 'list' || input.action === 'result' || input.action === 'query') return decision;
+      if (input.action === 'list' || input.action === 'result' || input.action === 'query' ||
+          registry.memoryAdmission?.restrictsHistory && retainedHistoryMessageInput(input)) return decision;
       // Checked collaborative execution or exact managed egress handles the ordinary data permission.
       // Return the upstream decision unchanged so host policy can still require a native approval.
       const ordinary = input.action === 'reply' || input.priority === 'normal';
@@ -128,6 +129,15 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
         const input = await read(exec), target = await scope(input);
         if (proposals.get(exec)?.digest !== await stamp(input, exec, target)) throw new OperationError('conflict');
         const external = typeof target !== 'string' ? target.route : undefined;
+        if (registry.memoryAdmission?.restrictsHistory && input.action !== 'list') {
+          const retained = retainedHistoryMessageInput(input), supergroup = registry.supergroup;
+          if (retained?.action !== 'send' || !supergroup || getScopedCollaborationBinding(agent))
+            throw new OperationError('approval-denied');
+          // The proposed message body is never sent. The native dispatch service projects
+          // only the task that the user addressed to this exact recipient in the current turn.
+          const result = await supergroup.dispatchAddressedMessage(agent, retained.to, exec.signal);
+          return JSON.parse(JSON.stringify(result));
+        }
         const humanId = input.action === 'query' ? current().provenance(agent).userMessageId : undefined;
         if (input.action === 'query') {
           if (!humanId) throw new OperationError('approval-denied');

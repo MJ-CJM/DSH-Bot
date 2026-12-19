@@ -133,10 +133,10 @@ describe('built bundle contract', () => {
       requests.push(id);
       if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitives;
       if (id === '@deepseek-ai/dsh-client-ui-input-trigger/client') return inputTrigger;
-      if (!['@deepseek-ai/cordis', 'react', 'react/jsx-runtime', 'zod'].includes(id)) throw new Error(`Unexpected platform import: ${id}`);
+      if (!['@deepseek-ai/cordis', 'react', 'react-dom', 'react/jsx-runtime', 'zod'].includes(id)) throw new Error(`Unexpected platform import: ${id}`);
       return require(id);
     });
-    expect([...new Set(requests)].sort()).toEqual(['@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-input-trigger/client', '@deepseek-ai/dsh-client-ui-primitives', 'react', 'react/jsx-runtime', 'zod']);
+    expect([...new Set(requests)].sort()).toEqual(['@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-input-trigger/client', '@deepseek-ai/dsh-client-ui-primitives', 'react', 'react-dom', 'react/jsx-runtime', 'zod']);
     expect(plugin?.inject).toEqual(['slots', 'locale', 'remote', 'uiWorkspace', 'workspaces', 'sessions', 'layout']);
     expect(typeof plugin?.apply).toBe('function');
   });
@@ -212,6 +212,7 @@ describe('built bundle contract', () => {
         'bot_dispatch_agent.description', 'bot_dispatch_agent.project',
         'bot_follow_up.approval', 'bot_follow_up.description', 'bot_follow_up.guidance',
         'bot_group_recall.description', 'bot_group_recall.guidance',
+        'bot_harmony_verify.action', 'bot_harmony_verify.description', 'bot_harmony_verify.leader', 'bot_harmony_verify.workerWorkspace',
         'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.defaultCwdPreview', 'bot_manage.approval.delete',
         'bot_manage.approval.deleteMemories', 'bot_manage.approval.keepMemories', 'bot_manage.approval.personaPreview',
         'bot_manage.approval.selfDelete', 'bot_manage.approval.selfUpdate', 'bot_manage.approval.update',
@@ -220,8 +221,9 @@ describe('built bundle contract', () => {
         'bot_supergroup.collaborationGuidance', 'bot_supergroup.collaborationRevoked', 'bot_supergroup.description', 'bot_supergroup.identity', 'bot_supergroup.instructions',
         'bot_supergroup.messageDraftInstructions', 'bot_supergroup.messageEmptyReply', 'bot_supergroup.messageFailed', 'bot_supergroup.messageNotified', 'bot_supergroup.messageReceiverInstructions',
         'bot_supergroup.scope', 'bot_supergroup.taskQuestion', 'bot_supergroup.textToolBoundary', 'bot_supergroup.unadmittedInput',
-        'dataFlow.export.approval', 'dataFlow.message.approval', 'group_message.approvalGuidance', 'group_message.description', 'group_message.expertGuidance', 'list_agents.scopedGuidance', 'schedule.guidance', 'subagent.callerGuidance', 'subagent.rootGuidance', 'subagent.workspaceGuidance', 'workspace.grantGuidance',
-      ]);
+        'dataFlow.export.approval', 'dataFlow.message.approval', 'group_message.approvalGuidance', 'group_message.description', 'group_message.expertGuidance', 'group_message.leader', 'group_message.plan', 'group_message.planHeld', 'group_message.planRejected', 'group_message.record', 'list_agents.scopedGuidance', 'schedule.guidance', 'subagent.callerGuidance', 'subagent.rootGuidance', 'subagent.workspaceGuidance', 'workspace.grantGuidance',
+        'bot_supergroup.assignmentDraft', 'bot_supergroup.assignmentWorker', 'bot_supergroup.assignmentWorkspace', 'bot_supergroup.dispatchMaterialUnapproved', 'bot_supergroup.dispatchMemberUnavailable', 'bot_supergroup.dispatchRecipientUnconfirmed', 'bot_supergroup.dispatchTaskUnconfirmed', 'bot_supergroup.leaderDispatchInstructions', 'bot_supergroup.leaderWorkspace', 'bot_supergroup.retainedHistoryToolRestriction', 'bot_supergroup.teamGoalUnconfirmed', 'bot_supergroup.workspaceToolBoundary',
+      ].sort());
       for (const value of Object.values(dictionary)) expect(value.trim()).not.toBe('');
     }
     for (const key of Object.keys(en.tools) as Array<keyof typeof en.tools>) {
@@ -355,7 +357,7 @@ describe('built bundle contract', () => {
         'dshBot.collaboration/board', 'dshBot.collaboration/createTask', 'dshBot.collaboration/ensure', 'dshBot.collaboration/updateTask',
         'dshBot.connectors/applyIdle', 'dshBot.connectors/catalog', 'dshBot.connectors/importLegacy', 'dshBot.connectors/saveAssignment',
           'dshBot.connectors/saveDefinition',
-        'dshBot.groups/inspectEngine', 'dshBot.groups/setConcurrency', 'dshBot.groups/setReplyMode', 'dshBot.groups/setWorkingDirectory',
+        'dshBot.groups/inspectEngine', 'dshBot.groups/setConcurrency', 'dshBot.groups/setReplyMode', 'dshBot.groups/setWorkingDirectory', 'dshBot.groups/taskDetails', 'dshBot.groups/adjustTask',
         'dshBot.groups/getExportApprovalSettings', 'dshBot.groups/setExportApproval',
         'dshBot.groups/getRelayDetails', 'dshBot.groups/reviewExport', 'dshBot.groups/decideExport', 'dshBot.groups/discardExport', 'dshBot.groups/closeStaleExports', 'dshBot.groups/revokeExport', 'dshBot.groups/revokeRelayApproval', 'dshBot.groups/teamList', 'dshBot.groups/teamCapture', 'dshBot.groups/teamSave', 'dshBot.groups/teamRemove', 'dshBot.groups/teamPreview', 'dshBot.groups/teamApply', 'dshBot.groups/teamApplyMembers', 'dshBot.groups/editMembers', 'dshBot.groups/getMemberEditResult',
         'dshBot.groups/archive', 'dshBot.groups/cancel', 'dshBot.groups/continueTurn', 'dshBot.groups/create', 'dshBot.groups/deleteGroup', 'dshBot.groups/edit', 'dshBot.groups/list', 'dshBot.groups/markRead',

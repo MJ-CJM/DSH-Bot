@@ -1894,3 +1894,14 @@
   .workspace .modelChoice .modelIcon { display: block; }
   .workspace .modelChoice .modelTriggerLabel { display: none; }
 }
+/* The native rail counts setup turns. Replace its marks only inside a mounted
+   group chat with its own task index. The native view stays available. */
+[data-conversation-content]:has(> [data-group-task-nav="tasks"]) [data-slot="conversation.view"] nav[aria-label]:has(button[data-index]) {
+  visibility: hidden;
+  pointer-events: none;
+}
+.workspaceMessage[data-workspace-group-turn] { scroll-margin-block-start: 24px; }
+.workspaceMessage:focus { outline: none; }
+.workspaceMessage:focus .userMessage .messageContent {
+  box-shadow: 0 0 0 2px var(--dsw-alias-state-business-primary);
+}

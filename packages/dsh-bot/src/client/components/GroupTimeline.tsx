@@ -19,7 +19,7 @@ import styles from '../styles/groups.module.css';
 import type { GroupActions } from '../groups-state.js';
 import { exportStatusKey, GroupTurnAttention, turnExportStatus } from './GroupExportReview.js';
 import { GroupExportQueueLink } from './GroupExportQueue.js';
-import { GroupReplyTools, useGroupReplyFold } from './GroupReplyFolds.js';
+import { GroupReplyTools, useGroupReplyFold, useProcessVisible } from './GroupReplyFolds.js';
 import { autoFoldLongReplies, type RoundReplyFolds } from '../group-reply-folds.js';
 import type { ComponentProps } from 'react';
 type Message = GroupView['messages'][number];
@@ -156,8 +156,15 @@ export function answersOwnQuestion(message: Message, turn: Turn | undefined): bo
   return message.authorKind === 'bot' && Boolean(turn && message.replyTo && message.replyTo === turn.inputMessageId);
 }
 
-export function PublishedGroupMessage({ round, autoFold, ...props }: ComponentProps<typeof GroupMessageCard> & { round?: RoundReplyFolds; autoFold: boolean }) {
+export function coordinationDetail(turn: Turn | undefined, message: Message, deliveries: GroupView['deliveries']) {
+  return Boolean(turn?.leaderMemberId && message.authorKind === 'bot' &&
+    !deliveries.some(d => d.turnId === turn.id && d.memberId === turn.leaderMemberId && d.outputMessageId === message.id));
+}
+
+export function PublishedGroupMessage({ round, autoFold, detail, ...props }: ComponentProps<typeof GroupMessageCard> & { round?: RoundReplyFolds; autoFold: boolean; detail?: boolean }) {
+  const show = useProcessVisible(round);
   const fold = useGroupReplyFold(round, props.message, autoFold);
+  if (round && detail && !show) return null;
   return <GroupMessageCard {...props} fold={fold} />;
 }
 
@@ -192,12 +199,12 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
         const round = actions?.replyFolds?.forTurn(group, turn, message.turnId || message.id);
         return <div key={message.id}>
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="before" t={t} />
-          <PublishedGroupMessage round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
+          <PublishedGroupMessage detail={coordinationDetail(turn, message, view.deliveries)} round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
             quoted={message.replyTo ? byId.get(message.replyTo) : undefined} hideQuote={answersOwnQuestion(message, turn)} labels={labels} onReply={onReply}
             onOpenSession={onOpenSession} onOpenAttachment={onOpenAttachment} onPreviewAttachment={onPreviewAttachment} t={t} />
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="after" t={t} />
           {turn?.guestQuestion && turn.inputMessageId === message.id && <p role="status">{guestQuestionStatus(view, turn, t)}</p>}
-          {round && turn?.inputMessageId === message.id && <GroupReplyTools round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
+          {round && turn?.inputMessageId === message.id && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
             messages={messages} deliveries={view.deliveries} t={t} />}
         </div>;
       })}
@@ -211,7 +218,7 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
         return <section key={turn.id} className={styles.turn} data-group-turn={turn.id} aria-label={t('groups.turns')}>
           <button type="button" className={styles.turnSummary} aria-expanded={open} onClick={() => onExpand(turn.id, !open)}>
             <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-            <span data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.orderedMemberIds.length, state: t(exportState ?? `groups.${turn.state}`) })}</span>
+            <span data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.leaderMemberId ? new Set(deliveries.map(row => row.memberId)).size : turn.orderedMemberIds.length, state: t(exportState ?? `groups.${turn.state}`) })}</span>
             <GroupTurnAttention group={view.group} turn={turn} deliveries={deliveries} t={t} />
           </button>
           {turn.memoryStatusOnly && <p role="status">{t('groups.memoryStatus.summary', groupMemoryWriteCounts(deliveries))}</p>}

@@ -1,3 +1,4 @@
+import { privateRead, rememberAsset } from '../owned-skills/privacy.js';
 import type { BotKey } from '../../shared/identity.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { MemoryKernel } from './op-log.js';
@@ -22,7 +23,7 @@ export function nextDayBoundary(now: number, timeZone: string): number {
 }
 /** Sync provider reads only the published projection. No file, network, timer or model activity. */
 export function memoryContext(kernel: MemoryKernel, owner: BotKey, policy: ContextPolicy, injectLimit: number,
-  clock = Date.now, observed: (ids: string[]) => void = () => {}, audience?: () => readonly BotKey[] | undefined) {
+  clock = Date.now, observed: (ids: string[]) => void = () => {}, audience?: () => readonly BotKey[] | undefined, privateOnly = false) {
   let cached: { key: string; from: number; until: number; text: string; ids: string[] } | undefined;
   return (include?: (versionId: string) => boolean) => {
     kernel.assertReadable();
@@ -33,7 +34,7 @@ export function memoryContext(kernel: MemoryKernel, owner: BotKey, policy: Conte
     let until = nextDayBoundary(now, kernel.scope.quotaTimeZone);
     const view = temporalView(kernel, { at: now }), all = view.facts;
     until = Math.min(until, view.boundary);
-    const facts = adjudicate(all, now, owner).filter(f => f.state === 'active' && (!include || include(f.version.versionId)) &&
+    const facts = adjudicate(all, now, owner).filter(f => f.state === 'active' && (!privateOnly || privateRead(f.version, owner)) && (!include || include(f.version.versionId)) &&
       (!readers || readers.every(reader => canReadLabel(f.version.labels, reader))));
     // Future/expired entries must also invalidate the cache at their validity boundary.
     for (const { version, payload: p } of all) {
@@ -43,6 +44,7 @@ export function memoryContext(kernel: MemoryKernel, owner: BotKey, policy: Conte
         if (expiry > now) until = Math.min(until, expiry);
       }
     }
+    if (privateOnly) for (const {payload} of facts) rememberAsset(kernel, owner, payload.content);
     const rows = facts.map(({ version: v, payload: p }) => ({ id: v.versionId, scope: v.scope, kind: v.kind,
       sortId: p.legacy?.id ?? v.memoryId, pinned: p.legacy?.pinned ?? false, at: p.legacy?.updatedAt ?? v.recordedAt,
       eventAt: p.valid.from ?? v.recordedAt,
@@ -81,12 +83,13 @@ export function memoryContext(kernel: MemoryKernel, owner: BotKey, policy: Conte
 }
 export function registerMemoryContext(agent: Agent, owner: BotKey, kernel: MemoryKernel, admission: MemoryAdmission,
   policy: ContextPolicy & { memorySectionOrder: number }, injectLimit: number,
-  audience?: () => readonly BotKey[] | undefined): () => void {
+  audience?: () => readonly BotKey[] | undefined, privateOnly = false,
+  recoveredScope?: () => ((versionId: string) => boolean) | undefined): () => void {
   const provider = memoryContext(kernel, owner, policy, injectLimit, Date.now,
-    ids => admission.observed(agent.session.id, ids), audience);
+    ids => admission.observed(agent.session.id, ids), audience, privateOnly);
   return agent.ctx.systemPrompt.context({ name: 'dsh-bot:memory', order: policy.memorySectionOrder,
     required: true, interpolate: false, text: () => {
-      if (!kernel.blocked) return provider();
+      if (!kernel.blocked) return provider(recoveredScope?.());
       const include = admission.memoryFilterDuringCleanup(agent);
       return include ? provider(include) : '';
     } });

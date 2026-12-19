@@ -7,7 +7,7 @@ import { OperationError } from '../common/operations.js';
 export type GroupWorkerMode = 'member' | 'guest' | 'memory' | 'supergroup';
 
 const toolsByMode: Record<GroupWorkerMode, readonly string[]> = {
-  member: ['group_message', 'bot_follow_up', 'bot_memory_search', 'bot_memory_list', 'bot_memory_save', 'bot_memory_forget'],
+  member: ['bot_task_status', 'bot_knowledge_check', 'group_message', 'bot_follow_up', 'bot_memory_search', 'bot_memory_list', 'bot_memory_save', 'bot_memory_forget'],
   guest: ['bot_memory_search', 'bot_memory_list'],
   memory: ['bot_memory_search', 'bot_memory_list', 'bot_memory_save'],
   supergroup: ['group_message'],

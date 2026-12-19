@@ -201,6 +201,8 @@ describe('Manual group creation & settings collaboration UI', () => {
               : {}),
         revision: current.group.revision + 1,
       };
+      if (input.leader) record.leader = input.leader;
+      if (input.leader === null) delete record.leader;
       if (input.playbook === null) delete record.playbook;
       if (input.starterPrompt === null) delete record.starterPrompt;
       current = { ...current, group: record };
@@ -324,6 +326,22 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(edit.mock.calls[1]?.[1]).toMatchObject({ mode: 'mention', playbook: null, starterPrompt: null });
     expect(current.group.playbook).toBeUndefined();
     expect(current.group.starterPrompt).toBeUndefined();
+
+    const routing = app.container.querySelector('[data-group-settings-mode]') as HTMLSelectElement;
+    await fill(routing, 'leader');
+    expect(saveBtn.disabled).toBe(true);
+    const leader = app.container.querySelector('[data-group-settings-leader]') as HTMLSelectElement;
+    const selectedLeader = current.members[1];
+    if (!selectedLeader) throw new Error('Missing second member');
+    await fill(leader, selectedLeader.id);
+    await click(saveBtn);
+    await vi.waitFor(() => expect(current.group.leader).toEqual(selectedLeader.bot));
+    expect(edit.mock.calls[2]?.[1]).toMatchObject({ mode: 'natural', leader: selectedLeader.bot });
+    await vi.waitFor(() => expect(saveBtn.disabled).toBe(true));
+    await fill(routing, 'natural');
+    await click(saveBtn);
+    await vi.waitFor(() => expect(current.group.leader).toBeUndefined());
+    expect(edit.mock.calls[3]?.[1].leader).toBeNull();
 
     // Settings tab has no duplicate mode row, shows Group info, Team & town, and Danger zone.
     await click(button(app.container, t('groups.view.settings')));

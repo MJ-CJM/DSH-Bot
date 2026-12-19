@@ -1,4 +1,5 @@
 import { ownsWorkerCapability, registerWorkerExternalCapabilities } from '../groups/worker-capabilities.js';
+import { ownsHarmonyTool } from '../supergroup/harmony-tool.js';
 import { isAdmittedSupergroupInput } from '../supergroup/input-capability.js';
 import { graphCapability } from './graph-capability.js';
 import { connectorDestination, connectorDispatch } from './connector-boundary.js';
@@ -91,6 +92,7 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
         return 'External delegation requires the original top-level Bot tool';
       if (exec.name === 'bot_message' && exec.parent !== undefined) return 'bot_message disabled inside run_code';
       if (isOwnedGroupTool(agent, exec.name)) return exec.parent === undefined ? undefined : 'group_message disabled inside run_code';
+      if (ownsHarmonyTool(agent, exec.name)) return exec.parent === undefined ? undefined : 'Nested HarmonyOS execution is unavailable';
       if (local.has(exec.name) || graphCapability(agent, exec.callId)) return;
       if (connectorDestination(agent, exec.name)) return;
       if (native.candidate(exec.name)) return native.reason(exec);
@@ -105,7 +107,7 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
       if (exec.name === 'group_message' && (!isOwnedGroupTool(agent, exec.name) || exec.parent !== undefined))
         throw new Error('Group tool identity changed or unavailable');
       const value = await next();
-      if (!local.has(exec.name) && !isOwnedGroupTool(agent, exec.name) && !graphCapability(agent, exec.callId))
+      if (!local.has(exec.name) && !isOwnedGroupTool(agent, exec.name) && !ownsHarmonyTool(agent, exec.name) && !graphCapability(agent, exec.callId))
         await flow.inherit(agent.session.id, unknownLabel());
       return value;
     }, { prepend: true });

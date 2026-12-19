@@ -11,6 +11,7 @@ import type { SupergroupWork } from '../src/shared/supergroup.js';
 import { Config as SupergroupConfig, type SupergroupConfig as SupergroupConfigValue } from '../src/host/supergroup/config.js';
 import { protectScopedCollaboration, type CollaborationScope, type CollaborationResult } from '../src/host/supergroup/collaboration.js';
 import { need } from '../src/host/common/operations.js';
+import { SUPERGROUP_MEMBER_LIMIT } from '../src/shared/group-limits.js';
 
 /** Exercise the work owner's hooks without a fake native model or exposing them as product APIs. */
 const collaborationHooks = (service: Supergroup) => service as unknown as {
@@ -24,7 +25,7 @@ const completedCollaboration = (scope: CollaborationScope, childId = 'clean-beta
 
 async function fixture(options: { expert?: boolean; expertBot?: string; held?: boolean; rejectResult?: boolean; recovered?: SupergroupWork[]; directory?: string[]; observeDuringExpert?: boolean; disabledBot?: string; peerMessaging?: boolean } = {}) {
   const bots = (options.directory ?? ['alpha', 'beta', 'gamma']).map(id => ({ id, createdAt: 1, updatedAt: 1, name: id, tools: { deny: [] } }));
-  const config = { supergroup: { enabled: true, maxMembers: 4, maxExperts: 16, maxRequests: 24, timeoutMs: 300000, allowedBotIds: [] as string[] } };
+  const config = { supergroup: SupergroupConfig({ enabled: true }) };
   let messages: unknown[] = [{ type: 'user/message', seq: 1, data: { id: 'human-one', source: { kind: 'user' }, content: [{ type: 'text', text: 'Exact human task' }] } }];
   const agent = { id: 'main-alpha', session: { id: 'main-alpha', header: {}, snapshotEvents: () => messages } } as unknown as Agent;
   bindings.set(agent, { botId: 'alpha', botCreatedAt: 1 });
@@ -118,8 +119,264 @@ async function fixture(options: { expert?: boolean; expertBot?: string; held?: b
 }
 const signal = () => new AbortController().signal;
 
-test('the six-member group roster includes only selected Bots and keeps the larger discovery pool', async () => {
-  const directory = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta'];
+test('single dispatch uses only the addressed task and named member and settles each input once', async () => {
+  const f = await fixture({ held: true });
+  try {
+    const message = '请让「beta」：「核对发布方案，重点看回滚步骤」\n这句话只留给 Leader';
+    f.human('direct-one', message);
+    const call = { action: 'dispatch', botId: 'beta' } as const;
+    const first = f.service.invoke(f.agent, call, signal());
+    await vi.waitFor(() => expect(f.sent).toHaveLength(1));
+    const retry = f.service.invoke(f.agent, call, signal());
+    await expect(f.service.invoke(f.agent, { action: 'dispatch', botId: 'gamma' }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    await expect(f.service.invoke(f.agent, { action: 'start', memberIds: ['beta', 'gamma'] }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    await expect(f.requestExpert('gamma', 'third-member')).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    expect(f.authorities[0]?.dispatchTarget).toEqual({ botId: 'beta', botCreatedAt: 1 });
+    expect(f.authorities[0]?.readers.map(row => row.botId)).toEqual(['alpha', 'beta']);
+    await expect(f.authorities[0]?.projectInput?.(message)).resolves.toBe('核对发布方案，重点看回滚步骤');
+    await expect(Promise.resolve().then(() => f.authorities[0]?.projectInput?.('Ask beta: different task')))
+      .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    f.release();
+    const result = await first;
+    expect(result).toMatchObject({ state: 'completed', results: [{ text: 'Initial contribution' }] });
+    expect(await retry).toEqual(result);
+    expect(await f.service.invoke(f.agent, call, signal())).toMatchObject({ state: 'completed', resumed: false });
+    expect(f.sent).toEqual([{ text: '核对发布方案，重点看回滚步骤', memberIds: ['member-0'],
+      operationId: expect.any(String), expectedMembershipRevision: 1 }]);
+    expect(f.counts.createCalls).toBe(1);
+    const cold = await fixture({ recovered: [...f.table.values()] });
+    try {
+      cold.human('direct-one', message);
+      expect(await cold.service.invoke(cold.agent, call, signal())).toMatchObject({ state: 'completed', resumed: false });
+      expect(cold.counts.createCalls).toBe(0);
+      expect(cold.sent).toHaveLength(0);
+    } finally { await cold.service.close(); }
+  } finally { f.release(); await f.service.close(); }
+});
+
+test('single dispatch fails before creating work when the recipient or material is unconfirmed', async () => {
+  const f = await fixture();
+  try {
+    const call = { action: 'dispatch', botId: 'beta' } as const;
+    for (const text of ['请让 gamma 检查草案', '请问一位合适的 Bot：检查草案', '请让 beta 和 gamma 检查草案']) {
+      f.human('direct-ineligible', text);
+      await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    }
+    f.human('direct-ineligible', '请让 beta 检查，范围只限回滚');
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-task-unconfirmed' });
+    f.human('direct-credential', '请让 beta：ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-material-unapproved' });
+    f.human('direct-image', '请让 beta 检查', 'user', true);
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-material-unapproved' });
+    f.config.supergroup.allowedBotIds = ['gamma'];
+    f.human('direct-outside-pool', '请让 beta 检查');
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/unavailable' });
+    expect(f.counts.createCalls).toBe(0);
+    expect(f.table.size).toBe(0);
+    expect(() => supergroupInputSchema.parse({ ...call, text: 'model-proposed private task' })).toThrow();
+  } finally { await f.service.close(); }
+});
+
+test.each([
+  ['请安排 A2H架构师核对发布方案，重点看回滚步骤', '核对发布方案，重点看回滚步骤'],
+  ['给 A2H 架构师发指令：核对发布方案，输出清单', '核对发布方案，输出清单'],
+  ['A2H 架构师，核对发布方案', '核对发布方案'],
+  ['请把「核对发布方案，重点看回滚步骤」交给 A2H架构师。', '核对发布方案，重点看回滚步骤'],
+  ['给 A2H架构师发条测试消息', '请回复「收到」，用于验证派发。'],
+])('dispatches a natural named assignment %s without a leader selection grant', async (message, text) => {
+  const f = await fixture({ directory: ['alpha', 'a2h-architect', 'gamma'] });
+  try {
+    const architect = await f.registry.get('a2h-architect');
+    architect.name = 'A2H 架构师';
+    f.human('named-natural', message);
+    await expect(f.service.invoke(f.agent, { action: 'dispatch', botId: 'gamma' }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    await expect(f.service.invoke(f.agent, { action: 'dispatch', botId: 'a2h-architect' }, signal()))
+      .resolves.toMatchObject({ state: 'completed' });
+    expect(f.sent).toEqual([expect.objectContaining({ text, memberIds: ['member-0'] })]);
+  } finally { await f.service.close(); }
+});
+
+test('recovered direct messaging requires the user to address the exact recipient in this turn', async () => {
+  const f = await fixture();
+  const send = (botId: string) => f.service.dispatchAddressedMessage(f.agent, botId, signal());
+  try {
+    f.config.supergroup.leaderDispatch = { leader: { botId: 'alpha', botCreatedAt: 1 },
+      members: [{ botId: 'beta', botCreatedAt: 1 }] };
+    for (const text of ['你现在能给 agent 派发任务了吗', '请核对发布方案的回滚步骤', '请将这条任务交给 gamma']) {
+      f.human('recovered-unaddressed', text);
+      await expect(send('beta')).rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    }
+    f.human('recovered-private', '请让 beta：核对方案，仅供你看');
+    await expect(send('beta')).rejects.toMatchObject({ code: 'dsh-bot/dispatch-task-unconfirmed' });
+    expect(f.table.size).toBe(0);
+    f.human('recovered-addressed', '请让 beta 核对发布方案的回滚步骤');
+    await expect(send('beta')).resolves.toMatchObject({ state: 'completed' });
+    await expect(send('beta')).resolves.toMatchObject({ state: 'completed', resumed: false });
+    expect(f.sent).toEqual([expect.objectContaining({ text: '核对发布方案的回滚步骤' })]);
+  } finally { await f.service.close(); }
+});
+
+test('keeps a named dispatch scoped when the message is incomplete, private, or ambiguous', async () => {
+  const f = await fixture();
+  const call = { action: 'dispatch', botId: 'beta' } as const;
+  try {
+    for (const text of ['@beta', '给 beta 发指令', '请给 beta：核对方案，仅供你看', '请把刚才的任务交给 beta']) {
+      f.human('named-incomplete', text);
+      await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-task-unconfirmed' });
+    }
+    for (const text of ['beta、gamma 核对方案', '请让 beta，gamma 核对方案', '请把核对方案派给 beta 和 gamma']) {
+      f.human('named-ambiguous', text);
+      await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    }
+    (await f.registry.get('gamma')).name = 'beta';
+    f.human('named-duplicate', '请给 beta 派发：核对方案');
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    expect(f.table.size).toBe(0);
+  } finally { await f.service.close(); }
+});
+
+const leaderDispatch = {
+  leader: { botId: 'alpha', botCreatedAt: 1 },
+  members: [{ botId: 'beta', botCreatedAt: 1 }],
+};
+
+test.each([
+  '我要建房子',
+  '请验收这个真实 JetSnack 鸿蒙应用。你自己选两名适合的成员，把两项工作真实派发。\n交付一份构建核验报告。\n另外交付一份回归测试清单，核对应用主页面。\n两份报告写入 reports/。',
+])('assigns the full goal once with a separate audience and receipt for each: %s', async goal => {
+  const f = await fixture({ peerMessaging: true });
+  try {
+    f.config.supergroup.leaderDispatch = { ...leaderDispatch, members: [...leaderDispatch.members, { botId: 'gamma', botCreatedAt: 1 }] };
+    f.human('team-goal', goal);
+    const collaboration = need(f.ctx.get('dshBotCollaboration'));
+    const hooks = collaborationHooks(f.service);
+    let release = () => {};
+    const barrier = new Promise<void>(resolve => { release = resolve; });
+    const assign = vi.spyOn(collaboration, 'assign').mockImplementation(async (_agent, target, scope) => {
+      await scope.check();
+      expect(scope.text).toBe(goal);
+      expect(scope.readers).toEqual([leaderDispatch.leader, target]);
+      await barrier;
+      const result = { ...completedCollaboration(scope), actualRequest: `Work for ${target.botId}` };
+      await hooks.finishCollaboration(scope, result);
+      return result;
+    });
+    const call = { action: 'assign', memberIds: ['beta', 'gamma'] } as const;
+    const first = f.service.invoke(f.agent, { ...call, memberIds: [...call.memberIds] }, signal());
+    try {
+      await vi.waitFor(() => expect(assign).toHaveBeenCalledTimes(2));
+      const retry = f.service.invoke(f.agent, { ...call, memberIds: ['gamma', 'beta'] }, signal());
+      await expect(f.service.invoke(f.agent, { ...call, memberIds: ['beta'] }, signal()))
+        .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+      await expect(f.service.invoke(f.agent, { action: 'start', memberIds: ['beta', 'gamma'] }, signal()))
+        .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+      release();
+      expect(await first).toMatchObject({ state: 'completed', assignments: [
+        { botId: 'beta', status: 'completed', task: 'Work for beta' },
+        { botId: 'gamma', status: 'completed', task: 'Work for gamma' },
+      ] });
+      expect(await retry).toEqual(await first);
+      expect(await f.service.invoke(f.agent, { ...call, memberIds: [...call.memberIds] }, signal()))
+        .toMatchObject({ state: 'completed', resumed: false });
+      expect(assign).toHaveBeenCalledTimes(2);
+    } finally { release(); }
+  } finally { await f.service.close(); }
+});
+
+test('leader team admission requires a current goal, the exact grant and eligible members', async () => {
+  const f = await fixture();
+  const call = { action: 'assign', memberIds: ['beta'] } as const;
+  const invoke = () => f.service.invoke(f.agent, { ...call, memberIds: [...call.memberIds] }, signal());
+  try {
+    f.human('no-scope', '我要建房子');
+    await expect(invoke()).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    f.config.supergroup.leaderDispatch = leaderDispatch;
+    await expect(f.service.invoke(f.agent, { ...call, memberIds: ['gamma'] }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/unavailable' });
+    await expect(f.service.invoke(f.agent, { ...call, memberIds: ['beta', 'beta'] }, signal()))
+      .rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+    for (const text of [
+      '继续', '问题修复了吗', '我想知道哪些成员能派发', '请让 beta 核对草案', '我要建房子，不要转发', '你能建房子吗？',
+      '我要建房子。\n这段只是给你的背景。',
+      '我要建房子。我自己选人。\n这里有一份背景说明。',
+      '我要建房子，你自己选两位成员。\n私人备注：预算有变。',
+      '我要建房子，你自己选两位成员。\n- 请让 gamma 核对草案。',
+      '我要建房子，你自己选两位成员。\n另外，请让 gamma 核对草案。',
+    ]) {
+      f.human('no-goal', text);
+      await expect(invoke()).rejects.toMatchObject({ code: 'dsh-bot/dispatch-task-unconfirmed' });
+    }
+    f.human('no-goal', '我要建房子', 'user', true);
+    await expect(invoke()).rejects.toMatchObject({ code: 'dsh-bot/dispatch-material-unapproved' });
+    expect(f.table.size).toBe(0);
+    expect(() => supergroupInputSchema.parse({ ...call, task: 'private prose' })).toThrow();
+  } finally { await f.service.close(); }
+});
+
+test.each([
+  ['请核对发布方案的回滚步骤', '请核对发布方案的回滚步骤'],
+  ['请核对发布方案，重点看回滚步骤', '请核对发布方案，重点看回滚步骤'],
+  ['请修复登录入口的空白页', '请修复登录入口的空白页'],
+  ['请安排一位合适的成员：「核对发布方案，重点看回滚步骤」\n私人备注不在任务里', '核对发布方案，重点看回滚步骤'],
+  ['请安排一位合适的成员：「修一下状态页的计数逻辑」', '修一下状态页的计数逻辑'],
+])('a configured leader can choose one member for %s', async (message, task) => {
+  const f = await fixture({ held: true });
+  try {
+    f.config.supergroup.leaderDispatch = { ...leaderDispatch, members: [...leaderDispatch.members, { botId: 'gamma', botCreatedAt: 1 }] };
+    f.human('leader-task', message);
+    const call = { action: 'dispatch', botId: 'beta' } as const;
+    const first = f.service.invoke(f.agent, call, signal());
+    await vi.waitFor(() => expect(f.sent).toHaveLength(1));
+    const retry = f.service.invoke(f.agent, call, signal());
+    await expect(f.service.invoke(f.agent, { ...call, botId: 'gamma' }, signal())).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect(f.authorities[0]?.readers).toEqual([leaderDispatch.leader, leaderDispatch.members[0]]);
+    f.release();
+    expect(await first).toMatchObject({ state: 'completed' });
+    expect(await retry).toMatchObject({ state: 'completed' });
+    expect(f.sent).toEqual([expect.objectContaining({ text: task, memberIds: ['member-0'] })]);
+  } finally { f.release(); await f.service.close(); }
+});
+
+test('leader dispatch rejects unclear work and preserves explicit recipient, identity and data boundaries', async () => {
+  const f = await fixture();
+  const call = { action: 'dispatch', botId: 'beta' } as const;
+  const task = '请核对发布方案的回滚步骤';
+  try {
+    f.human('leader-invalid', task);
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    f.config.supergroup.leaderDispatch = leaderDispatch;
+    await expect(f.service.invoke(f.agent, { ...call, botId: 'gamma' }, signal())).rejects.toMatchObject({ code: 'dsh-bot/unavailable' });
+    f.human('leader-invalid', '请让 gamma 检查草案');
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    for (const text of ['试下给别的 agent 发指令', '请核对刚才的草案',
+      '请检查路线，私下告诉你预算', '请核对发布方案但不要转发', '请核对发布方案？']) {
+      f.human('leader-invalid', text);
+      await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-task-unconfirmed' });
+    }
+    f.human('leader-invalid', '请核对令牌 ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-material-unapproved' });
+    f.human('leader-invalid', task, 'user', true);
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-material-unapproved' });
+    f.human('leader-invalid', task, 'agent');
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    f.human('leader-invalid', task);
+    f.config.supergroup.leaderDispatch = { ...leaderDispatch, members: [{ botId: 'beta', botCreatedAt: 2 }] };
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/unavailable' });
+    f.config.supergroup.leaderDispatch = { ...leaderDispatch, leader: { botId: 'alpha', botCreatedAt: 2 } };
+    await expect(f.service.invoke(f.agent, call, signal())).rejects.toMatchObject({ code: 'dsh-bot/dispatch-recipient-unconfirmed' });
+    expect(f.table.size).toBe(0);
+    expect(f.sent).toEqual([]);
+  } finally { await f.service.close(); }
+});
+/** One more Bot than the ceiling, with the initiating owner first. */
+const rosterDirectory = (count = SUPERGROUP_MEMBER_LIMIT + 1) =>
+  Array.from({ length: count }, (_, index) => (index === 0 ? 'alpha' : `roster-${index}`));
+
+test('the full group roster includes only selected Bots and keeps the larger discovery pool', async () => {
+  const directory = rosterDirectory();
   const f = await fixture({ directory });
   try {
     f.config.supergroup.maxMembers = 16;
@@ -129,27 +386,27 @@ test('the six-member group roster includes only selected Bots and keeps the larg
     // The initiating owner is a reader; it occupies a roster place only if selected.
     const result = await f.service.invoke(f.agent, { action: 'start', memberIds: directory.slice(1) }, signal());
     expect(result).toMatchObject({ state: 'completed' });
-    expect(f.sent[0]?.memberIds).toHaveLength(6);
-    expect(need([...f.table.values()][0]).readers).toHaveLength(7);
+    expect(f.sent[0]?.memberIds).toHaveLength(SUPERGROUP_MEMBER_LIMIT);
+    expect(need([...f.table.values()][0]).readers).toHaveLength(SUPERGROUP_MEMBER_LIMIT + 1);
     expect(f.counts.createCalls).toBe(1);
   } finally { await f.service.close(); }
 });
 
-test('expert invitations reserve the last roster place and reject a seventh Bot before recording it', async () => {
-  const directory = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta'];
+test('expert invitations reserve the last roster place and reject one more Bot before recording it', async () => {
+  const directory = rosterDirectory();
   const f = await fixture({ directory, held: true });
   try {
     f.config.supergroup.maxMembers = 16;
-    const work = f.service.invoke(f.agent, { action: 'start', memberIds: directory.slice(0, 5) }, signal());
+    const work = f.service.invoke(f.agent, { action: 'start', memberIds: directory.slice(0, SUPERGROUP_MEMBER_LIMIT - 1) }, signal());
     await vi.waitFor(() => expect(f.sent).toHaveLength(1));
-    expect(await f.requestExpert('zeta', 'last-place')).toMatchObject({ status: 'accepted' });
-    await expect(f.requestExpert('eta', 'seventh-place')).rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
-    expect(need([...f.table.values()][0]).experts.map(expert => expert.botId)).toEqual(['zeta']);
+    expect(await f.requestExpert(need(directory[SUPERGROUP_MEMBER_LIMIT - 1]), 'last-place')).toMatchObject({ status: 'accepted' });
+    await expect(f.requestExpert(need(directory[SUPERGROUP_MEMBER_LIMIT]), 'over-place')).rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
+    expect(need([...f.table.values()][0]).experts.map(expert => expert.botId)).toEqual([need(directory[SUPERGROUP_MEMBER_LIMIT - 1])]);
     f.release();
     expect(await work).toMatchObject({ state: 'completed' });
     expect(f.counts.editCalls).toBe(1);
     const view = await f.service.byGroup({ groupId: 'g', groupCreatedAt: 3 });
-    expect(view?.group?.members).toHaveLength(6);
+    expect(view?.group?.members).toHaveLength(SUPERGROUP_MEMBER_LIMIT);
   } finally { f.release(); await f.service.close(); }
 });
 
@@ -164,20 +421,20 @@ test('a smaller configured Supergroup member limit rejects admission without sta
 });
 
 test('a disabled but unremoved Bot still occupies its Supergroup roster place', async () => {
-  const directory = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta'];
-  const f = await fixture({ directory, held: true, disabledBot: 'beta' });
+  const directory = rosterDirectory();
+  const f = await fixture({ directory, held: true, disabledBot: directory[1] });
   try {
     f.config.supergroup.maxMembers = 16;
-    const work = f.service.invoke(f.agent, { action: 'start', memberIds: directory.slice(0, 6) }, signal());
+    const work = f.service.invoke(f.agent, { action: 'start', memberIds: directory.slice(0, SUPERGROUP_MEMBER_LIMIT) }, signal());
     await vi.waitFor(() => expect(f.sent).toHaveLength(1));
-    expect(f.sent[0]?.memberIds).toHaveLength(5);
-    await expect(f.requestExpert('eta', 'disabled-is-not-removed')).rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
+    expect(f.sent[0]?.memberIds).toHaveLength(SUPERGROUP_MEMBER_LIMIT - 1);
+    await expect(f.requestExpert(need(directory[SUPERGROUP_MEMBER_LIMIT]), 'disabled-is-not-removed')).rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
     expect(need([...f.table.values()][0]).experts).toHaveLength(0);
     f.release();
     expect(await work).toMatchObject({ state: 'completed' });
     expect(f.counts.editCalls).toBe(0);
     const view = await f.service.byGroup({ groupId: 'g', groupCreatedAt: 3 });
-    expect(view?.group?.members).toHaveLength(6);
+    expect(view?.group?.members).toHaveLength(SUPERGROUP_MEMBER_LIMIT);
     expect(view?.group?.members.filter(member => !member.enabled)).toHaveLength(1);
   } finally { f.release(); await f.service.close(); }
 });
@@ -572,7 +829,8 @@ test('recovery keeps unfinished direct operations unknown and never upgrades or 
 
 function settingsFixture() {
   let raw: Record<string, unknown> = { seedExamples: false, dataDir: '/synthetic/kept', unrelated: { value: 'kept' },
-    supergroup: { enabled: false, maxMembers: 3, maxExperts: 6, maxRequests: 12, timeoutMs: 42000, allowedBotIds: ['beta'] } };
+    supergroup: { enabled: false, maxMembers: 3, maxExperts: 6, maxRequests: 12, timeoutMs: 42000,
+      allowedBotIds: ['beta'], leaderWorkspace: '/synthetic/team-workspace' } };
   const config = { supergroup: SupergroupConfig(raw.supergroup as Partial<SupergroupConfigValue>) };
   const entry = { options: { name: 'dsh-botgroup' }, fiber: { uid: 17 } };
   let calls = 0, fail: Error | undefined, apply = true, onBefore: (() => void) | undefined;
@@ -584,19 +842,34 @@ function settingsFixture() {
   } };
   const loader = { locate: () => 'profile/dsh-bot', resolve: () => entry };
   const ctx = { fiber: {}, get: (name: string) => name === 'loader' ? loader : name === 'configEditor' ? editor : undefined } as unknown as Context;
-  const service = new Supergroup(ctx, { config } as unknown as DshBotRegistry, {} as Groups, {} as Domain<typeof supergroupDomain>);
+  const list = async () => ['alpha', 'beta', 'gamma'].map(id => ({ id, createdAt: 1 }));
+  const service = new Supergroup(ctx, { config, list } as unknown as DshBotRegistry, {} as Groups, {} as Domain<typeof supergroupDomain>);
   return { service, config, entry, editor, get raw() { return raw; }, get calls() { return calls; },
     setFail: (error: Error) => { fail = error; }, noApply: () => { apply = false; },
     before: (action: () => void) => { onBefore = action; } };
 }
 
-test('owner settings expose only enabled; no-op avoids native editor and stale expectations conflict', async () => {
+test('owner settings omit unconfigured leader dispatch; no-op avoids editor and stale expectations conflict', async () => {
   const f = settingsFixture();
   expect(f.service.settings()).toEqual({ enabled: false });
   expect(await f.service.configure({ enabled: false, expectedEnabled: false })).toEqual({ enabled: false });
   expect(f.calls).toBe(0);
   await expect(f.service.configure({ enabled: true, expectedEnabled: true })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
   expect(f.calls).toBe(0);
+});
+
+test('owner can save and revoke exact leader and member identities through the native editor', async () => {
+  const f = settingsFixture();
+  const mode = { enabled: false, expectedEnabled: false };
+  const save = (value: typeof leaderDispatch | null, expected: typeof leaderDispatch | null = null) =>
+    f.service.configure({ ...mode, leaderDispatch: { value, expected } });
+  await expect(save({ ...leaderDispatch, members: [{ botId: 'gamma', botCreatedAt: 1 }] }))
+    .rejects.toMatchObject({ code: 'dsh-bot/unavailable' });
+  await expect(save(leaderDispatch)).resolves.toEqual({ enabled: false, leaderDispatch });
+  await expect(save(null)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+  await expect(save(null, leaderDispatch)).resolves.toEqual({ enabled: false });
+  expect(f.calls).toBe(2);
+  expect(f.raw.supergroup).not.toHaveProperty('leaderDispatch');
 });
 
 test('native mode edits preserve all advanced and unrelated raw configuration', async () => {

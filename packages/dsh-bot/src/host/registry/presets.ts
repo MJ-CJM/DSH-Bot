@@ -8,6 +8,7 @@ import { RegistryLifecycle } from './lifecycle.js';
 import type { Lease } from './types.js';
 import { sameBotConfig, messageOf } from './identity.js';
 import { redactedErrorMetadata } from '../common/operations.js';
+import { needsLegacyProof } from '../memory/forget-runner.js';
 
 export abstract class RegistryPresets extends RegistryLifecycle {
   /** Only retained disposer handles establish ownership; a prefix is not ownership. */
@@ -67,11 +68,16 @@ export abstract class RegistryPresets extends RegistryLifecycle {
       }
     }
     const avatarWarnings = new Set(this.stores.bots.avatarWarnings());
+    const kernel = this.memoryKernel;
+    const memoryBlock: BotStatus['memoryBlock'] = kernel?.blocked
+      ? [...kernel.domain.table('forget_jobs').entries()].some(([, job]) => needsLegacyProof(job)) ? 'legacy-proof' : 'pending'
+      : undefined;
     return bots.map((bot): BotStatus => {
       const presetId = `${this.config.presetIdPrefix}${bot.id}`;
       const identity = {
         id: bot.id,
         presetId,
+        ...(memoryBlock ? { memoryBlock } : {}),
         ...(avatarWarnings.has(bot.id) ? { warnings: ['avatar/invalid' as const] } : {}),
       };
       const row = roster.get(presetId);

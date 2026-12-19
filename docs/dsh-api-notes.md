@@ -113,6 +113,52 @@ DSH 0.2.1-rc.2 在 `uiSession` 上提供 `sessionStatus`。0.3.0-rc.1 将它拆�
 
 在两个版本的隔离 Web 宿主运行 `scripts/bot-work-review-native.mjs`，分别通过 9 个检查点。覆盖激活后打开 Bots、回到同一条审批、替换审批、原会话提问与回答、清空待处理。使用本地测试适配器。该结果不覆盖 0.3 版外部编码执行器的注册来源和真实调用。
 
+## 可选的群 Leader 路由（2026-12-17）
+
+普通群沿用 group create/edit 和现有成员校验。Leader 模式在自然群记录上额外保存一名成员的 Bot ID 与创建时间，切换回自然模式时显式清空。未设置额外回复偏好时，普通用户消息和引用追问交给该成员。显式指定成员的消息直达，群外转问、记忆专用请求与自动协作仍保留各自的准入检查。已开始的任务固定本轮的 Leader，修改设置只影响后续任务。
+
+复用 `group_message`、群任务调度器、已发布副本检查和回复审核。普通 Leader 派发后，宿主在成员结束时安排一次汇总。对下述启用了监督的群，Leader 先获得阶段检查机会，可以安排下一阶段。待审核结果只在批准后参与汇总。迟到的审批可解锁尚未启动的后继任务，最终汇总与审核恢复均不能重复启动已派任务。派发和成员报告仍属于该群，默认折叠到「协作过程」，不改变读者权限。
+
+## A2H 监督、任务记录和专属技能（2026-12-19）
+
+- `selfSkillBotIds` 默认 `[]`。自然群选定的 Leader 在名单中时，启用多阶段监督和任务计划。每名执行成员也应分别加入名单才能产生专属检索回执。若缺少放行回执，计划不会把该步骤视作已提交。来宾、自动协作、记忆专用轮次和主动跟进不会因此获得群内派发权。
+- `groupLeaderStallNoticeMs` 默认 `180000`，`0` 关闭提醒。宿主按执行事件时间检查活动，不解析成员私有正文。工作尚在运行时只发检查通知。已知失败和延迟检查分别用稳定的投递标识去重，任务停止时清理定时器。原有 `groupMaxContinuations`、并发与超时限制仍然适用。
+- 现有 `group_message` 增加首轮 `classify-task` 和受监督 Leader 的 `plan`。步骤字段见 `src/shared/task-plan.ts`。当某步要求独立证明时，普通回执只能到达 `review`。只读工具 `bot_task_status` 校验活动会话、投递、成员版本和调用者。它不接受任意任务 ID。
+- 所有者接口 `dshBot.groups/taskDetails` 与 `dshBot.groups/adjustTask` 复用群身份和版本校验。前者按需读取宿主 `sessionPersistence` 的会话头与调用回执，核对父会话和预设后统计。后者只改本地归属索引，不能通过合并或拆分授予执行权。新增的 `dsh_bot_task_records` 通过 `storageDomain` 管理，群删除时清理相应索引。
+- `dshBot.capabilities/request` 增加仅所有者可用的 `ownedSkills` 和 `previewSkill`。前者列出当前 Bot 的技能摘要，后者按名读取。访问前后核对 Bot 创建时间。普通文件走受管目录，隔离 Bot 只从 `a2h-skill-vault-v1` 读已签名的启用版本。预览不能修改或启用技能。原生受管会话通过 `agent/pre-step`、工具守卫与 `llm/stream` 核验执行前检查，投递时再消费当次许可。
+- 合并 0.8.0 时保留了上游外部线程的独立确认流程。群内专属技能检查依赖原生工作会话，选择不具备该回执能力的外部线程会在接单前拒绝，不会静默切换执行引擎。群 Leader 的审批与主会话 `supergroup.leaderDispatch` 配置互不替代。
+
+以下是插件配置片段。用当前工作区真实存在的 Bot ID 替换示例值，在群的协作规则中另选 Leader。专属执行环境的子进程隔离依赖 macOS 的 `sandbox-exec`，其他平台会拒绝无法隔离的子进程。
+
+```yaml
+- id: dsh-bot
+  config:
+    selfSkillBotIds: [team-lead, ui-worker, logic-worker, integration-worker]
+    groupLeaderStallNoticeMs: 180000
+```
+
+## 群聊任务目录（2026-12-17）
+
+群聊输入框用宿主提供的 `react-dom.createPortal` 把任务目录放到当前会话的 `data-conversation-content` 下，核对 `data-conversation-session` 后才挂载。只在普通群聊且开启任务导航时隐藏同一会话中的原生轮次刻度。切回全部轮次或卸载时恢复。使用公开的群视图、群消息分页和 `sessions.binding(id).session.loadThrough(seq)` 加载历史。任务以群代际、输入消息 ID、轮次 ID 与原始位置定位。目录仅从已发布的人类提问生成预览，子会话与待确认回复不参与。未更改历史数据或任务权限。
+
+## A2H 群成员在旧记忆恢复后的工作区工具
+
+群内用 `group_message` 请求另一名成员执行任务时，DSH 会为该成员启动子会话。上游 0.7.10 会核查整个群的读者列表。旧版 A2H 曾为私有记忆保存 `contextRecovery`，即便相关 Bot 只在群内旁听，也会导致其他成员的独立任务无法使用工作区工具。
+
+仅在所有保留的停用记录均已完成上下文恢复、群内执行者的子会话在恢复之后新建且没有继承历史时，按实际执行者检查私有记忆归属。仍逐次校验输入副本、成员身份、读取记录、工具定义和原生调用。涉及被停用记忆的执行者、外部访客和旧会话不适用这条规则。工作区结果继续使用群回复审核。
+
+合并前，在 DSH 0.2.2-rc.5 隔离 Host 用模拟模型和九名成员验证了 Leader 发出请求，成员执行 bash、glob、write、read、edit，最后由群回复审核保留结果。文件写入与编辑在临时工作区完成。未调用真实模型。
+
+## 忘记后恢复主会话的成员工具
+
+恢复上下文后，原始会话历史仍受保护。当前会话真实注册的成员工具可以列出公开的 Bot 目录，也可以处理用户在本轮明确点名的单人问答。后者复用 Supergroup 的原生派发，发送内容由宿主从当前用户消息提取，沿用原有收件人、资料和防重检查。通用文件、Shell、转发旧私聊、通知和插队仍走原有权限边界。未验证所有权的模型请求和仍在恢复的会话仍会被拒绝。
+
+## A2H 项目构建和模拟器验收
+
+- `supergroup.leaderHarmony` 是本地 owner 配置。它绑定共享工作区内的一个工程、DevEco 工具路径、Bot 身份以及可选的本机 HDC 目标和页面断言。专用工具只在实际派发任务的回合中注册到授权成员，本次目标须包含工程名。设备动作还要求本轮选择设备验证。
+- 复用原生 `ctx.subprocess.spawn`、Agent 工具注册和 scoped collaboration 生命周期。宿主在 macOS 独立目录内快照工程，收敛环境变量，使用 `sandbox-exec` 限制文件和网络，调用 DevEco 已安装的 Hvigor。只返回经核对的调试 HAP 和构建记录。
+- 设备步骤使用固定的本地 HDC 目标和应用标识。收取控件树与截图前后都核对前台进程。点击只来自当前应用里匹配预配置选择器的单个控件。每项有独立回执，失败保持失败。通用 Shell、安装新增依赖的网络、发布签名和上架由其他流程处理。
+
 ## 2026-12-13 记忆清理期间的后台请求与子代理目录
 
 - 0.3.0-rc.1 的主循环使用 `isAgentLoopRequest`。Timeline 的 `purpose=timeline-report` 另走 `llm/stream`，`plugin:timeline/request` 的 v1 记录只保留请求尾部及 `contextSeq`、`prefixLength`。插件只保存本次已准入的主请求坐标，按同一 Agent、会话、代次、路由和仍可见的消息逐一比对，在发出前复核并消费记录。汇总与格式重试可能没有历史前缀。新一步开始前已登记的汇总允许交叉完成，不能借旧记录补发。遇到历史擦除、已失效来源或取消仍阻断。辅助请求不产生工具授权，也不替换前台步骤凭据。
@@ -293,6 +339,7 @@ rc.2 `sessionController.inspect(id).events` 与 rc.3 `sessionController.events({
 
 ## Supergroup 任务内自动协作（2026-11-13）
 
+- Leader 的工作区文件派发使用 0.2.2 的公开 `sandboxPolicy.registerWritableRoot(session, directory)`，仅为本次受控子会话登记指定目录。运行时验证精确工作区、子会话和原生工具归属，并在退出时撤销登记。`working-directory` 是原生目录变更通知，不授予派发权限。
 - 复用公开 `subagents.getProvider('spawn')`／`startActivation`，核对 `inheritsParentContext=false`、`agentPreset`／`depthLimit`／`prepareContinuable` 能力；`delivery: 'caller'` 将结果返回调用者，不自动写对端私人主聊。每次 activation 的深度按已授权读者与成员预算计算，不修改全局 groupMaxDepth。
 - 原生子执行继承发起任务的 workspace／sandbox 边界、初始审批为 never。Bot preset 通过精确 childId／parent／preset／身份 reservation 识别干净任务，跳过本插件私有记忆、群回忆和 connector 自动注入；人格、原生运行上下文和技能目录仍由宿主保留。
 - `agent/request` 在实际每次模型请求前计入既有工作预算。群的回调从 Groups 队列外进入同一工作计数，不新建调度域；Messaging 仅串行 native 接纳，不持目标队列等待结果或主聊 idle。
@@ -688,6 +735,8 @@ CLI rc.3 Web 夹具 READY；Chromium MachPort 拒绝，8 组截图均 FAIL(envir
 
 
 ## DP B4-rework：清理后放行与真实 Web 验收（2026-10-25）
+
+记忆处于「仅停止使用」时，群聊可将所有者的新纯文字消息通过公开 `LlmRuntime.stream` 作为单次请求发送，用 `BlockAssembler` 读取正常完成的文本。请求由 Host 按当前群身份与遗忘 epoch 核验，使用经核对的原生群输入和既有发布账本。该路径没有 Agent、工具、附件或历史消息，成员或清理状态变化时重新核验。
 
 完整结果见 [B4 返工报告](deepening/B4-rework.md)。以下覆盖 B4 初轮的“所有路径始终阻断”。
 

@@ -22,6 +22,7 @@ export const exportStatusKey = (group: GroupRecord, turn: GroupTurn, delivery: G
   if (status === 'stale') return 'groups.export.expiredStatus' as const;
   if (status === 'pending' && delivery.reasonCode === 'export-approval-required') return 'groups.export.pending' as const;
   switch (delivery.reasonCode) {
+    case 'export-closed': return 'groups.export.closed' as const;
     case 'export-rejected': return 'groups.export.rejected' as const;
     case 'export-blocked': return 'groups.export.blocked' as const;
     case 'export-delivery-unknown': return 'groups.export.unknown' as const;

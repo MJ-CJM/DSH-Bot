@@ -65,6 +65,16 @@ export function createModelCatalog(ctx: Context, options: BotCatalogOptions = {}
       return result.sessionId;
     },
     openConversation(sessionId: string) { ctx.uiWorkspace.openSession(sessionId as SessionId); },
+    async ownedSkills(bot: Pick<BotRecord, 'id' | 'createdAt'>) {
+      const result = await request({ action: 'ownedSkills', bot: { botId: bot.id, botCreatedAt: bot.createdAt } });
+      if (result.kind !== 'ownedSkills') throw new Error('Unexpected skill catalog');
+      return result;
+    },
+    async previewSkill(bot: Pick<BotRecord, 'id' | 'createdAt'>, name: string) {
+      const result = await request({ action: 'previewSkill', bot: { botId: bot.id, botCreatedAt: bot.createdAt }, name });
+      if (result.kind !== 'previewSkill' || result.name !== name) throw new Error('Unexpected skill preview');
+      return result.content;
+    },
     async readSkill(bot: Pick<BotRecord, 'id' | 'createdAt'>, name: string) { const result = await request({ action: 'skillRead', bot: { botId: bot.id, botCreatedAt: bot.createdAt }, name });
       if (result.kind !== 'skill') throw new Error('Unexpected skill'); return result; },
     async writeSkill(bot: Pick<BotRecord, 'id' | 'createdAt'>, name: string, content: string, expectedHash: string | null) {

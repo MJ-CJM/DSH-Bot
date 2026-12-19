@@ -1,3 +1,5 @@
+import { checkFileCall } from '../owned-skills/paths.js';
+import { isolated } from '../owned-skills/vault.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { isAbsolute } from 'node:path';
@@ -159,6 +161,8 @@ export function claimWorkspaceChild(agent: Agent, source: string): WorkspaceChil
     const guard = agent.ctx.tools.guard(exec => allowed(exec) ? undefined : toolDenied);
     const execute = agent.ctx.on('tools/execute', async (exec, next) => {
       if (!allowed(exec)) throw new Error(toolDenied);
+      const registry = launch.parent.ctx.get('dshBots');
+      if (registry?.config && isolated(registry.config, launch.owner.botId)) await checkFileCall(exec);
       return next();
     }, { prepend: true });
     const prompt = agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {

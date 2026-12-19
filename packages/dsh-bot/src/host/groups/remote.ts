@@ -1,3 +1,4 @@
+import type { TaskChange } from '../../shared/task-records.js';
 import type { RelayDetailsRequest } from '../../shared/group-relay-details.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
@@ -104,8 +105,14 @@ export class GroupsRemote extends TypertRemoteService {
     this.owner();
     return this.groups.inspectEngine(group,scope,this.ctx.invocation?.signal);
   }
+  @Remote async taskDetails(group: GroupKey,root:string) {
+    this.owner(); return this.groups.taskDetails(group,root,this.ctx.invocation?.signal);
+  }
+  @Remote async adjustTask(group: GroupKey,edit:TaskChange) {
+    this.owner(); return this.groups.adjustTask(group,edit);
+  }
   @Remote async view(group: GroupKey, page: unknown) {
-    return this.groups.view(group, page);
+    return this.groups.view(group, page, this.ctx.invocation?.peer.principal.kind==='owner');
   }
   @Remote async send(group: GroupKey, input: unknown) {
     if (this.ctx.invocation?.peer.principal.kind === 'owner') return this.groups.sendOwner(group, input);

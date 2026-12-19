@@ -211,20 +211,23 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const [townSavedKey, setTownSavedKey] = useState<string>();
   const currentGroupKey = `${groupId}:${groupCreatedAt}`;
   const townSaved = townSavedKey === currentGroupKey;
-  const committedMode = view?.group.mode ?? 'natural';
+  const committedLeader = view?.members.find(row => view.group.leader && sameBot(row.bot, view.group.leader) && row.removedAt === undefined)?.id ?? '';
+  const committedMode = view?.group.leader ? 'leader' : view?.group.mode ?? 'natural';
   const committedOnDemand = view?.group.onDemand ?? false;
   const committedPlaybook = view?.group.playbook ?? '';
   const committedStarter = view?.group.starterPrompt ?? '';
-  const collabBaselineKey = `${currentGroupKey}:${committedMode}:${committedOnDemand}:${committedPlaybook}\u0000${committedStarter}`;
+  const collabBaselineKey = `${currentGroupKey}:${committedMode}:${committedLeader}:${committedOnDemand}:${committedPlaybook}\u0000${committedStarter}`;
   const [collabDraft, setCollabDraft] = useState<{
     base: string;
-    mode: GroupRecord['mode'];
+    mode: GroupRecord['mode'] | 'leader';
+    leaderId: string;
     onDemand: boolean;
     playbook: string;
     starterPrompt: string;
   }>();
   const [collabSavedKey, setCollabSavedKey] = useState<string>();
   const activeMode = collabDraft?.base === collabBaselineKey ? collabDraft.mode : committedMode;
+  const activeLeader = collabDraft?.base === collabBaselineKey ? collabDraft.leaderId : committedLeader;
   const activeOnDemand = collabDraft?.base === collabBaselineKey ? collabDraft.onDemand : committedOnDemand;
   const activePlaybook = collabDraft?.base === collabBaselineKey ? collabDraft.playbook : committedPlaybook;
   const activeStarter = collabDraft?.base === collabBaselineKey ? collabDraft.starterPrompt : committedStarter;
@@ -237,7 +240,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     view &&
       !view.group.archived &&
       !view.group.supergroup &&
-      (activeMode !== committedMode ||
+      (activeMode !== committedMode || (activeMode === 'leader' && activeLeader !== committedLeader) ||
         (activeMode === 'natural' && activeOnDemand !== committedOnDemand) ||
         trimmedPlaybook !== committedPlaybook ||
         trimmedStarter !== committedStarter),
@@ -283,6 +286,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const editingReason = memberEditingReason(view);
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   const active = members.filter(member => member.enabled);
+  const chosenLeader = active.find(member => member.id === activeLeader && !view.unavailableMemberIds.includes(member.id));
   const canSaveGroupToTown = Boolean(actions.saveToTown && !view.group.supergroup && !view.group.archived && active.length >= 2);
   const saveGroupToTown = () => {
     if (!actions.saveToTown) return;
@@ -334,7 +338,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       <GroupAvatar size={48} members={members} bots={bots} label={view.group.name} />
       <div className={styles.overviewIdentity}>
         <h3>{view.group.name}</h3>
-        <p>{t('navigation.memberCount', { count: members.length })} · {t(`groups.${view.group.mode}`)}</p>
+        <p>{t('navigation.memberCount', { count: members.length })} · {t(view.group.leader ? 'groups.leader' : `groups.${view.group.mode}`)}</p>
       </div>
       <div className={styles.overviewActions}>
         <Button variant="primary" disabled={busy} onClick={() => { void open(); }}>{t('groups.open')}</Button>
@@ -383,7 +387,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       ) : (
         <section className={styles.collaborationSettings} data-group-collaboration-settings="" aria-label={t('groups.view.rules')}>
           <h4 className={styles.collaborationHeader}>{t('groups.view.rules')}</h4>
-          <p className={styles.modeHint} data-group-routing-hint="">{t('groups.rules.routingHint')}</p>
+          {activeMode !== 'leader' && <p className={styles.modeHint} data-group-routing-hint="">{t('groups.rules.routingHint')}</p>}
           <label className={styles.collaborationField}>
             <span>{t('groups.mode')}</span>
             <select
@@ -392,10 +396,11 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               value={activeMode}
               disabled={busy || view.group.archived || view.group.state !== 'ready'}
               onChange={(event) => {
-                const nextMode = event.currentTarget.value as GroupRecord['mode'];
+                const nextMode = event.currentTarget.value as GroupRecord['mode'] | 'leader';
                 setCollabSavedKey(undefined);
                 setCollabDraft({
                   base: collabBaselineKey,
+                  leaderId: activeLeader,
                   mode: nextMode,
                   onDemand: nextMode === 'natural'
                     ? (activeMode === 'natural' ? activeOnDemand : (view.group.onDemand ?? true))
@@ -408,10 +413,26 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               <option value="natural">{t('groups.natural')}</option>
               <option value="mention">{t('groups.mention')}</option>
               <option value="round-robin">{t('groups.round-robin')}</option>
+              <option value="leader">{t('groups.leader')}</option>
             </select>
           </label>
           <p className={styles.modeHint} data-group-mode-hint="">{t(`groups.modeHint.${activeMode}`)}</p>
-          {activeMode === 'natural' ? (
+          {activeMode === 'leader' ? <label className={styles.collaborationField}>
+            <span>{t('groups.leaderLabel')}</span>
+            <select className={`${styles.collaborationControl} ${styles.collaborationSelect}`} data-group-settings-leader=""
+              disabled={busy || view.group.archived || view.group.state !== 'ready'} value={chosenLeader?.id ?? ''}
+              onChange={event => {
+                setCollabSavedKey(undefined);
+                setCollabDraft({ base: collabBaselineKey, mode: 'leader', leaderId: event.currentTarget.value,
+                  onDemand: activeOnDemand, playbook: activePlaybook, starterPrompt: activeStarter });
+              }}>
+              <option value="" disabled>{t('groups.leaderChoose')}</option>
+              {active.map(member => <option key={member.id} value={member.id} disabled={view.unavailableMemberIds.includes(member.id)}>
+                {rosterMemberName(view, member.bot, bots)}
+              </option>)}
+            </select>
+            {committedMode === 'leader' && !chosenLeader && <span role="alert">{t('groups.leaderUnavailable')}</span>}
+          </label> : activeMode === 'natural' ? (
             <>
               <label className={styles.onDemandToggle}>
                 <input
@@ -424,6 +445,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                     setCollabSavedKey(undefined);
                     setCollabDraft({
                       base: collabBaselineKey,
+                      leaderId: activeLeader,
                       mode: activeMode,
                       onDemand: nextOnDemand,
                       playbook: activePlaybook,
@@ -452,6 +474,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                 const nextValue = event.currentTarget.value;
                 setCollabDraft({
                   base: collabBaselineKey,
+                  leaderId: activeLeader,
                   mode: activeMode,
                   onDemand: activeOnDemand,
                   playbook: nextValue,
@@ -478,6 +501,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                 const nextValue = event.currentTarget.value;
                 setCollabDraft({
                   base: collabBaselineKey,
+                  leaderId: activeLeader,
                   mode: activeMode,
                   onDemand: activeOnDemand,
                   playbook: activePlaybook,
@@ -492,10 +516,10 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               variant="primary"
               size="sm"
               data-group-collaboration-save=""
-              disabled={busy || restart || view.group.archived || view.group.state !== 'ready' || !collabDirty || playbookOverLimit || starterOverLimit}
+              disabled={busy || restart || view.group.archived || view.group.state !== 'ready' || !collabDirty || (activeMode === 'leader' && !chosenLeader) || playbookOverLimit || starterOverLimit}
               onClick={() => {
                 const savedOnDemand = activeMode === 'natural' ? activeOnDemand : committedOnDemand;
-                const nextBaselineKey = `${currentGroupKey}:${activeMode}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
+                const nextBaselineKey = `${currentGroupKey}:${activeMode}:${activeMode === 'leader' ? activeLeader : ''}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
                 setBusy(true);
                 setError(false);
                 setCollabSavedKey(undefined);
@@ -505,7 +529,8 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                     expectedRevision: view.group.revision,
                     expectedMembershipRevision: view.group.membershipRevision,
                     name: view.group.name,
-                    mode: activeMode,
+                    mode: activeMode === 'leader' ? 'natural' : activeMode,
+                    ...(activeMode === 'leader' ? { leader: chosenLeader?.bot } : view.group.leader ? { leader: null } : {}),
                     ...(activeMode === 'natural' ? { onDemand: activeOnDemand } : {}),
                     members: members.map(member => member.bot),
                     playbook: trimmedPlaybook ? trimmedPlaybook : null,

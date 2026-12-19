@@ -198,6 +198,8 @@ it.each(['en', 'zh'] as const)('%s removes stale reviews and their private previ
     expect(f.closeStaleExports).toHaveBeenCalledExactlyOnceWith({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }, 2);
     expect(f.element.querySelector('[data-group-expired-exports]')).toBeNull();
     expect(f.element.querySelector('[data-stale-exports-result]')?.getAttribute('data-closed-count')).toBe('3');
+    await click(button(f.element, f.t('groups.close')));
+    expect(f.element.querySelector('[data-stale-exports-result]')).toBeNull();
     expect(f.data.deliveries.slice(0, 3)).toEqual(original.map(delivery => ({ ...delivery, staleExportClosedAt: 100 })));
     expect((f.row(3).querySelector('input') as HTMLInputElement).checked).toBe(true);
     expect(f.row(3).querySelector('pre')?.textContent).toContain('PRIVATE delivery:3');
@@ -725,4 +727,66 @@ it('GroupExportSettings enables all remaining members sequentially with a single
       ['beta', true, 2, 1],
     ]);
   } finally { await act(async () => root.unmount()); el.remove(); }
+});
+
+it.each(['zh', 'en'] as const)('%s confirms cross-round discard, preserves new arrivals and never sends', async language => {
+  const f = await mount(language);
+  try {
+    await click(button(f.row(1), f.t('groups.export.close')));
+    const start = () => click(button(f.element, f.t('groups.export.clearPending', { count: 6 })));
+    await start();
+    expect(f.element.textContent).toContain(f.t('groups.export.clearPrompt', { count: 6 }));
+    await click(button(f.element, f.t('groups.export.policyCancel')));
+    expect(f.discardExport).not.toHaveBeenCalled();
+    await start();
+    const first = f.data.deliveries[0];
+    assert.isDefined(first);
+    f.data.deliveries.push({ ...first, id: 'new', exportFlowId: crypto.randomUUID() });
+    f.discardExport.mockImplementation(async (_key, id) => {
+      f.data.deliveries = f.data.deliveries.map(d => d.id === id ?
+        { ...d, revision: 2, reasonCode: 'export-rejected', exportFlowId: undefined } : d);
+      return { ok: true, value: true };
+    });
+    await f.render();
+    const confirm = button(f.element, f.t('groups.export.confirmClear'));
+    await act(async () => { confirm.click(); confirm.click(); });
+    await f.render();
+    expect(f.discardExport.mock.calls.map(c => c[1])).toEqual(Array.from({ length: 6 }, (_, n) => `delivery:${n}`));
+    expect(f.element.textContent).toContain(f.t('groups.export.queueCount', { count: 1 }));
+    await click(button(f.element, f.t('groups.export.clearPending', { count: 1 })));
+    await click(button(f.element, f.t('groups.export.confirmClear')));
+    await f.render();
+    expect(f.element.querySelector('[data-group-export-queue]')).toBeNull();
+    expect(f.decideExport).not.toHaveBeenCalled();
+    expect(f.reviewExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it('skips changed revisions and retains failed items during bulk discard', async () => {
+  const f = await mount();
+  try {
+    await click(button(f.element, f.t('groups.export.clearPending', { count: 6 })));
+    f.data.deliveries = f.data.deliveries.map((d, index) => index ? d : { ...d, revision: 2 });
+    f.discardExport.mockRejectedValueOnce(new Error('offline'));
+    await f.render();
+    await click(button(f.element, f.t('groups.export.confirmClear')));
+    expect(f.discardExport).toHaveBeenCalledTimes(5);
+    expect(f.discardExport.mock.calls.some(c => c[1] === 'delivery:0')).toBe(false);
+    expect(f.element.textContent).toContain(f.t('groups.export.clearIncomplete', { count: 2 }));
+    expect(f.decideExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it('removes cancelled legacy entries even after an uncertain receipt without sending again', async () => {
+  const f = await mount();
+  try {
+    f.discardExport.mockRejectedValueOnce({ code: 'dsh-bot/recovery-needed' });
+    await click(button(f.row(0), f.t('groups.export.reject')));
+    expect(f.row(0).textContent).toContain(f.t('groups.export.receipt.uncertain'));
+    f.data.deliveries = f.data.deliveries.map(d => ({ ...d, reasonCode: 'export-closed', exportFlowId: undefined }));
+    await f.render();
+    expect(f.element.querySelector('[data-group-export-queue]')).toBeNull();
+    expect(f.discardExport).toHaveBeenCalledOnce();
+    expect(f.decideExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
 });

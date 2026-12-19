@@ -3,7 +3,7 @@ import { sameBot } from '../../shared/identity.js';
 import { permitGroupEnvelope, permitGuestInput, type GroupPermit } from './cleanup-admission.js';
 import { guestContext, guestProjectionId } from './guest-question.js';
 import { groupContextSession, autoExportAllowed, assertGroupAudience } from './context-flow.js';
-import { OperationError } from '../common/operations.js';
+import { need, OperationError } from '../common/operations.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -61,6 +61,28 @@ export async function guestQuestionInput(state: GroupState, group: GroupRecord, 
   await checkGroupDispatch(state, group);
   return { id, childId };
 }
+// The worker receives a verified projection of material already published to
+// this audience. It is not exporting its own memory. Keep both the copy checks
+// (including group generation) and the reader checks on the actual envelope.
+function checkInboundAudience(state: GroupState, g: GroupRecord, root: Agent, envelope: FlowEnvelope, signal: AbortSignal) {
+  const flow = need(outlets(state.registry)), target = audience(state, g);
+  const { binding, label } = envelope;
+  if (envelope.outlet !== 'group-input' || binding.target.kind !== 'bot' ||
+      !sameBot(binding.bot, binding.target.bot) || !target.members.length) throw new OperationError('group-data-blocked');
+  if (g.supergroup) {
+    const preview = { ...envelope, binding: { ...binding, target } };
+    flow.checker.check(preview, undefined, undefined, signal, undefined, permitGroupEnvelope(state, g, root, preview));
+    return;
+  }
+  try {
+    flow.checker.checkGroupCopies(label.groupCopies ?? [], target);
+    flow.checker.check(envelope, undefined, undefined, signal, target.members, permitGroupEnvelope(state, g, root, envelope));
+  } catch {
+    signal.throwIfAborted();
+    throw new OperationError('group-data-blocked');
+  }
+}
+
 export async function groupChild(state: GroupState, g: GroupRecord, root: Agent, bot: BotKey, content: string,
   call: string, signal: AbortSignal, messageIds?: readonly string[], messageDigests?: ReadonlyMap<string, string>) {
   const flow = outlets(state.registry); if (!flow) return;
@@ -68,8 +90,7 @@ export async function groupChild(state: GroupState, g: GroupRecord, root: Agent,
   const context = await groupContextSession(state, g, root, messageIds, messageDigests);
   const envelope = flow.draft('group-input', bot, context, call, { kind: 'bot', bot }, content);
   // Validate the full current group audience too, rather than only the next member.
-  const preview = { ...envelope, binding: { ...envelope.binding, target: audience(state, g) } };
-  flow.checker.check(preview, undefined, undefined, signal, undefined, permitGroupEnvelope(state, g, root, preview));
+  checkInboundAudience(state, g, root, envelope, signal);
   const id = await flow.admit(envelope, undefined, signal, permitGroupEnvelope(state, g, root, envelope)), childId = SessionId(randomUUID());
   await flow.inherit(childId, envelope.label);
   await state.queue.run(() => persistInput(state, call, id, context, childId));
@@ -139,8 +160,7 @@ export async function followupInput<T>(state: GroupState, g: GroupRecord, root: 
   await checkSupergroup(state, g);
   const context = await groupContextSession(state, g, root, messageIds, messageDigests);
   const envelope = flow.draft('group-input', bot, context, call, { kind: 'bot', bot }, content);
-  const preview = { ...envelope, binding: { ...envelope.binding, target: audience(state, g) } };
-  flow.checker.check(preview, undefined, undefined, signal, undefined, permitGroupEnvelope(state, g, root, preview));
+  checkInboundAudience(state, g, root, envelope, signal);
   const id = await flow.admit(envelope, undefined, signal, permitGroupEnvelope(state, g, root, envelope));
   await flow.inherit(childId, envelope.label);
   if (alreadyQueued) await persistInput(state, call, id, context, childId);

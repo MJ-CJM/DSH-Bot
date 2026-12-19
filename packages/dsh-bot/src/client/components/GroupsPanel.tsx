@@ -1,3 +1,4 @@
+import { GroupTaskHistory } from './GroupTaskHistory.js';
 import { builtinName } from '../../shared/builtin-team.js';
 import { isManagedInternalWorkspacePath } from '../../shared/workspace-paths.js';
 import { engineName } from '../../shared/external-dispatch.js';
@@ -56,8 +57,8 @@ import dialogStyles from '../styles/bots.module.css';
 import { useStyleSheet } from '../use-style-sheet.js';
 import styles from '../styles/groups.module.css';
 import css from '../styles/groups.module.css?inline';
-const sendErrors = ['memory-text-required', 'mention-not-member', 'guest-ambiguous', 'guest-unavailable', 'guest-changed', 'relay-topic-required', 'member-limit', 'group-data-blocked', 'conflict'] as const;
-const definitiveRejectionCodes = ['memory-text-required', 'mention-not-member', 'guest-ambiguous', 'guest-unavailable', 'guest-changed', 'relay-topic-required', 'member-limit', 'group-data-blocked', 'invalid', 'unavailable', 'approval-denied', 'unsupported', 'not-found'] as const;
+const sendErrors = ['memory-text-required', 'mention-not-member', 'guest-ambiguous', 'leader-unavailable', 'guest-unavailable', 'guest-changed', 'relay-topic-required', 'member-limit', 'group-data-blocked', 'conflict'] as const;
+const definitiveRejectionCodes = ['memory-text-required', 'mention-not-member', 'guest-ambiguous', 'leader-unavailable', 'guest-unavailable', 'guest-changed', 'relay-topic-required', 'member-limit', 'group-data-blocked', 'invalid', 'unavailable', 'approval-denied', 'unsupported', 'not-found'] as const;
 const uncertainDraftErrors = new Set<NonNullable<GroupDraft['errorCode']>>(['send-failed', 'conflict', 'supergroup-conflict', 'route-unavailable']);
 const safeErrorCode = (error: unknown): string | undefined => {
   if (typeof error !== 'object' || error === null || !('code' in error) || typeof error.code !== 'string') return;
@@ -77,6 +78,7 @@ const draftErrorText = {
   'memory-text-required': 'groups.memoryStatus.needsText',
   'relay-topic-required': 'groups.relay.topicRequired',
   'guest-ambiguous': 'groups.guest.ambiguous',
+  'leader-unavailable': 'groups.leaderUnavailable',
   'guest-unavailable': 'groups.guest.unavailable',
   'guest-changed': 'groups.guest.changed',
   'group-data-blocked': 'groups.export.dataBlocked',
@@ -338,6 +340,7 @@ export function GroupEditor({
     operationId: string;
     name: string;
     mode: GroupView['group']['mode'];
+    leader?: ReturnType<typeof keyOf>;
     onDemand?: boolean;
     members: ReturnType<typeof keyOf>[];
     memberRoles?: Array<{ bot: ReturnType<typeof keyOf>; role: string }>;
@@ -358,7 +361,8 @@ export function GroupEditor({
     editorForm.current?.scrollIntoView?.({ block: 'start' });
     editorForm.current?.querySelector<HTMLInputElement>('fieldset input:not(:disabled)')?.focus({ preventScroll: true });
   }, [editIdentity]);
-  const [mode, setMode] = useState(initial?.group.mode ?? 'natural');
+  const [mode, setMode] = useState<GroupRecord['mode'] | 'leader'>(initial?.group.leader ? 'leader' : initial?.group.mode ?? 'natural');
+  const [leaderKey, setLeaderKey] = useState(initial?.group.leader ? memberKeyString(initial.group.leader) : '');
   const [onDemand, setOnDemand] = useState(initial ? initial.group.onDemand ?? false : true);
   const [autoAllowExport, setAutoAllowExport] = useState(true);
   const [members, setMembers] = useState(
@@ -376,8 +380,8 @@ export function GroupEditor({
     ? members.length < originalMembers.current.length && members.every(member => originalMembers.current.some(original => original.botId === member.botId && original.botCreatedAt === member.botCreatedAt))
     : members.length <= limit);
   const [cwd, setCwd] = useState('');
-  const initialDraft = useRef(JSON.stringify([name, mode, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]));
-  useSettingsDraft(!creationSaved && JSON.stringify([name, mode, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]) !== initialDraft.current);
+  const initialDraft = useRef(JSON.stringify([name, mode, leaderKey, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]));
+  useSettingsDraft(!creationSaved && JSON.stringify([name, mode, leaderKey, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]) !== initialDraft.current);
   const leave = useSettingsLeave();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -419,7 +423,8 @@ export function GroupEditor({
   // A brand-new group has no history to reveal; consent only matters when an edit adds members.
   const addsMembers = Boolean(initial) && members.some(member => !originalMembers.current.some(original => original.botId === member.botId && original.botCreatedAt === member.botCreatedAt));
   const needsConsent = addsMembers && !confirmed;
-  const saveDisabled = busy || paused || needsConsent || (!creationSaved && !canSaveMembers) || playbookOverLimit || starterOverLimit;
+  const leader = members.find(member => memberKeyString(member) === leaderKey);
+  const saveDisabled = busy || paused || (mode === 'leader' && !leader) || needsConsent || (!creationSaved && !canSaveMembers) || playbookOverLimit || starterOverLimit;
   const saveRequirements: string[] = [];
   if (!busy && !creationSaved && !canSaveMembers) {
     if (legacyOverLimit) saveRequirements.push(t('groups.saveRequirement.reduceLegacy', { limit }));
@@ -449,7 +454,8 @@ export function GroupEditor({
         });
         const input = {
           name: name.trim() || formatList(members.map(key => bots.find(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt)?.name ?? key.botId), t('activity.locale')).slice(0, 120),
-          mode,
+          mode: mode === 'leader' ? 'natural' as const : mode,
+          ...(mode === 'leader' ? { leader } : {}),
           ...(mode === 'natural' ? { onDemand } : {}),
           members,
           ...(memberRoles.length ? { memberRoles } : {}),
@@ -512,9 +518,16 @@ export function GroupEditor({
             <option value="natural">{t('groups.natural')}</option>
             <option value="mention">{t('groups.mention')}</option>
             <option value="round-robin">{t('groups.round-robin')}</option>
+            <option value="leader">{t('groups.leader')}</option>
           </select>
         </label>
         <p id={modeHintId} className={styles.modeHint} data-group-mode-hint="">{t(`groups.modeHint.${mode}`)}</p>
+        {mode === 'leader' && <label>{t('groups.leaderLabel')}
+          <select data-group-create-leader="" disabled={busy || creationSaved} value={leader ? leaderKey : ''} onChange={event => setLeaderKey(event.target.value)}>
+            <option value="" disabled>{t('groups.leaderChoose')}</option>
+            {members.map(member => <option key={memberKeyString(member)} value={memberKeyString(member)}>{memberDisplayName(member)}</option>)}
+          </select>
+        </label>}
         {mode === 'natural' && (
           <div className={styles.onDemandGroup} data-group-ondemand-field="">
             <label className={styles.onDemandToggle}>
@@ -905,7 +918,7 @@ export function GroupConversation({
     member.removedAt === undefined && member.bot.botId === bot.id && member.bot.botCreatedAt === bot.createdAt));
   const author = replyTo?.speaker?.bot;
   const replyAuthor = author && memberBots.find(bot => bot.id === author.botId && bot.createdAt === author.botCreatedAt);
-  const addressed = automaticGroup ? undefined : matchGroupAddress(draft, bots, replyAuthor, memberBots);
+  const addressed = automaticGroup || (view?.group.leader && !/[@＠]/u.test(draft)) ? undefined : matchGroupAddress(draft, bots, replyAuthor, memberBots);
   const guest = addressed?.kind === 'match' && guestCandidates.includes(addressed.bot) ? addressed.bot : undefined;
   const via = guest && addressed?.kind === 'match' ? addressed.via : undefined;
   const viaMember = via && mentionTargets.find(member => member.botId === via.id);
@@ -999,7 +1012,12 @@ export function GroupConversation({
   const ordinary = !automaticGroup && !guest && !memoryIntent && !sharedDraft.memoryStatusOnly && !sharedDraft.followup;
   const mode = ordinary ? view?.group.replyMode : undefined;
   const recipient = addressed?.kind === 'match' && memberBots.includes(addressed.bot) ? addressed.bot : replyAuthor;
-  const direct = recipient && mentionTargets.find(member => member.botId === recipient.id);
+  // A quoted message supplies context to the leader under the default rule.
+  // Preview the same recipient that will be asked for engine authorization.
+  const leader = ordinary && !mode && view?.group.mode === 'natural' ? view.group.leader : undefined;
+  const direct = leader
+    ? availableMembers.find(m => m.bot.botId === leader.botId && m.bot.botCreatedAt === leader.botCreatedAt)
+    : recipient && mentionTargets.find(member => member.botId === recipient.id);
   const tagged = resolveMentions(draft).memberIds;
   const explicitIds = tagged.length ? tagged : direct ? [direct.id] : [];
   // Undefined means the Host still has to select (on demand, round robin, or all).
@@ -1265,6 +1283,7 @@ export function GroupConversation({
   );
   return (
     <article className={`${styles.conversation} ${workspace ? `${styles.panel} ${styles.workspace}` : ''}`} aria-label={view.group.name} data-workspace-group-composer={workspace ? view.group.rootSessionId : undefined}>
+      {workspace && !automaticGroup && <GroupTaskHistory name={id=>lookup(id)?.name} view={view} actions={actions} t={t} />}
       {view.group.state === 'ready' && !view.group.archived && !view.hasEarlier && !view.messages.length && !view.turns.length && (
         <>
           <p role="status" data-group-empty-conversation="">{t('groups.emptyConversation')}</p>
@@ -1325,7 +1344,7 @@ export function GroupConversation({
       {!workspace && <>
       <h3>{view.group.name}</h3>
       <div className={styles.bar}>
-        <span>{t(`groups.${view.group.mode}`)}</span>
+        <span>{t(view.group.leader ? 'groups.leader' : `groups.${view.group.mode}`)}</span>
         <button type="button" disabled={view.group.archived || view.group.state !== 'ready' || !!view.group.supergroup} onClick={() => setEditing(view)}>
           {t('groups.roster.manage')}
         </button>

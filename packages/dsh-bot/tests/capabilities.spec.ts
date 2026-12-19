@@ -1,3 +1,7 @@
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import { bindings } from '../src/host/data-flow/agent-binding.js';
+import { vault, vaultName } from '../src/host/owned-skills/vault.js';
+import { CapabilitiesRemote } from '../lib/host/capabilities/remote.js';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
@@ -124,4 +128,52 @@ describe('public capability bridge and own skill management', () => {
     f.bot.createdAt = 2; await expect(f.service.request({ action: 'inspect', bot: key })).rejects.toThrow();
     expect(await readFile(join(outside, 'SKILL.md'), 'utf8')).toBe('SECRET');
   }));
+});
+
+describe('owner-only Bot skill previews', () => {
+  it('loads verified entries only and never opens drafts, stale identities, or private editing', async () => fixture(async f => {
+    f.registry.config.selfSkillBotIds = [key.botId];
+    const store = vault(f.registry.config, key);
+    const agent = { session: { id: 'test' } } as unknown as Agent;
+    bindings.set(agent, key);
+    const skill = { name: `1-${'x'.repeat(70)}`, description: 'Sample description', content: 'Sample body' };
+    const id = await store.draft(agent, skill, 'test');
+    const list = { action: 'ownedSkills', bot: key } as const;
+    const preview = { action: 'previewSkill', bot: key, name: skill.name } as const;
+    expect(await f.service.request(list)).toEqual({ kind: 'ownedSkills', readOnly: true, items: [] });
+    await expect(f.service.request(preview)).rejects.toThrow();
+    await store.activate(skill.name, id, 'verified');
+    const items = await f.service.request(list);
+    expect(items).toEqual({ kind: 'ownedSkills', readOnly: true, items: [{ name: skill.name, description: skill.description }] });
+    expect(await f.service.request(preview)).toEqual({ kind: 'previewSkill', name: skill.name, content: skill.content });
+    expect(await f.service.request({ action: 'inspect', bot: key })).toMatchObject({ privateSkills: true, ownSkills: [skill.name] });
+    await expect(f.service.request({ ...preview, bot: { ...key, botCreatedAt: 2 } })).rejects.toThrow();
+    await expect(f.service.request({ action: 'skillRead', bot: key, name: 'foo' })).rejects.toThrow();
+    await expect(f.service.request({ action: 'skillWrite', bot: key, name: 'foo', content, expectedHash: null })).rejects.toThrow();
+    await writeFile(join(f.root, vaultName, 'alpha', '1', `${skill.name}.active`), '{}');
+    await expect(f.service.request(preview)).rejects.toThrow();
+    await expect(f.service.request(list)).rejects.toThrow();
+    expect(f.llm.generate).not.toHaveBeenCalled();
+  }));
+  it('does not read another location or invent a directory when previewing ordinary skills', async () => fixture(async f => {
+    const list = { action: 'ownedSkills', bot: key } as const;
+    expect(await f.service.request(list)).toMatchObject({ items: [], readOnly: false });
+    await expect(readFile(f.skillsPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await mkdir(join(f.skillsPath, 'review'), { recursive: true });
+    await writeFile(join(f.skillsPath, 'review', 'SKILL.md'), content);
+    await symlink(join(f.skillsPath, 'review'), join(f.skillsPath, 'redirect'));
+    expect(await f.service.request(list)).toMatchObject({ items: [{ name: 'review', description: 'Review changes' }] });
+    expect(await f.service.request({ action: 'previewSkill', bot: key, name: 'review' })).toMatchObject({ content });
+    for (const name of ['../review', 'redirect', 'absent'])
+      await expect(f.service.request({ action: 'previewSkill', bot: key, name })).rejects.toThrow();
+  }));
+  it('rejects preview requests without an owner principal', async () => {
+    const request = vi.fn();
+    const remote = Object.assign(Object.create(CapabilitiesRemote.prototype), {
+      ctx: { invocation: { peer: { principal: { kind: 'guest' } } } }, capabilities: { request },
+    }) as CapabilitiesRemote;
+    await expect(remote.request({ action: 'ownedSkills', bot: key })).rejects.toThrow();
+    await expect(remote.request({ action: 'previewSkill', bot: key, name: 'review' })).rejects.toThrow('Owner access required');
+    expect(request).not.toHaveBeenCalled();
+  });
 });

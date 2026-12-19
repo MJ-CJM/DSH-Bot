@@ -288,3 +288,13 @@ it('places empty Bot identity in the public native input dock and releases it wh
   await render(false);
   expect(container.querySelector('[data-bot-composer-identity]')).toBeNull();
 });
+
+it('explains a memory block in the composer of an existing Bot conversation', async () => {
+  const { root, container } = await surface();
+  const blocked = { ...catalog, entries: catalog.entries.map(row => ({
+    ...row, status: { ...row.status, memoryBlock: 'legacy-proof' as const },
+  })) };
+  await act(async () => root.render(<BotComposerIdentity {...props()}
+    useCatalog={select => select(blocked)} useSessions={select => select({ byId: { [sessionId]: { blank: false } } } as never)} />));
+  expect(container.querySelector('[data-bot-memory-block]')?.textContent).toContain(en.ui['forget.composerLegacy']);
+});

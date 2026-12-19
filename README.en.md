@@ -130,6 +130,14 @@ This earlier screenshot shows a custom group with its own members.
 
 Native background tasks, result review, ordinary schedules, Bot messages, and optional document-snapshot analysis and working-method evaluation remain available through task/management entry points. Configure advanced execution and external connections when needed; neither is required to start a Bot conversation.
 
+### Group leaders and task plans
+
+Choose a leader under Collaboration rules in an ordinary group. Without a saved reply override, the leader handles general questions and quoted follow-ups. Explicit mentions can address individual members. The right rail tracks user messages. Task history groups related prompts, rework and retests under one task.
+
+For staged execution, add the Bot IDs of the leader **and each participating worker** to the plugin’s `selfSkillBotIds` setting. It defaults to an empty array. Enable memory and the required tools for each participant and select native DSH models in the group. These Bots no longer automatically load global or workspace skills. See each Bot’s active entries in Bots → Overview → Bot skills.
+
+The leader can review completed stages, failures and inactivity, then dispatch more work, request repairs or summarize. The task view distinguishes submitted work from blockers, stale versions and pending verification. See the [changelog](CHANGELOG.md) and [configuration and API notes](docs/dsh-api-notes.md).
+
 ## Installation and compatibility
 
 | Scope | Current status |

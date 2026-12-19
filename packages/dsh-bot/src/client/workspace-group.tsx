@@ -16,9 +16,9 @@ import { GroupConversationDirectory } from './components/GroupConversationDirect
 import { GroupConversation } from './components/GroupsPanel.js';
 import { sameBot } from '../shared/identity.js';
 import { guestQuestionStatus } from './group-management.js';
-import { answersOwnQuestion, GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
+import { answersOwnQuestion, coordinationDetail, GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
 import { autoFoldLongReplies } from './group-reply-folds.js';
-import { GroupReplyTools } from './components/GroupReplyFolds.js';
+import { GroupReplyTools, useProcessVisible } from './components/GroupReplyFolds.js';
 import { GroupTurnExecution } from './components/GroupTurnExecution.js';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { registerGroupExecution, type ExecutionBridge } from './group-execution.js';
@@ -160,6 +160,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
   const round = actions.replyFolds?.forTurn(node.data.group, messageTurn, messageTurn?.id || node.data.message.turnId);
   // The owner may publish an input before the work service assigns a turn.
   const messageRound = publishedInput?.kind === 'input' ? actions.replyFolds?.forTurn(node.data.group, undefined, node.data.message.id) : round;
+  const unfolded = useProcessVisible(round);
   const group = snapshot.view?.group;
   const atRoot = group?.id === node.data.group.groupId && group.createdAt === node.data.group.groupCreatedAt && group.rootSessionId === sessionId;
   const exactInput = Boolean(turn && (turn.inputSeq === undefined || turn.inputSeq === node.data.message.seq));
@@ -210,9 +211,10 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
       }
     }
   }
+  if (round && !unfolded && snapshot.view && coordinationDetail(messageTurn, message, snapshot.view.deliveries)) visible = false;
   useStyleSheet('groups', css, visible);
   if (!visible) return null;
-  return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
+  return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group-turn={node.data.message.turnId} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="before" t={t} />}
     <PublishedGroupMessage round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} hideQuote={answersOwnQuestion(node.data.message, messageTurn)} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
     onOpenSession={onOpenSession} onReply={message => { const row = actions.catalog.getSnapshot().groups.find(group =>
@@ -230,7 +232,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
       key={JSON.stringify([node.data.group.groupId, node.data.group.groupCreatedAt, turn.id])} view={snapshot.view} turn={turn} actions={actions} bots={bots}
       onOpenExecution={executionBridge.open} executionBridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
     {turn?.guestQuestion && snapshot.view && (!bots || !executionBridge) && <p role="status" data-group-guest-status={turn.id}>{guestQuestionStatus(snapshot.view, turn, t)}</p>}
-    {turn && round && snapshot.view && <GroupReplyTools round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
+    {turn && round && snapshot.view && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
       messages={snapshot.view.messages} deliveries={snapshot.view.deliveries} t={t} />}
   </div>;
 }

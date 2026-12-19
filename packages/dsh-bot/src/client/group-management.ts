@@ -35,10 +35,10 @@ export function guestQuestionStatus(view: GroupView, turn: GroupTurn, t: PropsLo
         markerIssue && t(markerIssue === 'unavailable' ? 'groups.relay.markerUnavailable' : 'groups.relay.markerUnconfirmed')].filter(Boolean).join(' · ');
     if (answer?.state === 'completed' && answer.outputMessageId && answer.outputSeq !== undefined) return label('replied');
     if (receipt && groupExportReviewStatus(view.group, turn, receipt) === 'pending') return label('guestReview');
-    if (receipt && (receipt.reasonCode === 'export-rejected' || receipt.reasonCode === 'export-blocked' ||
+    if (receipt && (receipt.reasonCode === 'export-rejected' || receipt.reasonCode === 'export-blocked' || receipt.reasonCode === 'export-closed' ||
         receipt.staleExportClosedAt !== undefined || groupExportReviewStatus(view.group, turn, receipt) === 'stale')) return label('guestWithheld');
     if (answer && groupExportReviewStatus(view.group, turn, answer) === 'pending') return label('review');
-    if (answer && (answer.reasonCode === 'export-rejected' || answer.reasonCode === 'export-blocked' ||
+    if (answer && (answer.reasonCode === 'export-rejected' || answer.reasonCode === 'export-blocked' || answer.reasonCode === 'export-closed' ||
         answer.staleExportClosedAt !== undefined || groupExportReviewStatus(view.group, turn, answer) === 'stale')) return label('withheld');
     if (turn.state === 'cancelled' || receipt?.state === 'cancelled' || answer?.state === 'cancelled') return label('cancelled');
     if (receipt?.answeredAt !== undefined) return label(answer?.state === 'failed' || answer?.state === 'unknown' ||
@@ -51,7 +51,7 @@ export function guestQuestionStatus(view: GroupView, turn: GroupTurn, t: PropsLo
     t(`groups.guest.${status}`, { name: guest.name });
   if (receipt?.state === 'completed' && receipt.outputMessageId) return label('replied');
   if (receipt?.reasonCode === 'export-approval-required' && groupExportReviewStatus(view.group, turn, receipt) === 'pending') return label('review');
-  if (receipt?.reasonCode === 'export-rejected' || receipt?.reasonCode === 'export-blocked' || receipt?.staleExportClosedAt !== undefined ||
+  if (receipt?.reasonCode === 'export-rejected' || receipt?.reasonCode === 'export-blocked' || receipt?.reasonCode === 'export-closed' || receipt?.staleExportClosedAt !== undefined ||
       receipt && groupExportReviewStatus(view.group, turn, receipt) === 'stale') return label('withheld');
   const unconfirmed = receipt?.acceptedAt !== undefined ? 'replyUnconfirmed' : 'unconfirmed';
   if (receipt?.state === 'unknown' || turn.state === 'recovery_needed') return label(unconfirmed);

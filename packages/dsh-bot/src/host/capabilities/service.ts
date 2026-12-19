@@ -3,7 +3,8 @@ import { saveEngineSwitch } from '../external-dispatch/settings.js';
 import { ExternalDispatch } from '../external-dispatch/service.js';
 import { canReadLabel } from '../data-flow/labels.js';
 import { platformCapabilities } from './platform.js';
-import { readdir, writeFile, unlink, rename } from 'node:fs/promises';
+import { constants } from 'node:fs';
+import { open, readdir, writeFile, unlink, rename } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { load } from 'js-yaml';
@@ -14,9 +15,45 @@ import { capabilityRequest, capabilityResult, skillName, type dataFlowDiagnostic
 import type { z } from 'zod';
 import type { DshBotRegistry } from '../registry.js';
 import { getBotBinding } from '../bot-context.js';
+import { isolated, vault } from '../owned-skills/vault.js';
 import { botSkillsDirectory } from '../composer.js';
 import { checkedFile, contained, safeDirectory } from '../reference-memory/files.js';
 import { digest, OperationError, parse, Serial } from '../common/operations.js';
+// A preview must not create a directory, start a model or consult the
+// workspace's global skill providers. Verify the file on the opened handle.
+async function localSkill(root: string, name: string) {
+  const folder = contained(root, skillName.parse(name));
+  await safeDirectory(folder, false);
+  const handle = await open(join(folder, 'SKILL.md'), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > 65536) throw new OperationError('invalid');
+    return await handle.readFile('utf8');
+  } finally { await handle.close(); }
+}
+async function localCatalog(root: string) {
+  try { await safeDirectory(root, false); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error; }
+  const items: { name: string; description?: string }[] = [];
+  for (const entry of await readdir(root, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.isSymbolicLink() || !skillName.safeParse(entry.name).success) continue;
+    let text: string;
+    try { text = await localSkill(root, entry.name); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue; throw error; }
+    const front = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(text)?.[1];
+    let description: string | undefined;
+    if (front) {
+      try {
+        const meta = load(front);
+        if (meta && typeof meta === 'object' && 'description' in meta && typeof meta.description === 'string')
+          description = meta.description.trim().slice(0, 400);
+      } catch { /* Keep a malformed document available for plain text review. */ }
+    }
+    items.push({ name: entry.name, description });
+  }
+  return items.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 interface NativeSkills { list(options: { scope: Agent; cwd?: string }): Promise<{ name: string; description: string; provider: string }[]> }
 /** Thin native read bridge and bounded own-directory editor; never starts an Agent or model turn. */
 export class Capabilities {
@@ -127,7 +164,25 @@ export class Capabilities {
           () => mains.fresh(bot.id, bot.createdAt, r.expectedSessionId));
         return capabilityResult.parse({ kind: 'conversation', sessionId: result.sessionId });
       }
-      const root = botSkillsDirectory(bot.id, this.registry.config); await safeDirectory(root);
+      const privateMode = isolated(this.registry.config, bot.id);
+      if (r.action === 'ownedSkills' || r.action === 'previewSkill') {
+        const store = privateMode ? vault(this.registry.config, r.bot) : undefined;
+        const directory = botSkillsDirectory(bot.id, this.registry.config);
+        const result = r.action === 'ownedSkills' ? {
+          kind: 'ownedSkills', readOnly: privateMode,
+          items: store ? (await store.list(undefined, true)).map(({ name, description }) => ({ name, description }))
+            : await localCatalog(directory),
+        } : {
+          kind: 'previewSkill', name: r.name,
+          content: store ? (await store.get(r.name, true))?.content : await localSkill(directory, r.name),
+        };
+        signal?.throwIfAborted();
+        if ((await this.registry.get(bot.id)).createdAt !== r.bot.botCreatedAt) throw new OperationError('conflict');
+        return capabilityResult.parse(result);
+      }
+      if (privateMode && r.action !== 'inspect') throw new OperationError('unavailable');
+      const root = botSkillsDirectory(bot.id, this.registry.config);
+      if (!privateMode) await safeDirectory(root);
       if (r.action === 'inspect') {
         const main = await this.registry.mainSessions?.find(bot.id);
         const mainSessionId = this.registry.mainSessions?.boundSessionId?.(bot.id, bot.createdAt) ?? main?.sessionId;
@@ -147,6 +202,12 @@ export class Capabilities {
         const online = !!agent && binding?.botId === bot.id && binding.botCreatedAt === bot.createdAt;
         const skills = online ? agent.ctx.get('skills') as NativeSkills | undefined : undefined;
         let loaded: Awaited<ReturnType<NativeSkills['list']>> = [], skillsAvailable = false;
+        if (privateMode) {
+          const own = await vault(this.registry.config,r.bot).list();
+          return capabilityResult.parse({kind:'inspect',mainSessionId,dataFlow,platform:platformCapabilities(this.ctx),online,
+            skillsAvailable:true,skills:own,privateSkills:true,ownSkills:own.map(s=>s.name),extraDirs:[],
+            tools: online && agent ? agent.ctx.tools.schemas(agent).map(tool=>tool.name) : []});
+        }
         if (skills && agent) {
           try { const workingDirectory = agent.ctx.get('workingDirectory');
             const cwd = workingDirectory ? await workingDirectory.ensure(agent, new AbortController().signal) : bot.defaultCwd;
