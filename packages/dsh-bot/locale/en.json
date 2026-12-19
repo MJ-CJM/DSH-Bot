@@ -1319,6 +1319,8 @@
     "groups.memberCapacity": "Members {count}/{limit}",
     "groups.list": "Group list",
     "groups.loading": "Loading groups…",
+    "groups.restoreHint": "This group is temporarily unavailable. Your draft is safe. You can continue typing when the group loads.",
+    "groups.reloadGroup": "Refresh group",
     "groups.empty": "Create a group for a discussion with multiple Bots.",
     "groups.routeUnavailable": "Could not confirm how this group accepts messages. Refresh and try again. Your draft was kept.",
     "groups.disconnected": "Disconnected. Previous content is retained. Refresh to retry.",

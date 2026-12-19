@@ -103,6 +103,20 @@ export function selectGroupComposer(owner: Pick<ComposerChainProps, 'sessionId'>
   return actions.catalog.getSnapshot().groups.some(row => row.group.rootSessionId === id) ||
     (preset === GROUP_ROOT_PRESET && id.startsWith(GROUP_ROOT_SESSION_PREFIX)) ? { sessionId: id } : null;
 }
+function GroupRouteNotice({ catalog, t }: { catalog: GroupActions['catalog'] } & PropsLocale<'dsh-bot'>) {
+  const [refreshing, setRefreshing] = useState(false);
+  return <>
+    <p role="status" className={styles.fallbackMessage}>{t(refreshing ? 'groups.loading' : 'groups.restoreHint')}</p>
+    <div>
+      <Button type="button" variant="outline" size="sm" disabled={refreshing} onClick={() => {
+        // Reload the directory only. A draft may already have a pending operation.
+        setRefreshing(true);
+        void catalog.refresh().finally(() => setRefreshing(false));
+      }}>{t('groups.reloadGroup')}</Button>
+    </div>
+  </>;
+}
+
 export function WorkspaceGroupComposer({ matched, actions, bots, models, directoryContext, createPermissionState, commandServices, executionBridge, managementViews = defaultGroupManagementViews, onOpenSession, t }: {
   executionBridge?: ExecutionBridge; commandServices?: GroupCommandServices; managementViews?: GroupManagementViewStore;
   directoryContext?: Context; matched: { sessionId: string }; actions: GroupActions; bots: BotCatalog; models?: ModelActions;
@@ -115,7 +129,10 @@ export function WorkspaceGroupComposer({ matched, actions, bots, models, directo
     () => managementViews.isActive(matched.sessionId),
     () => managementViews.isActive(matched.sessionId),
   );
-  useEffect(() => { void actions.catalog.refresh(); }, [actions]);
+  useEffect(() => {
+    // The first polling subscriber already starts a read. Let that one finish.
+    if (!actions.catalog.isRefreshing?.()) void actions.catalog.refresh();
+  }, [actions]);
   const group = state.groups.find(row => row.group.rootSessionId === matched.sessionId);
   const rootId = group?.group.rootSessionId;
   const [permissionState, setPermissionState] = useState<GroupPermissionState>();
@@ -129,7 +146,9 @@ export function WorkspaceGroupComposer({ matched, actions, bots, models, directo
   if (managementActive) return null;
   if (!group) return <section className={`${styles.panel} ${styles.workspace} ${styles.fallbackComposer}`}>
     <div className={styles.fallbackCard}>
-      <p role="status" className={styles.fallbackMessage}>{t(state.error || state.loaded ? 'groups.routeUnavailable' : 'groups.loading')}</p>
+      {state.error || state.loaded
+        ? <GroupRouteNotice key={matched.sessionId} catalog={actions.catalog} t={t} />
+        : <p role="status" className={styles.fallbackMessage}>{t('groups.loading')}</p>}
       <div className={styles.fallbackInputRow}>
         <textarea disabled aria-label={t('groups.message')} />
         <Button variant="primary" size="sm" disabled>{t('groups.send')}</Button>

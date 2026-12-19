@@ -1319,6 +1319,8 @@
     "groups.memberCapacity": "群成员 {count}/{limit}",
     "groups.list": "群聊列表",
     "groups.loading": "正在读取群聊…",
+    "groups.restoreHint": "暂时无法读取此群聊，草稿已保留。群聊恢复后即可继续输入。",
+    "groups.reloadGroup": "刷新群聊",
     "groups.empty": "创建一个群聊，让多个 Bot 共同讨论。",
     "groups.routeUnavailable": "暂时无法确认群的发送方式。请刷新后重试，草稿已保留。",
     "groups.disconnected": "连接中断，保留上次内容。请刷新重试。",

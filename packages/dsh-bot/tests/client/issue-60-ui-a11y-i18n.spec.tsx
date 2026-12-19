@@ -156,6 +156,44 @@ describe('Issue #60: UI & visual bug fixes', () => {
     expect((element.querySelector('[data-workspace-group-composer] textarea') as HTMLTextAreaElement).value).toBe('Keep draft across Manage tab');
   });
 
+  it.each(['en', 'zh'] as const)('recovers a cold group composer without replaying its draft (%s)', async (language) => {
+    const ctx = new Context(), row = summary(), id = row.group.rootSessionId;
+    const list = vi.fn(async () => ({ ok: true, value: [row] }));
+    list.mockRejectedValueOnce(Error('Remote not registered')).mockResolvedValueOnce({ ok: true, value: [] });
+    const send = vi.fn();
+    ctx.provide('remote.dshBot.groups', {
+      list, send, view: async () => ({ ok: true, value: view() }),
+    } as unknown as GroupMethods);
+    const actions = createGroupActions(ctx, {});
+    const { root, element } = createHostMount(), t = makeT(language);
+    mounted.push({ root, element, dispose: () => ctx.fiber.dispose() });
+    actions.patchDraft(id, draft => ({ ...draft, text: 'Unsent draft' }));
+    await act(async () => root.render(<WorkspaceGroupComposer matched={{ sessionId: id }}
+      actions={actions} bots={makeBotCatalog()} onOpenSession={async () => {}} t={t} />));
+    expect(list).toHaveBeenCalledTimes(1);
+    expect(element.querySelector('[role="status"]')?.textContent).toBe(t('groups.restoreHint'));
+    expect(element.textContent).not.toContain('Remote not registered');
+    expect(element.querySelector('textarea')?.disabled).toBe(true);
+    const refresh = () => button(element, t('groups.reloadGroup'));
+    await click(refresh());
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(button(element, t('groups.send')).disabled).toBe(true);
+    expect(actions.draft(id).text).toBe('Unsent draft');
+    let release!: () => void;
+    list.mockImplementationOnce(() => new Promise(resolve => {
+      release = () => resolve({ ok: true, value: [row] });
+    }));
+    await click(refresh());
+    expect(refresh().disabled).toBe(true);
+    expect(element.querySelector('[role="status"]')?.textContent).toBe(t('groups.loading'));
+    await click(refresh());
+    expect(list).toHaveBeenCalledTimes(3);
+    await act(async () => release());
+    await vi.waitFor(() => expect(element.querySelector<HTMLTextAreaElement>('[data-workspace-group-composer] textarea')?.value).toBe('Unsent draft'));
+    expect(element.textContent).not.toContain(t('groups.reloadGroup'));
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it.each(['en', 'zh'] as const)('renders non-duplicated permission label in GroupOverview (%s)', async (language) => {
     const ctx = new Context();
     const data = view();
