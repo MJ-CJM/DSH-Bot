@@ -20,10 +20,12 @@ export const acpCatalog = {
 
 export type CatalogId = keyof typeof acpCatalog;
 export const catalogIds = Object.keys(acpCatalog) as CatalogId[];
+// Keep the old ID readable for stored connections. New agy sessions use the built-in adapter.
+export const addableCatalogIds = catalogIds.filter(id => id !== 'antigravity');
 
-// The plain DevEco Code label is reserved for the built-in executor.
+// Plain built-in executor labels are reserved so custom ACP entries never collide with them.
 export function catalogName(id: CatalogId) {
-  return id === 'deveco' ? 'DevEco Code · ACP' : acpCatalog[id].name;
+  return id === 'deveco' ? 'DevEco Code · ACP' : id === 'antigravity' ? 'Antigravity · ACP' : acpCatalog[id].name;
 }
 
 // Qwen's verified Node adapter supplies --acp itself. Keep existing stored records compatible.

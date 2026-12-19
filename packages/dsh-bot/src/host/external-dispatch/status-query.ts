@@ -39,9 +39,10 @@ export function codexStatusQuery(message: Message): Query | undefined {
 export function engineStatusQuery(message:Message):Query|undefined {
   const text=message.content[0]?.text;
   if (!text || text.length>160 || message.content.length!==1) return;
-  const named=/(?:claude[ -]?code|opencode)/iu.exec(text);
+  const named=/(?:claude[ -]?code|opencode|antigravity)/iu.exec(text);
   if (!named) return codexStatusQuery(message);
-  const engine=named[0].toLowerCase()==='opencode'?'opencode':'claude-code';
+  const token = named[0].toLowerCase();
+  const engine = token === 'opencode' ? 'opencode' : token === 'antigravity' ? 'antigravity' : 'claude-code';
   const query=codexStatusQuery({...message,content:[{...message.content[0],type:message.content[0]?.type??'',text:text.replace(named[0],'Codex')}]});
   if(query)return {...query,engine};
 }

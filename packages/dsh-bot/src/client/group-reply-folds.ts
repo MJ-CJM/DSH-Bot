@@ -35,6 +35,11 @@ export class RoundReplyFolds {
     this.choices.set(id, !this.expanded(id, seq, defaultOpen, reply));
     this.changed();
   }
+  expand(id: string) {
+    if (this.choices.get(id) === true) return;
+    this.choices.set(id, true);
+    this.changed();
+  }
   setAll(open: boolean, through: number) {
     for (const [id, reply] of this.replies) {
       if (reply.seq <= through) this.choices.delete(id);

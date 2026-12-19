@@ -296,6 +296,39 @@ it('shows a failed continuation locally and retries using the refreshed task rev
   } finally { await f.close(); }
 });
 
+it.each([false, true])('stops only the active member directly from the chip, replacement=%s', async replacement => {
+  const f = await fixture('zh');
+  try {
+    const button = f.question('second').querySelector<HTMLButtonElement>('[data-group-stop-member="delivery-second"]');
+    if (!button) throw new Error('Missing member stop');
+    expect(button.closest('[hidden]')).toBeNull();
+    expect(button.getAttribute('aria-label')).toBe(f.t('execution.stopNamed', { name: 'Same name · beta' }));
+    expect(f.question('first').querySelector('[data-group-stop-member]')).toBeNull();
+    f.data.turns[1] = { ...f.data.turns[1] as GroupTurn, revision: 7 };
+    if (replacement) f.data.deliveries[1] = { ...f.data.deliveries[1] as GroupView['deliveries'][number], childSessionId: 'replacement' };
+    await click(button);
+    expect(f.remote.cancel).not.toHaveBeenCalled();
+    if (replacement) {
+      expect(f.remote.stopMember).not.toHaveBeenCalled();
+      expect(f.question('second').querySelector('[role=alert]')?.textContent).toBe(f.t('groups.conflict'));
+    } else expect(f.remote.stopMember).toHaveBeenCalledExactlyOnceWith(f.key, 'second', 'member:beta', 7);
+  } finally { await f.close(); }
+});
+
+it('stops the displayed turn from a visible control without opening details or stopping a single member', async () => {
+  const f = await fixture();
+  try {
+    const question = f.question('second');
+    const stop = button(question, f.t('execution.stopTurn'));
+    expect(stop.closest('[hidden]')).toBeNull();
+    expect(question.querySelector('[data-group-turn] > button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+    f.data.turns[1] = { ...f.data.turns[1] as GroupTurn, revision: 7 };
+    await click(stop);
+    expect(f.remote.cancel).toHaveBeenCalledExactlyOnceWith(f.key, 'second', 7);
+    expect(f.remote.stopMember).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
 it('keeps work folded unless the user chooses otherwise, and shows a continuing child once', async () => {
   const f = await fixture();
   try {

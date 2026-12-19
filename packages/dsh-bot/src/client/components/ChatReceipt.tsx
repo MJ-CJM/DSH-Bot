@@ -35,7 +35,7 @@ export function RunStatus({ row, t }: Locale & { row: DispatchRow }) {
     { seconds: Math.max(0, Math.floor((now - row.createdAt) / 1000)) })}</span>}</span>;
 }
 
-/** The host currently provides text and state only. Progress is not persisted evidence. */
+/** A terminal command event is separate from the reply and from ephemeral progress. */
 export function ExecutionDetails({ row, t, previewChars }: Locale & { row: DispatchRow; previewChars?: number }) {
   useStyleSheet('main-chat-timeline', css);
   const status = receiptState(row, t);
@@ -43,11 +43,14 @@ export function ExecutionDetails({ row, t, previewChars }: Locale & { row: Dispa
   const result = !row.chatId && previewChars !== undefined ? row.output : undefined;
   const unconfirmed = row.state === 'unknown' && row.resolvedAt === undefined;
   const interrupted = row.state === 'failed' || row.state === 'stopped' || row.state === 'unknown';
+  const commands = row.executor === 'codex' && row.chatId && row.turnId && (returned || interrupted) ? row.commandReceipt : undefined;
+  const hasFailure = commands?.entries.some(event => event.status !== 'completed' || (event.exitCode ?? 0) !== 0);
   return <details className={styles.receipt} data-bot-receipt={row.state}>
     <summary>
       <span>{t('timeline.details')}</span>
       {returned && row.chatId && <> · {status}</>}
-      {returned && row.output && <> · {t('receipt.textOnly')}</>}
+      {commands ? <> · {t(hasFailure ? 'receipt.commandFailure' : 'receipt.commands', { count: commands.entries.length })}</>
+        : returned && row.output && <> · {t('receipt.textOnly')}</>}
       {result && previewChars !== undefined && <span className={styles.preview}>
         {t('dispatch.result')} · {result.slice(0, previewChars)}{result.length > previewChars && '…'}
       </span>}
@@ -85,7 +88,16 @@ export function ExecutionDetails({ row, t, previewChars }: Locale & { row: Dispa
     </dl>
     {interrupted && <p>{t(unconfirmed ? 'receipt.unknown' : 'receipt.interrupted')}</p>}
     {returned && !row.output && !row.chatId && <p>{t('timeline.unavailable')}</p>}
-    {(returned || interrupted) && <p>{t('receipt.noEvidence')}</p>}
+    {commands ? <div data-command-receipt="">
+      <strong>{t('receipt.commandSource')}</strong>
+      <ol>{commands.entries.map(event =>
+        <li key={event.sequence}>
+          {t(`receipt.command.${event.status}`)} · {event.exitCode === undefined
+            ? t('receipt.exitUnknown') : t('receipt.exitCode', { code: event.exitCode })}
+        </li>)}</ol>
+      {commands.truncated && <p>{t('receipt.commandTruncated')}</p>}
+      <p>{t('receipt.commandLimits')}</p>
+    </div> : (returned || interrupted) && <p>{t('receipt.noEvidence')}</p>}
     {result && <pre className={styles.verbatim}>{result}</pre>}
   </details>;
 }

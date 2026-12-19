@@ -6,7 +6,7 @@ import type { ComposerChainProps, ConversationNodeDefinition } from '@deepseek-a
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsLocale, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots';
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
-import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX, groupKeySchema, groupMessageAttachment, groupFailureSchema, speakerSchema, type GroupMessage } from '../shared/groups.js';
+import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX, groupKeySchema, groupMessageAttachment, groupFailureSchema, speakerSchema, type GroupMessage, type GroupViewDelivery } from '../shared/groups.js';
 import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import type { ModelActions } from './model-catalog-state.js';
@@ -195,6 +195,31 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' }); target?.focus({ preventScroll: true });
     })().catch(() => setJumpUnavailable(true));
   };
+  const jumpToReply = async (delivery: GroupViewDelivery, signal: AbortSignal) => {
+    const messageId = delivery.outputMessageId;
+    if (!messageId) return false;
+    const waitFrames = () => new Promise<void>(resolve => { requestAnimationFrame(() => { requestAnimationFrame(() => resolve()); }); });
+    const revealedProcess = Boolean(turn?.leaderMemberId && delivery.memberId !== turn.leaderMemberId && round && !round.showProcess());
+    if (revealedProcess) round?.toggleProcess();
+    round?.expand(messageId);
+    const targetSeq = delivery.outputSeq ?? snapshot.view?.messages.find(row => row.id === messageId)?.seq;
+    const find = () => [...document.querySelectorAll<HTMLElement>('[data-workspace-group-message]')].find(
+      element => element.dataset.workspaceGroupMessage === messageId
+        && element.dataset.workspaceGroup === `${node.data.group.groupId}:${node.data.group.groupCreatedAt}`,
+    );
+    await waitFrames();
+    if (signal.aborted) return false;
+    let target = find();
+    if (!target && targetSeq !== undefined) {
+      await actions.loadThrough(node.data.group, targetSeq);
+      await waitFrames();
+      target = find();
+    }
+    if (!target || signal.aborted) return false;
+    target.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    target.focus({ preventScroll: true });
+    return true;
+  };
   const labels = useMemo(() => ({ code: { copyLabel: t('groups.markdownCopy'), copiedLabel: t('groups.markdownCopied') }, footnotes: t('groups.markdownFootnotes') }), [t]);
   const message = node.data.message;
   let visible = publicInput;
@@ -216,7 +241,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
   if (!visible) return null;
   return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group-turn={node.data.message.turnId} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="before" t={t} />}
-    <PublishedGroupMessage round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} hideQuote={answersOwnQuestion(node.data.message, messageTurn)} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
+    <PublishedGroupMessage members={snapshot.view?.members} bots={memberBots} round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} hideQuote={answersOwnQuestion(node.data.message, messageTurn)} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
     onOpenSession={onOpenSession} onReply={message => { const row = actions.catalog.getSnapshot().groups.find(group =>
       group.group.id === node.data.group.groupId && group.group.createdAt === node.data.group.groupCreatedAt);
       if (row) actions.reply(row.group.rootSessionId, message);
@@ -230,7 +255,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
     {jumpUnavailable && <p role="status">{t('groups.quoteUnavailable')}</p>}
     {node.data.message.authorKind !== 'bot' && turn && turn.routing?.reason !== 'unmentioned' && snapshot.view && bots && executionBridge && <GroupTurnExecution
       key={JSON.stringify([node.data.group.groupId, node.data.group.groupCreatedAt, turn.id])} view={snapshot.view} turn={turn} actions={actions} bots={bots}
-      onOpenExecution={executionBridge.open} executionBridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
+      onOpenExecution={executionBridge.open} onJumpToReply={jumpToReply} executionBridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
     {turn?.guestQuestion && snapshot.view && (!bots || !executionBridge) && <p role="status" data-group-guest-status={turn.id}>{guestQuestionStatus(snapshot.view, turn, t)}</p>}
     {turn && round && snapshot.view && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
       messages={snapshot.view.messages} deliveries={snapshot.view.deliveries} t={t} />}

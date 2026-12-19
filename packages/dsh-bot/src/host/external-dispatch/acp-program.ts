@@ -53,7 +53,7 @@ export type AcpProgram = LocalProgram & {
   stage(home: string): Promise<{ argv: string[]; env: NodeJS.ProcessEnv }>;
 };
 export async function verifyAcpProgram(spec: AcpSpec, nodePath?: string): Promise<AcpProgram> {
-  if (!matchesCatalog(spec)) throw unavailable();
+  if (spec.template === 'antigravity' || !matchesCatalog(spec) || /^agy$/i.test(basename(spec.path))) throw unavailable();
   const qwen = spec.template === 'qwen';
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || (qwen && (!nodePath || spec.args.length)))
     throw unavailable();
@@ -63,7 +63,7 @@ export async function verifyAcpProgram(spec: AcpSpec, nodePath?: string): Promis
   const file = realpathSync(launchPath);
   if (
     !qwen &&
-    /^(?:sh|bash|dash|zsh|fish|env|node|npm|npx|deno|bun|python[\d.]*|ruby|perl|codex|claude|opencode|qwen)$/i.test(
+    /^(?:sh|bash|dash|zsh|fish|env|node|npm|npx|deno|bun|python[\d.]*|ruby|perl|codex|claude|opencode|agy|qwen)$/i.test(
       basename(file),
     )
   )

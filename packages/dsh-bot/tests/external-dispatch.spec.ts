@@ -362,6 +362,21 @@ async function chatFixture(flushed = true) {
     } };
 }
 describe('Codex owner main lifecycle', () => {
+  it('retains terminal command metadata on the matching main receipt only', async () => {
+    const f = await chatFixture();
+    try {
+      const chat = await f.open();
+      const commandReceipt = { entries: [{ sequence: 1, status: 'failed' as const, exitCode: 2 }] };
+      f.send.mockImplementationOnce(async (_text, _signal, before) => {
+        before();
+        return { state: 'completed', output: 'text reply', turnId: 'attached', commandReceipt };
+      });
+      const operationId = randomUUID();
+      await f.service.request(alpha, { op: 'sendChat', sessionId: 'clean', operationId, chatId: chat.id, text: 'test' });
+      await vi.waitFor(async () => expect((await f.list()).rows.find(r => r.operationId === operationId))
+        .toMatchObject({ turnId: 'attached', output: 'text reply', commandReceipt }));
+    } finally { await f.close(); }
+  });
   it('labels only the selected Bot file sections without copying unrelated settings or file paths', async () => {
     const f = await fixture();
     try {

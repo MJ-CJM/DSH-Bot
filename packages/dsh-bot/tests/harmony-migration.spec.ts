@@ -1,6 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { expect, test } from 'vitest';
 import { harmonyConfigSchema } from '../src/host/extensions/harmony/harmony-config.js';
 import { appLayout, tapPoint } from '../src/host/extensions/harmony/harmony-device.js';
@@ -43,8 +44,8 @@ test('click locations come only from an unambiguous in-app view', () => {
 });
 
 test.runIf(process.platform === 'darwin')('the actual macOS profile reads only the approved build inputs and cannot overwrite its policy', async () => {
-  const root = await mkdtemp('/private/tmp/dsh-a2h-policy-test-');
-  const other = await mkdtemp('/private/tmp/dsh-a2h-private-test-');
+  const root = await mkdtemp(join(tmpdir(), 'dsh-a2h-policy-test-'));
+  const other = await mkdtemp(join(tmpdir(), 'dsh-a2h-private-test-'));
   try {
     const inside = join(root, 'inside.txt'), privateFile = join(other, 'outside.txt');
     const policy = join(root, 'build.sb');

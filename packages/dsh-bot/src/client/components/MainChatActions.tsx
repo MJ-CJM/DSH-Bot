@@ -113,12 +113,14 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
     .map(p=>({key:p.id,label:p.name+(p.state==='ready'?'':' · '+t('acp.recheck'))}));
   if(page?.preference?.engine==='acp'&&!local.some(p=>p.key===currentEngine))local.unshift({key:currentEngine,label:engineLabel+' · '+t('acp.recheck')});
   const choices=[...products,...local];
+  // Adding the built-in agy row must not displace the first saved ACP connection.
+  const shortcutCount = products.some(item => item.key === 'antigravity') ? 4 : 3;
   const menuItems: MenuEntry[] = [
     { type: 'label', id: 'engine-section', text: t('engine.settings') },
     { id: 'engine:dsh', label: 'DSH', disabled: engineDisabled },
     { id: 'engine:codex', label: 'Codex', disabled: engineDisabled },
-    ...choices.filter((item,index)=>item.key===currentEngine||index<3).map(p=>({id:'engine:'+p.key,label:p.label,disabled:engineDisabled})),
-    ...(actions.engines?[{id:'manage',label:t(choices.length>3?'acp.more':'acp.manage'),disabled:engineDisabled}]:[]),
+    ...choices.filter((item,index)=>item.key===currentEngine||index<shortcutCount).map(p=>({id:'engine:'+p.key,label:p.label,disabled:engineDisabled})),
+    ...(actions.engines?[{id:'manage',label:t(choices.length>shortcutCount?'acp.more':'acp.manage'),disabled:engineDisabled}]:[]),
     { id: 'usage', label: t('statistics.engines') },
     ...(page?.autoRead ? [{ id: 'revoke', label: t('dispatch.revokeRead') + ' · ' + page.autoRead.directory + ' · ' +
       new Date(page.autoRead.expires).toLocaleTimeString() }] : []),

@@ -12,6 +12,7 @@ import { GroupRelayDetails } from './RelayDetails.js';
 import { ReportIssue } from './ReportIssue.js';
 import { groupFailureCode, groupStopText } from '../group-failure.js';
 import { formatBytes } from '../format-bytes.js';
+import { deliveryStatusKey, deliveryReasonKey } from '../group-turn-status.js';
 import { groupMemoryWriteCounts, guestQuestionStatus } from '../group-management.js';
 import { groupMessagePreview, groupReplyPreview, isLongGroupText } from '../group-reply-preview.js';
 export { groupMessagePreview, isLongGroupReply } from '../group-reply-preview.js';
@@ -52,7 +53,8 @@ export function GroupMemberJoins({ view, message, bots, position, t }: {
     </div>;
   })}</>;
 }
-export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hideQuote = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
+export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoading = false, hideQuote = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
+  members?: GroupView['members']; bots?: readonly BotRecord[];
   message: Message; quoted?: Message; quotedLoading?: boolean; onJump?(id: string): void; labels: MarkdownLabels; onReply(message: Message): void;
   /** The reply answers this round's own question, which is already shown right above it. */
   hideQuote?: boolean;
@@ -81,8 +83,15 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
   // ordinary discussion. Never infer execution records from JSON-shaped text.
   const expertRequest = m.authorKind === 'bot' && m.stopReason === 'expert-request' && m.causeId?.startsWith('expert-request:');
   const proactiveSource = sourceLabel ?? t('proactive.groupSource');
-  const authorOf = (message: Message) => message.speaker?.name ?? (message.authorKind === 'proactive' ? proactiveSource :
-    t(message.authorKind === 'bot' ? 'groups.unknownBot' : 'groups.you'));
+  const authorOf = (message: Message) => {
+    const speaker = message.speaker;
+    if (!speaker) return message.authorKind === 'proactive' ? proactiveSource :
+      t(message.authorKind === 'bot' ? 'groups.unknownBot' : 'groups.you');
+    // Keep the published name even when the original Bot has been renamed.
+    const duplicate = members?.some(member => !sameBot(member.bot, speaker.bot) &&
+      bots?.some(bot => bot.id === member.bot.botId && bot.createdAt === member.bot.botCreatedAt && bot.name === speaker.name));
+    return duplicate ? speaker.name + ' · ' + speaker.bot.botId : speaker.name;
+  };
   const author = authorOf(m);
   const foldLabel = t(collapsed ? 'groups.replies.expand' : 'groups.replies.collapse', { name: author });
   const identity = <>
@@ -199,7 +208,7 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
         const round = actions?.replyFolds?.forTurn(group, turn, message.turnId || message.id);
         return <div key={message.id}>
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="before" t={t} />
-          <PublishedGroupMessage detail={coordinationDetail(turn, message, view.deliveries)} round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
+          <PublishedGroupMessage members={view.members} bots={memberBots} detail={coordinationDetail(turn, message, view.deliveries)} round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
             quoted={message.replyTo ? byId.get(message.replyTo) : undefined} hideQuote={answersOwnQuestion(message, turn)} labels={labels} onReply={onReply}
             onOpenSession={onOpenSession} onOpenAttachment={onOpenAttachment} onPreviewAttachment={onPreviewAttachment} t={t} />
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="after" t={t} />
@@ -228,8 +237,8 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
               const exportStatus = exportStatusKey(view.group, turn, delivery);
               const review = groupExportReviewStatus(view.group, turn, delivery);
               return <div key={delivery.id} className={styles.delivery}>
-              <span>{lookup(delivery.memberId)?.name ?? (turn.guestQuestion && sameBot(turn.guestQuestion.bot, delivery.bot) ? turn.guestQuestion.name : delivery.bot.botId)} · {t(exportStatus ?? `groups.${delivery.state}`)}{' '}
-                {delivery.reasonCode && !exportStatus ? t('groups.failureHint') : ''}</span>
+              <span>{lookup(delivery.memberId)?.name ?? (turn.guestQuestion && sameBot(turn.guestQuestion.bot, delivery.bot) ? turn.guestQuestion.name : delivery.bot.botId)} · {t(deliveryStatusKey(delivery, exportStatus))}{' '}
+                {deliveryReasonKey(delivery, exportStatus) === 'execution.failed' ? t('groups.failureHint') : ''}</span>
               {turn.memoryStatusOnly && <span>{t(`groups.memoryStatus.${delivery.memoryWriteStatus ?? 'unverified'}`)}</span>}
               {delivery.failure?.requestId && <span>{t('groups.failureRequestId')} <code className={styles.failureRequestId}>{delivery.failure.requestId}</code></span>}
               {actions && review === 'pending' && <GroupExportQueueLink view={view} actions={actions} t={t} />}

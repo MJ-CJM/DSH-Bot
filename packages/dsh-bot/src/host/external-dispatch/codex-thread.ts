@@ -9,7 +9,7 @@ import { JsonRpcLineTransport } from './wire.js';
 import type { LocalProgram } from './local-program.js';
 import { z } from 'zod';
 import type { SubprocessHandle, SubprocessRuntime } from '@deepseek-ai/dsh-subprocess';
-import type { DispatchAccess, DispatchRow } from '../../shared/external-dispatch.js';
+import { commandEvent, type DispatchAccess, type DispatchRow } from '../../shared/external-dispatch.js';
 import { OperationError, need } from '../common/operations.js';
 
 interface Wire {
@@ -48,7 +48,11 @@ function failureDescription(error: z.infer<typeof turn>['error']) {
   const listed = status?.success ? status.data.httpStatusCode : Number(error.message?.match(/\b(?:status(?: code)?|HTTP)[\s:=]+([45]\d{2})\b/i)?.[1]);
   return ['Codex', kind.success ? kind.data : 'turnFailed', STATUS_CODES[listed] && `HTTP ${listed} ${STATUS_CODES[listed]}`].filter(Boolean).join(' · ');
 }
-type Result = { state: 'completed' | 'stopped' | 'failed'; output: string; turnId: string };
+const commandCompleted = z.object({
+  type: z.literal('commandExecution'), id: z.string().min(1).max(256),
+  status: commandEvent.shape.status, exitCode: commandEvent.shape.exitCode.nullable(),
+});
+type Result = { state: 'completed' | 'stopped' | 'failed'; output: string; turnId: string; commandReceipt?: DispatchRow['commandReceipt'] };
 function completion() {
   let resolve!: (value: Result) => void;
   let reject!: (error: Error) => void;
@@ -62,6 +66,8 @@ interface Pending {
   progress(stage: Progress): void;
   id?: string;
   observed?: string;
+  commands: Map<string, z.infer<typeof commandEvent>>;
+  truncated?: true;
   answer: string;
   final: string;
   completion: ReturnType<typeof completion>;
@@ -163,6 +169,14 @@ export class CodexThread {
       // Never expose command arguments, partial answers or the reasoning stream.
       // Only progress attributed to the confirmed turn can extend the idle clock.
       if (pending.id && params.turnId === pending.id && !this.finished.has(pending.id)) {
+        if (method === 'item/completed') {
+          const parsed = commandCompleted.safeParse(params.item);
+          if (parsed.success && !pending.commands.has(parsed.data.id)) {
+            const { id, status, exitCode } = parsed.data;
+            if (pending.commands.size >= 16) pending.truncated = true;
+            else pending.commands.set(id, { sequence: pending.commands.size + 1, status, ...(exitCode != null ? { exitCode } : {}) });
+          }
+        }
         if (method === 'item/started') {
           const item = z.object({ type: z.string() }).safeParse(params.item);
           if (item.success) pending.progress(item.data.type === 'fileChange' ? 'editing' :
@@ -186,7 +200,9 @@ export class CodexThread {
         const state = value.data.status === 'completed' ? 'completed' : value.data.status === 'interrupted' ? 'stopped' : 'failed';
         const answer = pending.final || pending.answer;
         const diagnostic = state === 'failed' ? failureDescription(value.data.error) : '';
-        pending.completion.resolve({ state, output: [answer, diagnostic].filter(Boolean).join('\n\n'), turnId: value.data.id });
+        const entries = [...pending.commands.values()];
+        pending.completion.resolve({ state, output: [answer, diagnostic].filter(Boolean).join('\n\n'), turnId: value.data.id,
+          ...(entries.length ? { commandReceipt: { entries, ...(pending.truncated ? { truncated: true } : {}) } } : {}) });
       }
     });
     wire.start();
@@ -273,7 +289,7 @@ export class CodexThread {
     beforeSend();
     let stopping = false;
     let interruptDeadline: ReturnType<typeof setTimeout> | undefined;
-    const pending: Pending = { answer: '', final: '', completion: completion(), progress(stage) {
+    const pending: Pending = { commands: new Map(), answer: '', final: '', completion: completion(), progress(stage) {
       if (!stopping) { idle.refresh(); onProgress?.(stage); }
     } };
     this.pending = pending;

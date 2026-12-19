@@ -707,7 +707,7 @@ export class ExternalDispatch {
   private async prepare(bot: BotKey, op: Prepare,
     timeline?: Pick<DispatchRow, 'operationId' | 'startsMainChat' | 'engineModel' | 'receiptFingerprint' | 'userText' | 'timelineSeq' | 'timelineOrder'>) {
     this.stopObserving ??= this.ctx.on('subagent/provider-removed', name => {
-      if (name === 'codex' || name === 'claude-code' || name === 'opencode' || name === 'qwen-code' || name === 'deveco') this.epochs.set(name, (this.epochs.get(name) ?? 0) + 1);
+      if (name === 'codex' || name === 'claude-code' || name === 'opencode' || name === 'antigravity' || name === 'qwen-code' || name === 'deveco') this.epochs.set(name, (this.epochs.get(name) ?? 0) + 1);
     });
     if (op.messageId && [...this.table.entries()].some(([, row]) => row.messageId === op.messageId &&
         row.sessionId === op.sessionId && sameBot(row.bot, bot) && (row.state === 'review' ? this.fresh(row) : !['expired', 'stopped', 'failed'].includes(row.state))))
@@ -1178,7 +1178,8 @@ export class ExternalDispatch {
         const retain = this.chats.get(row.sessionId) === binding && row.memoryEpoch === this.flow.kernel.epoch && this.flow.get(grantId).state === 'delivered' &&
           this.validMemory(binding) && this.matchesContext(row.bot, binding.revision);
         await this.put({ ...row, turnId: result.turnId, childId: binding.session.id, state: result.state,
-          ...(retain ? { sentText: binding.choice ? undefined : review.text, output: result.output } : {}) });
+          ...(retain ? { sentText: binding.choice ? undefined : review.text, output: result.output,
+            ...(row.executor === 'codex' && result.commandReceipt ? { commandReceipt: result.commandReceipt } : {}) } : {}) });
       }));
       // Static selections have no per-turn confirmation path. Require an explicit reconnect.
       if (binding.choice?.oneTurn || binding.session.closed ||

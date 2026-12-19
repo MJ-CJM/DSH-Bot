@@ -130,7 +130,7 @@ export class ManagedOutlets {
       }
       if (target.kind === 'bot') {
         // Show a Bot target and plain text blocks readably; the grant still binds the exact serialized payload.
-        return dictionary.tools['dataFlow.export.approval']
+        return dictionary.tools[envelope.outlet === 'delegate-input' ? 'dataFlow.delegate.approval' : 'dataFlow.export.approval']
           .replace('{target}', () => target.bot.botId).replace('{content}', () => readableExport(envelope.content));
       }
       return dictionary.tools['dataFlow.export.approval']

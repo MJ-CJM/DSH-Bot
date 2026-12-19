@@ -11,7 +11,7 @@ import { Config as SupergroupSettings, type SupergroupConfig } from './supergrou
 
 export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   memoryConsolidation: import('./memory/consolidation-config.js').Config;
-  externalDispatch: { acpProbeTimeoutMs?:number; acpIdleMs?:number; agents?: { id: 'claude-code' | 'opencode' | 'qwen-code' | 'deveco'; path?: string; model?: string; auth?: 'cli' | 'api'; project?: {directory:string;files:string[];editable?:string}; enabled?: boolean }[]; codexRuntime?: { source?: "auto" | "local" | "bundled"; path?: string }; dynamicMemory?: boolean; skillGuidance?: boolean; memorySuggestions?: boolean; returnQuotes?: boolean; groupIdleMs?: number; historyRounds?: number; historyChars?: number; memoryItems?: number; memoryChars?: number; chatTimeoutMs?: number; chatMaxDurationMs?: number; chatInterruptTimeoutMs?: number; enabled: boolean; maxTaskChars: number; resultPreviewChars: number; codexModel?: string; claudeCodeModel?: string };
+  externalDispatch: { acpProbeTimeoutMs?:number; acpIdleMs?:number; agents?: { id: 'claude-code' | 'opencode' | 'antigravity' | 'qwen-code' | 'deveco'; path?: string; model?: string; auth?: 'cli' | 'api'; project?: {directory:string;files:string[];editable?:string}; enabled?: boolean }[]; codexRuntime?: { source?: "auto" | "local" | "bundled"; path?: string }; dynamicMemory?: boolean; skillGuidance?: boolean; memorySuggestions?: boolean; returnQuotes?: boolean; groupIdleMs?: number; historyRounds?: number; historyChars?: number; memoryItems?: number; memoryChars?: number; chatTimeoutMs?: number; chatMaxDurationMs?: number; chatInterruptTimeoutMs?: number; enabled: boolean; maxTaskChars: number; resultPreviewChars: number; codexModel?: string; claudeCodeModel?: string };
   supergroup: SupergroupConfig;
   onboardingEnabled: boolean;
   onboardingMaxOutputTokens: number;
@@ -94,7 +94,7 @@ const baseConfig = Schema.object({
     chatInterruptTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(10000),
     enabled: Schema.boolean().default(false),
     agents: Schema.array(Schema.object({
-      id: Schema.union(['claude-code','opencode','qwen-code','deveco']).required(),
+      id: Schema.union(['claude-code','opencode','antigravity','qwen-code','deveco']).required(),
       enabled: Schema.boolean().default(false),
       path: Schema.string().min(1).max(4096),
       auth: Schema.union(['cli','api']),
@@ -104,7 +104,7 @@ const baseConfig = Schema.object({
         files: Schema.array(Schema.string().min(1).max(105)).min(1).max(8).required(),
         editable: Schema.string().min(1).max(105),
       })]),
-    })).max(4),
+    })).max(5),
     codexRuntime: Schema.object({
       source: Schema.union(['auto','local','bundled']).default('auto'),
       path: Schema.string().max(4096),

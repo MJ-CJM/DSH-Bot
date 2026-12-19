@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
-import { acpCatalog, catalogIds, matchesCatalog } from '../../shared/acp-catalog.js';
+import { acpCatalog, addableCatalogIds, catalogIds, matchesCatalog } from '../../shared/acp-catalog.js';
 import {
   acpPath,
   type AcpOperation,
@@ -24,7 +24,7 @@ import type { EngineThread } from './engine-thread.js';
 const storageKey = (id: string) => id.slice('acp:'.length);
 const generation = (r: AcpRecord) => 'acp:' + r.version + ':' + digest([r.id, r.revision, r.fingerprint, r.model]);
 const codexHome = () => process.env.CODEX_HOME || homedir();
-const reserved = /^(dsh|codex|claude code|opencode|acp|deveco code)$/i;
+const reserved = /^(dsh|codex|claude code|opencode|antigravity|acp|deveco code)$/i;
 type Problem = NonNullable<EngineDirectory['problem']>;
 
 // Only the owner-facing capabilities Remote can create/authorize a local connection.
@@ -138,12 +138,13 @@ export class AcpDirectory {
       },
     ];
     for (const item of view.products ?? [])
-      if (item.engine === 'opencode' || item.engine === 'claude-code')
+      if (item.engine === 'opencode' || item.engine === 'claude-code' || item.engine === 'antigravity')
         builtins.push({
           engine: item.engine,
           status: item.status,
           login: item.login,
           checkedAt: item.checkedAt,
+          probeIssue: item.probeIssue,
           version: item.version,
           model: item.defaultModel,
           users: users(item.engine),
@@ -181,7 +182,7 @@ export class AcpDirectory {
     };
     const detected: NonNullable<EngineDirectory['detected']> = {};
     await Promise.all(
-      catalogIds.map(async (id) => {
+      addableCatalogIds.map(async (id) => {
         const dir = local[id];
         const path = await findCliPath(
           this.ctx,
@@ -468,7 +469,7 @@ export class AcpDirectory {
       }
       if (op.op === 'inspectProfile' || op.op === 'connectProfile') return this.profile(need(old), op, stop);
       const input = op.op === 'probe' ? op.spec : need(old);
-      if (!matchesCatalog(input)) return this.list('program');
+      if (input.template === 'antigravity' || !matchesCatalog(input)) return this.list('program');
       const spec = { ...input, template: input.template === 'qwen' ? ('qwen' as const) : ('custom' as const) };
       if (op.op === 'trial' && old?.state !== 'pending') return this.list('changed');
       if (

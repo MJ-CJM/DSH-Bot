@@ -159,7 +159,8 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
   useEffect(()=>{
     if(firstProbe.current)return;
     firstProbe.current=true;
-    if(other&&product?.login&&product.status!=='missing')void probe();
+    // Opening the Antigravity card is passive. Only an explicit check starts agy.
+    if(other&&selected!=='antigravity'&&product?.login&&product.status!=='missing')void probe();
   });
   async function apply() {
     if (lock.current || !page || stale || failed || (target === 'codex' && (!available || tooLong))) return;
@@ -213,7 +214,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
             if(selected===id)return;
             if(id==='codex' && !page.runtimes?.some(r=>r.source===picked))pick(page.runtimes?.[0]?.source);
             setTarget(id);changeOption();
-            if(id!=='dsh'&&id!=='codex')void probe(id);
+            if(id!=='dsh'&&id!=='codex'&&id!=='antigravity')void probe(id);
           }}>{id==='dsh'?'DSH':executorNames[id]}</Button>)}
       </div> : <SegmentedControl
         id={`${uid}-engine`}
@@ -239,12 +240,15 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
             {other && product && <>
               <div className={styles.directoryRow}>
                 <strong>{executorNames[product.engine]} {product.version}</strong>
-                <Button variant="outline" size="sm" disabled={busy||stale} onClick={()=>void probe()}>{t('engine.product.detect')}</Button>
+                <Button variant="outline" size="sm" disabled={busy||stale} onClick={()=>void probe()}>{t(product.engine === 'antigravity' ? 'engine.antigravityDetect' : 'engine.product.detect')}</Button>
               </div>
               <p role="status" className={styles.sectionNote}>
-                {busy&&!inspection?t('engine.product.checking'):product.login&&product.status!=='unsupported'&&product.status!=='unverified'
-                  ?t(`engine.login.${product.login}`):t(`engine.product.${product.status}`)}
+                {busy&&!inspection?t('engine.product.checking'):product.engine==='antigravity' && product.status==='identity' && !product.checkedAt && !product.probeIssue
+                  ? t('engine.antigravityUnchecked') : product.login&&product.status!=='unsupported'&&product.status!=='unverified'
+                  ?t(product.engine === 'antigravity' && product.login === 'api' ? 'engine.antigravityKeys' : `engine.login.${product.login}`)
+                  :t(`engine.product.${product.status}`)}
               </p>
+              {product.probeIssue && <p role="alert">{t(`engine.probeIssue.${product.probeIssue}`)}</p>}
               {product.defaultModel&&<div className={styles.sectionNote}>{t('engine.product.default')} · {product.defaultModel}</div>}
               {selectedOption&&options&&<>
                 <label className={styles.field}>
@@ -252,7 +256,9 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
                   <select className={styles.engineSelect} disabled={busy||stale} value={selectedOption.auth}
                     onChange={e=>changeOption(options.find(o=>o.auth===e.target.value)?.option)}>
                     {(['cli','api'] as const).map(auth=><option value={auth} key={auth}
-                      disabled={!options.some(o=>o.auth===auth)}>{t(`engine.product.${auth}`)}</option>)}
+                      disabled={!options.some(o=>o.auth===auth)}>{product.engine === 'antigravity'
+                        ? auth === 'cli' ? 'GEMINI_API_KEY' : 'DSH_BOT_ANTIGRAVITY_API_KEY'
+                        : t(`engine.product.${auth}`)}</option>)}
                   </select>
                 </label>
                 <label className={styles.field}>
@@ -263,10 +269,12 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
                       {o.preferred?t('engine.product.default')+' · ':''}{o.model}</option>)}
                   </select>
                 </label>
-                <p className={styles.sectionNote}>{t('engine.product.pinned')}</p>
+                <p className={styles.sectionNote}>{t(product.engine === 'antigravity' ? 'engine.antigravityPinned' : 'engine.product.pinned')}</p>
               </>}
               {!busy&&!available&&product.status==='identity'&&<p className={styles.sectionNote}>
-                {t(product.engine==='opencode'?'engine.product.opencodeHelp':'engine.product.claudeHelp')}
+                {product.engine==='antigravity'
+                  ? <>{t('engine.product.antigravityHelp')} {t('engine.product.cli')} · <code>GEMINI_API_KEY</code> / {t('engine.product.api')} · <code>DSH_BOT_ANTIGRAVITY_API_KEY</code></>
+                  : t(product.engine==='opencode'?'engine.product.opencodeHelp':'engine.product.claudeHelp')}
               </p>}
             </>}
             {!other && !codexAvailable && <>

@@ -75,6 +75,19 @@ it('anchors a precise main reply, expands text-only details in place, and does n
   expect(request.mock.calls).toHaveLength(before);
 });
 
+it('shows reported exits beside the correct reply and keeps independent verification separate', async () => {
+  const { el } = await show([{ ...chat, turnId: 'round', commandReceipt: {
+    entries: [{ sequence: 1, status: 'failed', exitCode: 2 }, { sequence: 2, status: 'declined' }, { sequence: 3, status: 'completed', exitCode: 0 }],
+  } }, task]);
+  const details = requireValue(el.querySelector('[data-bot-main-chat-reply] details'));
+  expect(details.querySelector('summary')?.textContent).toContain('receipt.commandFailure');
+  expect(details.textContent).not.toMatch(/receipt.textOnly|receipt.noEvidence/);
+  expect(details.textContent).toContain('receipt.commandLimits');
+  expect(details.querySelectorAll('[data-command-receipt] li')).toHaveLength(3);
+  expect(details.textContent).toContain('receipt.exitUnknown');
+  expect(el.querySelector('[data-dispatch-message] article')?.textContent).toContain('receipt.noEvidence');
+});
+
 it('targets the exact task card, never its history copy, and ignores imitated, hidden, stale or ambiguous anchors', async () => {
   const { el, refresh } = await show([task]);
   const original = requireValue(el.querySelector<HTMLElement>('[data-dispatch-message] article'));

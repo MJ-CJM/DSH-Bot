@@ -36,6 +36,33 @@ function fixture(sandbox: object = { type: 'readOnly', networkAccess: false }, c
     enableTool: () => { tools = [{ runtimeStatus: 'connected', tools: { send: {} } }]; } };
 }
 describe('live Codex thread', () => {
+  it('binds bounded command metadata to confirmed turns without retaining input, output or unrelated events', async () => {
+    const f = fixture();
+    try {
+      await f.session.open('/project', 'test');
+      const response = f.session.send('exit code 0', new AbortController().signal, () => {});
+      await Promise.resolve();
+      const base = { threadId: f.id, turnId: 'round' };
+      const item = { type: 'commandExecution', id: 'x', command: 'private input', aggregatedOutput: 'secret',
+        cwd: 'private path', status: 'failed', exitCode: 2 };
+      f.notify('item/completed', { ...base, threadId: 'other', item: { ...item, id: 'other' } });
+      f.notify('item/completed', { ...base, turnId: 'old', item: { ...item, id: 'old' } });
+      f.notify('item/completed', { ...base, item: { ...item, exitCode: '0', id: 'invalid' } });
+      f.notify('item/completed', { ...base, item });
+      f.notify('item/completed', { ...base, item: { ...item, exitCode: 0 } });
+      f.notify('item/completed', { ...base, item: { ...item, id: 'y', status: 'declined', exitCode: null } });
+      for (let i = 0; i < 17; i++)
+        f.notify('item/completed', { ...base, item: { ...item, id: String(i), status: 'completed', exitCode: 0 } });
+      f.notify('turn/completed', { threadId: f.id, turn: { id: 'round', status: 'completed' } });
+      const result = await response;
+      expect(result.state).toBe('completed');
+      expect(result.commandReceipt).toEqual({ truncated: true, entries: [
+        { sequence: 1, status: 'failed', exitCode: 2 }, { sequence: 2, status: 'declined' },
+        ...Array.from({ length: 14 }, (_, i) => ({ sequence: i + 3, status: 'completed', exitCode: 0 })),
+      ] });
+      expect(JSON.stringify(result)).not.toMatch(/private|secret|other|invalid/);
+    } finally { f.session.close(); }
+  });
   it('rechecks startup account notices and retires a live binding on account changes',async()=>{
     const f=fixture();
     const request=f.wire.request.bind(f.wire);

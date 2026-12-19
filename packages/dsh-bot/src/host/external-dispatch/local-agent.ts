@@ -39,7 +39,7 @@ function bounded<T>(op: Promise<T>, signal: AbortSignal) {
 
 // Never give an agent the Bot home or the host environment. Even its own shell,
 // plugins and native file APIs must be constrained, independently of approval callbacks.
-export function isolatedLaunch(file: string, home: string, authFile?: string, offline = false, database?: string) {
+export function isolatedLaunch(file: string, home: string, authFile?: string, offline = false, database?: string, agy = false) {
   const literal = (path: string) => {
     if (/[\p{Cc}"\\]/u.test(path)) throw failed();
     return '"' + path + '"';
@@ -61,8 +61,12 @@ export function isolatedLaunch(file: string, home: string, authFile?: string, of
       ['', '-wal', '-shm', '-journal'].map((s) => '(literal ' + literal(database + s) + ')').join(' ') +
       ')'
     : '';
-  const local = offline ? '(deny network*)(allow network* (remote ip "localhost:*") (local ip "localhost:*"))' : '';
-  return ['/usr/bin/sandbox-exec', '-p', profile + readOnly + db + local, file];
+  // agy binds its language server on an ephemeral loopback port during
+  // authentication. Discovery needs no outbound connection, even to localhost.
+  const local = !offline ? '' : agy
+    ? '(deny network*)(allow network-inbound network-bind (local ip "localhost:*"))'
+    : '(deny network*)(allow network* (remote ip "localhost:*") (local ip "localhost:*"))';
+  return ['/usr/bin/sandbox-exec', '-p', profile + readOnly + db + local + (agy ? '(deny mach-lookup)' : ''), file];
 }
 
 export function prepareAgentHome(
@@ -86,7 +90,8 @@ export function prepareAgentHome(
     XDG_CACHE_HOME: join(home, 'cache'),
     XDG_DATA_HOME: join(home, 'data'),
     XDG_STATE_HOME: join(home, 'state'),
-    ANTHROPIC_API_KEY: key,
+    ANTHROPIC_API_KEY: engine === 'antigravity' ? undefined : key,
+    ...(engine === 'antigravity' ? { CFFIXED_USER_HOME: home, GEMINI_API_KEY: key } : {}),
     CLAUDE_CONFIG_DIR: config,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
@@ -161,8 +166,10 @@ async function connectAcp(
   invalidate: () => void,
   discover?: Discover,
   acp?: AcpBinding,
+  engine?: Executor,
 ): Promise<Protocol> {
   const child = launch(acp ? [] : ['acp']);
+  const antigravity = !acp && engine === 'antigravity';
   const goose=acp?.live?.product==='goose';
   const mode=goose?'approve':'default';
   const expected=acp?.live ? goose?model:model+'(openai)' : acp?.record.model;
@@ -170,11 +177,18 @@ async function connectAcp(
     output = '',
     busy = false,
     ready = false;
+  let latestModeId: string | undefined;
+  const checkedSelection = (items: readonly { id: string; category?: string | null; currentValue: unknown }[]) => {
+    const matches = (key: string) => items.filter(item => item.id === key || item.category === key);
+    const modes = matches('mode'), models = matches('model');
+    return modes.length === 1 && modes[0]?.currentValue === 'default' &&
+      models.length === 1 && models[0]?.currentValue === model;
+  };
   let usage: EngineUsage | undefined;
   let context: ReturnType<typeof acpContext>;
   const { rpc, hello } = await initializeAcp(child, async ({ sessionId, update }) => {
     if (!id || sessionId !== id) {
-      if (acp && ready) invalidate();
+      if ((acp || antigravity) && ready) invalidate();
       return;
     }
     if (acp && update.sessionUpdate === 'config_option_update') {
@@ -184,23 +198,33 @@ async function connectAcp(
         invalidate();
       return;
     }
-    if (
-      update.sessionUpdate === 'config_option_update' &&
-      ready &&
-      !update.configOptions.some((o) => o.id === 'model' && o.currentValue === model)
-    )
-      invalidate();
+    if (antigravity && update.sessionUpdate === 'current_mode_update') {
+      latestModeId = update.currentModeId;
+      if (ready && update.currentModeId !== 'default') invalidate();
+      return;
+    }
+    if (update.sessionUpdate === 'config_option_update' && ready) {
+      if (antigravity ? !checkedSelection(update.configOptions)
+        : !update.configOptions.some(o => (o.id === 'model' || o.category === 'model') && o.currentValue === model))
+        invalidate();
+    }
     if (busy && update.sessionUpdate === 'usage_update') context = acpContext(update);
     if (busy && update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
       if (output.length + update.content.text.length > 1048576) return invalidate();
       output += update.content.text;
     }
-  }, acp ? invalidate : undefined);
+  }, acp || antigravity ? invalidate : undefined);
   if (acp?.record.template==='qwen' && (hello.agentInfo?.name!=='qwen-code' || hello.agentInfo.version!==version))throw failed();
   if (acp?.probe) {
     return {prompt:async()=>{throw failed();},interrupt:async()=>{},close:()=>{child.stdin?.end();}};
   }
-  if (!acp && (hello.agentInfo?.name !== 'OpenCode' || hello.agentInfo.version !== version)) throw failed();
+  if (antigravity) {
+    if (hello.agentInfo?.name !== 'Antigravity ACP Server' || hello.agentInfo.version !== version) throw failed();
+    if (!hello.authMethods?.some((m) => m.id === 'gemini-api-key')) throw failed();
+    await rpc.authenticate({ methodId: 'gemini-api-key' });
+  } else if (!acp && (hello.agentInfo?.name !== 'OpenCode' || hello.agentInfo.version !== version)) {
+    throw failed();
+  }
   const session = await rpc.newSession({ cwd, mcpServers: [] });
   id = session.sessionId;
   if (!id) throw failed();
@@ -228,8 +252,16 @@ async function connectAcp(
       child.stdin?.end();
     }
   };
+  if (antigravity) {
+    const modeOptions = session.configOptions?.filter(o => o.id === 'mode' || o.category === 'mode');
+    const modelOptions = session.configOptions?.filter(o => o.id === 'model' || o.category === 'model');
+    const menu = modelOptions?.[0];
+    if (modeOptions?.length !== 1 || modelOptions?.length !== 1 || menu?.type !== 'select') throw failed();
+    if (!discover && !menu.options.some(item => 'value' in item
+      ? item.value === model : item.options.some(option => option.value === model))) throw failed();
+  }
   if (discover) {
-    const option = session.configOptions?.find((o) => o.id === 'model');
+    const option = session.configOptions?.find((o) => o.id === 'model' || o.category === 'model');
     if (option?.type !== 'select') throw failed();
     const models: string[] = [];
     for (const item of option.options) {
@@ -246,9 +278,30 @@ async function connectAcp(
     };
   }
   if(!acp) {
-  if(!session.configOptions?.some(o=>o.id==='model'))throw failed();
-  const result = await rpc.setSessionConfigOption({ sessionId: id, configId: 'model', value: model });
-  if (!result.configOptions.some((o) => o.id === 'model' && o.currentValue === model)) throw failed();
+    if (antigravity) {
+      const modeOpt = session.configOptions?.find((o) => o.id === 'mode' || o.category === 'mode');
+      const sessionMode = session.modes?.currentModeId;
+      // Fail-closed: require an explicit permission mode declaration and enforce "default".
+      if (!modeOpt) throw failed();
+      if (sessionMode !== undefined && sessionMode !== 'default') {
+        await rpc.setSessionMode({ sessionId: id, modeId: 'default' });
+        if (latestModeId !== 'default') throw failed();
+      }
+      if (modeOpt.currentValue !== 'default' || (sessionMode !== undefined && sessionMode !== 'default')) {
+        const modeResult = await rpc.setSessionConfigOption({ sessionId: id, configId: modeOpt.id, value: 'default' });
+        if (!modeResult.configOptions.some((o) => o.id === modeOpt.id && o.currentValue === 'default')) throw failed();
+      }
+    }
+    const modelOpt = session.configOptions?.find((o) => o.id === 'model' || o.category === 'model');
+    if (!modelOpt) throw failed();
+    const result = await rpc.setSessionConfigOption({ sessionId: id, configId: modelOpt.id, value: model });
+    if (!result.configOptions.some((o) => o.id === modelOpt.id && o.currentValue === model)) throw failed();
+    if (
+      antigravity &&
+      ((latestModeId !== undefined && latestModeId !== 'default') ||
+        !checkedSelection(result.configOptions))
+    )
+      throw failed();
   }
   ready = true;
   return {
@@ -260,7 +313,10 @@ async function connectAcp(
       output = '';
       busy = true;
       try {
-        const res = await rpc.prompt({ sessionId: id, prompt: [{ type: 'text', text }] });
+        // agy treats standalone slash tokens even in quoted context as commands.
+        // Send literal text only, preserving paths with more than one segment.
+        const literal = antigravity ? text.replace(/(^|[\s\u0085])\/(?=[^/\s\u0085]+(?:[\s\u0085]|$))/gu, '$1/\u200b') : text;
+        const res = await rpc.prompt({ sessionId: id, prompt: [{ type: 'text', text: literal }] });
         if (res.stopReason === 'cancelled') return;
         if (res.stopReason !== 'end_turn') throw failed();
         usage = acpUsage(res.usage);
@@ -421,7 +477,7 @@ export async function openAgent(
     if(acp.live&&(acp.probe||acp.program.verifiedProduct!==acp.live.product))throw failed();
     profile = { auth: 'cli', identity: acp.live?.identity??acp.record.fingerprint, valid: ()=>binary.valid()&&(!acp.live||acp.live.valid()) };
   } else {
-    if (engine !== 'opencode' && engine !== 'claude-code') throw failed();
+    if (engine !== 'opencode' && engine !== 'claude-code' && engine !== 'antigravity') throw failed();
     if (!profile?.valid() || (!discover && !validModel(engine, model))) throw failed();
     key = profile.key?.();
     if (!key && !profile.authFile && !profile.database) throw failed();
@@ -482,7 +538,8 @@ export async function openAgent(
     const launch: Launch = (args) => {
       if (child || closed || !binary.valid() || !profile.valid() || start.aborted) throw failed();
       child = subprocess.spawn({
-        argv: staged?.argv ?? [...isolatedLaunch(binary.file, home, profile.authFile, !!discover, profile.database), ...args],
+        argv: staged?.argv ?? [...isolatedLaunch(binary.file, home, profile.authFile, !!discover, profile.database,
+          engine === 'antigravity'), ...args],
         cwd,
         env: isolatedEnv(env),
         stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
@@ -493,8 +550,8 @@ export async function openAgent(
       return child;
     };
     const connect =
-      engine === 'opencode'||acp
-        ? connectAcp(launch, cwd, model, binary.version, close, discover,acp)
+      engine === 'opencode' || engine === 'antigravity' || acp
+        ? connectAcp(launch, cwd, model, binary.version, close, discover, acp, engine)
         : connectClaude(launch, binary.file, cwd, model, env, discover);
     protocol = await bounded(connect, start);
     await validate();
@@ -507,7 +564,10 @@ export async function openAgent(
   let latestContext: ReturnType<typeof acpContext>;
   return {
     id: randomUUID(),
-    email: acp ? acp.live?.provider??acp.record.name : (profile.auth === 'cli' ? 'CLI · ' : 'Anthropic · API ') + profile.identity.slice(0, 10),
+    email: acp
+      ? acp.live?.provider ?? acp.record.name
+      : (profile.auth === 'cli' ? 'CLI · ' : engine === 'antigravity' ? 'Antigravity · API ' : 'Anthropic · API ') +
+        profile.identity.slice(0, 10),
     model,
     instructionSources: [],
     get closed() {

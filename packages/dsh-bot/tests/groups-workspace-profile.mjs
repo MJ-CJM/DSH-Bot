@@ -51,6 +51,14 @@ export function apply(ctx, config) {
       const activate = async () => {
         productFork = ctx.plugin(product, productConfig); await productFork.await();
         const registry = await wait(() => ctx.get('dshBots')); await registry.waitUntilReady();
+        // A reloaded service can exist while the previous strict Remote is still
+        // withdrawn. Wait for this activation to export it before the first open.
+        const automation = await wait(() => ctx.get('dshBotAutomation'));
+        await wait(async () => {
+          const { state } = await automation.status();
+          assert.ok(state !== 'failed' && state !== 'stopping', 'Host startup failed');
+          return state === 'ready';
+        });
         const groups = await wait(() => ctx.get('dshBotGroups')); await wait(() => registry.mainSessions);
         return { registry, groups };
       };

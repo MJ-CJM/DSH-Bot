@@ -1,4 +1,4 @@
-import { acpChoice, acpId } from './acp.js';
+import { acpChoice, acpId, probeIssue } from './acp.js';
 import { usageSummary, activeUsage } from './usage-summary.js';
 import { engineUsage, limits } from './engine-usage.js';
 import type { BotRecord } from './schema.js';
@@ -11,22 +11,23 @@ export const connectorDiagnostic = z.object({
 });
 export type ConnectorDiagnostic = z.infer<typeof connectorDiagnostic>;
 
-export const executorIds = ['claude-code', 'codex', 'opencode', 'qwen-code', 'deveco'] as const;
+export const taskExecutorIds = ['claude-code', 'codex', 'opencode', 'qwen-code', 'deveco'] as const;
+export const executorIds = [...taskExecutorIds, 'antigravity'] as const;
 export const executor = z.enum([...executorIds, 'acp']);
 export type Executor = z.infer<typeof executor>;
-export const executorNames = { acp:'ACP', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', 'qwen-code': 'Qwen Code', deveco: 'DevEco Code' };
+export const executorNames = { acp:'ACP', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', 'qwen-code': 'Qwen Code', deveco: 'DevEco Code' };
 export function engineName(row: {engineName?:string;engine?:Executor;executor?:Executor}) {
   const id=row.executor??row.engine??'codex';
   return id==='acp' ? row.engineName || 'ACP' : executorNames[id];
 }
-export const executorList = z.array(executor.refine((id):boolean=>id!=='acp','Chat only')).max(executorIds.length).refine(ids => new Set(ids).size === ids.length);
+export const executorList = z.array(executor.refine((id):boolean=>id!=='acp' && id!=='antigravity','Chat only')).max(taskExecutorIds.length).refine(ids => new Set(ids).size === ids.length);
 // Only an owner-bound chat uses the engine path. A task, including a
 // one-off group request, must still be on the Bot's delegation allowlist.
 export function executionAllowed(bot: Pick<BotRecord, 'allowedExecutors'>,
   execution: { executor: Executor; chatId?: string; group?: unknown }): boolean {
   return execution.chatId
-    ? !execution.group && (execution.executor==='codex'||execution.executor==='claude-code'||execution.executor==='opencode'||execution.executor==='acp')
-    : execution.executor!=='acp' && !!bot.allowedExecutors?.includes(execution.executor);
+    ? !execution.group && (execution.executor==='codex'||execution.executor==='claude-code'||execution.executor==='opencode'||execution.executor==='antigravity'||execution.executor==='acp')
+    : execution.executor!=='acp' && execution.executor!=='antigravity' && !!bot.allowedExecutors?.includes(execution.executor);
 }
 const groupTarget = z.strictObject({ groupId: z.string().min(1), groupCreatedAt: z.number(), membershipRevision: z.number().int().positive(), memberId: z.string().min(1) });
 export type DispatchGroup = z.infer<typeof groupTarget>;
@@ -90,7 +91,18 @@ export const dispatchOperation = z.discriminatedUnion('op', [
 ]);
 export type DispatchOperation = z.infer<typeof dispatchOperation>;
 export const turnMaterials = z.object({ verifiedAcp: z.literal(true).optional(), role: z.boolean(), instructions: z.boolean(), skills: z.number(), cumulative: z.number() });
+// Persist only bounded, terminal engine metadata. Arguments and command output stay outside the ledger.
+export const commandEvent = z.strictObject({
+  sequence: z.int().min(1).max(16),
+  status: z.enum(['completed', 'failed', 'declined']),
+  exitCode: z.int32().optional(),
+});
+export const commandReceipt = z.strictObject({
+  entries: z.array(commandEvent).min(1).max(16),
+  truncated: z.literal(true).optional(),
+});
 export const dispatchRow = z.strictObject({ ...identity,
+  commandReceipt: commandReceipt.optional(),
   usage: engineUsage.optional(),
   id: z.uuid(), bot: botKeySchema, sessionId: z.string(), executor, messageId: z.string().min(1).max(256).optional(), access: access.optional(), directory: z.string(), digest: z.string(),
   materials: turnMaterials.optional(),
@@ -117,8 +129,8 @@ export const dispatchPage = z.object({
   maxTaskChars: z.number().int().positive().optional(), cursor: z.string().optional(), revision: z.string().optional(), unchanged: z.boolean().optional(),
   unresolved: z.array(dispatchRow.pick({ id: true, sessionId: true, directory: true, executor: true, createdAt: true })).optional(),
   products: z.array(z.object({ engine: executor, status: z.enum(['ready','unsupported','missing','identity','unverified']),
-    checkedAt: z.number().int().nonnegative().optional(),
-    login:z.enum(['subscription','api','unknown','signedOut','profile']).optional(), defaultModel:z.string().optional(),
+    checkedAt: z.number().int().nonnegative().optional(), probeIssue: probeIssue.optional(),
+    login:z.enum(['subscription','api','unknown','signedOut','profile','signedIn']).optional(), defaultModel:z.string().optional(),
     options:z.array(z.object({auth:z.enum(['cli','api']),model:z.string(),option:z.string(),preferred:z.boolean()})).optional(),
     version:z.string().optional(), project:z.boolean(), write:z.boolean(), group:z.boolean() })).optional(),
   runtimes: z.array(runtimeView).optional(), engineIssue: z.enum(['missing','unsupported','changed','ambiguous']).optional(), codexDiagnostic: connectorDiagnostic.optional(),

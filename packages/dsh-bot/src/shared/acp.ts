@@ -55,7 +55,7 @@ const liveInfo = z.object({
 export const acpOperation = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('list') }),
   z.strictObject({ op: z.literal('configure'), expectedEnabled: z.boolean(), enabled: z.boolean() }),
-  z.strictObject({ op: z.literal('checkLogin'), engine: z.enum(['codex','opencode','claude-code']) }),
+  z.strictObject({ op: z.literal('checkLogin'), engine: z.enum(['codex','opencode','claude-code','antigravity']) }),
   z.strictObject({ op: z.literal('refresh') }),
   z.strictObject({ op: z.literal('catalog') }),
   z.strictObject({
@@ -88,12 +88,13 @@ export const acpChoice = z.object({
   model: z.string().optional(),
   state: z.enum(['ready', 'disabled', 'pending', 'auth', 'changed']),
 });
+export const probeIssue = z.enum(['handshake', 'models', 'recovery']);
 export const engineDirectory = z.object({
   kind: z.literal('engines'),
   available: z.boolean(),
   environment: z.object({
     enabled: z.boolean(), editable: z.boolean(), platform: z.string(), arch: z.string(),
-    versions: z.object({ codex: z.array(z.string()), claude: z.array(z.string()), opencode: z.array(z.string()) }),
+    versions: z.object({ codex: z.array(z.string()), claude: z.array(z.string()), opencode: z.array(z.string()), antigravity: z.array(z.string()).optional() }),
     host: z.string().optional(), supported: z.boolean(), compatible: z.boolean(), subprocess: z.boolean(),
   }).optional(),
   review: liveInfo.extend({ ticket: z.uuid(), id: acpId, revision: z.uuid() }).optional(),
@@ -135,10 +136,11 @@ export const engineDirectory = z.object({
   ),
   builtins: z.array(
     z.object({
-      engine: z.enum(['codex', 'opencode', 'claude-code']),
+      engine: z.enum(['codex', 'opencode', 'claude-code', 'antigravity']),
       status: z.enum(['ready', 'missing', 'identity', 'unsupported', 'unverified', 'ambiguous']),
       login: z.enum(['api','profile','unknown','signedOut','subscription','signedIn']).optional(),
       checkedAt: z.number().int().nonnegative().optional(),
+      probeIssue: probeIssue.optional(),
       version: z.string().optional(),
       model: z.string().optional(),
       users: z.array(z.string()),

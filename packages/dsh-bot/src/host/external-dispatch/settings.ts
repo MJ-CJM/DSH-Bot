@@ -39,6 +39,7 @@ export function engineEnvironment(ctx: Context, enabled: boolean) {
     ...localSupport(ctx, enabled), editable: !!target(ctx),
     versions: {
       codex: codexVersions, claude: [...releases['claude-code'].values()], opencode: [...releases.opencode.values()],
+      antigravity: [...releases.antigravity.values()],
     },
   };
 }

@@ -208,7 +208,12 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
     ...(off ? [] : data?.builtins ?? []).map((item): Row => ({
       key: item.engine,
       name: executorNames[item.engine],
-      target: item.login !== 'signedOut' && (item.status === 'ready' || item.status === 'identity') ? item.engine : undefined,
+      target:
+        item.login !== 'signedOut' &&
+        (item.status === 'ready' ||
+          (item.status === 'identity' && (item.engine !== 'antigravity' || item.login === 'api')))
+          ? item.engine
+          : undefined,
       verify: item.status === 'identity',
       status: builtinStatus(item),
     })),
@@ -293,6 +298,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
             <code>codex --version · {env.versions.codex.join(' / ')}</code>
             <code>claude --version · {env.versions.claude.join(' / ')}</code>
             <code>opencode --version · {env.versions.opencode.join(' / ')}</code>
+            {env.versions.antigravity?.length ? <code>agy --version · {env.versions.antigravity.join(' / ')}</code> : null}
           </details>
         </div>
       )}
@@ -616,20 +622,32 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
                       {builtin.checkedAt !== undefined && (
                         <small>{t('engines.lastCheck')} · {new Date(builtin.checkedAt).toLocaleString()}</small>
                       )}
-                      {builtin.engine !== 'codex' && builtin.login && builtin.login !== 'signedIn' && builtin.login !== 'signedOut' &&
-                        <p>{t(`engine.login.${builtin.login}`)}</p>}
+                      {builtin.engine !== 'codex' && builtin.login && builtin.login !== 'signedOut' &&
+                        (builtin.login !== 'signedIn' || builtin.engine === 'antigravity') &&
+                        <p>{t(builtin.engine === 'antigravity' && builtin.login === 'api' ? 'engine.antigravityKeys' : `engine.login.${builtin.login}`)}</p>}
                       {builtin.login === 'signedOut' && builtin.engine === 'codex' && <p>{t('engines.loginHelp')}</p>}
-                      {builtin.status === 'identity' && <p>{t(builtin.engine === 'claude-code' ? 'engine.product.claudeHelp' : 'engine.product.opencodeHelp')}</p>}
+                      {builtin.probeIssue && <p role="alert">{t(`engine.probeIssue.${builtin.probeIssue}`)}</p>}
+                      {builtin.status === 'identity' && (
+                        <p>
+                          {builtin.engine === 'antigravity' ? (
+                            <>{t('engine.product.antigravityHelp')} {t('engine.product.cli')} · <code>GEMINI_API_KEY</code> / {t('engine.product.api')} · <code>DSH_BOT_ANTIGRAVITY_API_KEY</code></>
+                          ) : (
+                            t(builtin.engine === 'claude-code' ? 'engine.product.claudeHelp' : 'engine.product.opencodeHelp')
+                          )}
+                        </p>
+                      )}
                       {env && data.available && (builtin.status === 'ready' || builtin.status === 'identity') && (
                         <div className={styles.actions}>
                           <Button size="sm" variant="outline" disabled={busy}
                             onClick={() => void run({ op: 'checkLogin', engine: builtin.engine })}>
-                            {t(builtin.engine === 'codex' ? 'engines.checkCodex' : 'engines.check')}
+                            {t(builtin.engine === 'codex' ? 'engines.checkCodex' : builtin.engine === 'antigravity' ? 'engine.antigravityDetect' : 'engines.check')}
                           </Button>
-                          <small>{t('engines.checkHint')}</small>
+                          <small>{t(builtin.engine === 'antigravity' ? 'engine.antigravityPinned' : 'engines.checkHint')}</small>
                         </div>
                       )}
-                      {picker && builtin.login !== 'signedOut' && (builtin.status === 'ready' || builtin.status === 'identity') && (
+                      {picker && builtin.login !== 'signedOut' &&
+                        (builtin.status === 'ready' ||
+                          (builtin.status === 'identity' && (builtin.engine !== 'antigravity' || builtin.login === 'api'))) && (
                         <div className={styles.actions}>
                           <Button variant="primary" disabled={busy || picker.disabled} onClick={() => picker.onUse(builtin.engine)}>
                             {t(builtin.status === 'ready' ? 'acp.use' : 'acp.recheck', { name: picker.bot })}

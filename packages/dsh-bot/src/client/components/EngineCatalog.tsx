@@ -1,6 +1,6 @@
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { acpCatalog, catalogIds, type CatalogId } from '../../shared/acp-catalog.js';
+import { acpCatalog, addableCatalogIds, type CatalogId } from '../../shared/acp-catalog.js';
 import type { EngineDirectory } from '../../shared/acp.js';
 import styles from '../styles/engines.module.css';
 
@@ -17,7 +17,7 @@ type Props = Pick<PropsLocale<'dsh-bot'>, 't'> & {
 
 export function EngineCatalog({ t, busy, detected, connections, query, filter, open, back, refresh }: Props) {
   const search = query.trim().toLowerCase();
-  const rows = catalogIds
+  const rows = addableCatalogIds
     .filter((id) => {
       const { name, commands } = acpCatalog[id];
       return [name, ...commands].some((term) => term.toLowerCase().includes(search));

@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Peer } from '@deepseek-ai/dsh-client-connection';
 import { LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm';
 export const name = 'groups-model-profile';
-export const inject = ['loader', 'llm', 'agents', 'subagents', 'dshBots', 'sessionController', 'sessionProjections', 'sessionQuery', 'typertGateway', 'agentDefaultModel', 'commands', 'permissionPresets', 'sandboxPolicy'];
+export const inject = ['loader', 'llm', 'agents', 'subagents', 'dshBots', 'dshBotAutomation', 'sessionController', 'sessionProjections', 'sessionQuery', 'typertGateway', 'agentDefaultModel', 'commands', 'permissionPresets', 'sandboxPolicy'];
 const rootPreset = 'dsh-bot-group-root';
 const original = { provider: 'dp-b6b', model: 'fixture', reasoningEffort: 'high' };
 const alternate = { provider: 'group-alternate', model: 'second', reasoningEffort: 'high' };
@@ -52,7 +52,16 @@ export function apply(ctx, config) {
     const run = (async () => {
       await ctx.loader.await(); assert.deepEqual(ctx.llm.listProviders(), []);
       releases.push(ctx.llm.registerAdapter(['dp-b6b', 'group-alternate'], adapter));
-      await ctx.dshBots.waitUntilReady(); const groups = await wait(() => ctx.get('dshBotGroups'));
+      await ctx.dshBots.waitUntilReady();
+      // The groups service exists before the Groups Remote is exported. Never
+      // retry a send for readiness, since its side effects may have committed.
+      await mark('remote-ready');
+      await wait(async () => {
+        const { state } = await ctx.dshBotAutomation.status();
+        assert.ok(state !== 'failed' && state !== 'stopping', 'Host startup failed');
+        return state === 'ready';
+      });
+      const groups = await wait(() => ctx.get('dshBotGroups'));
       const peer = new Peer(ctx, { principal: { kind: 'owner' }, interactions: 'none' }); releases.push(() => peer.dispose());
       const invoke = (method, args) => ctx.typertGateway.invoke({ namespace: 'dshBot.groups', method, args, peer, signal: lifetime.signal });
       const keyOf = group => ({ groupId: group.id, groupCreatedAt: group.createdAt });

@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Peer } from '@deepseek-ai/dsh-client-connection';
 import { LlmAdapter } from '@deepseek-ai/dsh-llm';
 export const name = 'concurrent-groups-profile';
-export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'sessionController', 'fileUploads', 'attachments', 'subagents', 'typertGateway'];
+export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'dshBotAutomation', 'sessionController', 'fileUploads', 'attachments', 'subagents', 'typertGateway'];
 class GroupAdapter extends LlmAdapter {
   calls = []; gates = new Map();
   async listModels(provider) { return [{provider,id:'fixture',name:'Synthetic concurrency'}]; }
@@ -33,6 +33,14 @@ export function apply(ctx, config) {
     const run=(async()=>{
       await ctx.loader.await();assert.deepEqual(ctx.llm.listProviders(),[]);
       releases.push(ctx.llm.registerAdapter(['dp-b6b'],adapter)); await ctx.dshBots.waitUntilReady();
+      // Strict Remote registration follows service creation, including on cold
+      // start. Keep the send count exact in the idempotent retry assertion.
+      await mark('remote-ready');
+      await wait(async () => {
+        const { state } = await ctx.dshBotAutomation.status();
+        assert.ok(state !== 'failed' && state !== 'stopping', 'Host startup failed');
+        return state === 'ready';
+      });
       const groups=await wait(()=>ctx.get('dshBotGroups'));const keys=[];
       const peer=new Peer(ctx,{principal:{kind:'owner'},interactions:'none'}); releases.push(()=>peer.dispose());
       const send=(group,input)=>ctx.typertGateway.invoke({namespace:'dshBot.groups',method:'send',args:{group,input},peer,signal:controller.signal});

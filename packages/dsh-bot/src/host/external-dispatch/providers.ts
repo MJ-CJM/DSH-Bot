@@ -2,7 +2,7 @@ import { CodexRuntimeResolver, type Runtime } from './runtime.js';
 import type { RuntimeSource } from '../../shared/external-dispatch.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { SubagentProvider, SubagentRuntime } from '@deepseek-ai/dsh-subagent';
-import { executorIds, type Executor, type ConnectorDiagnostic } from '../../shared/external-dispatch.js';
+import { taskExecutorIds, type Executor, type ConnectorDiagnostic } from '../../shared/external-dispatch.js';
 import { mountOfficial, type OfficialBinding } from './official.js';
 
 export type ProviderVerification = (id: Executor, provider: SubagentProvider) => string | undefined;
@@ -32,7 +32,7 @@ export class DispatchProviders {
     return this.mounting;
   }
   private mountMissing(ctx: Context, config: { codexModel?: string; claudeCodeModel?: string }) {
-    return Promise.all(executorIds.map(async id => {
+    return Promise.all(taskExecutorIds.map(async id => {
       const product=this.runtime.products.get(id);
       if (this.productGeneration.has(id) && this.productGeneration.get(id)!==product?.generation) this.bindings.delete(id);
       if (this.closed || this.bindings.has(id) || (id !== 'codex' && id !== 'claude-code' && !this.runtime.products.has(id))) return;
@@ -76,7 +76,7 @@ export class DispatchProviders {
   codexChat(source?:RuntimeSource) { return this.runtime.get(source); }
   get checked() { return !!this.mounting; }
   list() {
-    return executorIds.filter(id=>id==='codex'||id==='claude-code'||this.runtime.products.has(id)).map(executor => {
+    return taskExecutorIds.filter(id=>id==='codex'||id==='claude-code'||this.runtime.products.has(id)).map(executor => {
       const { status,version } = this.lookup(executor);
       return { executor, status, version, diagnostic: status === 'verified' ? undefined : this.issues.get(executor) };
     });

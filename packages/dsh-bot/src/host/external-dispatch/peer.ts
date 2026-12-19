@@ -80,8 +80,8 @@ export class PeerEngines {
     };
     const record = current();
     await this.providers.runtime.discover(this.ctx,config);
-    // The local model menu is ephemeral. Re-probe a saved OpenCode option after a cold start.
-    if (id === 'opencode' && !resolveEngine(this.providers,id,choice.source,choice.runtimeFingerprint)) {
+    // The local model menu is ephemeral. Re-probe a saved ACP product option after a cold start.
+    if ((id === 'opencode' || id === 'antigravity') && !resolveEngine(this.providers,id,choice.source,choice.runtimeFingerprint)) {
       await this.providers.runtime.discover(this.ctx,config,true,id,signal);
     }
     const resolve = () => {

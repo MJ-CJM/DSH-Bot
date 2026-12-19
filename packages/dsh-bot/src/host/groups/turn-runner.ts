@@ -527,7 +527,13 @@ export class GroupTurnRunner {
       });
       if (t.protocol === 2 && state === 'completed' && output && !this.state.cancelledTurns.has(t.id) && g.membershipRevision === t.membershipRevision) {
         const requests = [d, ...this.state.deliveries(t.id).filter(row => row.joinedDeliveryId === d.id && row.reasonCode === 'inbox-accepted')];
-        for (const request of requests) if (request.returnMemberId && !this.state.table('turns').get(t.id)?.stoppedMemberIds?.includes(request.returnMemberId)) {
+        // A recipient may have sent several requests into this same native run.
+        // Keep every request receipt, but deliver this output only once per recipient.
+        const recipients = new Set<string>();
+        for (const request of requests) {
+          if (!request.returnMemberId || recipients.has(request.returnMemberId) ||
+              this.state.table('turns').get(t.id)?.stoppedMemberIds?.includes(request.returnMemberId)) continue;
+          recipients.add(request.returnMemberId);
           const next = await this.enqueue(need(this.state.table('turns').get(t.id)), request.returnMemberId, output.outputMessageId, `group-return:${digest(request.id)}`);
           await this.concurrent.returnToActive(t, next, text, d.memberId, signal);
         }

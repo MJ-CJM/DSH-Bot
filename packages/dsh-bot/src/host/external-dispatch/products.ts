@@ -4,7 +4,7 @@ import type { LocalProgram } from './local-program.js';
 import type { ModelMenu } from './local-agent.js';
 
 import type { Context } from '@deepseek-ai/cordis';
-import { digest } from '../common/operations.js';
+import { OperationError, digest } from '../common/operations.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { Config } from '../registry-config.js';
 import type { DispatchPage, Executor } from '../../shared/external-dispatch.js';
@@ -23,6 +23,9 @@ export const releases = {
     ['4f257ba99f62159f66a449b3142b094789a65b24cdfc6954aecb4d707dd3bd05', '2.5.1'],
     ['52dc2da18359f8f0b39d7fafed41a530bdb6dbcf2a8a7715bbc19b69d9b2b815', '2.5.0'],
   ]),
+  antigravity: new Map([
+    ['9889c696113f356c7e76061a569c38a992d375c55b611a27b4081a3f8ca74a4f', '1.6.0'],
+  ]),
   'qwen-code': new Map<string, string>(),
   deveco: new Map<string, string>(),
 };
@@ -32,6 +35,7 @@ export class ProductDirectory {
   private rows = new Map<Executor, Product>();
   // This snapshot is descriptive only. It never creates an API profile or grants a model.
   private claudeCheck?: { signature: string; login: 'subscription' | 'signedOut' | 'unknown'; checkedAt: number };
+  private antigravityCheck?: { signature: string; login: 'signedIn' | 'signedOut' | 'unknown'; checkedAt: number };
   private connections = new Map<Executor, Map<string, Runtime>>();
   private menus = new Map<string, ModelMenu & { signature: string; accounts?: Map<string, string> }>();
   clear() {
@@ -39,6 +43,7 @@ export class ProductDirectory {
     this.connections.clear();
     this.menus.clear();
     this.claudeCheck = undefined;
+    this.antigravityCheck = undefined;
   }
   has(id: Executor) {
     return this.rows.has(id);
@@ -81,12 +86,13 @@ export class ProductDirectory {
     )?.version;
     const settings: Agent[] = config.agents?.filter((a) => a.enabled) ?? [];
     if (config.enabled && directEngineHost(host) && process.platform === 'darwin' && process.arch === 'arm64') {
-      for (const id of ['claude-code', 'opencode'] as const)
+      for (const id of ['claude-code', 'opencode', 'antigravity'] as const)
         if (!config.agents?.some((a) => a.id === id)) settings.push({ id, enabled: true, auth: 'cli' });
     }
     const next = new ProductDirectory();
     next.menus = new Map(this.menus);
     next.claudeCheck = this.claudeCheck;
+    next.antigravityCheck = this.antigravityCheck;
     for (const item of settings) {
       const row: Product = { engine: item.id, status: 'unsupported', group: false, project: false, write: false };
       next.rows.set(item.id, row);
@@ -107,6 +113,7 @@ export class ProductDirectory {
     this.connections = next.connections;
     this.menus = next.menus;
     this.claudeCheck = next.rows.get('claude-code')?.checkedAt ? next.claudeCheck : undefined;
+    this.antigravityCheck = next.rows.get('antigravity')?.checkedAt ? next.antigravityCheck : undefined;
   }
   private async resolve(
     ctx: Context,
@@ -152,6 +159,19 @@ export class ProductDirectory {
       }
     } else if (id === 'claude-code' && api) {
       row.login = 'api';
+    } else if (cli && id === 'antigravity' && !cli.key?.() && !api) {
+      const signature = digest([host, binary.file, binary.stamp, cli.identity]);
+      if (probe) {
+        const { antigravityStatus } = await import('./cli-status.js');
+        const login = await antigravityStatus(ctx, binary, signal);
+        this.antigravityCheck = { signature, login, checkedAt: Date.now() };
+      }
+      if (this.antigravityCheck?.signature === signature && cli.valid() && binary.valid()) {
+        row.login = this.antigravityCheck.login;
+        row.checkedAt = this.antigravityCheck.checkedAt;
+      }
+    } else if (id === 'antigravity' && (cli?.key?.() || api)) {
+      row.login = 'api';
     }
     for (const profile of [cli, api]) {
       if (!profile || (!profile.key?.() && !profile.authFile && !profile.database)) continue;
@@ -165,11 +185,32 @@ export class ProductDirectory {
         const accounts = profile.database ? await openCodeAccounts(ctx, binary, profile.database, signal) : undefined;
         const service = ctx.get('subprocess');
         if (!service) throw Error('subprocess unavailable');
-        const thread = await openAgent(id, binary, service, '', Math.min(timeout, 15000), {}, signal, profile, (m) => {
-          menu = { ...m, signature, accounts };
-        });
-        if (!(await thread.waitForClose()) || !menu || !profile.valid()) throw Error('probe failed');
-        this.menus.set(cache, menu);
+        if (id === 'antigravity') row.checkedAt = Date.now();
+        // A failed refresh cannot leave an older menu available on the next passive scan.
+        this.menus.delete(cache);
+        let discovered: ModelMenu | undefined;
+        try {
+          const thread = await openAgent(id, binary, service, '', Math.min(timeout, 15000), {}, signal, profile, (m) => {
+            discovered = m;
+          });
+          if (!(await thread.waitForClose())) throw new OperationError('recovery-needed');
+          if (!discovered || !profile.valid()) throw Error('probe failed');
+          menu = { ...discovered, signature, accounts };
+          this.menus.set(cache, menu);
+        } catch (error) {
+          if (id !== 'antigravity' || signal.aborted) throw error;
+          if (hasOperationCode(error, 'recovery-needed')) {
+            row.probeIssue = 'recovery';
+            throw error;
+          }
+          row.probeIssue = 'handshake';
+          continue;
+        }
+      }
+      if (id === 'antigravity' && !menu?.models.some(m => validModel(id, m))) {
+        if (probe) row.probeIssue = 'models';
+        this.menus.delete(cache);
+        continue;
       }
       if (profile.database) {
         if (!menu?.accounts?.size) continue;
@@ -189,7 +230,7 @@ export class ProductDirectory {
         .filter(allowed)
         .slice(0, 512);
       for (const model of models) {
-        if (id === 'opencode' && menu && !menu.models.includes(model)) continue;
+        if ((id === 'opencode' || id === 'antigravity') && menu && !menu.models.includes(model)) continue;
         const provider = model.split('/', 1)[0] ?? '';
         const account = menu?.accounts?.get(provider);
         const database = profile.database;

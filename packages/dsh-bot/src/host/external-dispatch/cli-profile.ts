@@ -17,7 +17,7 @@ export async function cliSearchDirs() {
 }
 
 export async function findCli(ctx: Context, engine: Executor) {
-  const names = engine === 'claude-code' ? ['claude'] : engine === 'opencode' ? ['opencode', 'opencode2'] : engine === 'qwen-code' ? ['qwen'] : [];
+  const names = engine === 'claude-code' ? ['claude'] : engine === 'opencode' ? ['opencode', 'opencode2'] : engine === 'antigravity' ? ['agy'] : engine === 'qwen-code' ? ['qwen'] : [];
   return findCliPath(ctx, names, await cliSearchDirs());
 }
 
@@ -46,7 +46,9 @@ export function validModel(id: Executor, m: unknown): m is string {
     m.length <= 160 &&
     (id === 'opencode'
       ? /^[a-z0-9][a-z0-9_-]*\/[a-zA-Z0-9][a-zA-Z0-9._:/+-]*$/.test(m) && !m.includes('..')
-      : /^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku)(?:\[1m\])?$/.test(m))
+      : id === 'antigravity'
+        ? /^[a-z0-9][a-z0-9._-]{0,127}$/.test(m) && !m.includes('..')
+        : /^(?:claude-[a-z0-9.-]+|opus|sonnet|haiku)(?:\[1m\])?$/.test(m))
   );
 }
 export function matchesClaude(requested: string, actual: string) {
@@ -89,7 +91,9 @@ export function credential(id: Executor) {
     ? process.env.DSH_BOT_CLAUDE_API_KEY
     : id === 'opencode'
       ? process.env.DSH_BOT_OPENCODE_ANTHROPIC_API_KEY
-      : undefined;
+      : id === 'antigravity'
+        ? process.env.DSH_BOT_ANTIGRAVITY_API_KEY
+        : undefined;
 }
 const clean = (value: unknown) =>
   typeof value === 'string' && value.length > 0 && value.trim() === value && !/[\r\n\0]/.test(value)
@@ -106,6 +110,31 @@ export function apiProfile(id: Executor): CliProfile | undefined {
 // never become part of the launch environment. An unsupported route must not be
 // silently redirected to a different provider.
 export function cliProfile(id: Executor): CliProfile {
+  if (id === 'antigravity') {
+    const readEnv = () => process.env;
+    const checkOverrides = () => {
+      const env = readEnv();
+      for (const name of ['GOOGLE_GEMINI_BASE_URL', 'GEMINI_API_BASE_URL']) {
+        if (env[name]) throw Error('unsupported endpoint');
+      }
+    };
+    checkOverrides();
+    const snapshot = () => {
+      const env = readEnv();
+      return digest(['antigravity', env.GEMINI_API_KEY, env.GOOGLE_GEMINI_BASE_URL, env.GEMINI_API_BASE_URL]);
+    };
+    const identity = snapshot();
+    const valid = () => {
+      try {
+        checkOverrides();
+        return snapshot() === identity;
+      } catch {
+        return false;
+      }
+    };
+    const key = () => (valid() ? clean(readEnv().GEMINI_API_KEY) : undefined);
+    return { auth: 'cli', identity, key, valid };
+  }
   if(id!=='claude-code'&&id!=='opencode')throw Error('Unsupported profile');
   const claude = id === 'claude-code';
   const paths = (): [string] | [string, string, string, string] => {
