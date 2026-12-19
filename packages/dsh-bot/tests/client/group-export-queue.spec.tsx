@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { assert, expect, it, vi } from 'vitest';
@@ -100,9 +101,9 @@ it('freezes the displayed list and reading position while additional replies arr
   const f = await mount();
   try {
     await click(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:2"]')!);
-    const reading = f.row(4).querySelector('pre')!, list = f.element.querySelector<HTMLElement>('[id]')!;
+    const reading = required(f.row(4).querySelector('pre')), list = required(f.element.querySelector<HTMLElement>('[id]'));
     reading.focus(); list.scrollTop = 80;
-    f.data.deliveries = [{ ...f.data.deliveries[5]!, id: 'delivery:6', exportFlowId: crypto.randomUUID() }, ...f.data.deliveries];
+    f.data.deliveries = [{ ...required(f.data.deliveries[5]), id: 'delivery:6', exportFlowId: crypto.randomUUID() }, ...f.data.deliveries];
     await f.render();
     expect(f.row(6)).toBeNull();
     expect(document.activeElement).toBe(reading);
@@ -119,12 +120,12 @@ it('freezes the displayed list and reading position while additional replies arr
 it('keeps changed and mismatched-audience replies outside the confirmed selection and reports individual review failures', async () => {
   const f = await mount();
   try {
-    const success = f.reviewExport.getMockImplementation()!;
+    const success = required(f.reviewExport.getMockImplementation());
     f.reviewExport.mockImplementation(async (group, id) => {
       const response = await success(group, id);
       if (!response.ok) return response;
       if (id === 'delivery:4') {
-        response.value.recipients[1] = { ...response.value.recipients[0]! };
+        response.value.recipients[1] = { ...required(response.value.recipients[0]) };
       }
       if (id === 'delivery:5') {
         response.value.deliveryRevision++;
@@ -197,6 +198,8 @@ it.each(['en', 'zh'] as const)('%s removes stale reviews and their private previ
     expect(f.closeStaleExports).toHaveBeenCalledExactlyOnceWith({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }, 2);
     expect(f.element.querySelector('[data-group-expired-exports]')).toBeNull();
     expect(f.element.querySelector('[data-stale-exports-result]')?.getAttribute('data-closed-count')).toBe('3');
+    await click(button(f.element, f.t('groups.close')));
+    expect(f.element.querySelector('[data-stale-exports-result]')).toBeNull();
     expect(f.data.deliveries.slice(0, 3)).toEqual(original.map(delivery => ({ ...delivery, staleExportClosedAt: 100 })));
     expect((f.row(3).querySelector('input') as HTMLInputElement).checked).toBe(true);
     expect(f.row(3).querySelector('pre')?.textContent).toContain('PRIVATE delivery:3');
@@ -528,7 +531,7 @@ it.each([0, 1] as const)('reports the exact step %i completed on preference fail
 it('separates a private outside answer for the requesting member from that member’s group report', async () => {
   const f = await mount('zh');
   try {
-    const turn = f.data.turns[0]!, outside = f.data.deliveries[0]!, member = f.data.deliveries[1]!;
+    const turn = required(f.data.turns[0]), outside = required(f.data.deliveries[0]), member = required(f.data.deliveries[1]);
     const via = { name: 'Alpha', bot: member.bot, memberId: member.memberId, botRevision: 1, presetId: member.presetId };
     turn.guestQuestion = { name: 'Jarvis', bot: outside.bot, via };
     await f.render();
@@ -541,7 +544,7 @@ it('separates a private outside answer for the requesting member from that membe
     expect(f.row(0).querySelector('pre')).toBeNull();
     expect(f.row(0).textContent).toContain(f.t('groups.export.receipt.changed'));
     f.reviewExport.mockResolvedValueOnce({ ok: true, value: { token: 'a'.repeat(64), deliveryRevision: 1,
-      flowId: outside.exportFlowId!, groupName: f.data.group.name, recipients: [{ bot: via.bot, name: via.name }], content: 'Only for Alpha' } });
+      flowId: required(outside.exportFlowId), groupName: f.data.group.name, recipients: [{ bot: via.bot, name: via.name }], content: 'Only for Alpha' } });
     await review();
     expect(f.row(0).textContent).toContain(f.t('groups.relay.handoffScope', { sender: via.name }));
     expect(f.row(0).textContent).not.toContain(f.t('groups.export.policySettingsHint'));
@@ -724,4 +727,66 @@ it('GroupExportSettings enables all remaining members sequentially with a single
       ['beta', true, 2, 1],
     ]);
   } finally { await act(async () => root.unmount()); el.remove(); }
+});
+
+it.each(['zh', 'en'] as const)('%s confirms cross-round discard, preserves new arrivals and never sends', async language => {
+  const f = await mount(language);
+  try {
+    await click(button(f.row(1), f.t('groups.export.close')));
+    const start = () => click(button(f.element, f.t('groups.export.clearPending', { count: 6 })));
+    await start();
+    expect(f.element.textContent).toContain(f.t('groups.export.clearPrompt', { count: 6 }));
+    await click(button(f.element, f.t('groups.export.policyCancel')));
+    expect(f.discardExport).not.toHaveBeenCalled();
+    await start();
+    const first = f.data.deliveries[0];
+    assert.isDefined(first);
+    f.data.deliveries.push({ ...first, id: 'new', exportFlowId: crypto.randomUUID() });
+    f.discardExport.mockImplementation(async (_key, id) => {
+      f.data.deliveries = f.data.deliveries.map(d => d.id === id ?
+        { ...d, revision: 2, reasonCode: 'export-rejected', exportFlowId: undefined } : d);
+      return { ok: true, value: true };
+    });
+    await f.render();
+    const confirm = button(f.element, f.t('groups.export.confirmClear'));
+    await act(async () => { confirm.click(); confirm.click(); });
+    await f.render();
+    expect(f.discardExport.mock.calls.map(c => c[1])).toEqual(Array.from({ length: 6 }, (_, n) => `delivery:${n}`));
+    expect(f.element.textContent).toContain(f.t('groups.export.queueCount', { count: 1 }));
+    await click(button(f.element, f.t('groups.export.clearPending', { count: 1 })));
+    await click(button(f.element, f.t('groups.export.confirmClear')));
+    await f.render();
+    expect(f.element.querySelector('[data-group-export-queue]')).toBeNull();
+    expect(f.decideExport).not.toHaveBeenCalled();
+    expect(f.reviewExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it('skips changed revisions and retains failed items during bulk discard', async () => {
+  const f = await mount();
+  try {
+    await click(button(f.element, f.t('groups.export.clearPending', { count: 6 })));
+    f.data.deliveries = f.data.deliveries.map((d, index) => index ? d : { ...d, revision: 2 });
+    f.discardExport.mockRejectedValueOnce(new Error('offline'));
+    await f.render();
+    await click(button(f.element, f.t('groups.export.confirmClear')));
+    expect(f.discardExport).toHaveBeenCalledTimes(5);
+    expect(f.discardExport.mock.calls.some(c => c[1] === 'delivery:0')).toBe(false);
+    expect(f.element.textContent).toContain(f.t('groups.export.clearIncomplete', { count: 2 }));
+    expect(f.decideExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
+it('removes cancelled legacy entries even after an uncertain receipt without sending again', async () => {
+  const f = await mount();
+  try {
+    f.discardExport.mockRejectedValueOnce({ code: 'dsh-bot/recovery-needed' });
+    await click(button(f.row(0), f.t('groups.export.reject')));
+    expect(f.row(0).textContent).toContain(f.t('groups.export.receipt.uncertain'));
+    f.data.deliveries = f.data.deliveries.map(d => ({ ...d, reasonCode: 'export-closed', exportFlowId: undefined }));
+    await f.render();
+    expect(f.element.querySelector('[data-group-export-queue]')).toBeNull();
+    expect(f.discardExport).toHaveBeenCalledOnce();
+    expect(f.decideExport).not.toHaveBeenCalled();
+  } finally { await f.close(); }
 });

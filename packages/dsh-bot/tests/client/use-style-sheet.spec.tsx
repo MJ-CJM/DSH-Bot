@@ -12,7 +12,7 @@ import { createGroupActions } from '../../src/client/groups-state.js';
 import { createSupergroupUiBridge, SupergroupWorkCard } from '../../src/client/supergroup.js';
 import type { BotCatalog, CatalogSnapshot } from '../../src/client/state.js';
 import type { ActivitySnapshot } from '../../src/client/activity-state.js';
-import { WorkspaceMessage, type WorkspaceGroupMessage } from '../../src/client/workspace-group.js';
+import { WorkspaceGroupComposer, WorkspaceMessage, type WorkspaceGroupMessage } from '../../src/client/workspace-group.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import type { SupergroupWorkView } from '../../src/shared/supergroup.js';
 import { bots, summary, view } from './group-fixture.js';
@@ -44,6 +44,37 @@ function mountContainer() {
 }
 
 describe('ref-counted document.head stylesheet deduplication', () => {
+  it('removes only empty setup tail gaps inside the group conversation', async () => {
+    const ctx = new Context();
+    cleanups.push(async () => { await ctx.fiber.dispose(); });
+    const data = view();
+    ctx.provide('remote.dshBot.groups', {
+      view: async () => ({ ok: true, value: data }),
+      list: async () => ({ ok: true, value: [summary()] }),
+    } as unknown as GroupMethods);
+    const actions = createGroupActions(ctx, {});
+    await actions.catalog.refresh();
+    const snapshot = { entries: bots.map(row => ({ bot: row })) };
+    const catalog = { subscribe: () => () => {}, getSnapshot: () => snapshot } as unknown as BotCatalog;
+    const { container, root } = mountContainer();
+    const pair = (messages: number, content?: string) => <>
+      <div data-chat-flow-kind="turn-process">
+        <div data-turn-process-messages={messages} data-turn-process-tool-calls="0" data-turn-process-subagents="0" />
+      </div>
+      <div data-chat-flow-kind="turn-tail"><div data-slot="conversation.chat.turnTail"><div data-slot-item="">{content}</div></div></div>
+    </>;
+    await act(async () => root.render(<>
+      <style>{'[data-chat-flow-kind="turn-tail"] { margin-top: 16px; }'}</style>
+      <div data-conversation-content="">
+        {pair(0)}{pair(0)}{pair(0, 'Task card')}{pair(1)}
+        <WorkspaceGroupComposer matched={{ sessionId: data.group.rootSessionId }} actions={actions}
+          bots={catalog} onOpenSession={async () => {}} t={t} />
+      </div>
+      <div data-conversation-content="">{pair(0)}</div>
+    </>));
+    const tails = container.querySelectorAll('[data-chat-flow-kind="turn-tail"]');
+    expect(Array.from(tails, node => getComputedStyle(node).marginTop)).toEqual(['0px', '0px', '16px', '16px', '16px']);
+  });
   it('mounts only one <style> in document.head across 50 WorkspaceMessage instances and cleans up on unmount', async () => {
     const ctx = new Context();
     cleanups.push(async () => { await ctx.fiber.dispose(); });

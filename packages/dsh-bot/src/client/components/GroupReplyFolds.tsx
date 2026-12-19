@@ -21,8 +21,13 @@ export function useGroupReplyFold(round: RoundReplyFolds | undefined, message: G
   return round ? { expanded, toggle: () => round.toggle(id, seq, defaultOpen, published) } : undefined;
 }
 
-export function GroupReplyTools({ round, turnId, messages, deliveries, autoFold, t }: {
-  round: RoundReplyFolds; autoFold: boolean; turnId: string; messages: readonly GroupMessage[]; deliveries: GroupView['deliveries'];
+export function useProcessVisible(round?: RoundReplyFolds) {
+  return useSyncExternalStore(round?.subscribe ?? noSubscription, round?.showProcess ?? noProcess);
+}
+const noProcess = () => false;
+
+export function GroupReplyTools({ round, turnId, messages, deliveries, autoFold, leaderMemberId, t }: {
+  round: RoundReplyFolds; autoFold: boolean; turnId: string; leaderMemberId?: string; messages: readonly GroupMessage[]; deliveries: GroupView['deliveries'];
 } & PropsLocale<'dsh-bot'>) {
   useLayoutEffect(() => {
     // Also include published replies outside the host's currently mounted chat rows.
@@ -43,6 +48,15 @@ export function GroupReplyTools({ round, turnId, messages, deliveries, autoFold,
       publishedIds.add(row.outputMessageId);
       through = Math.max(through, row.outputSeq);
     }
+  }
+  if (leaderMemberId) {
+    if (!deliveries.some(d => d.turnId === turnId && (d.reasonCode === 'message-published' ||
+        (d.memberId !== leaderMemberId && d.outputMessageId)))) return null;
+    return <div className={styles.roundReplyTools} data-group-reply-tools={turnId}>
+      <button type="button" data-group-coordination="" aria-expanded={round.showProcess()} onClick={() => round.toggleProcess()}>
+        {t(round.showProcess() ? 'groups.hideCoordination' : 'groups.showCoordination')}
+      </button>
+    </div>;
   }
   if (publishedIds.size < 2 || !round.replies.size) return null;
   return <div className={styles.roundReplyTools} data-group-reply-tools={turnId}>

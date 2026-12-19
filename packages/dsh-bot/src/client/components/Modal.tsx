@@ -13,13 +13,14 @@ export interface ModalProps {
   onClose: () => void;
   children: ReactNode;
   closeLabel?: string;
+  className?: string;
   t?: PropsLocale<'dsh-bot'>['t'];
 }
 
 /** Native layer owns portal, inert background, Escape and focus restoration. */
-export function Modal({ title, titleAction, description, busy, onClose, children, closeLabel, t }: ModalProps) {
+export function Modal({ title, titleAction, description, busy, onClose, children, closeLabel, className, t }: ModalProps) {
   useStyleSheet('bots', css);
-  return <NativeModal open headless title={title} className={styles.dialog} onClose={() => { if (!busy) onClose(); }}>
+  return <NativeModal open headless title={title} className={className ? `${styles.dialog} ${className}` : styles.dialog} onClose={() => { if (!busy) onClose(); }}>
     <header className={styles.dialogHeader}>
       <h2>{title}</h2>
       <div className={styles.dialogHeaderActions}>

@@ -1,6 +1,7 @@
 // Real Host/UI demonstration with scripted responses only; no external model requests.
 import '../../../scripts/deepening/network-guard.mjs';
 import assert from 'node:assert/strict';
+import { compatibleActivationSpec } from '../lib/host/common/subagent-activation.js';
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -70,10 +71,10 @@ export function apply(ctx, config) {
       await agent.whenIdle();
       disposers.push(await ctx.agentPresets.register({ id: 'showcase-task', name: 'Demo task', plugins: [] }));
       const childId = crypto.randomUUID(); taskIds.add(childId);
-      const task = await ctx.subagents.startActivation({ provider: 'spawn', delivery: 'caller', childId,
+      const task = await ctx.subagents.startActivation(compatibleActivationSpec({ provider: 'spawn', delivery: 'caller', childId,
         label: pick('整理调研提纲（演示）', 'Prepare research outline (demo)'), signal: controller.signal,
         request: { parent: agent, agentPreset: 'showcase-task', agentOptions: { provider: 'dp-loopback', model: 'fixture' },
-          prompt: [{ type: 'text', text: 'Prepare a short research outline for this scripted demonstration.' }], maxDepth: 1 } });
+          prompt: [{ type: 'text', text: 'Prepare a short research outline for this scripted demonstration.' }], maxDepth: 1 } }));
       await task.result; await task.dispose();
       const groups = ctx.get('dshBotGroups'); assert.ok(groups);
       const group = await groups.create({ operationId: 'showcase-group', name: pick('方案讨论组', 'Research discussion'), mode: 'natural', historyConfirmed: true,

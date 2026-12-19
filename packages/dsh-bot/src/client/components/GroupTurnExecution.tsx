@@ -1,3 +1,4 @@
+import { engineName } from '../../shared/external-dispatch.js';
 import { defaultStatisticsTurn, statisticsDeliveries } from '../group-statistics.js';
 import { stopDisplayedMember, stopDisplayedTurn } from '../group-member-stop.js';
 import { GroupRelayDetails } from './RelayDetails.js';
@@ -43,6 +44,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
   // A persistent worker can have several deliveries. Its native trace appears only once.
   const workers = statisticsDeliveries(view, turn.id);
   const deliveries = workers.map(row => row.delivery);
+  const engines = [...new Set(deliveries.flatMap(d => d.codex ? [engineName(d.codex)] : []))];
   const readable = workers.filter(row => !row.conflict).map(row => row.delivery);
   const turnDeliveries = view.deliveries.filter(delivery => delivery.turnId === turn.id);
   const exportState = turnExportStatus(view.group, turn, turnDeliveries);
@@ -76,14 +78,14 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
     composer?.querySelector('textarea')?.focus();
   };
   const canSupplement = (delivery: GroupView['deliveries'][number]) =>
-    active && delivery.state === 'running' && !turn.guestQuestion && onRequestSupplement !== null;
+    active && delivery.state === 'running' && !delivery.codex && !turn.guestQuestion && onRequestSupplement !== null;
   const runningSupplementable = deliveries.filter(canSupplement);
   return <section className={styles.inlineExecution} data-group-turn={turn.id} data-group-turn-state={turn.state}>
     <button type="button" className={styles.turnSummary} aria-expanded={expanded} aria-controls={bodyId} onClick={() => {
       actions.turnExpansion.set(expansionKey, !expanded); setChoice(!expanded);
     }}>
       <span className={styles.executionChevron} aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-      <span>{t(turn.guestQuestion?.via ? 'groups.relay.marker' : 'groups.executionDetails')}</span><span className={styles.turnSummaryState} data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.orderedMemberIds.length,
+      <span>{engines.length > 0 && engines.join(' / ') + ' · '}{t(turn.guestQuestion?.via ? 'groups.relay.marker' : 'groups.executionDetails')}</span><span className={styles.turnSummaryState} data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.leaderMemberId ? new Set(turnDeliveries.map(row => row.memberId)).size : turn.orderedMemberIds.length,
         state: t(exportState ?? `groups.${turn.state}`) })}{!turn.guestQuestion?.via && <GroupTurnAttention group={view.group} turn={turn} deliveries={turnDeliveries} t={t} />}</span>
     </button>
     {!expanded && runningSupplementable.length > 0 && (
@@ -133,13 +135,15 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
       {workers.filter(({ delivery }) => !turn.guestQuestion?.via || (active && ['pending', 'starting', 'running'].includes(delivery.state))).map(({ delivery, conflict }) => {
         const exportStatus = exportStatusKey(view.group, turn, delivery);
         const menuItems = [
-          ...(delivery.state === 'running' && !turn.guestQuestion && onRequestSupplement !== null ? [{ id: 'supplement', label: t('groups.supplement') }] : []),
+          ...(delivery.state === 'running' && !delivery.codex && !turn.guestQuestion && onRequestSupplement !== null ? [{ id: 'supplement', label: t('groups.supplement') }] : []),
           ...(turn.protocol === 2 ? [{ id: 'stop', label: t('execution.stopMember'), danger: true }] : []),
         ];
         return <div key={delivery.childSessionId ?? delivery.id} className={styles.memberExecution} data-group-execution-card={delivery.id}>
         <div className={styles.delivery}>
         <BotAvatar bot={botState.entries.find(row => row.bot.id === delivery.bot.botId && row.bot.createdAt === delivery.bot.botCreatedAt)?.bot ?? { id: delivery.bot.botId }} size={22} />
-        <strong>{nameOf(delivery)}</strong><span>{t(exportStatus ?? `groups.${delivery.state}`)}</span>
+        <strong>{nameOf(delivery)}</strong>
+        {delivery.codex && <span>{engineName(delivery.codex)}</span>}
+        <span>{t(exportStatus ?? `groups.${delivery.state}`)}</span>
         {turn.memoryStatusOnly && <span>{t(`groups.memoryStatus.${delivery.memoryWriteStatus ?? 'unverified'}`)}</span>}
         {delivery.reasonCode && !exportStatus && <span>{t(delivery.reasonCode === 'configured-timeout' ? 'execution.timeout' : delivery.reasonCode === 'user-member-stop' ? 'execution.memberStopped' : delivery.reasonCode === 'user-task-stop' ? 'execution.taskStopped' : delivery.state === 'unknown' ? 'execution.unknown' : 'execution.failed')}</span>}
         {delivery.failure && <span className={styles.failureReason}>{groupFailureText(delivery.failure, t)}</span>}

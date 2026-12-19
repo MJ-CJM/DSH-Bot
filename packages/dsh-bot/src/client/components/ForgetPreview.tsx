@@ -23,7 +23,7 @@ export function ForgetPreview({ memoryId, actions, close, t, contribution = fals
   useEffect(() => { life.current++; return () => { life.current++; }; }, []);
   async function load() {
     if (active.current) return;
-    active.current = true; setBusy(true); setFailed(false);
+    active.current = true; setBusy(true); setFailed(false); setPreview(undefined);
     const current = life.current;
     try {
       const result = await actions.preview({ memoryId, mode });
@@ -52,6 +52,10 @@ export function ForgetPreview({ memoryId, actions, close, t, contribution = fals
     <p>{t('forget.previewNotice')}</p>
     {preview && <div>
       <p>{t('forget.summary', { versions: preview.versions, sessions: preview.sessionIds.length })}</p>
+      <p role="status" data-external-forget-impact="">
+        <strong>{t('forget.externalScope')}</strong>{' '}
+        {preview.external ? t('forget.externalCounts', preview.external) : t('forget.externalUnknown')}
+      </p>
       <p>{t('forget.exclusions')}</p>
       {preview.affectedBots !== undefined && <p>{t('forget.impact', {
         bots: preview.affectedBots, derivatives: preview.derivatives ?? 0 })}</p>}

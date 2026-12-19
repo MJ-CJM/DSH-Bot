@@ -14,7 +14,10 @@ class Adapter extends LlmAdapter {
   async *stream(options) {
     const agent = this.ctx.agents.get(options.sessionId); assert.ok(agent);
     const input = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && !ambient.has(e.data.source.kind));
-    const text = input?.data.content.filter(b => b.type === 'text').map(b => b.text).join('\n') ?? '';
+    const relay = input?.data.source.kind === 'agent-message' && input.data.source.form === 'relay';
+    const blocks = input?.data.content ?? [];
+    if (relay) assert.equal(blocks[0]?.text, 'Agent lead sent a message: ');
+    const text = blocks.slice(relay ? 1 : 0).filter(b => b.type === 'text').map(b => b.text).join('\n') ?? '';
     const nth = (this.counts.get(input?.data.id) ?? 0) + 1; this.counts.set(input?.data.id, nth);
     this.calls.push({ sessionId: agent.id, text }); let result;
     if (agent.session.header.parentSession) {
@@ -56,7 +59,12 @@ export function apply(ctx, config) {
       const send = async (agent, text) => { await ctx.sessionController.prompt({ sessionId: agent.id, requestId: text, mode: 'queue', content: [{ type: 'text', text }] }, controller.signal); await agent.whenIdle(); };
       await ctx.dshBots.memoryFor('alpha').save({ content: 'FRESH_PRIVATE_MEMORY_RETAINED' });
       await mark('old-live-task'); await send(oldAgent, 'FRESH_START_OLD'); await wait(() => adapter.oldChild);
-      const schedule = await ctx.schedule.create(oldAgent.id, { title: 'Retained synthetic reminder', prompt: 'FRESH_OLD_REMINDER', after_seconds: 86400 }, controller.signal);
+      const reminder = { title: 'Retained synthetic reminder', prompt: 'FRESH_OLD_REMINDER' };
+      const targeted = typeof ctx.schedule.run === 'function';
+      const schedule = targeted
+        ? await ctx.schedule.create({ ...reminder, timing: {kind:'after',after_seconds:86400},
+          target: {kind:'session',sessionId:oldAgent.id} },oldAgent.id,controller.signal)
+        : await ctx.schedule.create(oldAgent.id, { ...reminder, after_seconds: 86400 }, controller.signal);
       const flow = ctx.dshBots.memoryOutlets; assert.ok(flow);
       // Explicit fixture-only legacy contamination; product recovery never writes or clears labels.
       await flow.inherit(oldAgent.id, { readers: [], originTrust: 'candidate', sourceVersions: [], restrictions: ['no-egress'], grants: [] });
@@ -64,13 +72,16 @@ export function apply(ctx, config) {
       peer = new Peer(ctx, { principal: { kind: 'owner' }, interactions: 'none' });
       const request = input => ctx.typertGateway.invoke({ namespace: 'dshBot.capabilities', method: 'request', args: { input }, peer, signal: controller.signal });
       await mark('diagnosis'); const diagnosis = await request({ action: 'inspect', bot: key });
-      assert.equal(diagnosis.mainSessionId, oldAgent.id); assert.equal(diagnosis.dataFlow.state, 'restricted'); assert.ok(diagnosis.dataFlow.reasons.includes('no-egress'));
+      assert.ok(diagnosis.tools.includes('bot_delegate')); assert.equal(diagnosis.mainSessionId, oldAgent.id); assert.equal(diagnosis.dataFlow.state, 'restricted'); assert.ok(diagnosis.dataFlow.reasons.includes('no-egress'));
       await mark('explicit-fresh'); const fresh = await request({ action: 'freshConversation', bot: key, expectedSessionId: oldAgent.id });
       assert.equal(fresh.kind, 'conversation'); assert.notEqual(fresh.sessionId, oldAgent.id);
       assert.equal((await ctx.dshBots.openConversation('alpha')).sessionId, fresh.sessionId);
       assert.deepEqual(flow.label(oldAgent.id), originalLabel); assert.deepEqual(oldAgent.session.snapshotEvents(), originalEvents);
       assert.equal(adapter.oldChild.signal.aborted, false);
-      assert.ok((await ctx.schedule.list({ sessionId: oldAgent.id })).some(row => row.id === schedule.id));
+      const scheduled = targeted ? (await ctx.schedule.list()).items : await ctx.schedule.list({sessionId:oldAgent.id});
+      // Legacy list is scoped to one session and returns records without sessionId.
+      assert.ok(scheduled.some(row => row.id === schedule.id && (!targeted || row.target.sessionId === oldAgent.id)));
+      if (!targeted) assert.ok(!(await ctx.schedule.list({ sessionId: fresh.sessionId })).some(row => row.id === schedule.id));
       assert.ok((await ctx.dshBots.memoryFor('alpha').search({ query: 'FRESH_PRIVATE_MEMORY_RETAINED' })).length);
       const newAgent = (await ctx.sessionController.resolveAgent(fresh.sessionId)).agent; assert.ok(newAgent);
       assert.equal(newAgent.session.snapshotEvents().some(e => e.type === 'user/message'), false);

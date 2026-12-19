@@ -43,6 +43,7 @@ export function registerBotPanel(ctx: Context, actions: BotRightPanelInjected): 
         ...actions,
         hooks: { ...actions.hooks, preview: source },
         onClose: () => update(),
+        onOpenSkills: actions.onOpenSkills && (owner => { update(); actions.onOpenSkills?.(owner); }),
         onOpenMemory: owner => { update(); actions.onOpenMemory?.(owner); },
         onOpenSettings: owner => { update(); actions.onOpenSettings(owner); },
         onOpenWork: (owner, target) => { update(); actions.onOpenWork(owner, target); },

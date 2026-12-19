@@ -192,7 +192,7 @@ describe('single-source Remote contract', () => {
     expectTypeOf<DshBotRemoteMethods['delete']>()
       .toEqualTypeOf<(id: string, options: BotRemoveOptions | undefined) => Promise<RemoteResult<void>>>();
     expectTypeOf<keyof DshBotRemoteMethods>()
-      .toEqualTypeOf<'installBuiltin' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'resolveWorkspaceBlank' | 'ensureHome' | 'ensureBotsWorkspace'
+      .toEqualTypeOf<'installBuiltin' | 'workStatus' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'resolveWorkspaceBlank' | 'ensureHome' | 'ensureBotsWorkspace'
         | 'create' | 'createForChat' | 'startOnboarding' | 'retryOnboarding' | 'onboardingStatus' | 'update' | 'dismissUnsavedRole' | 'duplicate' | 'delete' | 'memory' | 'activity'>();
     expectTypeOf<DshBotRemoteMethods['dismissUnsavedRole']>().toEqualTypeOf<(id: string, at: number) => Promise<RemoteResult<boolean>>>();
     expectTypeOf<keyof DshBotMemoryRemoteMethods>().toEqualTypeOf<'list' | 'search' | 'save' | 'update' | 'delete' | 'count'
@@ -206,7 +206,7 @@ describe('single-source Remote contract', () => {
     expect(() => require.resolve('dsh-botgroup/typert')).toThrow();
     expect(require.resolve('dsh-botgroup/remote')).toMatch(/lib\/typert\.remote-client\.js$/);
     expect(TYPERT.invocations).toBe(TYPERT_REMOTE.descriptors);
-    expect(TYPERT.invocations).toHaveLength(49);
+    expect(TYPERT.invocations).toHaveLength(50);
     expect(TYPERT.invocations.map((entry) => `${entry.namespace}/${entry.method}`))
       .toEqual(Object.keys(dshBotRemoteSpec.methods));
     for (const descriptor of TYPERT.invocations) {
@@ -366,6 +366,9 @@ describe('single-source Remote contract', () => {
         if (!value) throw new Error(`Missing memory result case ${descriptor.method}`);
         expect(codec.parse(value[0])).toEqual(value[0]);
         expect(() => codec.parse(value[1])).toThrow();
+      } else if(descriptor.method==='workStatus'){
+        expect(codec.parse([])).toEqual([]);
+        expect(()=>codec.parse([{private:true}])).toThrow();
       } else if (descriptor.method === 'teamUsage') {
         expect(codec.parse('15 tokens')).toEqual('15 tokens');
         expect(() => codec.parse({ total: -1 })).toThrow();
@@ -441,6 +444,9 @@ describe('Groups portable recipe Remote contract', () => {
     setWorkingDirectory: { args: { group: key, expectedCwd: '/fixture', path: '/project' },
       valid: { sessionId: group.rootSessionId, cwd: '/project' }, invalid: { sessionId: group.rootSessionId, cwd: 'relative' } },
     closeStaleExports: { args: { group: key, expectedMembershipRevision: 1 }, valid: { closed: 2 }, invalid: { closed: -1 } },
+    inspectEngine: { args: { group:key,scope:'1'.repeat(64) },valid:{proof:'2'.repeat(64),account:'fixture',model:'test',source:'local',version:'0.172.0'},invalid:{} },
+    setReplyMode: { args: { group: key, input: { expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:one' } } },
+      valid: { ...group, replyMode: { kind: 'all' } }, invalid: { ...group, replyMode: { kind: 'member' } } },
     setConcurrency: { args: { group: key, input: { concurrentMembers: 6, expectedConcurrentMembers: null } },
       valid: { ...group, concurrentMembers: 6 }, invalid: { ...group, concurrentMembers: 17 } },
     teamList: { args: {}, valid: [saved], invalid: [{ ...saved, authority: {} }] },
@@ -455,7 +461,7 @@ describe('Groups portable recipe Remote contract', () => {
     expect(GROUPS_REMOTE.descriptors.map(row => `${row.namespace}/${row.method}`)).toEqual(Object.keys(groupsSpec.methods));
     expect(GROUPS_REMOTE.descriptors.map(row => row.method).sort()).toEqual(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
       'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
-      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'setConcurrency', 'setWorkingDirectory'].sort());
+      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].sort());
     for (const [name, value] of Object.entries(cases)) {
       const method = GROUPS_REMOTE.methods[`dshBot.groups/${name}`];
       if (!method) throw new Error(`Missing Groups method ${name}`);

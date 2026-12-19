@@ -2,8 +2,10 @@ import { MemoryConsolidation } from '../src/host/memory/consolidation.js';
 import { Config as ConsolidationConfig } from '../src/host/memory/consolidation-config.js';
 import { randomUUID } from 'node:crypto';
 import { memorySchema } from '../src/shared/schema.js';
+import { formatMemoryReference, indexNotes, parseMemoryReference } from '../src/shared/bot-files.js';
+import { digest } from '../src/host/common/operations.js';
 import { privateVersion } from '../src/host/memory/version.js';
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Context, Service } from '@deepseek-ai/cordis';
@@ -94,6 +96,88 @@ async function withFacility(run: (fixture: Awaited<ReturnType<typeof facility>>)
 }
 
 describe('memory Remote methods over the T06 registry queue and actual JSON domain', () => {
+  it('recognizes only whole-file managed references, preserving Markdown examples', () => {
+    const id = randomUUID(), header = `dsh-memory:${id}`, current = formatMemoryReference(id);
+    for (const content of [header, header + '\n', current, current.trimEnd(), current.replaceAll('\n', '\r\n')]) {
+      expect(parseMemoryReference(content)).toBe(id);
+    }
+    for (const content of ['dsh-memory:example', header + '\n\n', '  ' + header, `Example\n${current}`, current + 'my notes']) {
+      expect(parseMemoryReference(content)).toBeUndefined();
+    }
+  });
+
+  it('recovers an already committed private fact before migrating its legacy topic', async () => withFacility(async ({ registry }) => {
+    const bot = await registry.get('alpha'), owner = { botId: bot.id, botCreatedAt: bot.createdAt };
+    const run = (op: import('../src/shared/bot-files.js').FileOperation) => registry.botFiles(owner, op);
+    const empty = await run({ op: 'read', path: 'MEMORY.md' });
+    const content = 'Recover this memory exactly once';
+    const saved = await run({ op: 'remember', content, expectedRevision: empty.memoryRevision! });
+    const id = saved.facts![0]!.id;
+    const from = 'memory/旧主题.md', to = 'memory/notes/旧主题.md';
+    await unlink(join(saved.root, '.notes-layout'));
+    await writeFile(join(saved.root, from), content);
+    await writeFile(join(saved.root, '.promotion.json'), JSON.stringify({ id, path: from, hash: digest(content) }));
+
+    const recovered = await run({ op: 'read', path: to });
+    expect(recovered.migration).toEqual({ status: 'done', moved: [{ from, to }] });
+    expect(recovered.file?.content).toBe(formatMemoryReference(id));
+    expect(recovered.facts).toEqual(saved.facts);
+    expect((await run({ op: 'read', path: 'MEMORY.md' })).facts).toEqual(saved.facts);
+    await expect(readFile(join(saved.root, from))).rejects.toMatchObject({ code: 'ENOENT' });
+  }));
+
+  it.each(['current', 'legacy'])('resolves, revises and forgets a %s topic reference through native private memory', async format => withFacility(async ({ registry, remote, ctx }) => {
+    const bot = await registry.get('alpha'), owner = { botId: bot.id, botCreatedAt: bot.createdAt };
+    const run = (op: import('../src/shared/bot-files.js').FileOperation) => registry.botFiles(owner, op);
+    const note = (await run({ op: 'create', path: 'memory/notes/Review.md' })).file!;
+    const long = (await run({ op: 'create', path: 'memory/notes/Long.md' })).file!;
+    const longText = '长'.repeat(683);
+    const longNote = (await run({ op: 'write', path: long.path, content: longText, hash: long.hash, revision: long.revision })).file!;
+    await expect(run({ op: 'promote', path: long.path, hash: longNote.hash, revision: longNote.revision })).rejects.toThrow();
+    expect((await run({ op: 'read', path: long.path })).file?.content).toBe(longText);
+    const text = 'Fixture private detail';
+    const saved = (await run({ op: 'write', path: note.path, hash: note.hash, revision: note.revision, content: text })).file!;
+    expect((await remote.query({ botId: 'alpha', scope: 'private', view: 'facts' })).rows).toEqual([]);
+    const promoted = await run({ op: 'promote', path: saved.path, hash: saved.hash, revision: saved.revision });
+    const fact = promoted.facts![0]!;
+    expect(fact.content).toBe(text);
+    const topicFile = join(promoted.root, note.path), indexFile = join(promoted.root, 'MEMORY.md');
+    const disk = await readFile(topicFile, 'utf8');
+    expect(disk).toBe(formatMemoryReference(fact.id));
+    expect(disk).toContain('在 DSH 打开此主题');
+    expect(disk).not.toContain(text);
+    if (format === 'legacy') await writeFile(topicFile, `dsh-memory:${fact.id}\n`);
+    const opened = await run({ op: 'read', path: note.path });
+    expect(opened.facts?.[0]?.id).toBe(fact.id);
+    await expect(run({ op: 'promote', path: note.path, hash: opened.file!.hash, revision: opened.file!.revision })).rejects.toThrow();
+    const markerExample = `dsh-memory:${fact.id}\nExample for a colleague\n`;
+    await writeFile(join(promoted.root, 'memory/notes/Example.md'), markerExample);
+    expect((await run({ op: 'read', path: 'memory/notes/Example.md' })).facts).toBeUndefined();
+    const manual = 'Personal notes  \n\n';
+    await writeFile(indexFile, manual + (await readFile(indexFile, 'utf8')) + 'My own footer\n');
+    const index = (await run({ op: 'read', path: 'MEMORY.md' })).file!;
+    expect(index.content).toContain('文件 → 管理记忆');
+    expect(index.content).toContain(fact.id);
+    expect(indexNotes(index.content)).toBe(manual + 'My own footer\n');
+    const chat = await remote.save('alpha', { content: 'Chat-only saved fact' });
+    const indexOnly = await run({ op: 'read', path: 'MEMORY.md' });
+    expect(indexOnly.facts?.map(row => row.id)).toEqual([fact.id]);
+    expect(indexOnly.file?.content).not.toContain(chat.id);
+    expect((await remote.query({ botId: 'beta', scope: 'private', view: 'facts' })).rows).toEqual([]);
+    const edited = await run({ op: 'revise', id: fact.id, expectedRevision: indexOnly.memoryRevision!, content: 'Updated detail' });
+    expect(edited.facts?.[0]?.version).not.toBe(fact.version);
+    expect((await run({ op: 'read', path: note.path })).facts?.[0]?.content).toBe('Updated detail');
+    registry.memoryForget = new MemoryForgetting(ctx, registry);
+    const preview = await remote.previewForget('alpha', { memoryId: fact.id, mode: 'related' });
+    const receipt = await remote.chooseForget({ previewRevision: preview.previewRevision, choice: 'clean' });
+    expect(receipt.stopped).toBe(true);
+    expect(await readFile(join(promoted.root, note.path), 'utf8')).toBe('');
+    expect(await readFile(join(promoted.root, 'memory/notes/Example.md'), 'utf8')).toBe(markerExample);
+    expect(await readFile(join(promoted.root, 'MEMORY.md'), 'utf8')).not.toContain(fact.id);
+    expect((await run({ op: 'read', path: 'MEMORY.md' })).facts).toEqual([]);
+    await expect(registry.botFiles({ ...owner, botCreatedAt: owner.botCreatedAt + 1 }, { op: 'list' })).rejects.toThrow();
+  }));
+
   it('admits independent private manual additions after a stop, keeping imports and dependent writes blocked', async () =>
     withFacility(async ({ registry, remote }) => {
       const kernel = registry.memoryKernel;

@@ -5,7 +5,7 @@ import type {} from '../../src/client/group-execution.js';
 import { describe, expect, it, vi } from 'vitest';
 import type { ISessions, SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { GroupDelivery, GroupTurn } from '../../src/shared/groups.js';
-import { aggregateStatistics, cachePercent, contextPercent, defaultStatisticsTurn, groupStatisticsWorkers, GroupStatsSource, loadingStatistics, readStatistics, readStatisticsOnce, statisticsDeliveries, tokenTotal } from '../../src/client/group-statistics.js';
+import { codexStatistics, aggregateStatistics, cachePercent, contextPercent, defaultStatisticsTurn, groupStatisticsWorkers, GroupStatsSource, loadingStatistics, readStatistics, readStatisticsOnce, statisticsDeliveries, tokenTotal } from '../../src/client/group-statistics.js';
 const usage = (input: number, read: number) => ({ uncachedInputTokens: input - read, cacheReadTokens: read, cacheWriteTokens: 0, outputTokens: 20 });
 function native() {
   const values: Record<string, unknown> = { tokenUsage: usage(100, 80), sessionStats: { turns: 1, steps: 2, decodeMs: 1000, decodeTokens: 20 } };
@@ -133,4 +133,18 @@ it('reads a session once and lets its lease go, also on abort or timeout', async
     const late = readStatisticsOnce(source, new AbortController().signal, 1000);
     await vi.advanceTimersByTimeAsync(1000); expect((await late).state).toBe('unavailable'); expect(listeners.size).toBe(0);
   } finally { vi.useRealTimers(); }
+});
+
+it('counts Codex deliveries without retaining a native child, including missing samples in coverage', () => {
+  const codex = { id: 'answer', turnId: 't', state: 'completed', codex: { once: false },
+    codexUsage: { ...usage(100, 60), reasoningTokens: 3, contextUsed: 80, contextWindow: 200, totalTokens: 120 } } as GroupDelivery;
+  const missing = { ...codex, id: 'other', codexUsage: undefined };
+  const rows = groupStatisticsWorkers({ deliveries: [codex, missing, codex], turns: [] });
+  expect(rows).toHaveLength(2);
+  const sum = aggregateStatistics([...rows.map(row => codexStatistics(row.delivery)), { state: 'ready', usage: usage(100, 10) }]);
+  expect(sum.reported).toBe(2);
+  assert.ok(sum.usage);
+  expect(tokenTotal(sum.usage)).toBe(240);
+  expect(contextPercent(codexStatistics(codex))).toBe(40);
+  expect(codexStatistics(missing).state).toBe('unavailable');
 });

@@ -1,3 +1,6 @@
+import { executor } from './external-dispatch.js';
+import { engineUsage } from './engine-usage.js';
+import { taskBook } from './task-records.js';
 import { z } from 'zod';
 import { botKeySchema, resourceId } from './integrations.js';
 import { botRecordFields, utf8Bytes } from './schema.js';
@@ -18,6 +21,21 @@ const groupTownCardField = z.string().trim().min(1).max(64);
 const rev = z.number().int().positive();
 export const groupKeySchema = z.strictObject({ groupId: resourceId, groupCreatedAt: z.number().nonnegative() });
 export const groupModeSchema = z.enum(['natural', 'mention', 'round-robin']);
+/** Optional owner preference for ordinary group messages. Member IDs bind one specific membership. */
+export const groupReplyModeSchema = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('member'), memberId: resourceId }),
+  z.strictObject({ kind: z.literal('all') }),
+  z.strictObject({ kind: z.literal('mentions') }),
+]);
+export type GroupReplyMode = z.output<typeof groupReplyModeSchema>;
+export function sameGroupReplyMode(a: GroupReplyMode | undefined, b: GroupReplyMode | undefined) {
+  if (a?.kind === 'member') return b?.kind === 'member' && a.memberId === b.memberId;
+  return a?.kind === b?.kind;
+}
+export const groupSetReplyModeSchema = z.strictObject({
+  expectedRevision: rev,
+  replyMode: groupReplyModeSchema.nullable(),
+});
 /** A group override is optional; absent records preserve each Bot's model defaults. */
 export const groupModelSelectionSchema = z.strictObject({
   provider: z.string().trim().min(1),
@@ -27,7 +45,7 @@ export const groupModelSelectionSchema = z.strictObject({
 export const groupMemberModelSelectionsSchema = z.array(z.strictObject({
   memberId: resourceId,
   modelSelection: groupModelSelectionSchema,
-})).max(16).refine(rows => new Set(rows.map(row => row.memberId)).size === rows.length);
+})).max(GROUP_MEMBER_LIMIT).refine(rows => new Set(rows.map(row => row.memberId)).size === rows.length);
 export const groupSetModelSchema = z.strictObject({
   expectedModelRevision: z.number().int().nonnegative(),
   memberId: resourceId.optional(),
@@ -50,11 +68,11 @@ export const groupExportApprovalSettingsSchema = z.strictObject({
   canEnable: z.boolean(),
 });
 const name = botRecordFields.shape.name;
-export const groupRoleSchema = z.array(z.strictObject({ bot: botKeySchema, role: z.string().trim().min(1).max(GROUP_ROLE_MAX_CHARS) })).max(16);
+export const groupRoleSchema = z.array(z.strictObject({ bot: botKeySchema, role: z.string().trim().min(1).max(GROUP_ROLE_MAX_CHARS) })).max(GROUP_MEMBER_LIMIT);
 export const groupRoutingSchema = z.strictObject({
-  strategy: z.enum(['explicit', 'legacy', 'local-role', 'fallback']), version: z.literal(1),
+  strategy: z.enum(['leader', 'explicit', 'legacy', 'local-role', 'fallback']), version: z.literal(1),
   candidateMemberIds: z.array(resourceId), selectedMemberIds: z.array(resourceId),
-  reason: z.enum(['mention', 'reply', 'round', 'disabled', 'mode', 'role-match', 'no-match', 'failed']),
+  reason: z.enum(['leader', 'mention', 'reply', 'round', 'disabled', 'mode', 'role-match', 'no-match', 'failed', 'preference', 'unmentioned']),
   modelRequests: z.number().int().nonnegative().optional(),
   deciderCalls: z.literal(0), plannedCalls: z.number().int().nonnegative(),
 });
@@ -70,7 +88,10 @@ export const groupRecordSchema = z.strictObject({
   rootPresetId: z.literal(GROUP_ROOT_PRESET),
   cwd: z.string(),
   mode: groupModeSchema,
+  replyMode: groupReplyModeSchema.optional(),
   onDemand: z.boolean().optional(),
+  supervision: z.boolean().optional(),
+  leader: botKeySchema.optional(),
   memberRoles: groupRoleSchema.optional(),
   townCardId: groupTownCardField.optional(),
   playbook: groupPlaybookField.optional(),
@@ -117,6 +138,10 @@ export const ownerFollowUpBindingSchema = ownerFollowUpChoiceSchema.extend({
   cardId: resourceId,
   cardRevision: z.number().int().nonnegative(),
 });
+const codexPermission = z.strictObject({
+  engine: executor.optional(),
+  memberId: resourceId, scope: z.string().min(1).max(128), write: z.boolean(), instructions: z.boolean(),
+});
 export const groupTurnSchema = z.strictObject({
   id: resourceId,
   group: groupKeySchema,
@@ -147,6 +172,9 @@ export const groupTurnSchema = z.strictObject({
   orderedMemberIds: z.array(resourceId),
   mode: groupModeSchema,
   routing: groupRoutingSchema.optional(),
+  leaderMemberId: resourceId.optional(),
+  supervised: z.boolean().optional(),
+  delegatedEngines: z.array(codexPermission.extend({write:z.literal(false), engineName:z.string().max(48).optional()})).max(GROUP_MEMBER_LIMIT).optional(),
   contextThroughSeq: z.number().int(),
   modelSelection: groupModelSelectionSchema.optional(),
   memberModelSelections: groupMemberModelSelectionsSchema.optional(),
@@ -173,6 +201,10 @@ export const groupFailureSchema = z.strictObject({
   message: z.string().max(GROUP_FAILURE_MESSAGE_MAX),
 });
 export const groupDeliverySchema = z.strictObject({
+  codex: codexPermission.extend({ engineName: z.string().max(48).optional(), once: z.boolean() }).optional(),
+  reviewVerdict: z.enum(['pass','fail']).optional(),
+  codexThread: z.string().optional(),
+  codexUsage: engineUsage.optional(),
   id: resourceId,
   /** Monotonic committed delivery revision; absent on records written before 0.6.6. */
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional(),
@@ -215,12 +247,14 @@ export const groupDeliverySchema = z.strictObject({
 export const groupCreateSchema = z.strictObject({
   operationId: resourceId,
   name,
-  members: z.array(botKeySchema).min(2).max(16),
+  members: z.array(botKeySchema).min(2).max(GROUP_MEMBER_LIMIT),
   mode: groupModeSchema,
   cwd: z.string().min(1).optional(),
   historyConfirmed: z.literal(true),
   autoAllowExport: z.boolean().optional(),
   onDemand: z.boolean().optional(),
+  supervision: z.boolean().optional(),
+  leader: botKeySchema.optional(),
   memberRoles: groupRoleSchema.optional(),
   townCardId: groupTownCardField.optional(),
   playbook: groupPlaybookField.optional(),
@@ -231,9 +265,11 @@ export const groupEditSchema = z.strictObject({
   expectedMembershipRevision: rev,
   name,
   mode: groupModeSchema,
-  members: z.array(botKeySchema).min(2).max(16),
+  members: z.array(botKeySchema).min(2).max(GROUP_MEMBER_LIMIT),
   historyConfirmed: z.boolean().optional(),
   onDemand: z.boolean().optional(),
+  supervision: z.boolean().optional(),
+  leader: botKeySchema.nullable().optional(),
   memberRoles: groupRoleSchema.optional(),
   townCardId: groupTownCardField.optional(),
   playbook: groupPlaybookField.nullable().optional(),
@@ -243,7 +279,7 @@ export const groupMemberEditSchema = z.strictObject({
   operationId: resourceId,
   expectedRevision: rev,
   expectedMembershipRevision: rev,
-  members: z.array(botKeySchema).min(2).max(16),
+  members: z.array(botKeySchema).min(2).max(GROUP_MEMBER_LIMIT),
   historyConfirmed: z.boolean().optional(),
   memberRoles: groupRoleSchema.optional(),
 });
@@ -253,6 +289,8 @@ export const groupMemberEditResultSchema = z.strictObject({
 }).refine(row => row.status === 'saved' ? Boolean(row.group) : row.group === undefined);
 export type GroupMemberEditResult = z.infer<typeof groupMemberEditResultSchema>;
 export const groupSendSchema = z.strictObject({
+  expectedReplyMode: groupReplyModeSchema.optional(),
+  engines: z.array(codexPermission.extend({delegate:z.literal(true).optional()})).max(GROUP_MEMBER_LIMIT).optional(),
   expectedGuest: botKeySchema.optional(),
   expectedRelay: botKeySchema.optional(),
   relayTopic: z.string().trim().min(1).max(2048).optional(),
@@ -264,7 +302,7 @@ export const groupSendSchema = z.strictObject({
     .refine((s) => new TextEncoder().encode(s).length <= GROUP_TEXT_MAX_BYTES)
     .default(''),
   fileReceiptIds: z.array(z.string().min(1)).max(GROUP_ATTACHMENT_LIMIT).default([]),
-  memberIds: z.array(resourceId).max(16).default([]),
+  memberIds: z.array(resourceId).max(GROUP_MEMBER_LIMIT).default([]),
   round: z.boolean().default(false),
   memoryStatusOnly: z.literal(true).optional(),
   followup: z.strictObject({ turnId: resourceId, deliveryId: resourceId }).optional(),
@@ -298,6 +336,7 @@ export function groupMessageAttachment(value: unknown, recoverLegacyUpload: bool
   return canonical ?? (recoverLegacyUpload ? legacyWrappedUpload.safeParse(value).data?.attachment : undefined);
 }
 export const groupMessageSchema = z.strictObject({
+  executor: executor.optional(),
   id: z.string(),
   seq: z.number().int(),
   at: z.number(),
@@ -342,6 +381,10 @@ const groupViewDeliverySchema = groupDeliverySchema.extend({
   staleExportClosedAt: z.number().int().nonnegative().optional(),
 });
 export const groupViewSchema = groupSummarySchema.extend({
+  engines: z.array(z.strictObject({
+    engine: executor.optional(), engineName: z.string().max(48).optional(), files:z.array(z.string()).optional(),editable:z.string().optional(), memberId: resourceId, scope: z.string(), inherited: z.boolean(), directory: z.string(), writable: z.boolean(),
+  })).optional(),
+  taskIndex: taskBook.optional(),
   /** Computed by the current Host; older responses omit it. */
   memberLimit: z.number().int().min(2).max(GROUP_MEMBER_LIMIT).optional(),
   /** Plugin default used when the group has no `concurrentMembers`; older Hosts omit it. */

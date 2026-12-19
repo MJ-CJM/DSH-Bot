@@ -15,6 +15,7 @@ import css from '../styles/bots.module.css?inline';
 
 import type { BotsPageProps } from './bots-page-types.js';
 import { useBotsPage } from './use-bots-page.js';
+import { sortGroupCandidateEntries } from '../activity-view.js';
 import { PageRestartContext } from '../restart-required.js';
 import { BotsTab } from './BotsTab.js';
 import { BotDialogs } from './BotDialogs.js';
@@ -48,6 +49,29 @@ export function BotsPage(page: BotsPageProps) {
   }, [request, page.pageNavigation, settings, model]);
   const text = (key: string) => t(key as Parameters<typeof t>[0]);
   const { snapshot, pageElement, compact, tab, setTab, section, busy, open, entries, unavailable, restartRequired, toast, setToast } = model;
+  const refreshRef = useRef(onRefresh);
+  refreshRef.current = onRefresh;
+  const getCatalogSnapshotRef = useRef(page.getCatalogSnapshot);
+  getCatalogSnapshotRef.current = page.getCatalogSnapshot;
+  const isCatalogRefreshingRef = useRef(page.isCatalogRefreshing);
+  isCatalogRefreshingRef.current = page.isCatalogRefreshing;
+  const snapshotRef = useRef(snapshot);
+  snapshotRef.current = snapshot;
+  const prevNavRef = useRef<{ tab: typeof tab; section: typeof section; creatingGroup: boolean } | null>(null);
+  useEffect(() => {
+    const prev = prevNavRef.current;
+    prevNavRef.current = { tab, section, creatingGroup };
+    if (!prev) {
+      const latest = getCatalogSnapshotRef.current?.() ?? snapshotRef.current;
+      if (latest.error && !isCatalogRefreshingRef.current?.()) void refreshRef.current();
+      return;
+    }
+    const enteredGroups = section === 'groups' && (prev.section !== 'groups' || (prev.tab === 'management' && tab !== 'management'));
+    if (enteredGroups || (creatingGroup && !prev.creatingGroup)) {
+      void refreshRef.current();
+    }
+  }, [tab, section, creatingGroup]);
+  const groupBots = sortGroupCandidateEntries(snapshot.entries, model.activity.bots, model.locale).map((entry) => entry.bot);
   const selectedGroup = groups?.catalog.getSnapshot().groups.find(row => row.group.id === model.selectedGroup?.id && row.group.createdAt === model.selectedGroup.createdAt);
   const sectionLabel = section === 'bots' ? t('navigation.myBots') : section === 'groups' ? (selectedGroup?.group.name ?? t('groups.title')) : section === 'town' ? t('town.title') : t('chat.recent');
   useStyleSheet('bots', css);
@@ -98,6 +122,7 @@ export function BotsPage(page: BotsPageProps) {
             <p className={styles.subtitle}>{t('simple.settingsHint')}</p>
             <SettingsDrafts.Provider value={settings.registry}>
             <ManagementWorkspace
+              engines={page.materialsWorkspace?.dispatch?.engines}
               management={management}
               integrations={integrations}
               routines={routines}
@@ -111,9 +136,9 @@ export function BotsPage(page: BotsPageProps) {
             </SettingsDrafts.Provider>
           </>)}
           <div hidden={tab === 'management' || model.showDetail}>
-          {model.directoryVisible && !creatingGroup && groups && <DirectoryPending groups={groups} t={t} />}
+          {model.directoryVisible && !creatingGroup && groups && !page.pendingWork && <DirectoryPending groups={groups} t={t} />}
           {model.directoryVisible && !creatingGroup && page.taskSupport && page.openPendingTask && <PendingTaskSupport actions={page.taskSupport} open={page.openPendingTask} t={t} />}
-          {model.directoryVisible && !creatingGroup && page.pendingWork && <PendingWork source={page.pendingWork} useSessionStatus={page.useSessionStatus} t={t} />}
+          {model.directoryVisible && !creatingGroup && page.pendingWork && <PendingWork source={page.pendingWork} groups={groups} useSessionStatus={page.useSessionStatus} t={t} />}
           {section === 'bots' && page.onInstallBuiltin && snapshot.loaded &&
             <BuiltinPicker bots={entries.map(entry => entry.bot)} install={page.onInstallBuiltin} t={t} />}
           {(section === 'bots' || section === 'recent') && <RecentConversations key={section} page={page} model={model} mode={section} />}
@@ -148,9 +173,10 @@ export function BotsPage(page: BotsPageProps) {
               onSelectGroup={model.setSelectedGroup}
               onOpenBot={model.showBot}
               onCreateFinished={() => setCreatingGroup(false)}
+              onRefreshBots={() => { void refreshRef.current(); }}
               onNotice={(text, error) => setToast({ text, error: Boolean(error) })}
               actions={groups}
-              bots={entries.map((entry) => entry.bot)}
+              bots={groupBots}
               workspaces={model.workspaces.items}
               onPickDirectory={page.onPickDirectory}
               t={t}

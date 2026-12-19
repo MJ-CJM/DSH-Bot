@@ -2,6 +2,7 @@ import { validateCharge } from './quota-replay.js';
 import type { AutoSharePolicy, QuotaCharge } from '../../shared/data-flow.js';
 import type { MemoryOp } from '../../shared/memory-ops.js';
 import type { MemoryVersion } from '../../shared/memory-v2.js';
+import type { DispatchRow } from '../../shared/external-dispatch.js';
 import type { MemoryDomain } from './domain-v2.js';
 import { PersistentMap, PersistentSet } from './persistent-map.js';
 
@@ -60,11 +61,21 @@ export function rebuild(domain: MemoryDomain): Projection {
 export async function persistWatermark(domain: MemoryDomain, state: Projection): Promise<void> {
   await domain.table('projections').put('snapshot', { seq: state.seq });
 }
+/** The preview and erasure must agree even when a partial receipt only has a user draft. */
+export function retiresExternalText(row: DispatchRow, epoch: number): boolean {
+  return row.memoryEpoch < epoch && (row.output !== undefined || row.sentText !== undefined ||
+    row.userText !== undefined || row.receiptFingerprint !== undefined);
+}
 /** Recovery/forget maintenance only: remove abandoned and erased attachments, including old revisions. */
 export async function persistProjection(domain: MemoryDomain, state: Projection): Promise<void> {
   // Erase obsolete outlet attachments too. Unknown in-flight effects remain unknown, never replayable.
   for (const [id, row] of domain.table('flows').entries()) if (row.envelope && row.envelope.binding.epoch < state.epoch) {
     await domain.table('flows').put(id, { id, state: row.state === 'dispatching' || row.state === 'unknown' ? 'unknown' : 'cancelled' });
+  }
+  // External cards may quote the task. Retire their text with the corresponding outlet epoch.
+  for (const [id, row] of domain.table('external_dispatches').entries()) if (retiresExternalText(row, state.epoch)) {
+    const { output: _output, sentText: _sentText, userText: _userText, receiptFingerprint: _selection, ...receipt } = row;
+    await domain.table('external_dispatches').put(id, receipt);
   }
   for (const [id, run] of domain.table('consolidation_runs').entries()) if (run.epoch < state.epoch) {
     const { outputHash: _outputHash, ...receipt } = run;

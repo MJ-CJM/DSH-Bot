@@ -5,9 +5,9 @@ import { openBotStores } from '../lib/host/store.js';
 import { withFacility, } from './fixtures/registry.js';
 
 describe('DshBotRegistry with JSON storage and a preset service double', () => {
-  it('clears optional fields with JSON null and registers the configured order fallback', async () => withFacility(async ({ start, presets, root }) => {
+  it('clears optional fields with JSON null and registers the configured order fallback', async () => withFacility(async ({ start, presets, userDir }) => {
     const { registry, stop } = await start({ presetOrder: 67 });
-    await registry.create({ id: 'alpha', name: 'Alpha', avatar: '🤖', defaultCwd: root, order: 8,
+    await registry.create({ id: 'alpha', name: 'Alpha', avatar: '🤖', defaultCwd: userDir, order: 8,
       model: { provider: 'local', model: 'test', reasoningEffort: 'off' } });
     expect(presets.current.get('bot-alpha')?.order).toBe(8);
     const cleared = await registry.update('alpha', { avatar: null, model: null, defaultCwd: null, order: null });

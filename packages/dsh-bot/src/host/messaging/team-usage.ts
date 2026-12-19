@@ -61,8 +61,8 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
     return execution?.phase === 'request' && !groupRelayWork(execution.workId) && execution.workId.startsWith('peer:') &&
       e.mode === 'ask' && sameBot(e.from, e.origin.bot) && e.origin.sessionId === e.fromSessionId &&
       (!sessionId || sessionId === e.fromSessionId) &&
-      registry.botSnapshot(e.from.botId, e.from.botCreatedAt)?.builtinRole === 'chief' &&
-      registry.botSnapshot(e.to.botId, e.to.botCreatedAt)?.builtinRole === 'sidekick';
+      (!!row.nativeInput?.source.peerEngine || registry.botSnapshot(e.from.botId, e.from.botCreatedAt)?.builtinRole === 'chief' &&
+      registry.botSnapshot(e.to.botId, e.to.botCreatedAt)?.builtinRole === 'sidekick');
   }
   const candidates = rows.filter(row => eligible(row) && (!requestId || row.envelope.id === requestId));
   const available: MessageRecord[] = [];
@@ -107,7 +107,10 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
   const ask = available[0]!, e = ask.envelope;
   const reply = rows.find(row => row.envelope.replyTo === e.id && row.execution?.phase === 'reply' &&
     row.execution.operationId === ask.execution?.operationId);
-  const [draft, answer] = await Promise.all([childUsage(ctx, ask.execution?.childSessionId, e.fromSessionId),
+  const external = reply?.nativeInput?.source.peerEngine;
+  const usage = reply?.nativeInput?.source.peerUsage;
+  const [draft, answer] = await Promise.all([external ? undefined : childUsage(ctx, ask.execution?.childSessionId, e.fromSessionId),
+    external ? (usage ? {tokens:usage.totalTokens,measured:1,unknown:0} : undefined) :
     childUsage(ctx, reply?.execution?.childSessionId, e.fromSessionId)]);
   snapshots.clear();
   const events = await verify(ask);
@@ -123,14 +126,14 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
   const unique = rows.filter(row => row.execution?.phase === 'request' && row.envelope.origin.sessionId === e.origin.sessionId &&
     row.envelope.origin.userMessageId === e.origin.userMessageId).length === 1;
   const main = turn !== undefined && personal.length === 1 && unique ? count(inTurn) : undefined;
-  const parts = [main, draft, answer];
+  const parts = external ? [main,answer] : [main, draft, answer];
   const total = parts.reduce((n, p) => n + (p?.tokens ?? 0), 0);
   const measured = parts.reduce((n, p) => n + (p?.measured ?? 0), 0);
   const unknown = parts.reduce((n, p) => n + (p?.unknown ?? 0), 0);
   const field = (part: ReturnType<typeof count> | undefined) => part?.measured ? usageNumber(part.tokens) : strings['teamUsage.unknown'];
-  const name = (role: 'chief' | 'sidekick') => roleAliases(role)[language === 'zh' ? 0 : 1];
+  const name = (role: 'chief' | 'sidekick') => external ? (role === 'chief' ? e.fromDisplay.name : e.toDisplay.name + ' · ' + external) : roleAliases(role)[language === 'zh' ? 0 : 1];
   return [strings['teamUsage.total'] + ' ' + (measured ? usageNumber(total) : strings['teamUsage.unknown']) + ' tokens',
-    `${name('chief')} · ${strings['teamUsage.main']} ${field(main)}`, `${name('chief')} · ${strings['teamUsage.draft']} ${field(draft)}`,
+    `${name('chief')} · ${strings['teamUsage.main']} ${field(main)}`, ...(external ? [] : [`${name('chief')} · ${strings['teamUsage.draft']} ${field(draft)}`]),
     `${name('sidekick')} · ${strings['teamUsage.execution']} ${field(answer)}`, strings['teamUsage.measured'] + ' ' + measured + '/' + (measured + unknown),
     ...(!end || parts.some(p => !p || !p.measured && !p.unknown) ? [strings['teamUsage.partial']] : []),
     strings['teamUsage.fees'], `${strings['teamUsage.time']} ${usageTime(Date.now(), language)}`, `${strings['teamUsage.taskId']} ${e.id}`].join('\n');

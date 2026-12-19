@@ -14,7 +14,7 @@ const require = createRequire(resolve(root, 'packages/dsh-bot/package.json')), {
 const hostVersion = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'rc5';
 const out = resolve(root, `output/playwright/group-statistics/${hostVersion}`); await mkdir(out, { recursive: true });
 const cache = join(homedir(), 'Library/Caches/ms-playwright');
-const candidates = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+const candidates = (process.env.DSH_BOT_CHROMIUM ? [] : await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
   .flatMap(n => ['arm64', 'x64'].map(a => join(cache, n, `chrome-headless-shell-mac-${a}`, 'chrome-headless-shell')));
 const receipts = [];
 const variants = [['en', 'light', 'detailed'], ['zh', 'dark', 'detailed'], ['zh', 'light', 'detailed'], ['en', 'dark', 'compact']];
@@ -53,7 +53,7 @@ for (const [language, theme, mode] of process.env.DSH_BOT_STATS_COLD_ONLY === '1
     const turn = page.locator(`[data-group-turn="${fixture.turnId}"]`);
     await turn.locator(':scope > button[aria-expanded]').click();
     await page.locator('[data-group-member-process]').nth(1).waitFor();
-    await page.locator('[data-group-member-process] [data-disclosure-row]').nth(1).waitFor();
+    await page.locator('[data-group-member-statistics]').nth(1).waitFor({ state: 'attached' });
     for (const row of await page.locator('[data-group-member-process] [data-disclosure-row]').all()) {
       if (await row.getAttribute('aria-expanded') === 'false') await row.click();
     }
@@ -68,6 +68,7 @@ for (const [language, theme, mode] of process.env.DSH_BOT_STATS_COLD_ONLY === '1
     }
     await bar.getByRole('button', { name: t['statistics.details'], exact: true }).click();
     const dialog = page.getByRole('dialog'); await dialog.waitFor();
+    assert.match(await dialog.locator('[data-statistics-engines]').innerText(), /DSH/);
     assert.match(await dialog.innerText(), /100/);
     assert.match(await dialog.innerText(), /40/);
     // A document-width check misses clipped portals. Exercise the actual modal,

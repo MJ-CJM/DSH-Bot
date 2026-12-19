@@ -11,6 +11,7 @@ import { Config as SupergroupSettings, type SupergroupConfig } from './supergrou
 
 export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   memoryConsolidation: import('./memory/consolidation-config.js').Config;
+  externalDispatch: { acpProbeTimeoutMs?:number; acpIdleMs?:number; agents?: { id: 'claude-code' | 'opencode' | 'qwen-code' | 'deveco'; path?: string; model?: string; auth?: 'cli' | 'api'; project?: {directory:string;files:string[];editable?:string}; enabled?: boolean }[]; codexRuntime?: { source?: "auto" | "local" | "bundled"; path?: string }; dynamicMemory?: boolean; skillGuidance?: boolean; memorySuggestions?: boolean; returnQuotes?: boolean; groupIdleMs?: number; historyRounds?: number; historyChars?: number; memoryItems?: number; memoryChars?: number; chatTimeoutMs?: number; chatMaxDurationMs?: number; chatInterruptTimeoutMs?: number; enabled: boolean; maxTaskChars: number; resultPreviewChars: number; codexModel?: string; claudeCodeModel?: string };
   supergroup: SupergroupConfig;
   onboardingEnabled: boolean;
   onboardingMaxOutputTokens: number;
@@ -20,6 +21,7 @@ export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   groupConcurrentTurns: number;
   groupConcurrentMembers: number;
   groupMemberTimeoutMs: number;
+  groupLeaderStallNoticeMs?: number;
   groupTaskTimeoutMs: number;
   memoryGrantTtlMs: number;
   autoShareEnabled: boolean;
@@ -55,6 +57,7 @@ export interface Config extends MessagingConfig, ShadowConfig, ProactiveConfig {
   presetOrder: number;
   /** Files such as skills; storageDomain retains its separately configured backend root. */
   dataDir: string;
+  selfSkillBotIds?: string[];
   maxInjectChars: number;
   privateShare: number;
   sharedShare: number;
@@ -74,10 +77,48 @@ const activityLimit = (name: string, fallback: number) =>
     return value;
   }).default(fallback);
 const baseConfig = Schema.object({
+  externalDispatch: Schema.object({
+    dynamicMemory: Schema.boolean().default(true),
+    skillGuidance: Schema.boolean().default(true),
+    memorySuggestions: Schema.boolean().default(true),
+    returnQuotes: Schema.boolean().default(true),
+    groupIdleMs: Schema.number().min(1000).max(3600000).step(1).default(300000),
+    historyRounds: Schema.number().min(0).max(20).step(1).default(6),
+    historyChars: Schema.number().min(0).max(16000).step(1).default(3000),
+    memoryItems: Schema.number().min(0).max(10).step(1).default(3),
+    memoryChars: Schema.number().min(0).max(4000).step(1).default(800),
+    acpProbeTimeoutMs: Schema.number().min(1000).max(60000).step(1).default(10000),
+    acpIdleMs: Schema.number().min(10000).max(3600000).step(1).default(600000),
+    chatTimeoutMs: Schema.number().min(1000).max(3600000).step(1).default(180000),
+    chatMaxDurationMs: Schema.number().min(1000).max(86400000).step(1).default(1800000),
+    chatInterruptTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(10000),
+    enabled: Schema.boolean().default(false),
+    agents: Schema.array(Schema.object({
+      id: Schema.union(['claude-code','opencode','qwen-code','deveco']).required(),
+      enabled: Schema.boolean().default(false),
+      path: Schema.string().min(1).max(4096),
+      auth: Schema.union(['cli','api']),
+      model: Schema.string().min(1).max(160),
+      project: Schema.union([Schema.const(undefined), Schema.object({
+        directory: Schema.string().min(1).max(4096).required(),
+        files: Schema.array(Schema.string().min(1).max(105)).min(1).max(8).required(),
+        editable: Schema.string().min(1).max(105),
+      })]),
+    })).max(4),
+    codexRuntime: Schema.object({
+      source: Schema.union(['auto','local','bundled']).default('auto'),
+      path: Schema.string().max(4096),
+    }),
+    codexModel: Schema.string().max(160),
+    claudeCodeModel: Schema.string().max(160),
+    maxTaskChars: Schema.number().min(1).max(65536).step(1).default(8192),
+    resultPreviewChars: Schema.number().min(1).max(8192).step(1).default(512),
+  }).default({ enabled: false, maxTaskChars: 8192, resultPreviewChars: 512 }),
   memoryConsolidation: ConsolidationConfig,
   supergroup: SupergroupSettings,
   onboardingEnabled: Schema.boolean().default(true),
-  onboardingMaxOutputTokens: Schema.number().min(32).max(2048).step(1).default(256),
+  // Reasoning and visible text can share the same completion budget.
+  onboardingMaxOutputTokens: Schema.number().min(32).max(2048).step(1).default(1024),
   onboardingTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(30000),
   routineOutcomeLimit: Schema.transform(Schema.number().min(1).max(10000), value => {
     if (!Number.isSafeInteger(value)) throw new TypeError('routineOutcomeLimit must be an integer');
@@ -89,6 +130,8 @@ const baseConfig = Schema.object({
     return value;
   }).default(GROUP_CONCURRENT_MEMBERS.default),
   groupTaskTimeoutMs: Schema.number().min(0).max(3600000).step(1).default(0),
+  // A notification only. Zero disables it. The original worker keeps its lease.
+  groupLeaderStallNoticeMs: Schema.number().min(0).max(3600000).step(1).default(180000),
   groupMemberTimeoutMs: Schema.number().min(0).max(3600000).step(1).default(0),
   groupConcurrentTurns: Schema.transform(Schema.number().min(1).max(16), value => {
     if (!Number.isSafeInteger(value)) throw new TypeError('groupConcurrentTurns must be an integer');
@@ -118,11 +161,11 @@ const baseConfig = Schema.object({
   }),
   referenceMemoryTimeoutMs: Schema.number().min(1000).max(120000).step(1).default(30000),
   referenceMemoryMaxFileBytes: Schema.number().min(1024).max(67108864).step(1).default(8388608),
-  groupMaxMembers: Schema.transform(Schema.number().min(2).max(16).step(1), value => {
+  groupMaxMembers: Schema.transform(Schema.number().min(2).max(GROUP_MEMBER_LIMIT).step(1), value => {
     if (!Number.isSafeInteger(value)) throw new TypeError('groupMaxMembers must be an integer');
     return effectiveGroupMemberLimit(value);
   }).default(GROUP_MEMBER_LIMIT),
-  groupMaxTurns: Schema.number().min(1).max(32).step(1).default(8),
+  groupMaxTurns: Schema.number().min(1).max(32).step(1).default(GROUP_MEMBER_LIMIT),
   groupMaxDepth: Schema.number().min(1).max(8).step(1).default(1),
   groupContextMaxBytes: Schema.number().min(1024).max(262144).step(1).default(32768),
   groupRoundTimeoutMs: Schema.number().min(1000).max(3600000).step(1).default(300000),
@@ -148,6 +191,7 @@ const baseConfig = Schema.object({
     if (!Number.isFinite(value)) throw new TypeError('presetOrder must be finite');
     return value;
   }).default(50),
+  selfSkillBotIds: Schema.array(Schema.string().pattern(/^[a-z0-9][a-z0-9-]{1,31}$/)).default([]),
   dataDir: Schema.string().pattern(/\S/).default('$DSH_HOME/dsh-bot'),
   maxInjectChars: Schema.transform(Schema.number(), (value) => {
     if (!Number.isSafeInteger(value) || value < 0)

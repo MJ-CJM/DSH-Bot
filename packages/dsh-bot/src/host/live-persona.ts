@@ -4,13 +4,15 @@ import type { BotRecord } from '../shared/schema.js';
 import { DshBotError } from './errors.js';
 
 type Persona = BotRecord['persona'];
+const workVariable = 'dsh_bot_work_instructions';
 
 /** Shadow the preset's public persona slots in the narrower Agent scope.
  * Only committed persona prose is refreshed; models, tools and permissions stay
  * with their original generation. A step already sent to a provider is immutable.
  */
 export function installLivePersona(agent: Agent, read: () => Persona | undefined,
-  subscribe: (changed: () => void) => () => void) {
+  subscribe: (changed: () => void) => () => void,
+  readMainInstructions?: () => string | undefined) {
   let current: Persona | undefined;
   const releases: Array<() => void> = [];
   let disposed = false;
@@ -18,10 +20,19 @@ export function installLivePersona(agent: Agent, read: () => Persona | undefined
   const clear = () => { for (const off of releases.splice(0).reverse()) off(); };
   const register = (persona: Persona) => {
     try {
+      // Variable values are inserted once, so Markdown examples such as {{ticket_id}} stay literal.
+      // Keeping this in the persona slot also works when the Bot uses a complete system prompt.
+      if (readMainInstructions) releases.push(agent.ctx.systemPrompt.variable(workVariable, ({ scope }) => {
+        const instructions = scope === agent ? readMainInstructions() : undefined;
+        return instructions ? `## Bot work instructions\n${instructions}\n\n` : '';
+      }));
       releases.push(agent.ctx.systemPrompt.section({
         name: PERSONA_PREFIX_SECTION,
         order: agent.ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
-        text: () => { if (updateError) throw updateError; return persona.prefix; },
+        text: ({ scope }) => {
+          if (updateError) throw updateError;
+          return scope === agent && readMainInstructions?.() ? `{{${workVariable}}}${persona.prefix}` : persona.prefix;
+        },
         ...(persona.complete ? { complete: true } : {}),
       }));
       releases.push(agent.ctx.systemPrompt.section({

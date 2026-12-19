@@ -31,19 +31,19 @@ async function withFacility(run: (ctx: Context, root: string) => Promise<void>) 
   }
 }
 
-async function openOwned(ctx: Context) {
+async function openOwned(ctx: Context, root?: string) {
   let domain!: Domain<typeof botDomain>;
   const close = ctx.effect(async () => {
     domain = await ctx.storageDomain.open(botDomain);
     return () => domain.close();
   });
   await close;
-  return { domain, bots: new BotStore(domain), memories: new MemoryStore(domain), close };
+  return { domain, bots: new BotStore(domain, root ? { dshHome: join(root, 'host') } : undefined), memories: new MemoryStore(domain), close };
 }
 
 type Fixture = Awaited<ReturnType<typeof openOwned>> & { ctx: Context; root: string };
 async function withStores(run: (fixture: Fixture) => Promise<void>) {
-  await withFacility(async (ctx, root) => run({ ...await openOwned(ctx), ctx, root }));
+  await withFacility(async (ctx, root) => run({ ...await openOwned(ctx, root), ctx, root }));
 }
 
 async function expectCode(operation: () => unknown, code: DshBotErrorCode) {

@@ -30,7 +30,8 @@ async function mount(lang: 'en' | 'zh') {
   const result: CleanupStatus = { id, stopped: true, strong: false, phase: 'blocked', reasons: ['copies'], sessions: 3 };
   const preview: ForgetPreview = { previewRevision: id, memoryId: id, mode: 'version', revision: 1, targets: [id],
     sessionIds: ['alpha', 'beta', 'gamma'], versions: 2, historyNodes: 8, summaries: 1, copies: 3,
-    pendingMessages: 1, conservative: true, rootInstructions: true };
+    pendingMessages: 1, conservative: true, rootInstructions: true,
+    external: { bots: 2, sessions: 3, turns: 17, dispatches: 11 } };
   const actions = { preview: vi.fn(async () => preview), choose: vi.fn(async () => result), retry: vi.fn(async () => {}) };
   const publish = async (patch: Partial<MemoryCatalogSnapshot> = {}) => act(async () => {
     snapshot = { ...snapshot, ...patch }; for (const listener of listeners) listener();
@@ -57,6 +58,11 @@ describe('I19/I20 DOM evidence, separate from Chromium', () => {
       await app.click('actions.delete'); await app.click('actions.cancel');
       expect(app.actions.preview).not.toHaveBeenCalled(); expect(app.actions.choose).not.toHaveBeenCalled();
       await app.click('actions.delete'); await app.click('forget.preview');
+      const impact = app.container.querySelector('[data-external-forget-impact]');
+      expect(impact?.textContent).toContain(app.dict['forget.externalScope']);
+      expect(impact?.textContent).toContain('17');
+      expect(impact?.textContent).toContain('11');
+      expect(impact?.closest('details')).toBeNull();
       const css = document.head.querySelector('style[data-dsh-bot-style="forget"]')?.textContent;
       expect(css).toContain("input[type='radio']");
       expect(css).toContain('appearance: auto');
@@ -89,6 +95,9 @@ describe('I19/I20 DOM evidence, separate from Chromium', () => {
       app.actions.choose.mockRejectedValueOnce(new Error('Synthetic CAS conflict'));
       await app.click('forget.clean');
       expect(app.container.textContent).toContain(app.dict['forget.changed']);
+      expect(app.container.querySelector('[data-external-forget-impact]')).toBeNull();
+      await app.click('forget.stop');
+      expect(app.actions.choose).toHaveBeenCalledTimes(1);
       expect(scope.checked).toBe(true);
       await app.click('forget.preview');
       expect(app.actions.preview).toHaveBeenLastCalledWith({ memoryId: id, mode: 'related' });

@@ -1,3 +1,8 @@
+import { engines } from '../src/host/groups/engines.js';
+import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
+import { ForgetRunner } from '../src/host/memory/forget-runner.js';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { need } from '../src/host/common/operations.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
 import { describe, expect, it, vi } from 'vitest';
@@ -16,7 +21,7 @@ import { groupContext, routeMembers, selectOnDemand } from '../src/host/groups/r
 import { groupDeliverySchema, groupKey, groupViewSchema, GROUP_ROOT_PRESET, type GroupMessage, type GroupRecord } from '../src/shared/groups.js';
 import { groupExportReviewStatus } from '../src/shared/group-export-review.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
-import { flowFixture } from './deepening/managed-flow-fixture.js';
+import { beta as memoryBeta, flowFixture } from './deepening/managed-flow-fixture.js';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
 import { getGroupWorkerBinding } from '../src/host/groups/worker-tool.js';
 import { beginMemberStep, cleanMember } from '../src/host/groups/cleanup-admission.js';
@@ -555,30 +560,55 @@ it('clears exact proactive group input and result copies while preserving the na
   } finally { await x.close(); }
 });
 describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
-  it('enforces the full roster ceiling on direct create and keeps a smaller owner limit', () => withIntegrations(async f => {
+  it('creates a full 16-Bot group, applies its recipe and delivers to everyone while honoring lower limits', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
-      for (const id of ['gamma', 'delta', 'epsilon', 'zeta', 'eta']) f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
+      for (let i = 3; i <= 16; i++) {
+        const id = `bot-${i}`;
+        f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
+      }
       const members = [...f.bots.values()].map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
-      // Defense in depth: even a caller retaining a raw historical Config cannot raise the hard ceiling.
-      f.registry.config.groupMaxMembers = 16;
-      const six = await s.groups.create({ operationId: 'six', name: 'Six Bots', members: members.slice(0, 6), mode: 'mention', historyConfirmed: true });
-      const fullView = await s.groups.view(groupKey(six));
-      expect(fullView.members).toHaveLength(6);
-      expect(fullView.memberLimit).toBe(6);
+      const full = await s.groups.create({ operationId: 'full', name: 'Full team', members, mode: 'natural', historyConfirmed: true });
+      const key = groupKey(full), fullView = await s.groups.view(key);
+      expect(fullView.members).toHaveLength(16);
+      expect(fullView.memberLimit).toBe(16);
       const before = s.create.mock.calls.length;
-      await expect(s.groups.create({ operationId: 'seven', name: 'Seven Bots', members, mode: 'mention', historyConfirmed: true }))
-        .rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
+      const over = [...members, { botId: 'bot-17', botCreatedAt: 1 }];
+      await expect(s.groups.create({ operationId: 'over', name: 'Too many', members: over, mode: 'mention', historyConfirmed: true }))
+        .rejects.toMatchObject({ code: 'dsh-bot/invalid' });
       expect(s.create).toHaveBeenCalledTimes(before);
+      const recipe = await s.groups.teamRecipes.capture(key, 'Full roster');
+      const preview = await s.groups.teamRecipes.preview(recipe);
+      expect(preview.roles).toHaveLength(16);
+      const target = await s.createGroup('target');
+      const applied = await s.groups.teamRecipes.apply(groupKey(target), recipe,
+        preview.roles.map(row => ({ roleId: row.roleId, bot: need(row.bot) })), target.revision, target.membershipRevision, true);
+      expect((await s.groups.view(groupKey(applied))).members).toHaveLength(16);
+      const mode = { kind: 'all' } as const;
+      await s.groups.setReplyMode(key, { expectedRevision: fullView.group.revision, replyMode: mode });
+      const send = (operationId: string) => s.groups.sendOwner(key, { operationId, text: 'Everyone reply',
+        expectedMembershipRevision: full.membershipRevision, expectedReplyMode: mode });
+      f.registry.config.groupTaskTimeoutMs = 0;
+      const turn = await send('all-sixteen');
+      expect(turn.orderedMemberIds).toEqual(fullView.members.map(row => row.id));
+      await s.groups.waitForTurn(turn.id);
+      expect(new Set(s.calls.map(row => row.preset)).size).toBe(16);
+      const result = await s.groups.view(key);
+      expect(result.deliveries.filter(row => row.state === 'completed')).toHaveLength(16);
+      expect(result.messages.filter(row => row.speaker)).toHaveLength(16);
+      f.registry.config.groupMaxTurns = 8;
+      await expect(send('over-turn-limit')).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+      expect(s.calls).toHaveLength(16);
       f.registry.config.groupMaxMembers = 3;
-      expect((await s.groups.view(groupKey(six))).memberLimit).toBe(3);
+      expect((await s.groups.view(key)).memberLimit).toBe(3);
       await expect(s.groups.create({ operationId: 'four', name: 'Four Bots', members: members.slice(0, 4), mode: 'mention', historyConfirmed: true }))
         .rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
     } finally { await s.close(); }
-  }));
+  }), 15_000);
   it('reopens all legacy members intact, blocks new work even for one selected Bot, and permits only staged subset reductions', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
+      f.registry.config.groupMaxMembers = 6;
       for (const id of ['gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'outsider']) f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
       const original = await s.createGroup('legacy-eight'), key = groupKey(original);
       const initialTurn = await s.groups.send(key, { operationId: 'before-upgrade', expectedMembershipRevision: 1, text: 'Existing work', memberIds: [], round: true });
@@ -616,9 +646,10 @@ describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
       await s.settle(view.group);
     } finally { await s.close(); }
   }));
-  it('retains legacy oversized recipes for reading but rejects importing, previewing or applying a seventh role', () => withIntegrations(async f => {
+  it('retains legacy oversized recipes for reading and respects an explicit six-member limit', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
+      f.registry.config.groupMaxMembers = 6;
       const group = await s.createGroup('recipe-ceiling'), key = groupKey(group);
       const recipe = await s.groups.teamRecipes.capture(key, 'Recipe');
       const base = need(recipe.roles[0]);
@@ -843,6 +874,19 @@ describe('group context and strict Remote boundary', () => {
     expect(result.text).toContain('This group has no implicit lead');
     expect(() => groupContext('g','t',[],msg('q','q'.repeat(10000)),[],[],1024)).toThrow();
   });
+  it('keeps evidence from every contributor when reports exceed the summary context', () => {
+    const msg = (id: string, text: string): GroupMessage => ({ id, text, turnId: 't', seq: 1, at: 0 });
+    const reports = [msg('one', 'FIRST ' + '测试'.repeat(5000)), msg('two', 'SECOND ' + '验证'.repeat(5000))];
+    const result = groupContext('g', 'leader', ['a', 'b'], msg('q', 'summarize'), [msg('old', 'older')], reports,
+      2048, undefined, false, undefined, undefined,
+      { reports: reports.map(m => ({ member: m.id, state: 'completed', outputId: m.id })) });
+    expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(2048);
+    expect(result.truncated).toBe(true);
+    expect(result.outputIds).toEqual(['one', 'two']);
+    expect(result.messageIds).toEqual(['q', 'one', 'two']);
+    expect(result.text).toContain('FIRST');
+    expect(result.text).toContain('SECOND');
+  });
   it('bounds turns and routes round robin to a stable next member', () => {
     const g = { mode: 'round-robin', nextMemberId: 'b' } as GroupRecord;
     const members = [{ id: 'a', order: 0, enabled: true },{ id: 'b', order: 1, enabled: true }] as Parameters<typeof routeMembers>[1];
@@ -917,6 +961,7 @@ describe('OpenMaus reusable team preferences and local routing', () => {
         expect(selectOnDemand(group, members, '数据库', [], undefined, true, 16).selected).toHaveLength(2);
         // No match: one first responder (group order) instead of fanning out to every member.
         expect(selectOnDemand(group, members, 'unknown', [], undefined, false, 1).selected.map(row => row.id)).toEqual([members[0]?.id]);
+        expect(() => selectOnDemand(group, members, '数据库', members.map(member => member.id), undefined, false, 1)).toThrow();
       } finally { await s.close(); }
     });
   });
@@ -1048,6 +1093,91 @@ it('records only the referenced shared message on an owner memory instruction', 
   } finally { await s.close(); }
 }));
 
+it('uses the saved responder for plain messages without overriding @, @everyone or a quoted Bot', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.groups.create({ operationId: 'picker', name: 'Replies', members: [alpha, beta],
+      mode: 'natural', onDemand: true, historyConfirmed: true });
+    const key = groupKey(g), { members } = await s.groups.view(key);
+    const first = need(members[0]).id, second = need(members[1]).id;
+    const send = async (operationId: string, text: string, expectedReplyMode?: GroupRecord['replyMode'], replyTo?: string) => {
+      const turn = await s.groups.sendOwner(key, { operationId, text, expectedReplyMode, replyTo, expectedMembershipRevision: g.membershipRevision });
+      await s.groups.waitForTurn(turn.id);
+      return turn;
+    };
+    expect((await send('before', 'Hello')).orderedMemberIds).toEqual([first]);
+    const preferred = { kind: 'member' as const, memberId: second };
+    const choose = async (replyMode: GroupRecord['replyMode'] | null) => s.groups.setReplyMode(key, {
+      expectedRevision: (await s.groups.view(key)).group.revision, replyMode,
+    });
+    await choose(preferred);
+    const plain = await send('plain', 'Hello', preferred);
+    expect(plain.orderedMemberIds).toEqual([second]);
+    expect(s.calls.at(-1)?.preset).toBe('bot-beta');
+    const mentioned = await send('mention', '@alpha Your turn', preferred);
+    expect(mentioned.orderedMemberIds).toEqual([first]);
+    const { messages } = await s.groups.view(key);
+    expect(messages.find(row => row.id === plain.inputMessageId)?.text).toBe('Hello');
+    const reply = need(messages.find(row => row.turnId === mentioned.id && row.speaker));
+    expect((await send('reply', 'More details', preferred, reply.id)).orderedMemberIds).toEqual([first]);
+    expect((await send('everyone', '@everyone Discuss', preferred)).orderedMemberIds).toEqual([first, second]);
+    expect((await send('next', 'Continue', preferred)).orderedMemberIds).toEqual([second]);
+    const all = { kind: 'all' as const };
+    await choose(all);
+    expect((await send('all', 'Hello', all)).orderedMemberIds).toEqual([first, second]);
+    expect((await send('override', '@beta Only you', all)).orderedMemberIds).toEqual([second]);
+    await choose(null);
+    expect((await send('restored', 'Hello')).orderedMemberIds).toEqual([first]);
+  } finally { await s.close(); }
+}));
+
+it('records unmentioned text once without a delivery and refuses to retarget stale messages', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.groups.create({ operationId: 'quiet', name: 'Notes', members: [alpha, beta], mode: 'natural', historyConfirmed: true });
+    const key = groupKey(g), quiet = { kind: 'mentions' as const };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: quiet });
+    const input = { operationId: 'note', text: 'A note with `@alpha` as an example', expectedMembershipRevision: g.membershipRevision, expectedReplyMode: quiet };
+    const note = await s.groups.sendOwner(key, input);
+    expect(note).toMatchObject({ state: 'completed', orderedMemberIds: [], routing: { plannedCalls: 0 } });
+    const view = await s.groups.view(key);
+    expect(view.deliveries).toHaveLength(0);
+    expect(view.messages).toMatchObject([{ id: note.inputMessageId, authorKind: 'user', text: input.text }]);
+    expect(s.start).not.toHaveBeenCalled();
+    const asked = await s.groups.sendOwner(key, { ...input, operationId: 'ask', text: '@beta Please review the note' });
+    await s.groups.waitForTurn(asked.id);
+    expect(s.calls).toHaveLength(1);
+    expect(s.calls[0]?.preset).toBe('bot-beta');
+    expect(s.calls[0]?.prompt).toContain(input.text);
+    await s.groups.setReplyMode(key, { expectedRevision: (await s.groups.view(key)).group.revision, replyMode: { kind: 'all' } });
+    expect((await s.groups.sendOwner(key, input)).id).toBe(note.id);
+    await expect(s.groups.sendOwner(key, { ...input, operationId: 'stale' })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect((await s.groups.view(key)).messages.filter(row => row.text === input.text)).toHaveLength(1);
+    expect(s.calls).toHaveLength(1);
+  } finally { await s.close(); }
+}));
+
+it.each(['write', 'one-off'])('keeps a default responder from authorizing an implicit engine %s', mode => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.createGroup(), key = groupKey(g);
+    const memberId = need((await s.groups.view(key)).members[0]).id;
+    const preferred = { kind: 'member' as const, memberId };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: preferred });
+    engines.set(f.registry, {
+      inherits: () => mode === 'write',
+      options: () => [{ memberId, inherited: mode === 'write', engine: 'codex', scope: 'binding', writable: true, directory: f.root }],
+      approved: () => true,
+    } as never);
+    await expect(s.groups.sendOwner(key, { operationId: 'implicit', text: 'Let Codex review the patch',
+      expectedMembershipRevision: g.membershipRevision, expectedReplyMode: preferred,
+      engines: [{ memberId, engine: 'codex', scope: 'approved', write: mode === 'write', instructions: false }],
+    })).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    expect((await s.groups.view(key)).turns).toHaveLength(0);
+    expect(s.start).not.toHaveBeenCalled();
+  } finally { engines.delete(f.registry); await s.close(); }
+}));
+
 it('routes @ by active group membership, including Bot IDs and everyone, while keeping quoted examples as text', () => withIntegrations(async f => {
   const s = await fixture(f);
   try {
@@ -1091,7 +1221,8 @@ it('only delivers the explicitly addressed owner question to a guest and publish
         f.registry.config.groupTaskTimeoutMs = 10000;
         const visitor = { ...need(f.bots.get('alpha')), id: 'visitor', name: 'Jarvis', createdAt: 5 };
         f.bots.set(visitor.id, visitor);
-        const group = await s.createGroup(), key = groupKey(group);
+        const group = await s.groups.create({operationId:'leader-guest',name:'Team',mode:'natural',
+          members:[alpha,beta],leader:beta,supervision:true,historyConfirmed:true}), key = groupKey(group);
         const view = await s.groups.view(key);
         const first = await s.groups.send(key, { operationId: 'earlier', expectedMembershipRevision: 1,
           text: 'UNRELATED_GROUP_HISTORY', memberIds: [need(view.members[0]).id] });
@@ -1905,4 +2036,172 @@ describe('member management — durable intent, exact audience and safe removal'
       });
     } finally { await x.close(); }
   });
+});
+
+it.each(['native', 'stale-proof', 'removed', 'dsh-override', 'private-skills'])('revalidates group engine grants before admission (%s)', mode =>
+  withIntegrations(async f => {
+    const s = await fixture(f);
+    try {
+      const g = await s.createGroup(), key = groupKey(g);
+      const memberId = need((await s.groups.view(key)).members[0]).id;
+      engines.set(f.registry, {
+        inherits: () => false,
+        options: () => mode === 'removed' || mode === 'native' ? [] : [{
+          memberId, inherited: mode !== 'dsh-override', engine: 'opencode', scope: 'new-binding',
+          writable: false, directory: f.root,
+        }],
+        approved: () => mode === 'dsh-override' || mode === 'private-skills', invalidate: async () => {}, close: async () => {},
+      } as never);
+      if (mode === 'private-skills') f.registry.config.selfSkillBotIds = [alpha.botId];
+      const result = s.groups.sendOwner(key, {
+        operationId: 'stale-1', text: 'Review my changes', expectedMembershipRevision: g.membershipRevision,
+        memberIds: [memberId], ...(mode === 'native' ? {} : {
+          engines: [{ engine: 'opencode' as const, memberId, scope: 'previous-binding', write: false, instructions: false }],
+        }),
+      });
+      if (mode === 'native') {
+        await result;
+        await s.settle(g);
+        expect(s.calls).toHaveLength(1);
+      } else {
+        await expect(result).rejects.toThrow('approval-denied');
+        expect(s.calls).toHaveLength(0);
+        expect((await s.groups.view(key)).turns).toHaveLength(0);
+      }
+    } finally { engines.delete(f.registry); await s.close(); }
+  }));
+it.each([
+  { onDemand: true, count: 1, reason: 'no-match' },
+  { onDemand: false, count: 9, reason: 'disabled' },
+])('sends a plain message in a nine-member natural group with onDemand=$onDemand', ({ onDemand, count, reason }) => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    for (let index = 0; index < 7; index += 1)
+      f.bots.set(`extra-${index}`, { ...need(f.bots.get('alpha')), id: `extra-${index}`, name: `Extra ${index}` });
+    const members = [...f.bots.values()].map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
+    expect(members).toHaveLength(9);
+    const g = await s.groups.create({ operationId: 'natural-roster', name: 'A2H', members, mode: 'natural', onDemand, historyConfirmed: true });
+    const key = groupKey(g);
+    const turn = await s.groups.sendOwner(key, { operationId: 'send:natural-roster', expectedMembershipRevision: g.membershipRevision, text: '你好' });
+    expect(turn.orderedMemberIds).toHaveLength(count);
+    expect(turn.routing?.reason).toBe(reason);
+  } finally { await s.close(); }
+}));
+
+it.each([
+  { ownerExecutes: false, relay: false, pinned: false }, { ownerExecutes: false, relay: true, pinned: false },
+  { ownerExecutes: true, relay: false, pinned: false }, { ownerExecutes: false, relay: false, pinned: true },
+])(
+  'checks group workspace after private history recovery (owner executes: $ownerExecutes, relay: $relay, pinned: $pinned)', async ({ ownerExecutes, relay, pinned }) => {
+  const x = await flowFixture(), worker = ownerExecutes ? alpha : pinned ? memoryBeta : beta;
+  if (!pinned) x.current.set('beta', beta.botCreatedAt);
+  try {
+    const { kernel } = x.f;
+    const pin = pinned ? await x.f.beta.saveManual({ content: 'SAFE_MEMBER_PIN', pinned: true }) : undefined;
+    const version = pin && need(kernel.snapshot.versions.get(pin.id)).versionId;
+    const previews = new ForgetPreviews(kernel, async () => ({ sessionIds: ['old-main'], historyNodes: 1,
+      summaries: 0, copies: 0, pendingMessages: 0, conservative: true, rootInstructions: false, stamp: 1 }));
+    const runner = new ForgetRunner(kernel, previews, { drain: async () => {}, captureHeads: async () => [],
+      history: async () => [], copies: async () => {}, verifyInventory: async () => [] });
+    const preview = await previews.create({ memoryId: x.privateId, mode: 'version' });
+    const stopped = await runner.choose({ previewRevision: preview.previewRevision, choice: 'stop' });
+    const jobs = kernel.domain.table('forget_jobs'), job = need(jobs.get(stopped.id));
+    await jobs.put(job.id, { ...job, contextRecovery: { at: 5, sessions: [{ id: 'old-main', markerId: 'rebuilt' }], projections: [] } });
+    await runner.close();
+    expect(kernel.blocked).toBe(false);
+    expect(kernel.snapshot.forgotten.has(x.privateId)).toBe(true);
+    await withIntegrations(async f => {
+      if (pinned) f.bots.set('beta', { ...need(f.bots.get('beta')), createdAt: memoryBeta.botCreatedAt });
+      const s = await fixture(f), admission = new MemoryAdmission(f.ctx);
+      try {
+        admission.start(kernel);
+        const snapshot = (id: string, at: number) => {
+          const bot = f.bots.get(id); return bot?.createdAt === at ? bot : undefined;
+        };
+        Object.assign(f.registry, x.registry(), { memoryAdmission: admission, botSnapshot: snapshot, onboardingSnapshot: snapshot });
+        const file = join(f.root, 'workspace-probe.txt'), called: string[] = [];
+        for (const name of ['bash', 'glob', 'write', 'read', 'edit']) {
+          f.ctx.tools.register(defineTool({ name, description: 'workspace fixture', parameters: {},
+            output: { schema: { type: 'string' }, render: () => [] }, execute: async () => {
+              called.push(name);
+              if (name === 'write' || name === 'edit') await writeFile(file, name);
+              return name === 'read' ? readFile(file, 'utf8') : name;
+            } }));
+        }
+        const key = groupKey(pinned ? await s.groups.create({ operationId: 'pinned', name: 'Recovered',
+          members: [alpha, memoryBeta], mode: 'mention', historyConfirmed: true }) : await s.createGroup());
+        const memberId = need((await s.groups.view(key)).members.find(m => m.bot.botId === worker.botId)).id;
+        let workerError: unknown;
+        s.start.mockImplementation(async ({ childId, request }) => {
+          const { agent, value, scope } = f.createAgent(need(childId));
+          value.session = Session.create(agent.id, undefined, { version: 4, id: agent.id, createdAt: 6, origin: 'subagent',
+            isSeeded: false, parentSession: request.parent.session.id, agentPreset: request.agentPreset });
+          Object.assign(value, { inbox: { nextStep: [], nextTurn: [] }, inject: vi.fn(), cancel: vi.fn() });
+          await scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { value.ctx = ctx; } }).await();
+          bindings.set(agent, worker);
+          try {
+            const prompt = need(request.prompt[0]).text;
+            expect(prompt).not.toContain('PRIVATE_CANARY');
+            await f.ctx.serial(scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' });
+            admission.protect(agent);
+            protectDataFlow(agent, worker, f.registry);
+            // The desktop Host previews pinned memory before the first pre-step.
+            if (version) admission.observed(agent.session.id, [version]);
+            const root = request.parent.session.id;
+            const message = !relay ? createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] })
+              : createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: root },
+              content: [{ type: 'text', text: `Agent ${root} sent a message: ` }, { type: 'text', text: prompt }] });
+            const signal = new AbortController().signal;
+            const step = (messages: typeof message[], step: number) => f.ctx.waterfall(scopeTarget(agent, agent), 'agent/pre-step',
+              { agent, turn: 1, step, messages, signal }, async () => ({ kind: 'enter' as const, messages }));
+            const invoke = async (name: string, args: Record<string, unknown>, index: number, denied = false) => {
+              const input = index === 1 ? [message] : [];
+              expect((await step(input, index)).kind).toBe('enter');
+              const callId = ToolCallId(crypto.randomUUID()), encoded = JSON.stringify(args);
+              agent.session.append('step/start', { turn: 1, step: index });
+              for (const m of input) agent.session.append('user/message', m, { surfaceOp: 'append' });
+              agent.session.append('assistant/message', { turn: 1, step: index, stream: [], message: createAssistantMessage({
+                source: { provider: 'mock', model: 'mock' }, content: [{ type: 'tool-call', id: callId, name, arguments: encoded }],
+              }) }, { surfaceOp: 'append' });
+              const call = agent.session.append('tool/call', { turn: 1, step: index, name, callId, arguments: encoded });
+              const result = await agent.ctx.tools.execute({ agent, name, arguments: args, callId, signal });
+              expect(result.isError, JSON.stringify(result)).toBe(denied);
+              expect(admission.offersToolDuringCleanup(agent, name)).toBe(!denied);
+              agent.session.append('tool/result', { turn: 1, step: index, message: createToolResultMessage({ callId, isError: result.isError,
+                content: result.content }) }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+              return result.value;
+            };
+            expect(() => admission.assertToolAllowed({ agent, name: 'read', callId: 'forged' })).toThrow();
+            await invoke('bash', {}, 1, ownerExecutes);
+            if (!ownerExecutes) {
+              if (version) {
+                expect(new MemoryLineage(kernel).seen(agent.session.id)).toContain(version);
+                expect(kernel.domain.table('flow_sessions').get(agent.session.id)?.label.sourceVersions).toEqual([]);
+                expect(x.flow.label(agent.session.id).sourceVersions).toContain(version);
+              }
+              await invoke('glob', {}, 2);
+              await invoke('write', {}, 3);
+              expect(await invoke('read', {}, 4)).toBe('write');
+              await invoke('edit', {}, 5);
+              expect(await readFile(file, 'utf8')).toBe('edit');
+              expect(admission.offersToolDuringCleanup(agent, 'web_search')).toBe(false);
+            }
+            return { childId: need(childId), messageId: 'accepted', result: Promise.resolve({
+              output: [{ type: 'text', text: 'workspace result' }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
+          } catch (error) { workerError = error; throw error; }
+          finally { bindings.delete(agent); await scope.dispose(); }
+        });
+        const turn = await s.groups.sendOwner(key, { operationId: 'workspace', expectedMembershipRevision: 1,
+          memberIds: [memberId], text: 'Inspect the shared project' });
+        await s.groups.waitForTurn(turn.id);
+        if (workerError) throw workerError;
+        expect(s.start).toHaveBeenCalledOnce();
+        expect(called).toEqual(ownerExecutes ? [] : ['bash', 'glob', 'write', 'read', 'edit']);
+        if (!ownerExecutes) {
+          expect(s.domain.table('deliveries').get(`${turn.id}:0`)?.reasonCode).toBe('export-approval-required');
+          expect((await s.groups.view(key)).messages.some(m => m.text === 'workspace result')).toBe(false);
+        }
+      } finally { await s.close(); await admission.close(); }
+    });
+  } finally { await x.close(); }
 });

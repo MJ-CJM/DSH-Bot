@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
@@ -19,8 +20,15 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
   const ctx = new Context(); const data = view(); data.group.mode = 'natural';
   const send = vi.fn<GroupMethods['send']>(async () => { throw new Error('uncertain'); });
   const cancel = vi.fn<GroupMethods['cancel']>();
+  const inspectEngine = vi.fn<GroupMethods['inspectEngine']>(async () => ({ ok: true, value: {
+    proof: 'f'.repeat(64), source: 'local', model: 'fixture-model', version: '1.2.3', account: 'fixture@example.invalid',
+  } }));
   const markRead = vi.fn(async () => { data.unread = false; return { ok: true, value: true }; });
-  const remote = { view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead } as unknown as GroupMethods;
+  const setReplyMode = vi.fn<GroupMethods['setReplyMode']>(async (_key, input) => {
+    data.group = { ...data.group, revision: data.group.revision + 1, replyMode: input.replyMode ?? undefined };
+    return { ok: true, value: data.group };
+  });
+  const remote = { setReplyMode, view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
   ctx.provide('remote.dshBot.groups', remote);
   const actions = createGroupActions(ctx, {}), element = document.createElement('div'); document.body.append(element);
   let root = createRoot(element); const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
@@ -29,13 +37,185 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
     await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy()); };
   await render();
-  return { element, actions, send, cancel, markRead, t, data,
+  return { element, actions, send, cancel, markRead, inspectEngine, setReplyMode, t, data,
     async remount() { await act(async () => root.unmount()); root = createRoot(element); await render(); },
     async refresh() { await act(async () => { for (const listener of [] as Array<() => void>) listener(); await actions.catalog.refresh(); }); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); },
   };
 }
 describe('workspace group composer and management', () => {
+  it('previews the configured leader until the owner chooses a different recipient', async () => {
+    const f = await composer();
+    try {
+      f.data.group.leader = required(f.data.members[1]).bot;
+      await f.remount();
+      const picker = () => required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]'));
+      expect(picker().textContent).toContain('beta');
+      await fill(field(f.element, f.t('groups.message')), '@alpha hello');
+      expect(picker().textContent).toContain('alpha');
+      await fill(field(f.element, f.t('groups.message')), 'Next question');
+      await click(picker());
+      await click(button(f.element, f.t('groups.replyPicker.mentions')));
+      expect(picker().textContent).toContain(f.t('groups.replyPicker.mentions'));
+      await click(picker());
+      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.leader') })));
+      expect(picker().textContent).toContain('beta');
+    } finally { await f.close(); }
+  });
+  it.each(['en', 'zh'] as const)('%s picks a stable member, previews explicit overrides and restores the group rule', async language => {
+    const f = await composer(language);
+    try {
+      const trigger = () => required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]'));
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'A draft');
+      await click(trigger());
+      expect(f.element.querySelectorAll('[data-reply-member]')).toHaveLength(2);
+      const row = () => required(f.element.querySelector('[data-reply-member="member:beta"]')?.closest('button'));
+      expect(row().textContent).toContain('beta');
+      await click(row());
+      expect(f.setReplyMode).toHaveBeenCalledWith({ groupId: f.data.group.id, groupCreatedAt: 1 }, {
+        expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:beta' },
+      });
+      expect(draft.value).toBe('A draft');
+      expect(trigger().textContent).toContain('beta');
+      await fill(draft, '@alpha hello');
+      expect(trigger().textContent).toContain('alpha');
+      await click(trigger());
+      expect(row().hasAttribute('data-menu-selected')).toBe(true);
+      await click(trigger());
+      await fill(draft, '@everyone hello');
+      expect(trigger().textContent).toContain(f.t('groups.replyPicker.all'));
+      await fill(draft, 'A draft');
+      await f.remount();
+      expect(trigger().textContent).toContain('beta');
+      await click(trigger());
+      await click(button(f.element, f.t('groups.replyPicker.mentions')));
+      await click(trigger());
+      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.replyPicker.all') })));
+      expect(f.setReplyMode.mock.calls.at(-1)?.[1]).toEqual({ expectedRevision: 3, replyMode: null });
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('sends the default to the Host without manufacturing a mention or offering project writes', async () => {
+    const f = await composer();
+    try {
+      const mode = { kind: 'member' as const, memberId: 'member:beta' };
+      f.data.group.replyMode = mode;
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/workspace/project', writable: true }));
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Check this');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      expect(f.inspectEngine.mock.calls[0]?.[1]).toBe('1'.repeat(64));
+      expect(document.querySelector('[data-group-engine-consent]')?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: 'Check this', memberIds: [], expectedReplyMode: mode,
+        engines: [{ memberId: 'member:beta', write: false }] });
+    } finally { await f.close(); }
+  });
+  it('requires new read-only consent for every supervised team turn', async()=>{
+    const f=await composer();
+    try {
+      const leader=f.data.members[0];
+      if (!leader) throw new Error('missing leader');
+      Object.assign(f.data.group,{mode:'natural',leader:leader.bot,supervision:true});
+      f.data.engines=[{memberId:'member:beta',scope:'b'.repeat(64),inherited:true,directory:'/workspace/project',writable:true}];
+      await f.remount();
+      for (const text of ['First check','Second check']) {
+        await fill(field(f.element,f.t('groups.message')),text);
+        await click(button(f.element,f.t('groups.send')));
+        const dialog=document.querySelector('[data-group-engine-consent]');
+        expect(dialog?.textContent).toContain(f.t('groupCode.team'));
+        expect(dialog?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+        await click(button(document,f.t('groupCode.sendRead')));
+        expect(f.send.mock.calls.at(-1)?.[1]).toMatchObject({text,engines:[{memberId:'member:beta',delegate:true,write:false}]});
+      }
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+  it('keeps the draft on a stale preference and skips engine checks for an unaddressed post', async () => {
+    const f = await composer();
+    try {
+      f.data.group.replyMode = { kind: 'mentions' };
+      f.data.engines = [{ memberId: 'member:alpha', scope: 'a'.repeat(64), inherited: true, directory: '/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'For the record');
+      f.setReplyMode.mockRejectedValueOnce({ code: 'dsh-bot/conflict' });
+      await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
+      await click(button(f.element, f.t('groups.replyPicker.all')));
+      expect(f.element.textContent).toContain(f.t('groups.replyPicker.changed'));
+      expect(draft.value).toBe('For the record');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: draft.value, memberIds: [], expectedReplyMode: { kind: 'mentions' } });
+    } finally { await f.close(); }
+  });
+  it('keeps sending disabled when one of several recipients fails inspection', async () => {
+    const f = await composer();
+    try {
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/workspace/project', writable: true }));
+      f.inspectEngine.mockResolvedValueOnce({ ok: true, value: { proof: 'b'.repeat(64), account: 'fixture',
+        model: 'model', version: '1.0', source: 'bundled' } }).mockRejectedValueOnce(new Error('unavailable'));
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Hello everyone');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[data-group-engine-consent] [role="alert"]')?.textContent).toContain(f.t('engine.changed'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it.each(['en', 'zh'] as const)('%s keeps the draft and asks for fresh consent after an engine rejection', async language => {
+    const f = await composer(language, true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' })]);
+    try {
+      f.data.engines = [{ memberId: 'member:alpha', scope: 'a'.repeat(64), inherited: true, directory: '/workspace/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, '@Alpha review');
+      f.send.mockRejectedValueOnce({ code: 'dsh-bot/approval-denied' });
+      await click(button(f.element, f.t('groups.send')));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.element.textContent).toContain(f.t('groups.engineDenied'));
+      expect(draft.value).toBe('@Alpha review');
+      await click(button(f.element, f.t('groups.send')));
+      expect(document.querySelector('[data-group-engine-consent]')).toBeTruthy();
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
+
+  it.each(['en', 'zh'] as const)('%s reviews the actual engine, preserves a cancelled draft and grants edits only on confirmation', async language => {
+    const f = await composer(language, true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' })]);
+    try {
+      f.data.engines = [{ memberId: 'member:alpha', scope: 'a'.repeat(64), inherited: true, directory: '/workspace/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      const open = async () => {
+        await click(button(f.element, f.t('groups.send')));
+        return required(document.querySelector<HTMLElement>('[data-group-engine-consent]'));
+      };
+      await fill(draft, '@Alpha hello');
+      const review = await open();
+      for (const part of ['Alpha', 'Codex', 'fixture-model', 'fixture@example.invalid', '/workspace/project', 'SOUL.md', 'AGENTS.md']) {
+        expect(review.textContent).toContain(part);
+      }
+      expect(review.querySelectorAll('input:checked')).toHaveLength(0);
+      await click(field(review, f.t('groupCode.writeOnce')));
+      expect(review.textContent).toContain(f.t('groupCode.writable'));
+      await click(button(document, f.t('actions.cancel')));
+      expect(draft.value).toBe('@Alpha hello');
+      expect(f.send).not.toHaveBeenCalled();
+      const again = await open();
+      expect(again.querySelectorAll('input:checked')).toHaveLength(0);
+      await click(field(again, f.t('groupCode.instructions')));
+      await click(field(again, f.t('groupCode.writeOnce')));
+      await click(button(document, f.t('groupCode.sendWrite')));
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(f.send.mock.calls[0]?.[1].engines).toEqual([{ memberId: 'member:alpha', scope: 'f'.repeat(64), instructions: true, write: true }]);
+    } finally { await f.close(); }
+  });
   it('marks an unchanged unread message once on returning to the foreground', async () => {
     const f = await composer();
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
@@ -84,7 +264,7 @@ describe('workspace group composer and management', () => {
     const jarvis = bot({ id: 'outside', name: 'Jarvis' });
     const f = await composer('zh', true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' }), jarvis]);
     try {
-      const quoted = f.data.messages[0]!;
+      const quoted = required(f.data.messages[0]);
       if (!text.startsWith('@')) await act(async () => f.actions.reply('group-root-one', quoted));
       await fill(field(f.element, f.t('groups.message')), text);
       expect(f.element.textContent).toContain(f.t('groups.relay.hint', { sender: 'Beta', guest: 'Jarvis' }));
@@ -117,10 +297,10 @@ describe('workspace group composer and management', () => {
   it.each([true, false])('only lists everyone and available group members in the @ menu (workspace=%s)', async workspace => {
     const f = await composer('zh', workspace, [...bots, bot({ id: 'outside', name: 'Jarvis' })]);
     try {
-      const member = f.data.members[0]!;
+      const member = required(f.data.members[0]);
       f.data.members.push({ ...member, id: 'disabled-member', bot: { botId: 'disabled', botCreatedAt: 2 }, enabled: false },
         { ...member, id: 'removed-member', bot: { botId: 'removed', botCreatedAt: 3 }, removedAt: 4 });
-      f.data.unavailableMemberIds.push(f.data.members[1]!.id);
+      f.data.unavailableMemberIds.push(required(f.data.members[1]).id);
       await f.remount();
       const draft = field(f.element, f.t('groups.message'));
       for (const text of ['@', '请 @']) {
@@ -143,8 +323,8 @@ describe('workspace group composer and management', () => {
       const options = () => Array.from(f.element.querySelectorAll('[role=option] strong'), el => el.textContent);
       await fill(draft, '@');
       await vi.waitFor(() => expect(options()).toEqual([f.t('groups.everyone'), 'Alpha', 'Beta']));
-      f.data.members[0]!.enabled = false;
-      f.data.members[1]!.removedAt = 4;
+      required(f.data.members[0]).enabled = false;
+      required(f.data.members[1]).removedAt = 4;
       f.data.group.membershipRevision++;
       await act(async () => f.actions.messageView({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }).refresh());
       await vi.waitFor(() => expect(options()).toEqual([f.t('groups.everyone')]));
@@ -205,7 +385,7 @@ describe('workspace group composer and management', () => {
       f.send.mockRejectedValueOnce({ code: `dsh-bot/${code}` });
       await fill(field(f.element, f.t('groups.message')), 'keep this draft');
       await click(button(f.element, f.t('groups.send')));
-      expect(f.element.textContent).toContain(f.t(code === 'group-data-blocked' ? 'groups.export.dataBlocked' : code === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit: 6 }));
+      expect(f.element.textContent).toContain(f.t(code === 'group-data-blocked' ? 'groups.export.dataBlocked' : code === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit: 16 }));
       expect(field(f.element, f.t('groups.message')).value).toBe('keep this draft');
       expect(f.send).toHaveBeenCalledTimes(1);
     } finally { await f.close(); }
@@ -565,7 +745,7 @@ async function armMemory(f: Awaited<ReturnType<typeof composer>>) {
 it('pins the single suggested memory reference while a new group reply arrives', async () => {
   const f = await composer('zh');
   try {
-    const quoted = f.data.messages[0]!, group = f.data.group, member = f.data.members[1]!;
+    const quoted = required(f.data.messages[0]), group = f.data.group, member = required(f.data.members[1]);
     f.data.turns.push({ id: quoted.turnId, group: { groupId: group.id, groupCreatedAt: group.createdAt }, operationId: 'previous',
       requestDigest: 'digest', inputMessageId: 'question', createdAt: 1, updatedAt: 1, revision: 1, schemaVersion: 1,
       membershipRevision: group.membershipRevision, orderedMemberIds: [member.id], mode: 'natural', contextThroughSeq: 1, state: 'completed' });
@@ -596,7 +776,7 @@ it('records an explicit memory instruction, asking for a reference only when the
     await click(send);
     expect(f.send).not.toHaveBeenCalled();
     expect(f.element.textContent).toContain(f.t('groups.memoryStatus.needsText'));
-    const quoted = f.data.messages[0]!;
+    const quoted = required(f.data.messages[0]);
     await act(async () => f.actions.reply(f.data.group.rootSessionId, quoted));
     await click(send);
     expect(f.send.mock.calls.at(-1)?.[1]).toMatchObject({ memoryStatusOnly: true, replyTo: quoted.id, text: '只记下来' });
@@ -683,7 +863,7 @@ it.each(['memory', 'reply'] as const)('requires an explicit choice between a rep
       : f.element.querySelector('[data-group-memory-cancel]') as HTMLElement);
     f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:choice' } as never });
     await click(send);
-    const request = f.send.mock.calls[0]![1];
+    const request = required(f.send.mock.calls[0])[1];
     expect(request.memoryStatusOnly).toBe(choice === 'memory' ? true : undefined);
     expect(request.replyTo).toBe(choice === 'reply' ? view().messages[0]?.id : undefined);
     expect(f.element.querySelector('[data-group-memory-status]')).toBeNull();
@@ -702,7 +882,7 @@ it.each([true, false])('rechecks changed recipients before replacing a rejected 
     });
     const send = button(f.element, f.t('groups.send'));
     await click(send);
-    const first = f.send.mock.calls[0]![1];
+    const first = required(f.send.mock.calls[0])[1];
     expect(first.expectedMembershipRevision).toBe(1);
     expect(f.send).toHaveBeenCalledTimes(1);
     expect(field(f.element, f.t('groups.message')).value).toBe('Keep my draft');
@@ -710,7 +890,7 @@ it.each([true, false])('rechecks changed recipients before replacing a rejected 
     const key = { groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt };
     await act(async () => { await f.actions.messageView(key).refresh(); });
     await click(send);
-    const second = f.send.mock.calls[1]![1];
+    const second = required(f.send.mock.calls[1])[1];
     expect(second.expectedMembershipRevision).toBe(confirmed ? 2 : 1);
     expect(second.operationId === first.operationId).toBe(!confirmed);
   } finally { await f.close(); }
@@ -721,7 +901,7 @@ it('limits file selection across batches before uploading and blocks oversized r
   try {
     const id = f.data.group.rootSessionId;
     const upload = vi.spyOn(f.actions, 'upload').mockImplementation(async (_, file) => ({receiptId: file.name, name: file.name, bytes: file.size}));
-    const input = f.element.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const input = required(f.element.querySelector<HTMLInputElement>('input[type="file"]'));
     const choose = (count: number, prefix: string) => act(async () => {
       Object.defineProperty(input, 'files', {configurable: true, value: Array.from({length: count}, (_, i) => new File(['hello'], prefix+i))});
       input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -769,8 +949,8 @@ describe('group send error classification and pre-flight guards (#54)', () => {
       expect(f.element.textContent).not.toContain(f.t('groups.supplementEnded'));
 
       // Now simulate a racing delivery that was still running locally but finished on the Host.
-      f.data.turns[0]!.state = 'running';
-      f.data.deliveries[0]!.state = 'running';
+      required(f.data.turns[0]).state = 'running';
+      required(f.data.deliveries[0]).state = 'running';
       await f.remount();
       await act(async () => f.actions.patchDraft(id, old => ({ ...old, followup: { turnId: 'turn:one', deliveryId: 'delivery:done' } })));
       f.send.mockRejectedValueOnce({ code: 'dsh-bot/unavailable' });
@@ -881,8 +1061,8 @@ describe('group send error classification and pre-flight guards (#54)', () => {
       expect(f.element.textContent).toContain(f.t('groups.export.sendFailed'));
 
       // Delivery finishes on the Host and the view refreshes before the user retries.
-      f.data.turns[0]!.state = 'idle';
-      f.data.deliveries[0]!.state = 'completed';
+      required(f.data.turns[0]).state = 'idle';
+      required(f.data.deliveries[0]).state = 'completed';
       await f.remount();
       expect(f.element.textContent).not.toContain(f.t('groups.supplementEndedShort'));
 
@@ -898,16 +1078,16 @@ describe('group send error classification and pre-flight guards (#54)', () => {
 
       // If an unconfirmed supplement retry fails with unavailable and live view confirms it was never persisted,
       // then it releases operationId and reports supplementEnded.
-      f.data.turns[0]!.state = 'running';
-      f.data.deliveries[0]!.state = 'running';
+      required(f.data.turns[0]).state = 'running';
+      required(f.data.deliveries[0]).state = 'running';
       await f.remount();
       await act(async () => f.actions.patchDraft(id, old => ({ ...old, followup: { turnId: 'turn:retry', deliveryId: 'delivery:retry' } })));
       await fill(field(f.element, f.t('groups.message')), 'Unreceived supplement');
       await click(button(f.element, f.t('groups.send')));
       expect(f.send).toHaveBeenCalledTimes(3);
       const secondOpId = f.actions.draft(id).operation?.request.operationId;
-      f.data.turns[0]!.state = 'idle';
-      f.data.deliveries[0]!.state = 'completed';
+      required(f.data.turns[0]).state = 'idle';
+      required(f.data.deliveries[0]).state = 'completed';
       await f.remount();
       f.send.mockRejectedValueOnce({ code: 'dsh-bot/unavailable' });
       await click(button(f.element, f.t('groups.send')));
@@ -922,7 +1102,7 @@ describe('group send error classification and pre-flight guards (#54)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const f = await composer('en');
     try {
-      const owner = f.data.members[0]!.bot;
+      const owner = required(f.data.members[0]).bot;
       f.data.group.supergroup = {
         workId: 'work:1', originSessionId: 'origin', originMessageId: 'origin-msg',
         owner, readers: f.data.members.map(m => m.bot), expiresAt: 99999,

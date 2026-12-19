@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { executorList } from './external-dispatch.js';
 import { botIdSchema, memoryIdSchema } from './ids.js';
 
 export const MEMORY_MAX_BYTES = 2 * 1024;
@@ -27,6 +28,7 @@ export type AvatarVariant = z.infer<typeof avatarVariantSchema>;
 export const MEMORY_LIST_MAX_LIMIT = 200;
 export const BOT_NAME_MAX_CHARS = 64;
 export const PERSONA_PREFIX_MAX_BYTES = 16 * 1024;
+export const WORK_INSTRUCTIONS_MAX_BYTES = 16 * 1024;
 export const utf8Bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 /** Equality only: preserve the original text in storage, including its case. */
 export const normalizeMemoryContent = (text: string) => text.normalize('NFKC').trim().replace(/\s+/gu, ' ');
@@ -117,6 +119,8 @@ const botFields = z.strictObject({
   avatarColor: avatarColorSchema.optional(),
   avatarVariant: avatarVariantSchema.optional(),
   description: z.string(),
+  allowedExecutors: executorList.optional(),
+  workInstructions: z.string().refine((value) => utf8Bytes(value) <= WORK_INSTRUCTIONS_MAX_BYTES, 'Work instructions exceed 16 KiB').optional(),
   persona: z.strictObject({
     prefix: z.string().refine((value) => utf8Bytes(value) <= PERSONA_PREFIX_MAX_BYTES, 'Persona prefix exceeds 16 KiB'),
     suffix: z.string().optional(),

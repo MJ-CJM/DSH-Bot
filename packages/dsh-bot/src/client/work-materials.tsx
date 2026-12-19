@@ -61,7 +61,7 @@ export function WorkMaterials({ scope, sessionId, actions, bots, t }: Props) {
     {rows.length > 1 && <label>{t('botPanel.tasks')} <select value={work.id} onChange={event => setSelected(event.currentTarget.value)}>
       {rows.map(row => <option key={row.work.id} value={row.work.id}>{new Date(row.work.createdAt).toLocaleString(t('activity.locale'))} · {t(`supergroup.${row.work.state}`)}</option>)}
     </select></label>}
-    <TaskSupportPanel workId={work.id} actions={actions.tasks} integrations={actions.integrations} bot={owner}
+    <TaskSupportPanel key={work.id} workId={work.id} actions={actions.tasks} integrations={actions.integrations} bot={owner}
       readOnly={!owner || work.state === 'cancelled' || work.state === 'unknown'} openSession={actions.openSession} t={t} />
   </section>;
 }

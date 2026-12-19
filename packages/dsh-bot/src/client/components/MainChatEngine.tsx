@@ -1,0 +1,471 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import {
+  Button,
+  Checkbox,
+  IconChevronDownOutlineRegular,
+  IconDataOutlineRegular,
+  IconFolderOpenOutlineRegular,
+  Input,
+  SegmentedControl,
+  StateDot,
+} from '@deepseek-ai/dsh-client-ui-primitives';
+import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import { hasOperationCode } from '../../shared/operation-errors.js';
+import { engineName,executorNames, type Executor, baseChoice, handoffPrefix, type ContextChoice, dispatchIntro, remainingTaskChars, type DispatchPage } from '../../shared/external-dispatch.js';
+import type { BotRecord } from '../../shared/schema.js';
+import type { DispatchActions } from './ExternalDispatch.js';
+import { codexSetupError } from '../main-chat-draft.js';
+import { selectedAcp, AcpSwitch,type AcpChoice} from './AcpSwitch.js';
+import { HistorySelection } from './HistorySelection.js';
+import { Modal } from './Modal.js';
+import { mainChatState, useMainChatState, type MainChatState } from '../main-chat-state.js';
+import { useStyleSheet } from '../use-style-sheet.js';
+import css from '../styles/main-chat.module.css?inline';
+import styles from '../styles/main-chat.module.css';
+
+type Locale = PropsLocale<'dsh-bot'>;
+type Props = Locale & { bot: BotRecord; sessionId: string; actions: DispatchActions };
+
+export function MainChatEngine(props: Props) {
+  const { bot, sessionId, actions, t } = props;
+  const store = mainChatState(actions, bot, sessionId);
+  const { page, failed } = useMainChatState(store);
+  const [open, setOpen] = useState(false);
+  const running = page?.rows.some(r => r.chatId && ['accepted', 'running', 'stopping'].includes(r.state));
+  useStyleSheet('bot-main-chat', css);
+  return <>
+    <Button
+      size="sm"
+      variant="ghost"
+      className={styles.engineTrigger}
+      disabled={!!running || (!page && !failed)}
+      aria-label={t('engine.settings')}
+      aria-description={page ? (page.preference ? engineName(page.preference) : 'DSH') : undefined}
+      aria-haspopup="dialog"
+      title={t('engine.settings')}
+      onClick={() => setOpen(true)}
+    >
+      <IconDataOutlineRegular size={14} />
+      <span>{page ? (page.preference ? engineName(page.preference) : 'DSH') : '…'}</span>
+      <IconChevronDownOutlineRegular size={12} />
+    </Button>
+    {page?.timelineIssue && <details className={styles.sourcesDetails}>
+      <summary>{t('summaryIssue.title')}</summary>
+      <p>{t(`summaryIssue.${page.timelineIssue}`)} {t('summaryIssue.help')}</p>
+    </details>}
+    {open && <EngineDialog {...props} store={store} page={page} failed={failed} onClose={() => setOpen(false)} />}
+  </>;
+}
+
+export function EngineDialog({ bot, sessionId, actions, store, page, failed, initialTarget, onClose, t }: Props & {
+  store: MainChatState; page?: DispatchPage; failed?: boolean; initialTarget?: 'dsh' | Executor; onClose(): void;
+}) {
+  useStyleSheet('bot-main-chat', css);
+  const uid = useId();
+  const codexAvailable = !!page?.chatAvailable;
+  const [picked, pick] = useState(page?.preference?.source ?? (page?.preference && page.runtimes ? 'bundled' : undefined));
+  const [selected, setTarget] = useState<'dsh' | Executor>(initialTarget ?? (page?.preference ? page.preference.engine ?? 'codex' : 'dsh'));
+  const panelProps = (id:'codex'|'dsh') => page?.products?.length
+    ? {role:'group', 'aria-label':selected==='dsh'?'DSH':executorNames[selected]}
+    : {role:'tabpanel','aria-labelledby':`${uid}-engine-${id}`};
+  const product=page?.products?.find(p=>p.engine===selected);
+  const other=selected!=='dsh' && selected!=='codex';
+  const [selection,selectOption]=useState<string>();
+  const options=product?.options;
+  const selectedOption=options?.find(o=>o.option===(selection??page?.preference?.runtimeFingerprint))
+    ??options?.find(o=>o.preferred)??options?.[0];
+  const source = other ? 'local' : picked ?? page?.runtimes?.[0]?.source;
+  const runtime = other ? undefined : page?.runtimes?.find(r=>r.source===source);
+  const changedSource = !!page?.preference && ((other && !!selectedOption && page.preference.runtimeFingerprint!==selectedOption.option) || (page.preference.engine??'codex')!==selected || (!!page.runtimes && (page.preference.source ?? 'bundled')!==source));
+  const codexDiagnostic = (current: Pick<DispatchPage, 'enabled' | 'chatAvailable' | 'runtimes' | 'codexDiagnostic' | 'connections'> | undefined) => {
+    if (!current?.enabled || current.chatAvailable || current.runtimes?.length) return undefined;
+    if (current.codexDiagnostic) return current.codexDiagnostic;
+    if (current.runtimes) return undefined;
+    return current.connections.find(c => c.executor === 'codex')?.diagnostic;
+  };
+  const diagnostic = codexDiagnostic(page);
+  const unavailable = (current: Pick<DispatchPage, 'enabled' | 'engineIssue' | 'connections'> | undefined = page) =>
+    current && !current.enabled ? 'engine.disabled' : current?.engineIssue === 'missing' ? 'engine.codexMissing' :
+    current?.engineIssue === 'ambiguous' ? 'engine.codexAmbiguous' :
+    current?.engineIssue === 'changed' ? 'engine.changed' :
+    current?.engineIssue ? 'engine.codexUnsupported' : current?.connections.some(c => c.executor === 'codex' && c.status === 'absent')
+      ? 'engine.codexMissing' : current?.connections.some(c => c.executor === 'codex' && c.status === 'unverified')
+        ? 'engine.codexUnsupported' : 'engine.codexUnavailable';
+  // A disabled selected segment leaves no tabbable item in the native roving tablist.
+  const target = other || (selected==='codex' && page?.products?.length) ? 'codex' : codexAvailable ? selected : 'dsh';
+  const available=other ? product?.status==='ready' : codexAvailable && (!page?.runtimes || !!runtime);
+  const extra=other?{engine:selected as Executor,...(selectedOption?{option:selectedOption.option}:{})}:{};
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    body.current?.querySelector<HTMLButtonElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }, []);
+  const [chosenDirectory, setDirectory] = useState(page?.preference?.directory ?? bot.defaultCwd);
+  const directory = chosenDirectory ?? (other&&!product?.project ? page?.chatDirectory : undefined) ?? '';
+  const [restart, setRestart] = useState(false);
+  const [write, setWrite] = useState(!changedSource && page?.chat?.access === 'workspace-write');
+  const defaultRole = !page?.preference?.roleDisabled && !!bot.persona.prefix;
+  const defaultWork = !page?.preference?.instructionsDisabled && !!bot.workInstructions;
+  const dynamic = page?.features?.dynamicMemory !== false ? true : undefined;
+  const [role, setRole] = useState(page?.chat?.includeRole ?? defaultRole);
+  const [choice, choose] = useState<ContextChoice>({ history: [], memories: [] });
+  const [fresh, setFresh] = useState(false);
+  const [bringBack, setBringBack] = useState<string[]>([]);
+  const completed = (page?.rows ?? []).filter(r => r.chatId && r.chatId === page?.preference?.id &&
+    r.state === 'completed' && r.output && r.userText && r.timelineCommandId).reverse();
+  const selectedRows = completed.filter(r => bringBack.includes(r.id));
+  const [work, setWork] = useState(page?.chat?.includeInstructions ?? defaultWork);
+  const [inspection, setInspection] = useState<DispatchPage['inspection']>();
+  const [revision] = useState(bot.updatedAt);
+  const [previous] = useState(page?.preference?.id);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<'engine.closePending' | 'engine.quoteFailed' | 'engine.bindError' | 'engine.contextTooLong' |
+    ReturnType<typeof unavailable> | ReturnType<typeof codexSetupError>>();
+  const lock = useRef(false);
+  const stale = revision !== bot.updatedAt || previous !== page?.preference?.id;
+  const current = page?.chat;
+  const unchanged = !restart && !changedSource && !!current && current.id === previous && current.directory === directory &&
+    (current.access === 'workspace-write') === write && role === current.includeRole && work === current.includeInstructions;
+  const context = inspection?.context;
+  const intro = dispatchIntro(bot, true, role, work);
+  const selectedSize = context?.memories.filter(m => choice.memories.includes(m.key)).reduce((n,m) => n + [...m.text].length, 0) ?? 0;
+  const room = page?.maxTaskChars === undefined ? undefined : unchanged ? current?.remainingTaskChars :
+    remainingTaskChars(page.maxTaskChars, context ? handoffPrefix(intro, context, baseChoice(choice)) : intro);
+  const tooLong = !unchanged && room === 0;
+  const summary = unchanged ? current : inspection;
+  function changeDirectory(value: string) {
+    if (value === directory) return;
+    // A new project always starts read-only and does not inherit the previous sharing choices.
+    setRestart(false); setWrite(false); setRole(!page?.chat && defaultRole); setWork(!page?.chat && defaultWork);
+    setDirectory(value); setInspection(undefined); setError(undefined);
+  }
+
+  function changeOption(option?:string){
+    selectOption(option);setInspection(undefined);setWrite(false);setRestart(false);
+    setError(undefined);choose({history:[],memories:[]});
+  }
+  async function probe(engine:Executor|undefined=other?selected as Executor:undefined) {
+    if (lock.current || stale) return;
+    lock.current = true; setBusy(true); setError(undefined); setInspection(undefined);
+    try {
+      const result = await store.request({ op: 'refreshConnections', ...(engine?{probe:engine}:{}), ...(page?.runtimes?{target:'engine' as const}:{}) });
+      if(engine){setInspection(undefined);return;}
+      if (result.chatAvailable) setTarget('codex');
+      // Discovery status is rendered from the current page. A verified binary can still fail login or handshake.
+    } catch (reason) { setError(codexSetupError(reason) ?? 'engine.bindError'); }
+    finally { lock.current = false; setBusy(false); }
+  }
+
+  const firstProbe=useRef(false);
+  useEffect(()=>{
+    if(firstProbe.current)return;
+    firstProbe.current=true;
+    if(other&&product?.login&&product.status!=='missing')void probe();
+  });
+  async function apply() {
+    if (lock.current || !page || stale || failed || (target === 'codex' && (!available || tooLong))) return;
+    lock.current = true; setBusy(true); setError(undefined);
+    try {
+      if (target === 'dsh') {
+        if (previous) {
+          const after = await store.request({ op: 'closeChat', sessionId, chatId: previous, ...(bringBack.length ? { bringBack } : {}) });
+          if (bringBack.length && (selectedRows.length !== bringBack.length ||
+              selectedRows.some(old => !after.rows.some(row => row.id === old.id && row.executor === old.executor && row.chatId === old.chatId && row.state === 'completed' &&
+                row.userText === old.userText && row.memoryEpoch === old.memoryEpoch && row.output === old.output)) ||
+              !actions.insertQuote?.(bot, sessionId, selectedRows.map(r =>
+                t('materials.quote', { engine: engineName(r) }) + '\n' + t('materials.you') + ' · ' + r.userText + '\n' + bot.name + ' · ' + r.output).join('\n\n')))) {
+            setError('engine.quoteFailed');
+            return;
+          }
+        }
+        onClose();
+      } else if (unchanged) {
+        onClose();
+      } else if (!inspection) {
+        const result = await store.request({ op: 'inspectChat', ...extra, ...(source ? {source}:{}), sessionId, directory, withContext: true, access: write ? 'workspace-write' : 'read-only' });
+        if (!result.inspection || result.preference?.id !== previous) throw new Error('Binding changed');
+        setFresh(false);
+        choose({ dynamic, history: changedSource || result.inspection.context?.historyRestricted ? [] : result.inspection.context?.history.map(h => h.key) ?? [], memories: [] });
+        setInspection(result.inspection);
+      } else {
+        await store.request({
+          op: 'openChat', ...extra, ...(source ? {source}:{}), sessionId, ...(context ? { choice } : {}), directory: inspection.directory, access: write ? 'workspace-write' : 'read-only',
+          includeRole: role, includeInstructions: work, expectedBotRevision: revision, expectedAccount: inspection.account,
+          expectedModel: inspection.model, inspectionId: inspection.inspectionId, replaceChatId: previous, ...(restart ? { restart: true } : {}),
+        });
+        onClose();
+      }
+    } catch (reason) {
+      setError(hasOperationCode(reason, 'recovery-needed') ? 'engine.closePending' : codexSetupError(reason) ?? (hasOperationCode(reason, 'message-too-large') ? 'engine.contextTooLong' : 'engine.bindError'));
+      setInspection(undefined);
+    }
+    finally { lock.current = false; setBusy(false); }
+  }
+
+  const [acpEntry,setAcpEntry]=useState<AcpChoice>();
+  const reconnect = initialTarget === 'acp' ? selectedAcp(page) : undefined;
+  if(reconnect)return <AcpSwitch entry={reconnect} bot={bot} sessionId={sessionId} store={store} page={page} t={t} onClose={onClose}/>;
+  if(acpEntry)return <AcpSwitch entry={acpEntry} bot={bot} sessionId={sessionId} store={store} page={page} t={t} onClose={onClose}/>;
+  return <Modal title={t('engine.settings')} description={t('groupCode.follow')} className={styles.engineDialog} onClose={onClose} busy={busy} t={t}>
+    <div className={styles.dialogBody} ref={body}>
+      {initialTarget && page?.products?.length ? <strong>{selected==='dsh'?'DSH':executorNames[selected]}</strong> : !!page?.products?.length ? <div className={styles.engineTabs}>
+        {(['dsh','codex',...page.products.map(p=>p.engine)] as const).map(id=>
+          <Button key={id} size="sm" aria-pressed={selected===id} variant={selected===id?'primary':'ghost'} disabled={busy} onClick={()=>{
+            if(selected===id)return;
+            if(id==='codex' && !page.runtimes?.some(r=>r.source===picked))pick(page.runtimes?.[0]?.source);
+            setTarget(id);changeOption();
+            if(id!=='dsh'&&id!=='codex')void probe(id);
+          }}>{id==='dsh'?'DSH':executorNames[id]}</Button>)}
+      </div> : <SegmentedControl
+        id={`${uid}-engine`}
+        label={t('engine.settings')}
+        value={target}
+        disabled={busy}
+        className={styles.engineSegment}
+        options={[
+          { value: 'dsh', label: 'DSH' },
+          { value: 'codex', label: 'Codex', disabled: !codexAvailable, title: !codexAvailable ? t(unavailable(page)) : undefined },
+        ]}
+        onChange={next => { setTarget(next); setError(undefined); }}
+      />}
+      {!initialTarget&&page?.acp?.some(c=>c.state==='ready')&&<div className={styles.engineTabs}>
+        {page.acp.filter(c=>c.state==='ready').map(c=><Button key={c.id} disabled={busy}
+          aria-pressed={page.preference?.connectionId===c.id} variant={page.preference?.connectionId===c.id?'primary':'ghost'}
+          onClick={()=>setAcpEntry(c)}>{c.name}</Button>)}
+      </div>}
+      <div {...panelProps('codex')} id={`${uid}-engine-codex-panel`}
+        hidden={target !== 'codex'} className={styles.enginePanel}>
+        {target === 'codex' && <>
+          <section className={styles.groupCard}>
+            {other && product && <>
+              <div className={styles.directoryRow}>
+                <strong>{executorNames[product.engine]} {product.version}</strong>
+                <Button variant="outline" size="sm" disabled={busy||stale} onClick={()=>void probe()}>{t('engine.product.detect')}</Button>
+              </div>
+              <p role="status" className={styles.sectionNote}>
+                {busy&&!inspection?t('engine.product.checking'):product.login&&product.status!=='unsupported'&&product.status!=='unverified'
+                  ?t(`engine.login.${product.login}`):t(`engine.product.${product.status}`)}
+              </p>
+              {product.defaultModel&&<div className={styles.sectionNote}>{t('engine.product.default')} · {product.defaultModel}</div>}
+              {selectedOption&&options&&<>
+                <label className={styles.field}>
+                  <span className={styles.fieldLabel}>{t('engine.product.auth')}</span>
+                  <select className={styles.engineSelect} disabled={busy||stale} value={selectedOption.auth}
+                    onChange={e=>changeOption(options.find(o=>o.auth===e.target.value)?.option)}>
+                    {(['cli','api'] as const).map(auth=><option value={auth} key={auth}
+                      disabled={!options.some(o=>o.auth===auth)}>{t(`engine.product.${auth}`)}</option>)}
+                  </select>
+                </label>
+                <label className={styles.field}>
+                  <span className={styles.fieldLabel}>{t('engine.model')}</span>
+                  <select className={styles.engineSelect} disabled={busy||stale} value={selectedOption.option}
+                    onChange={e=>changeOption(e.target.value)}>
+                    {options.filter(o=>o.auth===selectedOption.auth).map(o=><option key={o.option} value={o.option}>
+                      {o.preferred?t('engine.product.default')+' · ':''}{o.model}</option>)}
+                  </select>
+                </label>
+                <p className={styles.sectionNote}>{t('engine.product.pinned')}</p>
+              </>}
+              {!busy&&!available&&product.status==='identity'&&<p className={styles.sectionNote}>
+                {t(product.engine==='opencode'?'engine.product.opencodeHelp':'engine.product.claudeHelp')}
+              </p>}
+            </>}
+            {!other && !codexAvailable && <>
+              {diagnostic ? <>
+                <p className={styles.sectionNote}>{t('engine.versions', {
+                  host: diagnostic.host ?? '—', extension: diagnostic.extension ?? '—', cli: diagnostic.cli ?? '—',
+                })}</p>
+                <p role="alert" className={styles.errorBanner}>{t(`engine.issue.${diagnostic.reason}`)}</p>
+              </> : !error && <p className={styles.sectionNote}>{t(unavailable(page))}</p>}
+              {page?.enabled && <Button size="sm" variant="outline" disabled={busy || stale} onClick={() => void probe()}>
+                {t('engine.probe')}
+              </Button>}
+            </>}
+            {(!other ? codexAvailable : available) && <>
+            {!other && page?.runtimes && <details className={styles.sourcesDetails} open={!runtime || undefined}>
+              <summary>{t('engine.source')} · {runtime ? t(`engine.${runtime.source}`) + ' · ' + runtime.version : t('engine.changed')}</summary>
+              {page.runtimes.map(r=><label key={r.source} className={styles.directoryRow}>
+                <input type="radio" name={uid+'-source'} checked={source===r.source} disabled={busy || stale}
+                  onChange={()=>{
+                    pick(r.source);setInspection(undefined);setWrite(false);setRestart(false);
+                    setRole(defaultRole);setWork(defaultWork);choose({history:[],memories:[]});setError(undefined);
+                  }}/>
+                {t(`engine.${r.source}`)} · {r.version} · {r.location}
+              </label>)}
+              {source==='bundled' && <p className={styles.sectionNote}>{t('engine.bundledHint')}</p>}
+              <Button size="sm" variant="outline" disabled={busy || stale} onClick={()=>void probe()}>{t('engine.probe')}</Button>
+            </details>}
+            {page?.preference && page.runtimes && !page.preference.source && <p className={styles.sectionNote}>{t('engine.legacy')}</p>}
+            <h3 className={styles.sectionTitle}>{t('engine.projectSection')}</h3>
+            <div className={styles.field}>
+              <label className={styles.fieldLabel} htmlFor={`${uid}-directory`}>{t('dispatch.directory')}</label>
+              <div className={styles.directoryRow}>
+                <Input
+                  id={`${uid}-directory`}
+                  className={styles.directoryInput}
+                  value={directory}
+                  disabled={busy}
+                  placeholder={t('dispatch.directoryPlaceholder')}
+                  onChange={e => changeDirectory(e.target.value)}
+                />
+                {actions.pickDirectory && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className={styles.pickButton}
+                    icon={<IconFolderOpenOutlineRegular size={14} />}
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      try { const path = await actions.pickDirectory?.(); if (path) changeDirectory(path); }
+                      catch { setError('engine.bindError'); }
+                      finally { setBusy(false); }
+                    }}
+                  >
+                    {t('dispatch.pick')}
+                  </Button>
+                )}
+              </div>
+            </div>
+            <div className={styles.optionBlock}>
+              <Checkbox checked={write} disabled={busy || (other && !product?.write)} onChange={value => { setWrite(value); setInspection(undefined); }} label={t('engine.write')} />
+              <p className={styles.choiceHint}>{t(other ? product?.project?'engine.snapshot':'engine.product.ready' : 'engine.boundary')}</p>
+            </div>
+          </>}
+          </section>
+
+          {(!other ? codexAvailable : available) && <section className={styles.groupCard}>
+            <h3 className={styles.sectionTitle}>{t('engine.contextSection')}</h3>
+            <p className={styles.sectionNote}>{t(other?'engine.product.identityText':'engine.identity', { name: bot.name })}</p>
+            {bot.persona.prefix && (
+              <div className={styles.optionBlock}>
+                <Checkbox checked={role} disabled={busy} onChange={setRole} label={t('mainChat.role')} />
+                {role && <pre className={styles.excerpt}>{bot.persona.prefix}</pre>}
+              </div>
+            )}
+            {bot.workInstructions && (
+              <div className={styles.optionBlock}>
+                <Checkbox checked={work} disabled={busy} onChange={setWork} label={t('dispatch.include')} />
+                {work && <pre className={styles.excerpt}>{bot.workInstructions}</pre>}
+              </div>
+            )}
+            {context && <>
+      <SegmentedControl id={uid + '-resume'} label={t('engine.history')} disabled={busy}
+                value={fresh ? 'fresh' : 'resume'}
+                options={[{ value: 'resume', label: t('engine.resume') }, { value: 'fresh', label: t('engine.fresh') }]}
+                onChange={mode => {
+                  setFresh(mode === 'fresh');
+                  choose({ ...choice, history: mode === 'fresh' || context.historyRestricted ? [] : context.history.map(h => h.key) });
+                }} />
+              {!fresh && <HistorySelection
+                t={t} context={context} botName={bot.name} selected={choice.history} disabled={busy || stale}
+                onChange={history => choose({ ...choice, history })}
+              />}
+              <Button variant="ghost" size="sm" disabled={busy} onClick={() => {
+                setRole(false); setWork(false); setFresh(true); choose({ history: [], memories: [], dynamic });
+              }}>{t('materials.empty')}</Button>
+                <details className={styles.sourcesDetails}>
+                  <summary>{t('engine.memories', { count: choice.memories.length })}</summary>
+                  <p className={styles.sectionNote}>{t('engine.memoryLimit', { count: context.memoryItems, chars: context.memoryChars })}</p>
+                  {dynamic && <p className={styles.sectionNote}>{t('materials.policy')}</p>}
+                  {dynamic && <Checkbox label={t('materials.once')} checked={!!choice.oneTurn}
+                    disabled={busy || (!choice.oneTurn && (choice.memories.length > context.memoryItems || selectedSize > context.memoryChars))}
+                    onChange={yes => choose({ ...choice, oneTurn: yes ? true : undefined })} />}
+                  {!context.memories.length && <p>{t('engine.noMemory')}</p>}
+                  {context.memories.map(m => <Checkbox key={m.key} label={t(m.scope === 'shared' ? 'engine.shared' : 'engine.private') + ' · ' + m.text}
+                    checked={choice.memories.includes(m.key)} disabled={busy || (!choice.memories.includes(m.key) &&
+                      (!dynamic || choice.oneTurn ? choice.memories.length >= context.memoryItems || selectedSize + [...m.text].length > context.memoryChars : choice.memories.length >= 10))}
+                    onChange={yes => choose({ ...choice, memories: yes ? [...choice.memories, m.key] : choice.memories.filter(k => k !== m.key) })} />)}
+                </details>
+              {dynamic && !!context.skills?.length && <details className={styles.sourcesDetails}>
+                <summary>{t('materials.skills', { count: choice.skills?.length ?? 0 })}</summary>
+                <p className={styles.sectionNote}>{t('materials.skillHelp')}</p>
+                {context.skills.map(item => <details key={item.key}>
+                  <summary>{item.name}</summary>
+                  <pre className={styles.excerpt}>{item.text}</pre>
+                  <Checkbox label={t('materials.shareSkill')} checked={!!choice.skills?.includes(item.key)}
+                    disabled={busy || (!choice.skills?.includes(item.key) && (choice.skills?.length ?? 0) >= 10)}
+                    onChange={yes => choose({ ...choice, skills: yes ? [...(choice.skills ?? []), item.key] : choice.skills?.filter(k => k !== item.key) })} />
+                </details>)}
+              </details>}
+              <p className={styles.sectionNote}>{t('engine.previewCount', { history: choice.history.length, memories: choice.memories.length })}</p>
+            </>}
+            {unchanged && current && <p className={styles.sectionNote}>{t(current.contextSent ? 'engine.brought' : 'engine.previewCount',
+              { history: current.historyCount ?? 0, memories: (current.contextSent ? current.received : current.memoryCount) ?? 0 })} · {t('engine.completed', { count: current.completed ?? 0 })}</p>}
+            {tooLong ? <p role="alert" className={styles.errorBanner}>{t('engine.contextTooLong')}</p> :
+              room !== undefined && <p className={styles.sectionNote}>{t('engine.room', { count: room })}</p>}
+          </section>}
+
+          {!!current && !unchanged && <p className={styles.sectionNote}>
+            {t('engine.newContext')} {current.directory} · {t(current.access === 'workspace-write' ? 'engine.canWrite' : 'engine.readOnly')} → {directory} · {t(write ? 'engine.canWrite' : other ? summary?.sources.length ? 'engine.snapshot':'engine.product.ready' : 'engine.readOnly')}
+          </p>}
+          {summary && (
+            <section className={styles.connectionCard}>
+              <div className={styles.connectionHeader}>
+                <StateDot state="done" />
+                <span>{t(unchanged ? 'engine.currentConnection' : 'engine.connectionVerified')}</span>
+              </div>
+              <dl className={styles.metaGrid}>
+                <dt>{t('engine.account')}</dt><dd>{summary.account}</dd>
+                <dt>{t('engine.model')}</dt><dd>{summary.model}</dd>
+                <dt>{t('dispatch.directory')}</dt><dd><code>{summary.directory}</code></dd>
+                <dt>{t('timeline.access')}</dt><dd>{t(write ? 'engine.canWrite' : other ? summary?.sources.length ? 'engine.snapshot':'engine.product.ready' : 'engine.readOnly')}</dd>
+              </dl>
+              {unchanged && <Button size="sm" variant="outline" disabled={busy || stale} onClick={() => {
+                setRestart(true); setInspection(undefined); setError(undefined);
+              }}>{t('engine.restart')}</Button>}
+              {!!summary.sources.length && (
+                <details className={styles.sourcesDetails} open={other||undefined}>
+                  <summary>{t(other?'engine.snapshot':'mainChat.permissions')}</summary>
+                  <div className={styles.sourcesList}>
+                    {summary.sources.map(source => <div key={source}>{source}</div>)}
+                  </div>
+                </details>
+              )}
+            </section>
+          )}
+        </>}
+      </div>
+      <div {...panelProps('dsh')} id={`${uid}-engine-dsh-panel`}
+        hidden={target !== 'dsh'} className={styles.enginePanel}>
+        <section className={styles.groupCard}>
+          {target === 'dsh' && !other && !codexAvailable && <>
+            {diagnostic ? <>
+              <p className={styles.sectionNote}>{t('engine.versions', {
+                host: diagnostic.host ?? '—', extension: diagnostic.extension ?? '—', cli: diagnostic.cli ?? '—',
+              })}</p>
+              <p role="alert" className={styles.errorBanner}>{t(`engine.issue.${diagnostic.reason}`)}</p>
+            </> : !error && <p className={styles.sectionNote}>{t(unavailable(page))}</p>}
+            {page?.enabled && <Button size="sm" variant="outline" disabled={busy || stale} onClick={() => void probe()}>
+              {t('engine.probe')}
+            </Button>}
+          </>}
+          <p className={styles.sectionNote}>{t('engine.dsh')}</p>
+          {page?.features?.returnQuotes !== false && !!completed.length && actions.insertQuote && <>
+            <h3 className={styles.sectionTitle}>{t('engine.bringBack')}</h3>
+            <p className={styles.sectionNote}>{t('timeline.nativeCopy')}</p>
+            {completed.map((row, index) => <details key={row.id} className={styles.sourcesDetails} open={index === completed.length - 1}>
+              <summary>{t('engine.pair', { count: index + 1 })} · {row.userText?.slice(0, 45)}</summary>
+              <pre className={styles.excerpt}>{row.userText}{'\n'}{bot.name} · {row.output}</pre>
+              <Checkbox checked={bringBack.includes(row.id)} disabled={busy || (bringBack.length >= 32 && !bringBack.includes(row.id))} label={t('engine.includePair')}
+                onChange={yes => setBringBack(ids => yes ? [...ids, row.id] : ids.filter(id => id !== row.id))} />
+            </details>)}
+          </>}
+        </section>
+      </div>
+      {(error || failed || stale) && (
+        <p role="alert" className={styles.errorBanner}>{t(error ?? 'engine.bindError')}</p>
+      )}
+    </div>
+    <footer className={styles.dialogFooter}>
+      <Button size="sm" variant="outline" disabled={busy} onClick={onClose}>{t('actions.cancel')}</Button>
+      <Button
+        size="sm"
+        variant="primary"
+        disabled={busy || failed || !page || stale || (target === 'codex' && (!directory.trim() || !available || tooLong))}
+        onClick={() => void apply()}
+      >
+        {t(target === 'codex' ? unchanged ? 'engine.keepChat' : other ? inspection ? 'engine.product.confirm' : 'engine.product.inspect' : inspection ? 'engine.useCodex' : 'engine.verify' : 'engine.useDsh')}
+      </Button>
+    </footer>
+  </Modal>;
+}

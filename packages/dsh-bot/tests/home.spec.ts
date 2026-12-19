@@ -216,15 +216,18 @@ describe('owned Bot private homes', () => {
 
 describe('defaultCwd validation', () => {
   it('accepts existing absolute directories and rejects relative, missing, file and invalid paths', async () => facility(async (root) => {
+    const options = { dshHome: join(root, 'host') };
+    await mkdir(options.dshHome);
+    await expect(validateDefaultCwd(options.dshHome, options)).rejects.toMatchObject({ code: 'bot/invalid' });
     const file = join(root, 'file');
     await writeFile(file, 'Not a directory');
-    await expect(validateDefaultCwd(root)).resolves.toBeUndefined();
+    await expect(validateDefaultCwd(root, options)).resolves.toBeUndefined();
     await expect(validateDefaultCwd(undefined)).resolves.toBeUndefined();
     for (const value of ['relative', '', '~/directory', join(root, 'missing'), file, `${root}\0bad`]) {
-      await expect(validateDefaultCwd(value)).rejects.toMatchObject({ code: 'bot/invalid' });
+      await expect(validateDefaultCwd(value, options)).rejects.toMatchObject({ code: 'bot/invalid' });
     }
     const selected = join(root, 'selected-link');
     await symlink(root, selected, 'dir');
-    await expect(validateDefaultCwd(selected)).resolves.toBeUndefined();
+    await expect(validateDefaultCwd(selected, options)).resolves.toBeUndefined();
   }));
 });

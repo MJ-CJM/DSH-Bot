@@ -41,11 +41,13 @@ export interface BotsPageInjected extends ChatLauncherActions {
   pendingWork?: PendingWorkSource;
   followUp?: FollowUpSource;
   onOpenFollowUpWork?(owner: BotKey, id: string): void;
+  onReadFileLocations?(owner: BotKey): Promise<import('../../shared/capabilities-contract.js').BotFileLocations>;
   proactiveGovernance?:GovernanceActions;
   proactiveFeedback?:FeedbackWorkspaceActions;
   proactiveResponsibilities?:ResponsibilityActions;
   pageNavigation?: BotsPageNavigation;
   models?: ModelActions;
+  materialsWorkspace?: import('../components/BotMaterialsWorkspace.js').MaterialsWorkspaceActions;
   background?: BackgroundActions;
   messages?: MessageActions;
   management?: WorkspaceActions;
@@ -67,6 +69,7 @@ export interface BotsPageInjected extends ChatLauncherActions {
   createMemoryPanel(id: string): Omit<MemoryPanelProps, 'bot' | 't'> & { dispose(): void };
   onRefresh(): Promise<void>;
   getCatalogSnapshot?: BotCatalog['getSnapshot'];
+  isCatalogRefreshing?: () => boolean;
   onPollInterval(value: number): void;
   onInstallBuiltin?(input: import('../../shared/schema.js').InstallBuiltin): Promise<void>;
   onCreate(input: BotCreateInput): Promise<void>;

@@ -1,4 +1,5 @@
 /** biome-ignore-all lint/a11y/noNoninteractiveTabindex: The scrollable log must be reachable for keyboard users. */
+import { executorNames } from '../../shared/external-dispatch.js';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconChevronDownOutlineRegular, ImageLightbox, MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -18,7 +19,7 @@ import styles from '../styles/groups.module.css';
 import type { GroupActions } from '../groups-state.js';
 import { exportStatusKey, GroupTurnAttention, turnExportStatus } from './GroupExportReview.js';
 import { GroupExportQueueLink } from './GroupExportQueue.js';
-import { GroupReplyTools, useGroupReplyFold } from './GroupReplyFolds.js';
+import { GroupReplyTools, useGroupReplyFold, useProcessVisible } from './GroupReplyFolds.js';
 import { autoFoldLongReplies, type RoundReplyFolds } from '../group-reply-folds.js';
 import type { ComponentProps } from 'react';
 type Message = GroupView['messages'][number];
@@ -88,6 +89,7 @@ export function GroupMessageCard({ message: m, quoted, quotedLoading = false, hi
     {m.speaker && <BotAvatar bot={{ id: m.speaker.bot.botId, avatar: m.speaker.avatar,
       avatarColor: m.speaker.avatarColor, avatarVariant: m.speaker.avatarVariant }} size={28} label={m.speaker.name} />}
     <strong className={styles.messageAuthor} title={author}>{author}</strong>
+    {m.executor && <small>{executorNames[m.executor]}</small>}
     {m.relayReply && <small data-group-relay-author={m.speaker?.bot.botId}>{t('groups.relay.author')}</small>}
     {m.guestReply && <small data-group-guest-author={m.speaker?.bot.botId}>{t('groups.guest.author')}</small>}
   </>;
@@ -154,8 +156,15 @@ export function answersOwnQuestion(message: Message, turn: Turn | undefined): bo
   return message.authorKind === 'bot' && Boolean(turn && message.replyTo && message.replyTo === turn.inputMessageId);
 }
 
-export function PublishedGroupMessage({ round, autoFold, ...props }: ComponentProps<typeof GroupMessageCard> & { round?: RoundReplyFolds; autoFold: boolean }) {
+export function coordinationDetail(turn: Turn | undefined, message: Message, deliveries: GroupView['deliveries']) {
+  return Boolean(turn?.leaderMemberId && message.authorKind === 'bot' &&
+    !deliveries.some(d => d.turnId === turn.id && d.memberId === turn.leaderMemberId && d.outputMessageId === message.id));
+}
+
+export function PublishedGroupMessage({ round, autoFold, detail, ...props }: ComponentProps<typeof GroupMessageCard> & { round?: RoundReplyFolds; autoFold: boolean; detail?: boolean }) {
+  const show = useProcessVisible(round);
   const fold = useGroupReplyFold(round, props.message, autoFold);
+  if (round && detail && !show) return null;
   return <GroupMessageCard {...props} fold={fold} />;
 }
 
@@ -174,7 +183,8 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
   const group = { groupId: view.group.id, groupCreatedAt: view.group.createdAt };
   const memberBots = view.members.flatMap(member => { const bot = lookup(member.id); return bot ? [bot] : []; });
   const sourceLabel = view.group.supergroup ? t('groups.collaborationSource') : undefined;
-  const active = view.turns.filter(turn => ['accepted', 'running'].includes(turn.state));
+  const executions = view.turns.filter(turn => turn.routing?.reason !== 'unmentioned');
+  const active = executions.filter(turn => ['accepted', 'running'].includes(turn.state));
   return <>
     {active.length > 0 && <section className={styles.working} aria-label={t('groups.working')}>
       <strong role="status">{t('groups.working')}</strong>
@@ -189,26 +199,26 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
         const round = actions?.replyFolds?.forTurn(group, turn, message.turnId || message.id);
         return <div key={message.id}>
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="before" t={t} />
-          <PublishedGroupMessage round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
+          <PublishedGroupMessage detail={coordinationDetail(turn, message, view.deliveries)} round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
             quoted={message.replyTo ? byId.get(message.replyTo) : undefined} hideQuote={answersOwnQuestion(message, turn)} labels={labels} onReply={onReply}
             onOpenSession={onOpenSession} onOpenAttachment={onOpenAttachment} onPreviewAttachment={onPreviewAttachment} t={t} />
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="after" t={t} />
           {turn?.guestQuestion && turn.inputMessageId === message.id && <p role="status">{guestQuestionStatus(view, turn, t)}</p>}
-          {round && turn?.inputMessageId === message.id && <GroupReplyTools round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
+          {round && turn?.inputMessageId === message.id && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
             messages={messages} deliveries={view.deliveries} t={t} />}
         </div>;
       })}
     </div>
-    {view.turns.length > 0 && <section className={styles.executions} aria-label={t('groups.executionDetails')}>
+    {executions.length > 0 && <section className={styles.executions} aria-label={t('groups.executionDetails')}>
       <h4>{t('groups.executionDetails')}</h4>
-      {view.turns.map(turn => {
+      {executions.map(turn => {
         const open = expanded[turn.id] ?? false;
         const deliveries = view.deliveries.filter(delivery => delivery.turnId === turn.id);
         const exportState = turnExportStatus(view.group, turn, deliveries);
         return <section key={turn.id} className={styles.turn} data-group-turn={turn.id} aria-label={t('groups.turns')}>
           <button type="button" className={styles.turnSummary} aria-expanded={open} onClick={() => onExpand(turn.id, !open)}>
             <span aria-hidden="true">{open ? '▾' : '▸'}</span>
-            <span data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.orderedMemberIds.length, state: t(exportState ?? `groups.${turn.state}`) })}</span>
+            <span data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.leaderMemberId ? new Set(deliveries.map(row => row.memberId)).size : turn.orderedMemberIds.length, state: t(exportState ?? `groups.${turn.state}`) })}</span>
             <GroupTurnAttention group={view.group} turn={turn} deliveries={deliveries} t={t} />
           </button>
           {turn.memoryStatusOnly && <p role="status">{t('groups.memoryStatus.summary', groupMemoryWriteCounts(deliveries))}</p>}

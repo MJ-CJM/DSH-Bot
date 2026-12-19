@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<title>研究员 · 主会话引擎｜交互示意</title>
+<style>
+:root{color-scheme:light dark;--dsw-alias-bg-base:Canvas;--dsw-alias-label-primary:CanvasText;--dsw-alias-label-secondary:color-mix(in srgb,CanvasText 67%,Canvas);--dsw-alias-line:color-mix(in srgb,CanvasText 14%,Canvas);--dsw-alias-fill:color-mix(in srgb,CanvasText 5%,Canvas);--dsw-alias-link:light-dark(#275cc9,#9dbfff);font:15px/1.6 system-ui,sans-serif;color:var(--dsw-alias-label-primary);background:var(--dsw-alias-bg-base)}
+*{box-sizing:border-box}body,h1,h2,h3,p{margin:0}button,input{font:inherit;color:inherit;accent-color:var(--dsw-alias-link)}button,summary,label{cursor:pointer}button{padding:7px 13px;background:none;border:1px solid var(--dsw-alias-line);border-radius:10px;font-size:14px;font-weight:500}button:hover,summary:hover{background:var(--dsw-alias-fill)}button:disabled{opacity:.55;cursor:default}button.primary{background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);font-weight:600}button.link{border:0;color:var(--dsw-alias-link);padding:3px 6px}input{width:16px;height:16px;margin:0 8px 0 0;vertical-align:-2px}small,.muted{color:var(--dsw-alias-label-secondary);font-size:13px}h1,h3{font-size:16px}h2{font-size:20px;line-height:1.4}h2[tabindex="-1"]:focus{outline:none}h3{margin:0 0 4px}strong{font-weight:600}
+.bar,.row,header,footer,.who{display:flex;align-items:center;gap:12px}header{padding:13px 25px;border-bottom:1px solid var(--dsw-alias-line)}.spacer{flex:1}.avatar{display:grid;place-items:center;width:34px;height:34px;border-radius:12px;background:var(--dsw-alias-fill);color:var(--dsw-alias-link)}.avatar svg{width:22px;height:22px}main{max-width:840px;margin:auto;display:flex;flex-direction:column;min-height:calc(100dvh - 64px);padding:0 22px}#feed{padding:26px 5px;flex:1;display:flex;flex-direction:column;gap:28px}
+.ask{align-self:flex-end;max-width:82%;border-radius:18px 18px 4px 18px;padding:12px 18px;background:var(--dsw-alias-fill)}.answer{max-width:94%}.answer .who{margin-bottom:8px}.notice{text-align:center;color:var(--dsw-alias-label-secondary);font-size:13px;display:flex;align-items:center;gap:8px;justify-content:center;flex-wrap:wrap}.notice:before,.notice:after{content:"";flex:1;height:1px;background:var(--dsw-alias-line)}.composer{position:sticky;bottom:0;padding:12px 0 19px;background:var(--dsw-alias-bg-base)}.composeBox{border-radius:21px;padding:14px 15px;border:1px solid var(--dsw-alias-line);box-shadow:0 3px 15px #00000008}#draft{padding:2px 2px 22px;min-height:53px}#attachment{font-size:13px;border-left:3px solid var(--dsw-alias-link);padding-left:9px;margin:0 0 10px;color:var(--dsw-alias-label-secondary)}.bar{flex-wrap:wrap;gap:8px}.footnote{font-size:12px;text-align:center;margin-top:9px;color:var(--dsw-alias-label-secondary)}
+dialog{border:1px solid var(--dsw-alias-line);border-radius:20px;background:var(--dsw-alias-bg-base);color:inherit;width:min(540px,calc(100% - 28px));max-height:93dvh;padding:0;box-shadow:0 18px 75px #0002}dialog::backdrop{background:#16192557;backdrop-filter:blur(2px)}dialog[open]{display:flex;flex-direction:column}dialog header{border:none;padding:21px 23px 13px}.close{border:0;font:22px/1 system-ui;padding:6px 9px;align-self:flex-start}.body{padding:0 23px 12px;min-height:0;overflow:auto;overscroll-behavior:contain}.switch{display:flex;gap:4px;padding:4px;background:var(--dsw-alias-fill);border-radius:11px;margin:6px 0 16px}.switch button{flex:1;min-width:0;border:0;border-radius:8px;color:var(--dsw-alias-label-secondary);padding:6px 2px}.switch button[aria-pressed=true]{background:var(--dsw-alias-bg-base);box-shadow:0 1px 5px #0001;color:inherit;font-weight:600}
+.item{padding:13px 0;border-bottom:1px solid var(--dsw-alias-line)}.item:last-child{border:0}.item label,.item summary{font-size:14px}.item p{margin:4px 0}.item details{margin-top:8px}.item summary{color:var(--dsw-alias-link);width:fit-content}.inset{font-size:13px;margin:8px 0 2px;background:var(--dsw-alias-fill);border-radius:10px;padding:11px 14px;overflow-wrap:anywhere}.inset label{display:block;padding:5px 0}.row{justify-content:space-between;flex-wrap:wrap;gap:6px}.choices{display:grid;gap:6px;margin:7px 0}.choices button{display:flex;align-items:center;text-align:left;gap:12px;padding:13px 14px;border-color:transparent}.choices button[aria-current=true]{background:var(--dsw-alias-fill)}.choices span{display:grid;gap:2px}.choices button:last-child{border-radius:0;border-top:1px solid var(--dsw-alias-line)}footer{padding:14px 23px;border-top:1px solid var(--dsw-alias-line);justify-content:flex-end;flex-wrap:wrap}footer:empty{display:none}
+@media(max-width:550px){:root{font-size:14px}header{padding:10px 14px;gap:7px}main{padding:0 10px}dialog{width:100%;max-width:100%;border-radius:20px 20px 0 0;max-height:96dvh;margin:auto 0 0}.body{padding:0 16px 8px}.item{padding:10px 0}.inset{padding:8px 10px}dialog header,footer{padding:14px 16px}.bar small{display:none}button{font-size:13px;padding:7px 10px}.answer{max-width:100%}.ask{max-width:94%}}
+</style>
+</head>
+<body>
+<header><div class="avatar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="10" cy="10" r="6.8"/><path d="m15 15 6 6M7 10h6m-3-3v6"/></svg></div><h1>研究员</h1><span class="muted">对话</span><span class="spacer"></span><small>交互示意</small><button id="reset">重新体验</button></header>
+<main><section id="feed" aria-live="polite"></section>
+<section class="composer"><div class="composeBox"><div id="attachment" hidden></div><p id="draft"></p>
+<div class="bar"><button id="mode" aria-label="主会话引擎" title="主会话引擎"></button><button id="scope" class="link">本次上下文</button><span class="spacer"></span><small id="model"></small><button class="primary" id="send">发送示例</button></div></div>
+<p class="footnote">仅使用虚构示例，不连接模型、不读取本机数据。点底部的 DSH 或 Codex 可切换主会话引擎。</p></section></main>
+<dialog id="sheet" aria-labelledby="title"><header><div><h2 id="title"></h2><p class="muted" id="subtitle"></p></div><span class="spacer"></span><button class="close" aria-label="关闭" id="dismiss">×</button></header><div class="body" id="panel"></div><footer id="footer"></footer></dialog>
+<script>
+const $=id=>document.getElementById(id);
+const sheet=$('sheet'), panel=$('panel'), footer=$('footer');
+const role='严谨的研究员。使用中文，区分事实、推断和假设，核实来源。';
+const question='分页已确认是向下取整，先别改，验收代号是蓝杉。';
+const answer='明白。先分析最后一页少算的原因，暂不改动项目。';
+const pref='我喜欢先看结论，再看证据。';
+let mode,ctx,delivered,back,receipt,done;
+function turn(who,text){return who==='me'?'<p class="ask">'+text+'</p>':'<div class="answer"><div class="who"><strong>研究员</strong><small>'+who+'</small></div><p>'+text+'</p></div>'}
+function state(){
+ $('mode').textContent=mode+'  ▾';$('model').textContent=mode==='Codex'?'示例项目 · 只读':'DSH 默认模型';
+ $('draft').textContent=done?'给研究员发消息…':mode==='Codex'?'刚才定了什么？按我喜欢的格式答。':back?'请根据选段列出下一步。':'刚才定了什么？';
+ $('draft').classList.toggle('muted',done);
+ $('send').textContent=done?(mode==='Codex'?'切回 DSH':'重新体验'):'发送示例';
+ $('attachment').hidden=!(mode==='DSH' && back && !done);
+ $('attachment').textContent='引用研究员的 Codex 回复 · '+receipt;
+ $('scope').textContent=mode==='Codex'&&!delivered?'查看待带入资料':'本次上下文';
+}
+function notice(text){$('feed').insertAdjacentHTML('beforeend','<div class="notice">'+text+'</div>')}
+function dialog(title,subtitle,body,buttons=''){
+ $('title').textContent=title;$('subtitle').textContent=subtitle;panel.innerHTML=body;footer.innerHTML=buttons;
+ if(!sheet.open)sheet.showModal();$('title').setAttribute('tabindex','-1');$('title').focus();panel.scrollTop=0;
+}
+function menu(){
+ const option=(id,name,note)=>'<button id="'+id+'" aria-current="'+(mode===name)+'"><span><strong>'+name+'</strong><small>'+note+'</small></span><span class="spacer"></span>'+(mode===name?'✓':'')+'</button>';
+ dialog('主会话引擎','仍然和研究员对话','<div class="choices">'+option('native','DSH','使用研究员原来的模型和记忆')+option('external','Codex','在选定项目中接着聊')+'<button disabled><span>派个任务<small>只执行一次，不切换对话 · 本示意未开放</small></span></button></div>');
+ $('native').onclick=()=>mode==='DSH'?sheet.close():toNative();
+ $('external').onclick=()=>mode==='Codex'?scope():setup();
+}
+function setup(){
+ dialog('主会话引擎','研究员 · Codex · 示例账号  ·  gpt-6-astra  ·  分页项目  ·  只读',
+ '<div class="switch"><button id="resume" aria-pressed="true">接着聊</button><button id="fresh" aria-pressed="false">从这里开始</button></div>'+
+ '<section class="item"><div class="row"><strong>研究员身份</strong><small>名称始终带入</small></div><p><label><input id="role" type="checkbox" checked>附带角色说明</label></p><p class="muted">'+role+'</p></section>'+
+ '<section class="item"><div class="row"><strong>之前的对话</strong><small id="count"></small></div><details open id="history"><summary>查看带入的原话</summary><div class="inset"><label><input type="checkbox" id="prior" checked>最近 1 轮 · DSH</label><p>你　'+question+'</p><p>研究员　'+answer+'</p></div></details></section>'+
+ '<section class="item"><div class="row"><strong>长期记忆</strong><small id="memCount"></small></div><details id="mem"><summary>选择记忆</summary><div class="inset"><label><input id="pref" type="checkbox">'+pref+'</label></div></details></section>'+
+ '<section class="item"><p class="muted" id="tip"></p></section>',
+ '<button id="cancel">取消</button><button class="primary" id="apply">确认使用 Codex</button>');
+ let fresh=false;
+ function sync(){
+  $('fresh').setAttribute('aria-pressed',String(fresh));$('resume').setAttribute('aria-pressed',String(!fresh));
+  $('history').hidden=fresh;$('mem').hidden=fresh;
+  const n=+$('prior').checked,m=+$('pref').checked;
+  $('count').textContent=n?'已选 1 轮':'不带入';$('memCount').textContent=m?'已选 1 条':'不带入';
+  $('tip').textContent='首次发送时，Codex 才会收到名称'+($('role').checked?'、角色':'')+(n?'、所选对话':'')+(m?'、所选记忆':'')+'和新问题。其他会话与文件不会自动附带。';
+  $('apply').textContent='确认使用 Codex'+(n||m?' · '+n+' 轮 · '+m+' 条记忆':'');
+ }
+ $('resume').onclick=()=>{fresh=false;$('prior').checked=true;sync()};
+ $('fresh').onclick=()=>{fresh=true;$('prior').checked=false;$('pref').checked=false;sync()};
+ for(const k of ['prior','pref','role'])$(k).onchange=sync;
+ $('cancel').onclick=()=>sheet.close();
+ $('apply').onclick=()=>{ctx={role:$('role').checked,prior:$('prior').checked,pref:$('pref').checked};
+ $('summary')?.removeAttribute('id');mode='Codex';delivered=false;done=false;back=false;receipt='';sheet.close();notice('研究员正在使用 Codex · <span id="summary">待带入资料</span>');state();window.scrollTo(0,document.body.scrollHeight);};
+ sync()
+}
+function scope(){
+ if(mode==='DSH'){dialog('本次上下文','研究员 · DSH','<p>原有的 DSH 对话和可用记忆继续生效。Codex 的回复只会在你主动引用并发送后带入。</p>');return}
+ dialog('本次上下文','研究员 · Codex · '+(delivered?'已发送':'待首次发送'),
+ '<div class="item"><h3>角色</h3>'+(ctx.role?role:'仅名称')+'</div><div class="item"><h3>之前的对话</h3>'+(ctx.prior?'<p>'+question+'</p><p>'+answer+'</p>':'未选择')+'</div><div class="item"><h3>长期记忆</h3>'+(ctx.pref?pref:'未选择')+'</div><p class="muted">本次 Codex 连接已完成 '+Number(delivered)+' 轮。历史摘录单独统计。</p>',
+ '<button id="leave">切回 DSH</button><button class="primary" id="ok">知道了</button>');
+ $('leave').onclick=toNative;$('ok').onclick=()=>sheet.close()
+}
+function toNative(){
+ dialog('切回 DSH','保留研究员的时间线，关闭本次 Codex 连接。',
+ receipt?'<label><input type="checkbox" id="quote">将最后一条回复附到 DSH 草稿</label><div class="inset">'+receipt+'</div><p class="muted">下一次发送时才会分享这段内容。</p>':'<p>未发送的资料将失效。</p>',
+ '<button id="keep">取消</button><button id="closeCodex" class="primary">关闭 Codex 并切回</button>');
+ $('keep').onclick=()=>sheet.close();
+ $('closeCodex').onclick=()=>{back=!!$('quote')?.checked;mode='DSH';done=false;ctx=null;
+  const pending=$('summary');if(pending){pending.textContent='未发送资料';pending.removeAttribute('id')}
+  sheet.close();notice('已使用 DSH · Codex 已关闭');state();window.scrollTo(0,document.body.scrollHeight)}
+}
+$('send').onclick=()=>{
+ if(done){if(mode==='Codex')toNative();else reset();return}
+ const prompt=$('draft').textContent;
+ if(mode==='Codex'){
+  receipt=(ctx.pref?'结论　':'')+(ctx.prior?'先分析，不修改代码。验收代号为蓝杉。':'本次没有带入之前的对话，无法确认刚才的约定。')+
+    (ctx.pref&&ctx.prior?' 证据　你在上一轮提到分页采用了向下取整。':'');
+  $('summary').textContent='已带入 '+Number(ctx.prior)+' 轮对话、'+Number(ctx.pref)+' 条记忆';
+  $('summary').removeAttribute('id');delivered=true;
+ }
+ const text=mode==='Codex'?receipt:back?'先补充一个不足整页的测试用例，再分析计算方式。':'你要求先分析分页，不改代码，代号蓝杉。';
+ $('feed').insertAdjacentHTML('beforeend',turn('me',(mode==='DSH'&&back?'引用「'+receipt+'」<br>':'')+prompt)+turn(mode,text));done=true;state();window.scrollTo(0,document.body.scrollHeight);
+};
+function reset(){mode='DSH';ctx=null;back=delivered=done=false;receipt='';$('feed').innerHTML=turn('me',question)+turn('DSH',answer);state();setup()}
+$('mode').onclick=menu;$('scope').onclick=scope;$('dismiss').onclick=()=>sheet.close();$('reset').onclick=reset;reset();
+</script>
+</body>
+</html>

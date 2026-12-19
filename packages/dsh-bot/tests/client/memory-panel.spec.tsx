@@ -9,6 +9,7 @@ import { MemoryPanel, type MemoryPanelProps } from '../../src/client/components/
 import type { MemoryCatalog, MemoryCatalogSnapshot } from '../../src/client/memory-state.js';
 import { type MemoryRecord, memorySchema } from '../../src/shared/schema.js';
 import { bot, button, click, field, fill, mountClient } from './helpers.js';
+import * as mainChat from '../../src/client/main-chat-state.js';
 
 const t = en.ui;
 function record(patch: Partial<MemoryRecord> = {}): MemoryRecord {
@@ -282,7 +283,10 @@ describe('MemoryPanel integrated with the public Client slots', () => {
     expect(app.remote.methods.memory.previewForget).toHaveBeenCalledExactlyOnceWith('alpha-bot', {
       memoryId: 'memory-one', mode: 'version',
     });
+    const invalidate = vi.spyOn(mainChat, 'invalidateMainChats');
     await click(button(panel, t['forget.stop']));
+    expect(invalidate).toHaveBeenCalled();
+    invalidate.mockRestore();
     expect(app.remote.methods.memory.chooseForget).toHaveBeenCalledExactlyOnceWith({
       previewRevision: '00000000-0000-4000-8000-000000000001', choice: 'stop',
     });

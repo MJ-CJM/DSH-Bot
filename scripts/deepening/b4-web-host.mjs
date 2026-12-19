@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { constants } from 'node:fs';
 import { createServer } from 'node:http';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { auditArtifact, auditInstalled, sha256 } from '../p34-artifact.mjs';
 
 /** Real DSH Web profile and shipped Client; all data and credentials paths are isolated under .dsh-dev. */
-export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig = [], { offline = true, mockRoute, mockModel = true, artifactAudit, preserveProfile = false, compatArtifact, hostTimeoutMs = 300000 } = {}) {
+export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig = [], { offline = true, mockRoute, localModelFixture = false, mockModel = true, artifactAudit, preserveProfile = false, compatArtifact, additionalBundles = [], seedProfile, nativeAccountHomes, hostTimeoutMs = 300000 } = {}) {
   const root = process.cwd(), commands = [], children = new Set(), profile = 'b4-browser';
-  const env = { PATH: process.env.PATH, USER: 'synthetic', SHELL: process.env.SHELL,
+  const env = { PATH: process.env.PATH, USER: nativeAccountHomes ? process.env.USER : 'synthetic', SHELL: process.env.SHELL,
     ...(process.env.DSH_BOT_DSH_BIN ? { DSH_BOT_DSH_BIN: process.env.DSH_BOT_DSH_BIN } : {}),
-    HOME: resolve(dir, 'environment-home'), DSH_HOME: resolve(dir, 'home'), TMPDIR: resolve(dir, 'tmp'),
+    ...(nativeAccountHomes && { CODEX_HOME: nativeAccountHomes.codex, ...(nativeAccountHomes.claude && { CLAUDE_CONFIG_DIR: nativeAccountHomes.claude }) }),
+    HOME: nativeAccountHomes?.home ?? resolve(dir, 'environment-home'), DSH_HOME: resolve(dir, 'home'), TMPDIR: resolve(dir, 'tmp'),
     DSH_AGENTS_HOME: resolve(dir, 'agents-home'), XDG_STATE_HOME: resolve(dir, 'state'),
     DSH_TELEMETRY_DISABLED: '1', pnpm_config_offline: String(offline),
     pnpm_config_store_dir: resolve(root, '.dsh-dev/pnpm-store'), pnpm_config_cache_dir: resolve(root, '.dsh-dev/pnpm-cache') };
@@ -32,6 +34,15 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
   });
   env.DP_MOCK_PORT = String(server.address().port); env.DP_NETWORK_RECEIPT = resolve(dir, 'network-denials.jsonl');
   const endpoint = `http://127.0.0.1:${server.address().port}/capture`;
+  if (localModelFixture) {
+    assert.ok(mockRoute && !nativeAccountHomes && offline);
+    env.LOCAL_MODEL_API_KEY = 'isolated-acceptance';
+    await mkdir(resolve(env.HOME, '.qwen'), {recursive:true});
+    await writeFile(resolve(env.HOME,'.qwen/settings.json'),JSON.stringify({
+      security:{auth:{selectedType:'openai'}}, model:{name:'first'},
+      modelProviders:{openai:['first','second'].map(id=>({id,envKey:'LOCAL_MODEL_API_KEY',baseUrl:new URL(endpoint).origin+'/v1'}))}
+    }),{flag:'wx',mode:0o600});
+  }
   async function command(args, label, live = false) {
     const started = Date.now();
     const child = spawn(resolve(root, 'scripts/dsh'), args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -64,9 +75,15 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
     await writeFile(resolve(dir, 'commands.json'), JSON.stringify(commands, null, 2));
   };
   try {
-    if (!preserveProfile) {
+    if (seedProfile) {
+      // Share unchanged dependency blocks on copy-on-write filesystems while keeping each profile independent.
+      await cp(seedProfile, resolve(env.DSH_HOME, 'profiles', profile), {
+        recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE,
+      });
+    } else if (!preserveProfile) {
       await command(['--profile', profile, '--from-default-profile', 'web', '--dump-config'], 'initialize');
       await command(['plugin', '--profile', profile, 'add', artifact ?? resolve(root, 'packages/dsh-bot')], 'install');
+      for (const [index, bundle] of additionalBundles.entries()) await command(['plugin', '--profile', profile, 'add', bundle], 'install-executor-' + index);
       if (compatArtifact) {
         await command(['plugin', '--profile', profile, 'add', resolve(compatArtifact)], 'install-compat');
         const path = resolve(env.DSH_HOME, 'profiles', profile, 'package.json');

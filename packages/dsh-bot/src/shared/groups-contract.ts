@@ -1,3 +1,4 @@
+import { taskBook, taskChange, taskDetail } from './task-records.js';
 import { relayDetailsRequestSchema, relayDetailsSchema } from './group-relay-details.js';
 import { z } from 'zod';
 import { teamRecipeSchema, savedTeamRecipeSchema, teamPreviewSchema, teamMappingSchema, teamPreviewMappingSchema } from './team-recipes.js';
@@ -16,6 +17,7 @@ import {
   groupMemberEditResultSchema,
   groupSendSchema,
   groupSetModelSchema,
+  groupSetReplyModeSchema,
   groupExportApprovalSettingsSchema,
   groupPageSchema,
   groupRecordSchema,
@@ -41,6 +43,10 @@ const relayParty = z.strictObject({ bot: botKeySchema, name: z.string() });
 export const groupsSpec = {
   package: 'dsh-bot/groups',
   methods: {
+    'dshBot.groups/taskDetails': { ...base, parameters: [param('group', groupKeySchema),param('root',z.string().min(1))],
+      result:codec('TaskDetail',taskDetail) },
+    'dshBot.groups/adjustTask': { ...base, parameters: [param('group',groupKeySchema),param('edit',taskChange)],
+      result:codec('TaskBook',taskBook) },
     'dshBot.groups/getRelayDetails': { ...base, parameters: [param('request', relayDetailsRequestSchema)], result: codec('RelayDetails', relayDetailsSchema) },
     'dshBot.groups/getExportApprovalSettings': { ...base, parameters: [param('group', groupKeySchema)],
       result: codec('ExportApprovalSettings', groupExportApprovalSettingsSchema) },
@@ -114,10 +120,20 @@ export const groupsSpec = {
       parameters: [param('group', groupKeySchema), param('input', groupSetModelSchema)],
       result: codec('Group', groupRecordSchema),
     },
+    'dshBot.groups/setReplyMode': {
+      ...base,
+      parameters: [param('group', groupKeySchema), param('input', groupSetReplyModeSchema)],
+      result: codec('Group', groupRecordSchema),
+    },
     'dshBot.groups/setConcurrency': {
       ...base,
       parameters: [param('group', groupKeySchema), param('input', groupSetConcurrencySchema)],
       result: codec('Group', groupRecordSchema),
+    },
+    'dshBot.groups/inspectEngine': {
+      ...base, parameters:[param('group',groupKeySchema),param('scope',z.string().length(64))],
+      result:codec('EngineInspection',z.strictObject({ proof:z.string(), account:z.string(), model:z.string(),
+        source:z.enum(['local','bundled']),version:z.string() })),
     },
     'dshBot.groups/view': {
       ...base,

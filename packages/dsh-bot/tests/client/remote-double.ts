@@ -304,6 +304,16 @@ export function remoteDouble(initial: BotRecord[] = []) {
       if (!group || key.groupId !== group.id || key.groupCreatedAt !== group.createdAt) throw new Error('No group fixture');
       return { ok: true, value: { sessionId: group.rootSessionId, cwd: path } };
     }),
+    inspectEngine: vi.fn<GroupMethods['inspectEngine']>(),
+    setReplyMode: vi.fn<GroupMethods['setReplyMode']>(async (key, input) => {
+      const current = data.groupView?.group;
+      if (!current || key.groupId !== current.id || key.groupCreatedAt !== current.createdAt || input.expectedRevision !== current.revision)
+        throw new Error('Group revision conflict');
+      const group = { ...current, replyMode: input.replyMode ?? undefined, revision: current.revision + 1 };
+      if (data.groupView) data.groupView = { ...data.groupView, group };
+      data.groups = data.groups.map(row => row.group.id === group.id && row.group.createdAt === group.createdAt ? { ...row, group } : row);
+      return { ok: true, value: group };
+    }),
     setConcurrency: vi.fn<GroupMethods['setConcurrency']>(async (key, input) => {
       const current = data.groupView?.group;
       if (!current || key.groupId !== current.id || key.groupCreatedAt !== current.createdAt) throw new Error('No matching group fixture');

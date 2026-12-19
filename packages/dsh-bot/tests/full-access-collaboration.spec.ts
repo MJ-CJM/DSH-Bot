@@ -181,3 +181,40 @@ test('an ended, timed-out or too long teammate exchange is not reported as an ap
     expect(text).not.toContain('approval-denied');
   }
 });
+
+test.each(['send','delegate'])('external recipient goes through scoped collaboration for %s even without supergroup',async action=>{
+  const {peerRoute}=await import('../src/host/external-dispatch/peer.js');
+  const f=await setup('never','danger-full-access');
+  const bot={botId:'beta',botCreatedAt:2};
+  Object.assign(f.ctx.dshBots,{memoryOutlets:{kernel:{domain:{table:()=>({get:()=>({bot,id:'new',engine:'opencode'})})}}}});
+  const send=vi.fn(), execute=vi.fn(async()=>({status:'completed',childId:'one',engine:'OpenCode',result:'ok'}));
+  const route=peerRoute(f.ctx.dshBots,bot);
+  f.ctx.provide('dshBotMessaging',{exact:async()=>({botId:'alpha',botCreatedAt:1}),send,provenance:()=>({userMessageId:'human'})} as never);
+  f.ctx.provide('dshBotCollaboration',{enabled:()=>false,preparePeer:async()=>({route,mode:'ask'}),execute} as never);
+  registerMessageTool(f.owner,new MessagingSafety());
+  const result=action==='delegate'?await f.run():await f.ctx.tools.execute({agent:f.owner,name:'bot_message',
+    arguments:{action,to:'beta',mode:'ask',content:'Test'},
+    callId:ToolCallId('peer'),signal:new AbortController().signal});
+  expect(result.isError).toBe(false);
+  expect(execute).toHaveBeenCalledOnce();
+  expect(f.startActivation).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});
+
+test.each(['progress','runtime','tasks'])('query %s neither contacts the selected engine nor exposes owner work',async topic=>{
+  const f=await setup('never','danger-full-access');
+  const bot={botId:'beta',botCreatedAt:2};
+  Object.assign(f.ctx.dshBots,{botSnapshot:()=>({name:'beta'}),memoryOutlets:{kernel:{domain:{table:()=>({get:()=>({bot,id:'new',engine:'opencode'})})}}}});
+  const send=vi.fn(), preparePeer=vi.fn();
+  f.ctx.provide('dshBotMessaging',{exact:async()=>({botId:'alpha',botCreatedAt:1}),send,provenance:()=>({userMessageId:'human'}),
+    peerResult:async()=>({status:'completed',content:'PRIVATE'})} as never);
+  f.ctx.provide('dshBotCollaboration',{preparePeer} as never);
+  registerMessageTool(f.owner,new MessagingSafety());
+  const result=await f.ctx.tools.execute({agent:f.owner,name:'bot_message',arguments:{action:'query',to:'beta',topic},
+    callId:ToolCallId('local'),signal:new AbortController().signal});
+  expect(result.isError).toBe(false);
+  expect(JSON.stringify(result)).toContain('OpenCode');
+  expect(JSON.stringify(result)).not.toContain('PRIVATE');
+  expect(preparePeer).not.toHaveBeenCalled();
+  expect(send).not.toHaveBeenCalled();
+});

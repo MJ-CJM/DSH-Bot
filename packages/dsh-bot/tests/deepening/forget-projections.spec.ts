@@ -20,6 +20,11 @@ async function setup(query = true) {
   const flow = new ManagedOutlets(new EgressChecker(v.kernel, new OnceGrants(v.kernel), () => true));
   const memory = await v.alpha.save({ content: 'UNRELATED_PRIVATE_CONTENT' });
   const archived: string[] = [];
+  const retained = new Set<string>();
+  f.ctx.provide('dshBotGroups', {
+    groupContextIds: (candidates: ReadonlyMap<string, readonly string[]>) =>
+      new Set([...candidates.keys()].filter(id => retained.has(id))),
+  } as unknown as Context['dshBotGroups']);
   const readSurface = vi.fn().mockRejectedValue(new Error('Missing native history'));
   if (query) f.ctx.provide('sessionQuery', { listSessions: async () => archived.map(id => ({ header: { id } })),
     readSurface } as unknown as Context['sessionQuery']);
@@ -27,7 +32,7 @@ async function setup(query = true) {
     memoryAdmission: { sessions: () => [], protect: vi.fn(), drain: async () => {} },
     config: { presetIdPrefix: 'bot-' }, directorySnapshot: () => [] } as unknown as DshBotRegistry);
   vi.spyOn(service, 'roots').mockResolvedValue({ root: v.root, files: [] });
-  return { v, f, archived, flow, readSurface, service,
+  return { v, f, retained, archived, flow, readSurface, service,
     preview: () => service.previews.create({ memoryId: memory.id, mode: 'version' }),
     async close() { await service.runner.close(); await flow.close(); flow.checker.close(); await f.close(); await v.close(); } };
 }
@@ -37,9 +42,12 @@ describe('Memory forgetting distinguishes native history from managed outlet lab
     const x = await setup();
     try {
       const context = 'group-context-' + digest(['group', 1, 1, []]);
+      const withCopies = 'group-context-' + digest('copies');
+      x.retained.add(context);
+      x.retained.add(withCopies);
       await x.flow.inherit(context, group);
       await x.flow.inherit(context, peer);
-      await x.flow.inherit('group-context-' + digest('copies'), { ...group, groupCopies: [randomUUID()] });
+      await x.flow.inherit(withCopies, { ...group, groupCopies: [randomUUID()] });
       await x.flow.inherit('guest-question-' + digest('guest'), group);
       await x.flow.inherit('group-relay-' + digest('relay'), peer);
       await x.flow.inherit('task-material-' + digest('file'), peer);
@@ -82,6 +90,7 @@ describe('Memory forgetting distinguishes native history from managed outlet lab
     const x = await setup();
     try {
       const key = 'group-context-' + digest('source');
+      x.retained.add(key);
       await x.flow.inherit(key, group);
       const preview = await x.preview();
       await x.flow.inherit('guest-question-' + digest('later'), group);

@@ -72,6 +72,19 @@ export class BotMemoryService {
     );
   }
 
+  // Called only by the owner Remote after a completed Codex reply has been verified.
+  saveReviewedNote(content: string, sessionId: string, independent: boolean, validate: () => void) {
+    rejectModelSecrets({ content });
+    const fields = parseInput(memorySaveInputSchema, { content, kind: 'note' });
+    return this.run(() => {
+      validate();
+      return this.store.saveUnique({
+        ...fields, botId: this.botId, source: independent ? { by: 'user', at: Date.now() }
+          : { by: 'model', sessionId, at: Date.now() },
+      }, undefined, { reviewed: independent ? 'independent' : 'model', validate });
+    });
+  }
+
   // Only the owner Remote can supply a direct manual entry. Workspace restores
   // also carry user provenance, but must not get this admission path.
   async saveManual(input: MemorySaveInput): Promise<MemorySaveResult> {

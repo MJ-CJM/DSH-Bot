@@ -39,3 +39,23 @@
 .previewContent { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .previewPanel { height: auto; padding: 0; overflow: visible; background: transparent; }
 .sidebarAction { display: flex; justify-content: flex-end; }
+
+.dispatchForm, .dispatchCard { display: grid; gap: 10px; min-width: 0; font-size: 13px; }
+.dispatchField { display: grid; gap: 6px; min-width: 0; }
+.dispatchFieldLabel { font-size: 13px; font-weight: 500; color: var(--dsw-alias-label-primary); }
+.dispatchForm :is(select, textarea) { display: block; box-sizing: border-box; width: 100%; padding: 8px 10px; font: inherit; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; }
+.dispatchForm textarea { min-height: 5.5em; resize: vertical; }
+.dispatchDirectory { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.dispatchDirectoryInput { flex: 1 1 auto; min-width: 0; width: 100%; }
+.dispatchPick { height: 32px; flex: none; white-space: nowrap; }
+.dispatchActions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dispatchCard { padding: 12px 14px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 10px; background: var(--dsw-alias-bg-layer-1); }
+.dispatchCard p { margin: 0; color: var(--dsw-alias-label-secondary); line-height: 1.5; }
+.dispatchCard code, .dispatchCard summary { overflow-wrap: anywhere; }
+.dispatchCard summary { cursor: pointer; }
+.dispatchChecks { display: grid; gap: 8px; }
+
+.dispatchHistory { margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--dsw-alias-border-l3); min-width: 0; }
+.dispatchHistory > summary { color: var(--dsw-alias-label-secondary); font-size: 13px; cursor: pointer; }
+.dispatchHistory > article { margin-block: 10px; }
+.dispatchHistory > summary:focus-visible, .section[data-dispatch-message]:focus { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }

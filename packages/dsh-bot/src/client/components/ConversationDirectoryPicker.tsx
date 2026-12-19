@@ -1,4 +1,5 @@
 import type { DirectoryAccess } from '../../shared/capabilities-contract.js';
+import { formatConversationDirectoryLabel, isManagedInternalWorkspacePath } from '../../shared/workspace-paths.js';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, IconChevronDownOutlineRegular, IconFolderOpenOutlineRegular, Menu, MenuItemButton, PathLabel } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -15,8 +16,10 @@ export function ConversationDirectoryPicker({ cwd, original, ownerWorkspace = fa
 } & PropsLocale<'dsh-bot'>) {
   useStyleSheet('bots', css);
   const [open, setOpen] = useState(false), [busy, setBusy] = useState(false), [failed, setFailed] = useState(false);
-  const leaf = cwd.split(cwd.startsWith('/') ? '/' : /[\\/]/u).filter(Boolean).at(-1);
-  const folder = /^[a-z]:[\\/]*$/iu.test(cwd) ? cwd : leaf ?? cwd;
+  const folder = formatConversationDirectoryLabel(cwd);
+  const visibleWorkspaces = workspaces.filter(
+    workspace => !isManagedInternalWorkspacePath(workspace.path) || workspace.path === original,
+  );
   const [access, setAccess] = useState<DirectoryAccess>('unknown');
   const lastRead = useRef(0);
   const refreshAccess = useCallback(async () => {
@@ -57,9 +60,9 @@ export function ConversationDirectoryPicker({ cwd, original, ownerWorkspace = fa
         <p>{t(ownerWorkspace ? 'chat.botDirectoryScope' : 'chat.directoryScope')}</p>
       </div>
       <div className={styles.directoryHeading}>{t('chat.changeDirectory')}</div>
-      {ownerWorkspace && cwd !== original && !workspaces.some(w => w.path === cwd) &&
+      {ownerWorkspace && cwd !== original && !visibleWorkspaces.some(w => w.path === cwd) &&
         <MenuItemButton onSelect={() => { void choose(cwd); }}>{t('chat.useCurrentDirectory')}</MenuItemButton>}
-      {workspaces.map(workspace => <MenuItemButton key={workspace.workspaceId}
+      {visibleWorkspaces.map(workspace => <MenuItemButton key={workspace.workspaceId}
         onSelect={() => { void choose(workspace.path); }}>
         <PathLabel path={workspace.path} aria-label={workspace.path} />
       </MenuItemButton>)}

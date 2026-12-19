@@ -1,3 +1,8 @@
+import { engines } from './engines.js';
+import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
+import { isolated } from '../owned-skills/vault.js';
+import { refreshPlan } from './task-plan.js';
+import { captureTask } from './task-records.js';
 import { relayPreference } from './relay-approval.js';
 import { roleKeywords } from '../../shared/builtin-team.js';
 import { followupInput, groupInput, checkGroupDispatch } from './data-flow.js';
@@ -5,7 +10,7 @@ import { outlets } from '../data-flow/tool-guard.js';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type { SubagentPromptRequestId } from '@deepseek-ai/dsh-subagent';
 import { createUserMessage, type ContentBlock } from '@deepseek-ai/dsh-llm';
-import { groupSendSchema, groupUploadedAttachment, ownerFollowUpBindingSchema, type GroupKey, type GroupMessage, type GroupTurn, type OwnerFollowUpBinding } from '../../shared/groups.js';
+import { groupSendSchema, groupUploadedAttachment, ownerFollowUpBindingSchema, sameGroupReplyMode, type GroupKey, type GroupMessage, type GroupTurn, type OwnerFollowUpBinding } from '../../shared/groups.js';
 import { OperationError, digest, need, parse, redactedErrorMetadata } from '../common/operations.js';
 import { memoryOnlyIntent } from '../../shared/group-memory-intent.js';
 import { hasExplicitBotAddress, isAddressedQuestion, isGroupDelegation, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
@@ -103,6 +108,11 @@ export class GroupTurns {
         if (old.requestDigest !== hash) throw new OperationError('conflict');
         return old;
       }
+      // A retried receipt above belongs to the original audience. A new owner
+      // message must agree with the current picker before it can start work.
+      const ordinary = ownerInput && !g.supergroup && !restricted;
+      if (ordinary && !sameGroupReplyMode(input.expectedReplyMode, g.replyMode)) throw new OperationError('conflict');
+      const replyMode = ordinary && !memoryIntent && !input.memoryStatusOnly ? g.replyMode : undefined;
       if (memoryIntent === 'reference' && !input.replyTo && !input.fileReceiptIds.length) throw new OperationError('memory-text-required');
       if (memoryIntent) input = { ...input, memoryStatusOnly: true };
       this.state.checkNewWorkMembers(g);
@@ -135,6 +145,7 @@ export class GroupTurns {
       const replyMember = replied?.speaker && this.state.members(g).find(m =>
         m.bot.botId === replied.speaker?.bot.botId && m.bot.botCreatedAt === replied.speaker.bot.botCreatedAt);
       const memberRows = this.state.members(g);
+      const coordinated = g.leader && g.mode === 'natural' && !g.supergroup && !restricted && !input.memoryStatusOnly;
       const addressable = !g.supergroup && !restricted && !input.round && !input.memoryStatusOnly;
       const checkMentions = ownerInput && !g.supergroup && /[@＠]/u.test(input.text);
       const candidates = checkMentions || addressable && (isAddressedQuestion(input.text) || isGroupDelegation(input.text))
@@ -184,24 +195,69 @@ export class GroupTurns {
       if (input.relayTopic && !guest) throw new OperationError('invalid');
       const text = input.relayTopic ? input.text + '\n\n' + input.relayTopic : input.text;
       const descriptions = new Map<string, string>();
-      if (g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
+      if (!replyMode && !coordinated && g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
         // Read only public Bot metadata; a missing Bot falls through to existing admission checks.
         for (const member of memberRows) {
           const bot = await this.state.bot(member.bot).catch(() => undefined);
           if (bot) descriptions.set(member.id, `${bot.name} ${bot.description} ${roleKeywords(bot.builtinRole).join(' ')}`);
         }
       }
-      const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false } : g, memberRows, input.text,
-        memberIds, input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions);
+      const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false, leader: undefined } : g, memberRows, input.text,
+        namedMember && !memberIds.length && !input.round && coordinated ? [namedMember.id] : memberIds,
+        input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions, replyMode);
       const selected = guest ? [{ id: guestDeliveryKey(guest.bot), bot: guest.bot }] : need(choice).selected;
+      const leaderMemberId = coordinated && !guest && !input.round && selected.length === 1 &&
+        selected[0] && g.leader && sameBot(selected[0].bot, g.leader) ? selected[0].id : undefined;
       try { await this.state.validateMembers(selected.map((m) => m.bot)); }
       catch (error) {
         if (guest) throw new OperationError('guest-unavailable');
+        if (leaderMemberId) throw new OperationError('leader-unavailable');
         throw error;
       }
+      const engineRoutes = !restricted && !guest && !g.supergroup && !input.memoryStatusOnly
+        ? engines.get(this.state.registry)?.options(this.state,g) ?? [] : [];
+      const explicit = !restricted && !guest && !g.supergroup && ownerInput && !input.memoryStatusOnly && explicitEngineTask(input.text);
+      if (explicit && (mentions?.memberIds.length!==1 || selected.length!==1 || input.round ||
+        input.replyTo || !engineRoutes.some(r=>r.memberId===selected[0]?.id && (r.engine??'codex')===explicit.executor))) throw new OperationError('approval-denied');
+      // On-demand selection can narrow the recipients after the UI requested consent.
+      // Validate even the unused proofs, so a changed route never falls through to DSH.
+      const runtime = engines.get(this.state.registry);
+      const consents = new Map(input.engines?.map(c => [c.memberId, c]));
+      if (consents.size !== (input.engines?.length ?? 0)) throw new OperationError('approval-denied');
+      for (const consent of consents.values()) {
+        const route = engineRoutes.find(r => r.memberId === consent.memberId);
+        if (!ownerInput || !route?.scope || (!route.inherited && !explicit) || consent.engine !== route.engine ||
+          !runtime?.approved(route.scope, consent.scope)) throw new OperationError('approval-denied');
+      }
+      const delegatedEngines:NonNullable<GroupTurn['delegatedEngines']>=[];
+      for (const grant of consents.values()) {
+        if (!grant.delegate) continue;
+        const route=engineRoutes.find(r=>r.memberId===grant.memberId);
+        const member=memberRows.find(m=>m.id===grant.memberId);
+        if (!leaderMemberId || !g.supervision || grant.write || grant.memberId===leaderMemberId || explicit ||
+            !route?.inherited || !member || input.fileReceiptIds.length || isolated(this.state.registry.config,member.bot.botId))
+          throw new OperationError('approval-denied');
+        delegatedEngines.push({memberId:grant.memberId,engine:grant.engine,scope:grant.scope,write:false,
+          instructions:grant.instructions,engineName:route.engineName});
+      }
+      const codex = new Map<string,NonNullable<import('../../shared/groups.js').GroupDelivery['codex']>>();
+      for(const m of selected){
+        const route=engineRoutes.find(r=>r.memberId===m.id);
+        if(!route && !restricted && !guest && !g.supergroup && !input.memoryStatusOnly &&
+            followsBot(g,m.id) && runtime?.inherits(m.bot)) throw new OperationError('approval-denied');
+        if(!route || (!route.inherited && !explicit))continue;
+        // External threads have no native worker on which to run the private
+        // knowledge check. Refuse before starting one, never after its effects.
+        if (isolated(this.state.registry.config, m.bot.botId)) throw new OperationError('approval-denied');
+        const consent=consents.get(m.id);
+        if(!consent || input.fileReceiptIds.length || (consent.write && (!route.writable || !route.inherited || input.round || mentions?.memberIds.length!==1 || selected.length!==1)))
+          throw new OperationError('approval-denied');
+        codex.set(m.id,{...consent,...(route.engineName ? { engineName:route.engineName } : {}),once:!route.inherited});
+      }
+      if (leaderMemberId && g.supervision && codex.has(leaderMemberId)) throw new OperationError('approval-denied');
       const provider = this.state.ctx.subagents.getProvider('spawn');
       if (proactive) await proactive.check();
-      else if (!owner && (
+      else if (!owner && selected.length && (
         !provider ||
         provider.inheritsParentContext ||
         !provider.capabilities.agentPreset ||
@@ -247,6 +303,8 @@ export class GroupTurns {
         membershipRevision: g.membershipRevision,
         orderedMemberIds: [...selected.map(m => m.id), ...(guest?.via ? [guest.via.memberId] : [])],
         ...(!restricted && !g.supergroup && choice ? { routing: choice.routing } : {}),
+        ...(delegatedEngines.length ? { delegatedEngines } : {}),
+        ...(leaderMemberId ? { leaderMemberId, supervised: g.supervision === true } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
         ...(relayApproval ? { relayApprovalId: relayApproval.id } : {}),
         mode: restricted ? 'round-robin' : g.mode,
@@ -327,6 +385,7 @@ export class GroupTurns {
             Boolean(turn.memoryStatusOnly),
             undefined,
             g.playbook,
+            leaderMemberId ? 'lead' : undefined,
           );
         }
       }
@@ -356,6 +415,7 @@ export class GroupTurns {
             id: `${id}:${ordinal}`,
             turnId: id,
             memberId: m.id,
+            ...(codex.has(m.id)?{codex:codex.get(m.id)}:{}),
             ordinal,
             bot: m.bot,
             botRevision: bot.updatedAt,
@@ -385,7 +445,13 @@ export class GroupTurns {
         phase = 'flush';
         await this.roots.flush(root);
         phase = 'finalize';
+        // An unaddressed message in mentions-only mode is part of the shared
+        // history. Finish after the durable append, without scheduling a worker.
+        if (!selected.length) return await this.state.putTurn({ ...turn, inputSeq, state: 'completed' });
         const accepted = await this.state.putTurn({ ...turn, inputSeq });
+        // A metadata write must never turn an accepted user input into a duplicate send.
+        try { await captureTask(this.state,g,()=>this.messages.messages(g)); }
+        catch { this.state.ctx.logger.warn('[dsh-bot] Task linkage will be rebuilt from published turns'); }
         if (restricted) this.state.proactiveChecks.set(id, restricted.check);
         phase = 'schedule';
         this.schedule(accepted);
@@ -552,6 +618,7 @@ export class GroupTurns {
       }
       const active = this.state.deliveries(t.id).some((d) => ['starting', 'running'].includes(d.state));
       const stopped = await this.state.putTurn({ ...t, state: active ? t.state : 'cancelled' });
+      if (this.state.taskRecords && t.leaderMemberId) await refreshPlan(this.state,stopped);
       if (!this.state.chains.has(t.id)) this.state.cancelledTurns.delete(t.id);
       return stopped;
     });

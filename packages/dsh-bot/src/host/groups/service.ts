@@ -1,4 +1,10 @@
-import { digest } from '../common/operations.js';
+import { realpathSync } from 'node:fs';
+import { engineName } from '../../shared/external-dispatch.js';
+import { engines } from './engines.js';
+import { groupContextId } from './context-flow.js';
+import { amend, currentBook, deriveBook, recordsEnabled, storeBook, taskDomain } from './task-records.js';
+import { taskChange, type TaskChange, type TaskDetail } from '../../shared/task-records.js';
+import { taskMetrics } from './task-metrics.js';
 import { sameBot, sameGroupReaders, type BotKey } from '../../shared/identity.js';
 import { getGroupWorkerBinding, installWorkerTools, isLiveGroupWorker, workerReservations } from './worker-tool.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -56,12 +62,13 @@ export class Groups {
       const refs = this.proactiveRefs(turns);
       return !!refs && !!await outlets(this.state.registry)?.purgeProactiveGroupCopies(new Set(), refs, mode);
     });
-    this.exportReview = new GroupExportReview(this.state, this.roots, t => this.turns.resumeRelay(t));
     this.exportSettings = new GroupExportSettings(this.state);
     this.membership = new GroupMembers(this.state, this.roots);
     this.teamRecipes = new TeamRecipes(this.state, this.membership);
     this.messages = new GroupMessages(this.state, this.roots);
     const runner = new GroupTurnRunner(this.state, this.roots, this.messages);
+    this.exportReview = new GroupExportReview(this.state, this.roots, t => this.turns.resumeRelay(t),
+      t => runner.queueLeaderSummary(t, this.state.deliveries(t.id)));
     this.state.offWorkers = installWorkerTools(this.state, runner);
     this.turns = new GroupTurns(this.state, this.roots, this.messages, runner);
     this.recallReader = new GroupRecall(this.state);
@@ -76,14 +83,76 @@ export class Groups {
   }
   async start() {
     this.state.exportReviews = await this.state.ctx.storageDomain.open(groupExportReviewsDomain);
+    this.state.taskRecords = await this.state.ctx.storageDomain.open(taskDomain);
     await this.deletion.recover();
     await this.roots.start();
   }
   setWorkingDirectory(...args: Parameters<GroupRoots['setWorkingDirectory']>) { return this.roots.setWorkingDirectory(...args); }
   open(...args: Parameters<GroupRoots['open']>) { return this.roots.open(...args); }
   /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
+  dispatchDirectory(target: import('../../shared/external-dispatch.js').DispatchGroup, bot: BotKey) {
+    const group = this.state.record({ groupId: target.groupId, groupCreatedAt: target.groupCreatedAt });
+    if (this.state.reasons.has(group.id)) return undefined;
+    const agent = this.state.roots.get(group.id)?.agent;
+    const dir = agent && !group.archived && !group.supergroup && group.state === 'ready' &&
+      group.membershipRevision === target.membershipRevision && this.state.members(group).some(m =>
+        m.id === target.memberId && m.enabled && m.removedAt === undefined && sameBot(bot, m.bot))
+        ? agent.ctx.get('workingDirectory')?.get(agent.session) : undefined;
+    if (!dir) return undefined;
+    if (typeof this.state.registry.isManagedWorkspacePathSync === 'function' && dir !== group.cwd) {
+      try {
+        const canonical = realpathSync(dir);
+        const canonicalGroup = (() => { try { return realpathSync(group.cwd); } catch { return group.cwd; } })();
+        if (canonical !== dir) return undefined;
+        if (canonical !== canonicalGroup && this.state.registry.isManagedWorkspacePathSync(canonical)) {
+          return undefined;
+        }
+      } catch {
+        return undefined;
+      }
+    }
+    return dir;
+  }
+  allowsReadOnlyDispatch(target: import('../../shared/external-dispatch.js').DispatchGroup, bot: BotKey, cwd: string) {
+    return this.dispatchDirectory(target, bot) === cwd;
+  }
   isRoot(sessionId: string): boolean {
     return [...this.state.table('groups').entries()].some(([, group]) => group.rootSessionId === sessionId);
+  }
+  /** Host-only, synchronous: forgetting already owns the memory queue. Input
+   * flow envelopes are erased before verification, so use durable references. */
+  groupContextIds(candidates: ReadonlyMap<string, readonly string[]>) {
+    const pending = new Map(candidates), verified = new Set<string>();
+    const check = (turn: GroupTurn, ref: GroupTurn | GroupDelivery) => {
+      const session = ref.inputFlowSessionId;
+      const copies = session && pending.get(session);
+      if (!session || !copies || !ref.inputFlowId) return;
+      const group = this.state.table('groups').get(turn.group.groupId);
+      if (!group || group.supergroup || group.createdAt !== turn.group.groupCreatedAt ||
+          session !== groupContextId(group.id, group.createdAt, turn.membershipRevision, copies)) return;
+      verified.add(session);
+      pending.delete(session);
+    };
+    for (const [, turn] of this.state.table('turns').entries()) {
+      check(turn, turn);
+      for (const delivery of this.state.deliveries(turn.id)) check(turn, delivery);
+      if (!pending.size) break;
+    }
+    // Deletion removes turns and deliveries. Its durable group generation and
+    // final revision still bound every prior membership revision from above.
+    for (const [, deletion] of this.state.table('deletions').entries()) {
+      if (!pending.size) break;
+      const { groupId, groupCreatedAt } = deletion.group;
+      for (const [session, copies] of pending) {
+        for (let rev = 1; rev <= deletion.revision; rev++) {
+          if (session !== groupContextId(groupId, groupCreatedAt, rev, copies)) continue;
+          verified.add(session);
+          pending.delete(session);
+          break;
+        }
+      }
+    }
+    return verified;
   }
   /** A worker's receipt identifies its isolated destination, even after the worker has exited. */
   isWorkerInput(flowId: string, source: string, call: string, bot: BotKey, sessions: ReadonlySet<string>) {
@@ -227,6 +296,7 @@ export class Groups {
   setModel(...args: Parameters<GroupMembers['setModel']>) {
     return this.membership.setModel(...args);
   }
+  setReplyMode(...args: Parameters<GroupMembers['setReplyMode']>) { return this.membership.setReplyMode(...args); }
   setConcurrency(...args: Parameters<GroupMembers['setConcurrency']>) { return this.membership.setConcurrency(...args); }
   openAttachment(...args: Parameters<GroupMessages['openAttachment']>) {
     return this.messages.openAttachment(...args);
@@ -236,6 +306,45 @@ export class Groups {
   }
   list(...args: Parameters<GroupMessages['list']>) {
     return this.messages.list(...args);
+  }
+  inspectEngine(key:GroupKey,scope:string,signal?:AbortSignal) {
+    const engine=engines.get(this.state.registry);
+    if(!engine) throw new Error('Engine unavailable');
+    return engine.inspect(this.state,this.state.record(key),scope,signal);
+  }
+  private taskSnapshot(key:GroupKey) {
+    const g=this.state.record(key);
+    if (!recordsEnabled(this.state,g)) throw new Error('Task records unavailable');
+    const turns=this.state.turns(g), messages=this.messages.messages(g,turns);
+    const book=deriveBook(currentBook(this.state,g),turns,messages);
+    return {g,book,messages};
+  }
+  adjustTask(key:GroupKey,change:TaskChange) {
+    return this.state.queue.run(async()=>{
+      const {g,book}=this.taskSnapshot(key);
+      const next=amend(book,taskChange.parse(change));
+      await storeBook(this.state,g,next);
+      return next;
+    });
+  }
+  async taskDetails(key:GroupKey,root:string,signal?:AbortSignal):Promise<TaskDetail> {
+    const snapshot=()=> {
+      const {g,book,messages}=this.taskSnapshot(key);
+      const ids=new Set(book.rows.filter(r=>r.root===root).map(r=>r.turnId));
+      if (!ids.has(root)) throw new Error('Task unavailable');
+      return {revision:book.revision,parent:g.rootSessionId,
+        published:messages.filter(m=>ids.has(m.turnId) && (m.authorKind==='user'||m.authorKind==='bot'))
+          .map(({id,turnId,text,at})=>({id,turnId,text,at})),
+        deliveries:[...ids].flatMap(id=>this.state.deliveries(id))};
+    };
+    const first=await this.state.queue.run(async()=>snapshot());
+    const metrics=await taskMetrics(this.state.ctx,first.parent,first.deliveries,signal);
+    return this.state.queue.run(async()=>{
+      signal?.throwIfAborted();
+      const {revision,published}=snapshot();
+      if (revision!==first.revision) throw new Error('Task changed');
+      return {root,revision,metrics,published};
+    });
   }
   view(...args: Parameters<GroupMessages['view']>) {
     return this.messages.view(...args);
@@ -286,6 +395,31 @@ export class Groups {
         generation: JSON.stringify([group.revision, group.membershipRevision, group.modelRevision, member.id, bot.updatedAt, turn.id, delivery.id]),
         sessionId: root.session.id, messageId: input.data.id };
     });
+  }
+  /** Synchronous metadata only. Never open a root or expose a message body. */
+  workSnapshot(bot:BotKey, children:Set<string>) {
+    const items:import('../../shared/work-status.js').WorkItem[]=[];
+    if(this.state.stopped)throw new Error('Unavailable');
+    for(const [,g] of this.state.table('groups').entries()){
+      if(g.archived)continue;
+      const members=this.state.members(g).filter(m=>!m.removedAt && m.enabled && sameBot(m.bot,bot));
+      if(!members.length)continue;
+      for(const turn of this.state.turns(g)){
+        if(turn.group.groupCreatedAt!==g.createdAt || turn.group.groupId!==g.id)continue;
+        for(const row of this.state.deliveries(turn.id)){
+          const m=members.find(member=>member.id===row.memberId);
+          if(!m || !sameBot(row.bot,bot) || turn.createdAt<m.joinedAt || row.joinedDeliveryId ||
+            row.skipped || row.reasonCode?.startsWith('message-'))continue;
+          if(row.childSessionId)children.add(row.childSessionId);
+          if(!['starting','pending','running','unknown'].includes(row.state))continue;
+          const state=g.state!=='ready'||turn.state==='recovery_needed'||row.state==='unknown'?'unknown':
+            row.state==='running'?'running':'queued';
+          items.push({kind:g.supergroup?'team':'group',state,engine:row.codex?engineName(row.codex):'DSH',
+            at:row.startedAt??row.acceptedAt??turn.createdAt,title:g.name,session:g.rootSessionId});
+        }
+      }
+    }
+    return items;
   }
   /** Host-only fact snapshots. No root restoration, model request, or transcript read. */
   followUpFacts(key: GroupKey, request: { turnId?: string; page?: GroupFactPage; since?: number } = {}): Promise<{
@@ -381,7 +515,7 @@ export class Groups {
       const session = e.binding.invocation.split('/')[0];
       if (session === group.rootSessionId) return [{ flowId: id, sessionId: session, outlet: 'group-input' as const }];
       // Old projected records predate stored flow IDs. Reconstruct the exact context identity and bind the original input.
-      if (session !== `group-context-${digest([group.id, group.createdAt, turn.membershipRevision, e.label.groupCopies ?? []])}`) return [];
+      if (session !== groupContextId(group.id, group.createdAt, turn.membershipRevision, e.label.groupCopies ?? [])) return [];
       try {
         if (bot) {
           if (e.binding.target.kind !== 'bot' || JSON.stringify(e.binding.target.bot) !== JSON.stringify(bot) || !e.content.startsWith('Group: ')) return [];
@@ -492,6 +626,7 @@ export class Groups {
       this.state.shutdownPhase = 'unregistering-preset';
       await attempt(() => this.state.unregister?.());
       this.state.shutdownPhase = 'closing-domain';
+      await attempt(() => this.state.taskRecords?.close());
       await attempt(() => this.state.exportReviews?.close());
       await attempt(() => this.state.domain.close());
       this.state.shutdownPhase = errors.length ? 'failed' : 'closed';

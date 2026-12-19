@@ -10,9 +10,9 @@
 
 **下载与安装：** [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub 发布](https://github.com/MJ-CJM/DSH-Bot/releases) · [安装指南](#安装与兼容性)
 
-**版本：0.7.10（npm 包名 `dsh-botgroup`）。** 功能与验收范围见 [0.7.10 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.10/docs/releases/v0.7.10.md)。[更新记录](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.10/CHANGELOG.md)。公开发布状态和下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 与 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准。
+**版本：0.8.0（npm 包名 `dsh-botgroup`）。** 功能与验收范围见 [0.8.0 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/docs/releases/v0.8.0.md)。[更新记录](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/CHANGELOG.md)。公开发布状态和下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 与 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准。
 
-> **升级 DSH 的用户请注意**：使用 DSH 0.3.0-rc.1 时，请同步更新 DSH-Bot。旧插件可能无法加载，群聊也可能只显示普通会话。请先备份配置和数据，原地升级后完全退出并重开 DSH。仍使用 0.2.x 的用户请先核对发布说明中的实测版本。
+> **升级前先完整备份。** 尤其是准备使用 ACP 的用户，请先阅读下方的回退说明。
 
 ## 认识总管、杂活哥和额度管家
 
@@ -57,7 +57,13 @@
 
 ## 常用功能在哪里
 
-0.7.10 支持在原会话切换工作目录、在群里转问群外 Bot 和按范围记住授权，修复了子代理访问工作区、群聊历史显示和消息页签消失等问题。包含自 npm 0.7.8 以来的全部更新。
+0.8.0 可以为每个 Bot 选择执行引擎。切换后仍在原会话里追问、停止和查看用量。普通群默认跟随成员的选择，首次使用需单独授权。指定群模型或成员模型时使用 DSH。
+
+**启用外部引擎**　默认关闭。请先备份 DSH 数据和自定义存储目录。进入 **Bots → 高级设置 → 执行引擎 → 开启外部执行引擎**。开关保存在当前 DSH 配置方案中，所有 Bot 共用。仅切换开关时会立即生效。关闭前请先结束运行中的外部任务，关闭后保留配置和历史。
+
+在「配置指引」中查看支持的 CLI 版本。安装或登录后点「重新检测」，也可在引擎详情中核对登录。程序检测不会发起模型请求。每个 Bot 都需要在单聊中单独选择引擎和授权。本机直连支持 Apple 芯片 Mac 和 DSH 子代理组件 0.3.0-rc.2、0.3.0-rc.3。程序、登录方式、模型和权限均通过检查后才能使用。外部服务可能收费。单聊只交接选定的历史和获准的资料。群聊另开线程，按授权附带工作指令，不自动读取私聊或私人记忆。
+
+**回退前请注意**　首次选用 ACP 会写入新版存储标记 `acp-fence`。旧版本可能无法打开新版数据。请先保留升级后的副本，再一起恢复升级前的插件、配置、会话和数据。不要删除标记或只覆盖插件。
 
 | 想做什么 | 入口与行为 |
 | --- | --- |
@@ -106,6 +112,10 @@ Supergroup 复用 DSH 原生子任务、模型、工具和审批能力。已有 
 
 在群详情的 **协作规则** 中，可统一配置路由模式、本地按需选人开关、**群协作章程**（只读协作约定，不覆盖用户指令或权限）与 **开场提问示例** 并一次性保存。手动创建的普通群与小镇组装群默认开启本地按需选人：没有 `@` 成员时，系统按本群岗位、Bot 名称与简介中的关键词在本地选一位成员先接，不调用决策模型；都不相关时由成员列表里的第一位先回复，需要所有人回答时输入 `@everyone`。协作章程只影响接手后的分工，明确 `@`、回复和轮次优先。已有群保留原偏好。Supergroup 自动团队围绕任务协作，无需配置普通群的发言方式。
 
+在普通群输入框下方点 **回复**，选择一位 Bot、**所有 Bot** 或 **仅在被提及时**。选择按群保存，点 **跟随群设置** 可恢复原规则。直接 @ 成员或回复成员消息会临时指定本条的回复人。在「仅在被提及时」模式下，未点名的普通消息只留在群里，不调用模型。切换回复人不会授予文件写入权限。
+
+普通群默认最多 16 位成员，全员回复时默认最多 4 位同时执行。宿主已设的较低人数或单轮上限仍然生效。
+
 群聊的 @ 菜单只列出本群可用成员和 @everyone。在普通群里直接输入「问 Jarvis：迁移还有哪些待办？」，由群外的 Jarvis 在群里回答。如果希望群内的通用助手代问，可以回复通用助手的消息说「你问下 Jarvis 迁移还有哪些待办？」，也可以写「让通用助手问 Jarvis 迁移还有哪些待办？」。Jarvis 把结果交给通用助手，再由通用助手回复群聊。在群里展开转问进度，可以核对实际送出的问题、中转答复和最终回群内容。点 Jarvis 会话里对应的收发标记，可以查看该次投递获准查看的原文。提到「这个」时，填写愿意分享的话题，或点「填入引用摘句」，编辑后发送。群外转问默认使用已分享给接收方的资料。使用私有资料时，默认分别确认转交和回群。
 
 如果经常这样转问，可以在确认卡里选择「始终允许 Jarvis 经通用助手回复本群」，核对接收成员后再确认。本次和今后同一路径的答复会按授权范围自动转交并回群。仅涉及本地工具时，默认只授权工具结果。勾选「也允许包含私有记忆的回复」可一并授权私有记忆。若当前回复已涉及私有记忆，也可以只批准这一次。可在群详情的「成员与分工」中随时撤销，增减成员后授权自动失效。之前排队的其他转问仍需确认。
@@ -124,9 +134,9 @@ Supergroup 复用 DSH 原生子任务、模型、工具和审批能力。已有 
 
 | 范围 | 当前说明 |
 | --- | --- |
-| 本版本 | `0.7.10`；公开状态与可下载附件以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm](https://www.npmjs.com/package/dsh-botgroup) 为准。 |
-| 插件安装包 | `dsh-botgroup-0.7.10.tgz`；同一 Release 内的固定名 `dsh-bot.tgz` 为同字节别名。 |
-| 适配目标 | **DSH 0.3.0-rc.1**、官方 web-app 和一个 dsh-botgroup 产品包。实测组合见发布说明。 |
+| 本版本 | `0.8.0`；公开状态与可下载附件以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm](https://www.npmjs.com/package/dsh-botgroup) 为准。 |
+| 插件安装包 | `dsh-botgroup-0.8.0.tgz`；同一 Release 内的固定名 `dsh-bot.tgz` 为同字节别名。 |
+| 适配目标 | **DSH 0.3.0-rc.2**、官方 web-app 和一个 dsh-botgroup 产品包。实测组合见发布说明。 |
 | 宿主范围 | 清单声明 `>=0.2.1-rc.2 <0.3.0`，开发基线为 `0.2.1-rc.2`。安装器可能另行筛选预发布版，尚未声明支持 0.3.0 正式版及更高版本。 |
 
 新原生方案不要求替换官方 web-app、安装三项 Client 适配或选择 Bot 模式。此前精确绑定 rc.3 的 `dsh-bot-web-app` 属于旧交付：已启用旧适配的安装须先在副本中迁移为官方组合，保留最新设置和数据。不能同时选择官方与替代 web-app，也不能直接给旧适配添加新版豁免。
@@ -135,7 +145,7 @@ Supergroup 复用 DSH 原生子任务、模型、工具和审批能力。已有 
 
 打开 [DSH 插件社区中的 DSH-Bot](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/)，查看插件介绍、下载入口与 npm 安装信息。安装前核对页面所示版本，并阅读对应 GitHub Release 的兼容说明。
 
-公开 npm 包名为 **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**；产品品牌、插件 ID 与数据目录仍为 DSH-Bot／`dsh-bot`。本版本对应的版本包为 `dsh-botgroup-0.7.10.tgz`。固定下载名 `dsh-bot.tgz` 指向实际 latest 发布的原包，下载后请核对版本。
+公开 npm 包名为 **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**；产品品牌、插件 ID 与数据目录仍为 DSH-Bot／`dsh-bot`。本版本对应的版本包为 `dsh-botgroup-0.8.0.tgz`。固定下载名 `dsh-bot.tgz` 指向实际 latest 发布的原包，下载后请核对版本。
 
 打开对应 [Release](https://github.com/MJ-CJM/DSH-Bot/releases)，阅读它自己的兼容说明，下载插件 tgz 和同一 Release 的校验文件。macOS 校验示例：
 
@@ -147,7 +157,7 @@ shasum -a 256 -c dsh-bot.tgz.sha256
 
 ### 升级与迁移
 
-本版安装和迁移条件见 [0.7.10 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.10/docs/releases/v0.7.10.md)。请用对应包的校验和验证下载，再在已验证的宿主组合中安装。
+本版安装和迁移条件见 [0.8.0 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/docs/releases/v0.8.0.md)。请用对应包的校验和验证下载，再在已验证的宿主组合中安装。
 
 从旧 `dsh-bot` 包迁移时，先停止 Host 并备份完整 profile 和数据，通过原生插件管理移除旧包，再安装 `dsh-botgroup`。启动前检查 profile 的 `cordis.patch.yml`：原 `id: dsh-bot` 覆盖行若带 `name: dsh-bot`，仅改成 `name: dsh-botgroup`，保留 id、config 与 dataDir；没有 name 的行无需新增。不要同时保留两个包依赖或 bundle；自定义包含层／模板中的旧包引用需另行核对。[迁移说明](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7)。
 
@@ -155,7 +165,7 @@ shasum -a 256 -c dsh-bot.tgz.sha256
 
 ## 验证与边界
 
-安装包校验方法和升级验证范围以 [0.7.10 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.7.10/docs/releases/v0.7.10.md) 为准。
+安装包校验方法和升级验证范围以 [0.8.0 发布说明](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/docs/releases/v0.8.0.md) 为准。
 
 真实付费模型的专业质量、外部账号认证、外部 IM 收发及未来宿主自动适配未由这些检查证明。任务依赖本地 Host 运行；当前不提供云端常驻、系统退出后的持续执行或系统／手机推送。不确定的执行结果不会自动重放。
 

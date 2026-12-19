@@ -304,7 +304,7 @@ describe('group model control', () => {
       expect(f.element.querySelector('textarea')?.rows).toBe(1);
       const footer = f.trigger().closest('form')?.lastElementChild;
       expect(Array.from(footer?.querySelectorAll('button') ?? [], item => item.getAttribute('aria-label'))).toEqual([
-        en.ui['groups.addOrCommand'], expect.stringMatching(`^${en.ui['groups.permission']}:`), en.ui['chat.currentDirectory'],
+        en.ui['groups.addOrCommand'], en.ui['groups.replyPicker.current'], expect.stringMatching(`^${en.ui['groups.permission']}:`), en.ui['chat.currentDirectory'],
         f.trigger().getAttribute('aria-label'), en.ui['groups.send'],
       ]);
       expect(footer?.querySelector('button[type="submit"]')?.getAttribute('aria-label')).toBe(en.ui['groups.send']);

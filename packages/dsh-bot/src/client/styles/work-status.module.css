@@ -1,0 +1,20 @@
+.card {
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-block: 8px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+  overflow-wrap: anywhere;
+  max-height: 45vh;
+  overflow: auto;
+}
+.card header,.item { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.card strong,.item > span:first-child { flex: 1; }
+.card small { display: block; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.card article { border-top: 1px solid var(--dsw-alias-border-l3); padding-top: 8px; margin-top: 8px; }
+.card button { background: none; padding: 3px 6px; border: 0; cursor: pointer; color: var(--dsw-alias-state-business-primary); font: inherit; border-radius: 6px; }
+.card button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.item { padding-block: 5px; }

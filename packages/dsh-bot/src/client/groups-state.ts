@@ -1,5 +1,6 @@
 import { supergroupViewSchema, supergroupSendGroupResultSchema } from '../shared/supergroup.js';
 import type {} from '../shared/supergroup-contract.js';
+import type { BotRecord } from '../shared/schema.js';
 import type { MentionBinding } from './group-mentions.js';
 import type { ModelActions } from './model-catalog-state.js';
 import type { Context } from '@deepseek-ai/cordis';
@@ -38,7 +39,7 @@ export interface GroupDraft {
   uploads: Array<{ id: string; name: string; bytes: number; state: 'uploading' | 'uploaded' | 'uploadFailed'; receiptId?: string }>;
   operation?: { signature: string; request: GroupSend };
   checkRoster?: boolean;
-  sending: boolean; error: boolean; errorCode?: 'memory-text-required' | 'mention-not-member' | 'mention-required' | 'message-too-long' | 'followup-ended' | 'relay-topic-required' | 'guest-ambiguous' | 'guest-unavailable' | 'guest-changed' | 'supergroup-conflict' | 'supergroup-unsupported' | 'group-data-blocked' | 'member-limit' | 'membership-changed' | 'send-invalid' | 'send-unavailable' | 'send-denied' | 'send-unsupported' | 'send-not-found' | 'send-failed' | 'conflict' | 'route-unavailable';
+  sending: boolean; error: boolean; errorCode?: 'memory-text-required' | 'mention-not-member' | 'mention-required' | 'message-too-long' | 'followup-ended' | 'relay-topic-required' | 'guest-ambiguous' | 'leader-unavailable' | 'guest-unavailable' | 'guest-changed' | 'supergroup-conflict' | 'supergroup-unsupported' | 'group-data-blocked' | 'member-limit' | 'membership-changed' | 'reply-changed' | 'send-invalid' | 'send-unavailable' | 'send-denied' | 'engine-denied' | 'send-unsupported' | 'send-not-found' | 'send-failed' | 'conflict' | 'route-unavailable';
   errorDiagnostic?: string;
 }
 export class GroupRouteUnavailable extends Error {
@@ -56,9 +57,11 @@ export interface MemberEditPending {
   memberRoles?: Array<{ bot: import('../shared/identity.js').BotKey; role: string }>;
 }
 export interface GroupActions {
+  dispatch?: import('./components/ExternalDispatch.js').DispatchActions;
   /** Outstanding member writes survive modal navigation; released with the plugin session. */
   memberEdits?: Map<string, MemberEditPending>;
-  canAddBot?(bot: import('../shared/schema.js').BotRecord): boolean;
+  readMemberProfile?(bot: BotRecord): Promise<BotRecord>;
+  canAddBot?(bot: BotRecord): boolean;
   /** Keep the originating directory visible if archiving its native session closed the panel. */
   returnAfterDeletion?(group: GroupKey, rootSessionId: string, section: 'groups' | 'recent'): void;
   followUp?: import('./proactive/follow-up-state.js').FollowUpSource;

@@ -1,5 +1,173 @@
 # DSH API 核实记录
 
+## 2026-12-19 · DSH 0.2.1-rc.2 与 0.3.0-rc.4 的旧功能回归
+
+- 只需要工具名或判断工具目录是否为空时，0.2.1 使用 `tools.schemas(agent)`，0.3 使用 `tools.getAll(agent)`。必须传入实际执行的 Agent，读取它所在作用域的工具。目录缺失或读取抛错时直接报错，避免把无法检查的子任务误判为没有工具。旧版执行器投影仍用完整的 schema。
+- 0.3 的子任务中断使用 `subagents.interrupt(childId, { kind: 'ancestor', agent })`。调用没有布尔回执，验收通过子任务请求被取消、并发任务未被中断以及最终回投次数判定。转发消息按 `agent-message` 的 `relay` 来源识别。群成员每一步执行前由插件同步群根会话的审批策略。群轮次空闲和成员投递成功分开核对。
+- 0.2.1 的 `schedule.list({ sessionId })` 已按会话过滤，记录本身不含会话 ID。0.3 创建时分别传入 `timing`、`target` 及调用方，核对 `list().items` 中的目标会话。实测旧版调整触发时间和新版 `schedule.run` 均收到投递，Bot 的日程投影进入 `responded`，随后还能接受人工委派。
+- 0.3 桌面首次挂接工作区时，实测新会话的原始头已是 Bot 预设，但标题事件之前又出现了切回默认助手的 `agent-preset/selected`。在写入绑定和标题之后再次核对。仅带 Bot 创建时间的精确打开可以复用空白主会话恢复，仍核对原始头、现有绑定、活跃身份、输入队列和历史。只传 ID、已有输入或切到了其他预设时保持拒绝。
+- 升级为自动协作群的场景由 `bot_delegate` 发起共享任务，再由 `bot_supergroup` 启动群协作。实测保留原任务 ID 和累计调用次数。定向 `bot_message` 具有单独的接收人范围，不能依赖它授权更多成员阅读私聊内容。
+- 在仓库根设置 `DSH_HOME="$PWD/.dsh-dev"` 和 `DSH_BOT_ARTIFACT` 指向待验收的本地安装包。运行 `node scripts/desktop-compat-runtime.mjs --mock-only` 使用隔离的 Mac 桌面实例。追加 `--cli` 通过 `scripts/dsh` 验证指定的 CLI。两条路径均使用受控模型，按场景独立配置，冷启动复用同一场景的持久化数据。另用已登录 GLM 实测新旧主会话隔离、群默认与成员选模、跨 Bot 执行中补充及完成后拒绝直接唤醒。
+
+## 2026-12-18 · 普通群的回复选择和成员上限
+
+- 群聊输入框复用 DSH 公开的 `Menu`、`Button` 与现有 Bot 头像。菜单勾选项表示这个群保存的默认回复人，按钮预览当前消息的回复人。明确 @、回复成员消息和全员轮次优先，选择回复人不产生隐式 @ 或写入授权。
+- 新增仅 owner 可用的 `dshBot.groups/setReplyMode`，使用 `expectedRevision` 核对群版本。指定成员按群成员 ID 保存。移除该成员后切到仅提及模式，避免广播给其他人。清除选择后恢复群原来的路由规则。发送时先处理幂等重试，再核对 `expectedReplyMode`，避免其他窗口改过设置后误发。
+- 仅提及模式下，未指定对象的普通消息写入群历史即完成，无成员执行、模型调用或执行详情。普通群默认成员上限和单轮上限均为 16，默认成员并发仍为 4。宿主显式配置的较低限制继续生效。自动协作群沿用原有规则和独立上限。
+- 隔离验证使用 DSH 0.3.0-rc.3 Web、打包插件、工作区已安装依赖和本机回环模拟模型。2 人与 16 人群的亮暗主题、窄屏滚动、临时指定、跨窗口恢复和静默发送通过。16 人全员回复后冷启动保留设置与回执，没有重复模型调用。本轮未更新日常客户端或调用线上模型。
+
+## 2026-12-17 · 执行引擎登录核对
+
+- 复用现有执行引擎管理接口和 DSH subprocess。Codex 和 Claude Code 的上次登录核对结果与时间只保留在当前宿主内存中。重新检测和核对其他程序不会主动触发登录检查。切换程序或配置后，原结果不再用于新连接。关闭引擎或重启后需重新核对。用户在终端改变登录状态后，可在页面重新核对。Codex 返回 API key configured 时只标记本机已配置 API 身份，不显示密钥片段，也不推断服务端鉴权通过。
+- Claude Code 2.1.348 的 macOS arm64 原生程序已核验 Apple 开发者签名、版本和 SHA-256。使用真实 CLI 和隔离回环服务验证了 SDK 消息、停止恢复、派工和项目修改。登录检查仅显示本机身份类别，订阅登录不提供 API 权限。上述验证不代表线上模型可访问。
+
+## 2026-12-17 · M14 工作状态与按需汇报
+
+- 只读的 `dshBot/workStatus` 仅允许 owner 调用。以 Bot ID、创建时间和已绑定主会话为边界。原生模型来自 `modelSelection.pending`、Bot 配置或宿主默认值，上次使用读取 `requestHeader().config`。外部引擎只接受同一选择的活动连接及已完成回执，未知值显示未报告。查询不启动 CLI、不恢复会话。
+- 复用原生 Agent 状态、收件箱、Session 状态中的待交互项、`jobs.list`、`subagents.listChildren` 和例行任务投影。群聊按成员归属与加入时间核对投递，派工和群聊已记录的子线程不再计入后台任务。服务不可用时只显示能核实的部分。工作卡片通过 `conversation.chat.node` 注册，概览复用已有轮询调度。
+- 直接查询只在本机展示跨会话状态。模型调用的普通进度工具仅能得到基础运行信息和双方共享回执。由本人点名要求的 `bot_message` 汇报走接收方引擎，工作量只传分类计数，不传私聊、群名、目录、命令、记忆或任务正文。回执不等于原任务验收。下文关于只读回执的旧约束仍适用于普通队友查询。
+- 运行证据按候选包与验收环境单独记录。
+
+## 2026-12-17 · Bot 间交接跟随接收方
+
+- 点名提问、当前进度查询和任务委派复用现有协作工作、消息双向投影、一次性外发授权和回执。接收方使用本机引擎时，Host 以 Bot 代际查找其执行引擎，核对运行程序、账号、模型、权限及 Bot 版本，在独立的只读线程执行一次并等待退出。沿用已选角色和自定义工作指令，不传私聊记录、私人记忆或项目写权限。未核验的自定义 ACP 不参加跨 Bot 协作。
+- 进度证据只来自双方可见的最近协作回执，完成只代表收到回答。已知请求结果仍通过原有只读查询获取。超时、切换、失效或拒绝不自动重发。单纯通知和对已收消息的答复保持原路径。
+- 同一公开 subprocess 接口用于 0.3.0-rc.2 和 rc.3 的本机程序。官方扩展的版本、锁文件及入口完整性校验独立保留。rc.3 隔离宿主的原生子任务以带 senderSessionId 的 agent-message 传入，首块是发送方前缀。隔离测试按父会话识别消息并检查任务正文。
+
+## 2026-12-16 · M12 多引擎资料、停止恢复与普通群
+
+- 沿用现有 DSH owner Remote、subprocess、普通群和记忆服务，不新增宿主私有接口。单次派工继续使用独立权限。外部引擎只得到用户授权的文本，不读取 Bot 文件目录。
+- Qwen Code 和 Goose 的已核验联网连接随 Bot 的模型配置进入普通群，群另行授权。校验覆盖连接 ID、可执行程序、账号、模型选项与 Bot 代际。群独立使用只读文字线程，明确的群或成员模型优先。群不附加私聊资料。撤销后回收相关连接，不能执行一次性派工或项目写入。
+- ACP 停止后进程已销毁。历史投递记录保留，新进程仅恢复不带记忆来源的完整问答。动态记忆重新匹配、确认，固定授权含记忆时需要重新连接。写回使用原有用户复核的私人笔记接口，核对投递凭证和当轮已验证连接的标记，缺少标记的旧记录不给予该权限。
+- 通用 ACP 仅在隔离试聊后提供单独的合成文字检测。检测针对当前程序版本和本次 Host，既不传真实资料也不认证供应商身份。通过后用户可在每次单聊连接时分别选择角色与指令，默认均关闭。不开放历史、记忆、群、联网、项目或委派。替换、禁用或重启后需重新检测。
+- Claude Code 2.1.347 的 Apple Silicon 二进制已核对签名、文件摘要及 SDK 消息协议，仍需有效的受支持模型身份。程序核验不等于账号认证。
+- 测试入口见 [ACP 联网适配测试](../scripts/acp-live.mjs)、[隔离文字测试](../scripts/acp-offline.mjs)和[浏览器验收](../scripts/acp-live-browser.mjs)。前两者需要指定已安装依赖的隔离目录、真实 CLI 或测试程序，使用各自独立的临时目录，测试服务仅监听回环地址。
+
+## 2026-12-16 群聊授权、恢复间距与 Bot 资料来源
+
+- 在 DSH 0.3.0-rc.2 隔离 Web 宿主中，群根恢复走无模型的 setup turn。空的 `turn-process` 后面仍有 `turn-tail`，即使所有 `conversation.chat.turnTail` 的 slot item 都为空，宿主也会给它留 16px 上边距。连续执行 18 次恢复后，相邻群消息间距实测从 8px 增至 296px。现在仅在有群输入框、过程计数全零、相邻收尾插槽为空时消除该边距。插槽继续挂载，插入卡片后恢复原生间距。宿主改变 DOM 标记时需复测此选择器。
+- 群聊授权沿用原生 Modal、Checkbox、Button 和现有 `inspectEngine` 校验。写入只对当轮生效。使用模拟 Codex 传输检查到群成员收到自己的角色和该成员可见的群消息，勾选后才附加自定义工作指令。单次派工仍仅传任务正文。
+- 引擎收到的 `SOUL.md` 和 `AGENTS.md` 分别标识 Bot 的 `persona.prefix` 和 `workInstructions`。标识说明正文来源，不授权读取 Bot 目录。单聊的长期记忆来自 DSH 记忆服务，`MEMORY.md` 及 `memory/` 不随连接发送。动态匹配只附加已确认的记忆片段，首条消息不会再同时携带空列表和匹配列表。
+
+## 2026-12-16 欢迎语预算与已交接的会话资料
+
+- 在 DSH 0.3.0-rc.2 的原生事件中，GLM-5.3-Flash 的一次开场只有推理块，随后收到 `turn/end` 的 `max-tokens`。插件的 `onboardingMaxOutputTokens` 默认值从 256 调至 1024，受已有更低的请求上限约束。沿用原生请求头和每次开场的实际预算回执，兼容过去的 256 回执。超限不重试，用户的下一条消息仍走普通配置。
+- 隔离宿主中，用户抢先发言时，`cancel(..., {keepInbox: true})` 可能把未提交的欢迎语放回队首。插件在 `turn/end` 发布结束后的微任务中，仅移除被用户抢先打断且重新排队的同 ID 欢迎语。同步操作会在会话事件发布期间再次写入收件箱。通过 `node scripts/onboarding-native-runtime.mjs --mock-only` 验证排队、插话和图片均只进入一次，重启不再请求开场。
+- 继续使用原有的 `planChat` 校验。普通追问中的已交接历史和已接收记忆可在「会话资料」查看。首次受限历史、技能说明和新增记忆仍在输入框逐次确认。隔离浏览器验证了 6 轮受限历史的首次确认、后续发送、草稿编辑与新增记忆。
+
+## 2026-12-15 常用 ACP 的单聊配置
+
+- 沿用 0.3.0-rc.2 的 owner Remote、`subprocess` 和会话时间线。宿主 ACP 委派接口没有提供此处需要的跨轮线程、逐次投递许可与停止后的已完成轮次恢复。新增适配只用于单聊，未新增宿主依赖。
+- `acp_connections` 继续保存离线记录。产品标识按连接版本写入已有 `projections` 表。每次 Host 启动重新核对联网授权，产品名和离线试用均不能作为凭据来源证明。账号变更后旧选择失效，刷新时回收旧绑定。
+- Qwen Code 0.29.8 的 ACP 模型选项带协议后缀，Goose 1.63.0 另报 provider 和 mode。两款 CLI 在受限目录中只拿到会话临时令牌。请求由 Host 绑定服务地址和配置来源，重建已授权的文字，拒绝工具调用和重定向。不依靠 ACP 的默认批准模式限制工具。
+- [M9a 逐项验收](acceptance/bot-acp-live-chat-2026-12-15.md)区分 CLI 进程、模型服务和桌面端三层证据。
+
+## 2026-12-15 本机 ACP 管理和原会话
+
+- 复用 `CAPABILITIES_REMOTE`、Host 的 owner principal、公开的 `subprocess.resolveExecutable` / `subprocess.spawn`、主会话 slot 和 DSH 的 Modal。复用已锁定的 ACP SDK。通用连接只注册在 Bot 插件的本机连接表中，不向宿主注册可被其他模型调用的工具。
+- 公开工作区入口可选目录。本次没有确认可选 Host 程序文件的公开接口，改为由用户输入 Host 上的绝对路径。Host 核对可执行文件、所有者、权限、架构、文件标识与内容，参数逐项传入。进程走 macOS 的 `sandbox-exec`，使用受限临时副本。隔离能力属于本次验证过的平台组合，不由 ACP 协议保证。
+- DSH 0.3.0-rc.2 Web Host 实测，存储域 per-record 的键不接受含冒号的连接 ID。表 `acp_connections` 使用裸 UUID 作为键，值和对外契约保留 `acp:<uuid>`。第一次写入 ACP 选择前，在严格校验的 `layout` 表写入 `acp-fence`，旧 v3 解码器拒绝打开。不要通过手删标志降级。回退旧插件需要恢复切换前的完整存储副本。
+- 实测范围和复现命令见[本机 ACP 验收记录](acceptance/bot-acp-engines-2026-12-15.md)。Qwen Code 仅验证到初始化和回收。没有启用云端认证、DSH 凭据转发或真实模型。
+
+## 2026-12-15 本机 CLI 登录和模型
+
+- 0.3.0-rc.2 的桌面 Host 通过公开的 `subprocess.resolveExecutable` 和 `subprocess.spawn` 发现及启动程序。桌面 PATH 缺项时检查常用安装位置，含 nvm。存在多个候选且宿主无法定位时不猜测。会话工作目录通过 `workingDirectory.get(agent.session)` 取得，缺省时保留手选。工作目录提示不授予文件访问权。
+- OpenCode 2.5.1 由官方 CLI 自行打开本机数据库，通过 `auth list --format json --standalone` 核对连接，使用 ACP 的会话选项选择模型。CLI 负责本地持久化。DSH 不读取数据库内容，不把登录凭据传给 Client。Claude Code 通过禁网的 `auth status --json` 区分订阅与未登录，SDK 仅放行支持的 API 身份。
+- [本机 CLI 验收](acceptance/cli-profile-2026-12-15.md) 继续验证下方隔离版的未完成项，分别列出真实服务、模拟模型和桌面结果。
+
+## 2026-12-15 多引擎隔离接入
+
+- 目标宿主为 macOS arm64 上的 0.3.0-rc.2。继续使用公开的 `pluginPackages.resolution`、`subprocess.spawn`、`waitForExit`、`subagents.registerProvider` 和 `startActivation`。开发依赖原有 DSH 锁定版本保持不变。官方 `@deepseek-ai/dsh-subagent-claude-code` 和 `@deepseek-ai/dsh-subagent-acp` 以单次激活为边界。持续追问由 Bot 持有的独立连接处理，不能从一次派工回执恢复。
+- 新增运行依赖 `@agentclientprotocol/sdk@1.4.0` 和 `@anthropic-ai/claude-agent-sdk@0.3.263`。仅在连接时动态加载。前者使用 ClientSideConnection、ndJsonStream、initialize、newSession、setSessionConfigOption、prompt 和 cancel。后者使用 query、异步输入、spawnClaudeCodeProcess、accountInfo、interrupt 和 close。SDK 的中止确认与当前响应流结尾都要等到，超时则回收连接。
+- 在隔离脚本中用 0.3.0-rc.2 的 LocalSubprocessRuntime 托管真实 CLI，指向仅本机可达的模拟 Anthropic 服务。核实了环境覆盖、双向管道、终态、临时目录以及两款官方 Provider 的启动与结果协议。ACP 的 session/new 还会传入 Provider 收到的 cwd，必须在 Provider 启动前分配临时工作目录，仅替换子进程 cwd 会导致握手失败。详见[多引擎验收记录](acceptance/bot-multi-engine-2026-12-15.md)。
+- 认证边界仅核对独立凭据的指纹和客户端报告的来源。未验证线上账户有效性、余额、套餐权益或外部服务的数据留存。没有将 CLI 订阅登录转给 SDK，也没有从模型文本推断用量。
+
+## 2026-12-14 Bot 资料与逐轮交接
+
+- 查看锁定依赖公开声明中的 `systemPrompt.context`、`AssembleContext` 和 Agent 上下文。回调可取得作用域、取消信号和 Agent，但无法凭这些信息可靠地区分一次用户提交、重试、摘要与后台请求。保留原生角色及记忆注入。切回使用公开的 `conversation.input.for(scope)`、`state.getSnapshot()` 和 `setDraft`，只拼入已确认的逐行引用。没有安装全局上下文钩子。该结论是接口核对，未对所有后台请求作运行证明。
+- 在隔离目录使用 Codex 0.153.4 的 `app-server generate-json-schema`，稳定版 v2 的 `ThreadStartParams` 有 `developerInstructions`，未见其与 `TurnStartParams` 提供本方案所需的稳定动态工具注册契约。没有启用实验协议、全局 MCP 或额外授权。Host 复用本地记忆查询、保存及 Bot 技能文件读取，逐轮仍经过一次 `turn/start`。将对应请求的启动确认或匹配的终态作为接收证据。该证据不能说明模型采用了资料。
+- 新增的是插件自身的 capabilities 操作 `planChat`、`rememberChat` 和 `sendChat.planId`、`closeChat.bringBack`。预览原文仅供当前所有者核对，不进入跨窗口通知或长期的主会话状态缓存。记录授权版本、回执和数量，历史输出本身仍可能含有已授权内容。收回版本会阻止继续使用相关线程，已经交付的文字无法从外部召回。
+- [三版隔离宿主、浏览器和线程退出验证](acceptance/bot-unified-context-2026-12-14.md)。测试适配器只替代 Codex 打开、验证、发送以及 DSH 模型，复用真实 Host、Remote、原生会话、记忆服务和插件时间线。另做进程退出压力测试，未调用在线模型。
+
+## 2026-12-14 Bot 主会话委派与 Codex 用量
+
+### 入口和授权
+
+- DSH 主会话在启用外部委派、Bot 允许 Codex 且工具策略允许时注册 `bot_dispatch_agent`。模型可请求一次代码任务。用户在当前会话中先选项目目录，再发自然语言请求，例如“请独立复核这个工程里分页边界的处理，再告诉我你的判断”。是否发起委派取决于模型。以“让 Codex”开头的现有显式指令仍走手动派工卡，直接选 Codex 主会话仍走持续线程。
+- 使用 `@deepseek-ai/dsh-tools` 的 `defineTool` 和 Agent 作用域注册。按实际绑定的主会话和本轮唯一人类输入核验，排除原生环境提示和经事件核实的换目录通知。嵌套调用、子会话、群成员执行和定时触发不获得这项授权。默认共享 Bots 根目录和插件数据目录不可用作自动委派项目。
+- 预览、确认、停止复用所有者 Remote 和现有数据出口。默认逐次确认，关闭预览即取消。确认时可选择临时只读，限同一活跃会话、Bot 代际、目录身份与版本、工具和数据策略、执行器绑定，仅能原样发送本轮用户文本。授权按 `memoryGrantTtlMs` 到期，默认 5 分钟，可在引擎菜单撤销。模型改写和项目写入始终另行确认，写入还要求原生目录可写。
+- 主会话用异步工具结果继续本轮推理。官方执行器使用 `subagents.startActivation` 的 `delivery: 'caller'`，只交付已批准的任务，避免再由父会话收到第二份自动通知。工具输出标记为外部非可信文本，限制在 `maxTaskChars`，原始回执保留在任务历史。等待确认和结果期间释放 Bot 队列。
+- 隔离 DSH 0.3.0-rc.1 实测使用本地模型适配器、官方 Codex 执行器和回环 Responses 服务。一次确认产生一次请求，包含所选项目和批准的任务，不含父会话测试标记。原会话收到工具结果后继续生成回复。未使用真实账号或付费模型。
+
+### 统计口径
+
+- Codex 主会话和普通群成员的持续线程、当次执行从 app-server 的 `thread/tokenUsage/updated` 读取。只接受对应线程并匹配已确认回合，按累计值差分。分开记录未缓存输入、缓存读取、缓存写入和输出。推理已计入输出，上下文取 `last.totalTokens`，不累计。缺报后先重建基线，不把缺口转嫁给下一轮。
+- 隔离 Codex 0.153.4 app-server 连接回环模型服务，两轮原始累计为 76、152，记录增量为 76、76。群统计和额度管家按成员交付汇总，不向群暴露 Codex 子会话或账号。官方单次派工 provider 不返回 token 明细，历史缺报也不估算。统计窗口列出已报告次数与总次数。
+- 仅当前绑定的 Codex 主会话可从引擎菜单手动查询 `account/rateLimits/read`。展示使用百分比、窗口和重置时间，账号额度不写入回执。该路径使用模拟 RPC 检查账号变化和字段过滤，未验证线上额度。
+
+## 2026-12-14 桌面端恢复研究员会话
+
+0.3.0-rc.1 桌面端恢复已打开的会话时，曾出现主聊引擎与协作卡片首次读取失败，手动刷新或重新进入后恢复。主聊仅对首次后台 `list`、协作卡片仅对首次 `forSession` 请求失败补读，间隔 750 毫秒，最多两次。卡片共用一个定时器。成功、取消订阅或卸载即清理，身份或会话不匹配仍立即拒绝。发送、确认、停止和切换引擎都不自动重试。
+
+## 2026-12-13 DSH 0.3.0-rc.1 的 Codex 执行器
+
+- 通过 `pluginPackages.resolution` 中安装范围的 `@deepseek-ai/dsh-subagent` 版本选择绑定。0.3.0-rc.1 的官方 `@deepseek-ai/dsh-subagent-codex` 入口已变化，按版本和执行器配对核对本地包、锁文件中的 npm 完整性与入口 SHA-256。旧版插件、未核实的执行器和同名注册均不能替代它。0.2.1-rc.2、0.2.2-rc.5 保留各自绑定。
+- 单次派工仍由独立作用域内的官方 provider 启动。主聊复用绑定对应的 Codex app-server 线程，使用宿主的 subprocess 服务。此次核实的组合为执行器和 SDK 协议包 0.3.0-rc.1、Codex 0.153.4。没有放开 Claude Code 在 0.3 上的绑定。
+- 隔离 Web 宿主实测。普通 DSH 模型使用本地测试适配器，Codex 使用真实登录。单次派工从临时文件读出的随机值与卡片一致，下一轮普通聊天未自动携带结果。主聊同一线程两轮复述随机标记，第三轮停止，第四轮修复分页并回传测试结果。单一时间线有四个不同回合，独立复跑四项测试通过。
+- `scripts/external-dispatch-binding.mjs` 的 `races` 仅替换执行入口计数，验证同名替换、热重载、重复确认和未授权调用。`chat` 的独立引用来源为测试数据，主聊仍是真实 Codex。`live` 配合 `scripts/external-dispatch-live-ui.mjs --codex-only` 或 `scripts/external-main-chat-project-ui.mjs` 验证真实 UI。测试复用本机 Codex 登录，DSH 数据与日常客户端隔离。
+
+## 2026-12-13 合并 0.7.10 后的会话状态读取
+
+DSH 0.2.1-rc.2 在 `uiSession` 上提供 `sessionStatus`。0.3.0-rc.1 将它拆成独立的 Cordis 服务 `uiSession.sessionStatus`。直接通过父服务读取会使功能分支在激活时抛出 `cannot get property "uiSession.sessionStatus" without inject`，导致 Bots 入口消失。工作概览和后台子任务现在共用 [sessionStatusStore](../packages/dsh-bot/src/client/session-status.ts)，优先用公开的 `ctx.get` 获取独立服务，旧版才读父服务已有的属性。全局页继续用 `useSessionStatus`。缺少状态来源时不推断待处理数为零。
+
+在两个版本的隔离 Web 宿主运行 `scripts/bot-work-review-native.mjs`，分别通过 9 个检查点。覆盖激活后打开 Bots、回到同一条审批、替换审批、原会话提问与回答、清空待处理。使用本地测试适配器。该结果不覆盖 0.3 版外部编码执行器的注册来源和真实调用。
+
+## 可选的群 Leader 路由（2026-12-17）
+
+普通群沿用 group create/edit 和现有成员校验。Leader 模式在自然群记录上额外保存一名成员的 Bot ID 与创建时间，切换回自然模式时显式清空。未设置额外回复偏好时，普通用户消息和引用追问交给该成员。显式指定成员的消息直达，群外转问、记忆专用请求与自动协作仍保留各自的准入检查。已开始的任务固定本轮的 Leader，修改设置只影响后续任务。
+
+复用 `group_message`、群任务调度器、已发布副本检查和回复审核。普通 Leader 派发后，宿主在成员结束时安排一次汇总。对下述启用了监督的群，Leader 先获得阶段检查机会，可以安排下一阶段。待审核结果只在批准后参与汇总。迟到的审批可解锁尚未启动的后继任务，最终汇总与审核恢复均不能重复启动已派任务。派发和成员报告仍属于该群，默认折叠到「协作过程」，不改变读者权限。
+
+## A2H 监督、任务记录和专属技能（2026-12-19）
+
+- `selfSkillBotIds` 默认 `[]`。自然群选定的 Leader 在名单中时，启用多阶段监督和任务计划。每名执行成员也应分别加入名单才能产生专属检索回执。若缺少放行回执，计划不会把该步骤视作已提交。来宾、自动协作、记忆专用轮次和主动跟进不会因此获得群内派发权。
+- `groupLeaderStallNoticeMs` 默认 `180000`，`0` 关闭提醒。宿主按执行事件时间检查活动，不解析成员私有正文。工作尚在运行时只发检查通知。已知失败和延迟检查分别用稳定的投递标识去重，任务停止时清理定时器。原有 `groupMaxContinuations`、并发与超时限制仍然适用。
+- 现有 `group_message` 增加首轮 `classify-task` 和受监督 Leader 的 `plan`。步骤字段见 `src/shared/task-plan.ts`。当某步要求独立证明时，普通回执只能到达 `review`。只读工具 `bot_task_status` 校验活动会话、投递、成员版本和调用者。它不接受任意任务 ID。
+- 所有者接口 `dshBot.groups/taskDetails` 与 `dshBot.groups/adjustTask` 复用群身份和版本校验。前者按需读取宿主 `sessionPersistence` 的会话头与调用回执，核对父会话和预设后统计。后者只改本地归属索引，不能通过合并或拆分授予执行权。新增的 `dsh_bot_task_records` 通过 `storageDomain` 管理，群删除时清理相应索引。
+- `dshBot.capabilities/request` 增加仅所有者可用的 `ownedSkills` 和 `previewSkill`。前者列出当前 Bot 的技能摘要，后者按名读取。访问前后核对 Bot 创建时间。普通文件走受管目录，隔离 Bot 只从 `a2h-skill-vault-v1` 读已签名的启用版本。预览不能修改或启用技能。原生受管会话通过 `agent/pre-step`、工具守卫与 `llm/stream` 核验执行前检查，投递时再消费当次许可。
+- 合并 0.8.0 时保留了上游外部线程的独立确认流程。群内专属技能检查依赖原生工作会话，选择不具备该回执能力的外部线程会在接单前拒绝，不会静默切换执行引擎。群 Leader 的审批与主会话 `supergroup.leaderDispatch` 配置互不替代。
+
+以下是插件配置片段。用当前工作区真实存在的 Bot ID 替换示例值，在群的协作规则中另选 Leader。专属执行环境的子进程隔离依赖 macOS 的 `sandbox-exec`，其他平台会拒绝无法隔离的子进程。
+
+```yaml
+- id: dsh-bot
+  config:
+    selfSkillBotIds: [team-lead, ui-worker, logic-worker, integration-worker]
+    groupLeaderStallNoticeMs: 180000
+```
+
+## 群聊任务目录（2026-12-17）
+
+群聊输入框用宿主提供的 `react-dom.createPortal` 把任务目录放到当前会话的 `data-conversation-content` 下，核对 `data-conversation-session` 后才挂载。只在普通群聊且开启任务导航时隐藏同一会话中的原生轮次刻度。切回全部轮次或卸载时恢复。使用公开的群视图、群消息分页和 `sessions.binding(id).session.loadThrough(seq)` 加载历史。任务以群代际、输入消息 ID、轮次 ID 与原始位置定位。目录仅从已发布的人类提问生成预览，子会话与待确认回复不参与。未更改历史数据或任务权限。
+
+## A2H 群成员在旧记忆恢复后的工作区工具
+
+群内用 `group_message` 请求另一名成员执行任务时，DSH 会为该成员启动子会话。上游 0.7.10 会核查整个群的读者列表。旧版 A2H 曾为私有记忆保存 `contextRecovery`，即便相关 Bot 只在群内旁听，也会导致其他成员的独立任务无法使用工作区工具。
+
+仅在所有保留的停用记录均已完成上下文恢复、群内执行者的子会话在恢复之后新建且没有继承历史时，按实际执行者检查私有记忆归属。仍逐次校验输入副本、成员身份、读取记录、工具定义和原生调用。涉及被停用记忆的执行者、外部访客和旧会话不适用这条规则。工作区结果继续使用群回复审核。
+
+合并前，在 DSH 0.2.2-rc.5 隔离 Host 用模拟模型和九名成员验证了 Leader 发出请求，成员执行 bash、glob、write、read、edit，最后由群回复审核保留结果。文件写入与编辑在临时工作区完成。未调用真实模型。
+
+## 忘记后恢复主会话的成员工具
+
+恢复上下文后，原始会话历史仍受保护。当前会话真实注册的成员工具可以列出公开的 Bot 目录，也可以处理用户在本轮明确点名的单人问答。后者复用 Supergroup 的原生派发，发送内容由宿主从当前用户消息提取，沿用原有收件人、资料和防重检查。通用文件、Shell、转发旧私聊、通知和插队仍走原有权限边界。未验证所有权的模型请求和仍在恢复的会话仍会被拒绝。
+
+## A2H 项目构建和模拟器验收
+
+- `supergroup.leaderHarmony` 是本地 owner 配置。它绑定共享工作区内的一个工程、DevEco 工具路径、Bot 身份以及可选的本机 HDC 目标和页面断言。专用工具只在实际派发任务的回合中注册到授权成员，本次目标须包含工程名。设备动作还要求本轮选择设备验证。
+- 复用原生 `ctx.subprocess.spawn`、Agent 工具注册和 scoped collaboration 生命周期。宿主在 macOS 独立目录内快照工程，收敛环境变量，使用 `sandbox-exec` 限制文件和网络，调用 DevEco 已安装的 Hvigor。只返回经核对的调试 HAP 和构建记录。
+- 设备步骤使用固定的本地 HDC 目标和应用标识。收取控件树与截图前后都核对前台进程。点击只来自当前应用里匹配预配置选择器的单个控件。每项有独立回执，失败保持失败。通用 Shell、安装新增依赖的网络、发布签名和上架由其他流程处理。
+
 ## 2026-12-13 记忆清理期间的后台请求与子代理目录
 
 - 0.3.0-rc.1 的主循环使用 `isAgentLoopRequest`。Timeline 的 `purpose=timeline-report` 另走 `llm/stream`，`plugin:timeline/request` 的 v1 记录只保留请求尾部及 `contextSeq`、`prefixLength`。插件只保存本次已准入的主请求坐标，按同一 Agent、会话、代次、路由和仍可见的消息逐一比对，在发出前复核并消费记录。汇总与格式重试可能没有历史前缀。新一步开始前已登记的汇总允许交叉完成，不能借旧记录补发。遇到历史擦除、已失效来源或取消仍阻断。辅助请求不产生工具授权，也不替换前台步骤凭据。
@@ -37,6 +205,14 @@ DSH 的执行权限管理工具调用和工作目录访问。群外 Bot、受托
 在隔离的官方 `0.2.2-rc.5` 宿主中，`@deepseek-ai/dsh-subagent/remote` 的 `subagents.interruptByUser(childSessionId)` 和 `prompt({ childSessionId, requestId, delivery, content })` 按子会话寻址。`0.2.1-rc.2` 仍用 `interruptByParent(childSessionId, parentSessionId, 'continuable')`，补充内容还要传 `parentSessionId` 和 `mode`。操作前复核 Bot 主会话、子会话归属及可继续状态，按已挂载的方法选择一次协议。拒绝后不切换协议重试。新版已用同一父会话下的两个子任务验证定向排队与中止。
 
 首次收信时，宿主可能在 `agent/pre-step` 写入读取回执前索取工具目录。仅在核对空白主会话或已验证的收发记录后提供相应目录，工具执行仍逐次鉴权。纯展示消息必须匹配当前待处理消息的身份和内容摘要，且不能混入其他输入。该步骤只登记空读取并在本地结束，不向模型发送，也不替用户授权后续请求。
+
+## 2026-12-12 研究员主聊的回执、草稿和旧会话
+
+- 在已注册的原生命令返回预期 `commandId` 后，Host 还要等 `ctx.sessions.flush(agent.session)` 返回真。没有持久化监听者或持久化失败时中止派工，保留草稿。客户端核对只用查询操作。主聊替换和派工在同一个 Bot 代内串行判定，仍使用宿主的主聊创建和持久化接口。
+- 在 rc.2 和 rc.5 的隔离 Web 客户端，插件用公开的 `sessions.binding(sessionId).ctx` 找到当前会话，再通过 `conversation.input.for(scope)` 读取输入状态并调用 `setDraft`。只有用户二次确认时才把选段写入 DSH 输入框，保留原有同目标草稿。取消时保持原文。这个调用本身不会提交消息。DSH 原生稿件中的副本由用户管理。
+- 以下是插件自己的 owner Remote 扩展。历史消息先通过 `dispatchOwner` 将会话和命令或消息引用对应到原 Bot 代，再用 `dispatch.list` 读取该会话的已授权只读投影。分页参数 `visible`、`cursor` 和 `known` 只影响返回范围，不授予权限。未变的页省略正文。旧调用方不传分页参数时仍返回完整的授权列表。
+- 当前会话的时间线、输入区和派工卡共享同一订阅。浏览器同源窗口间用 `BroadcastChannel` 发送无内容的失效通知，收到后清空再读。Host 侧变动也会在轮询时重新检查。后台页可能受宿主节流。卸载时通过 `ctx.effect` 释放订阅和通道。
+- 继续使用 `llm/stream` 扩展点。只在已验证的主聊识别纯文本、单一用户来源的明确状态问题，按执行器授权、Bot 代、当前会话和记忆版本读取本地回执。回复仅给出时间、任务类型和记录状态。详情见[本轮验证](verification/main-chat-hardening.md)。
 
 ## 2026-12-10 Bots 工作区的原生「新会话」（#90）
 
@@ -172,6 +348,7 @@ rc.2 `sessionController.inspect(id).events` 与 rc.3 `sessionController.events({
 
 ## Supergroup 任务内自动协作（2026-11-13）
 
+- Leader 的工作区文件派发使用 0.2.2 的公开 `sandboxPolicy.registerWritableRoot(session, directory)`，仅为本次受控子会话登记指定目录。运行时验证精确工作区、子会话和原生工具归属，并在退出时撤销登记。`working-directory` 是原生目录变更通知，不授予派发权限。
 - 复用公开 `subagents.getProvider('spawn')`／`startActivation`，核对 `inheritsParentContext=false`、`agentPreset`／`depthLimit`／`prepareContinuable` 能力；`delivery: 'caller'` 将结果返回调用者，不自动写对端私人主聊。每次 activation 的深度按已授权读者与成员预算计算，不修改全局 groupMaxDepth。
 - 原生子执行继承发起任务的 workspace／sandbox 边界、初始审批为 never。Bot preset 通过精确 childId／parent／preset／身份 reservation 识别干净任务，跳过本插件私有记忆、群回忆和 connector 自动注入；人格、原生运行上下文和技能目录仍由宿主保留。
 - `agent/request` 在实际每次模型请求前计入既有工作预算。群的回调从 Groups 队列外进入同一工作计数，不新建调度域；Messaging 仅串行 native 接纳，不持目标队列等待结果或主聊 idle。
@@ -567,6 +744,8 @@ CLI rc.3 Web 夹具 READY；Chromium MachPort 拒绝，8 组截图均 FAIL(envir
 
 
 ## DP B4-rework：清理后放行与真实 Web 验收（2026-10-25）
+
+记忆处于「仅停止使用」时，群聊可将所有者的新纯文字消息通过公开 `LlmRuntime.stream` 作为单次请求发送，用 `BlockAssembler` 读取正常完成的文本。请求由 Host 按当前群身份与遗忘 epoch 核验，使用经核对的原生群输入和既有发布账本。该路径没有 Agent、工具、附件或历史消息，成员或清理状态变化时重新核验。
 
 完整结果见 [B4 返工报告](deepening/B4-rework.md)。以下覆盖 B4 初轮的“所有路径始终阻断”。
 
@@ -2281,6 +2460,57 @@ PR #69 复审补充：原生 `ToolBash` 可在工具 body 内请求沙箱提权�
 
 上面两项的新测试在 `88a294d` 上失败（已实测）。
 
+### Bot 资料工作台的配置来源
+
+Host 的 `dshBot.capabilities/request` 增加 `workspace` 只读动作，以 Bot ID 和创建时间定位。它从 `agentDefaultModel.currentSelection()` 读取宿主默认模型，从现有主聊绑定及已加载的 `sessions.get()` 读取会话。会话优先展示 `sessionProjections.stateOf(session, 'modelSelection').pending`；缺省时以 `session.requestHeader()?.config` 标出上次实际使用的模型。离线且未加载的会话显示未知。该动作复用根指令元数据检测，只返回共享根、文件存在状态和 Bot 个人目录的预期位置。查看资料不会创建目录、唤醒 Agent 或读取记忆正文。
+
+### Bot 文件页（一期修订）
+
+Bot 自有文件通过现有 `dshBot.capabilities/request` 的 `files` 动作访问。Client 使用锁定版本的公开右栏 slot、`FileTypeIcon` 和插件现有的主题、导航、变化订阅。原生 `uiWorkspace.listDirectory` 按 Host 路径列目录，无法表达 Bot 代际、角色写回或受管记忆的版本校验。插件据此提供仅接受五个根文件及规定主题路径的编辑器。桌面宽窗将编辑器停靠在主聊旁，小窗就地切换，底层会话保持挂载。
+
+Host 从 Remote 的 `ctx.invocation.peer.principal` 校验 owner，在注册表队列内核验 Bot 代际。角色修改复用原注册表更新，显式纳入索引的事实通过已有 `MemoryManagement` 及原生上下文提供器读写。磁盘索引保存主题路径和受管 ID，事实正文依当前读取权限解析。验证见[一期 Bot 文件页](verification/bot-files-workspace.md)。
+
+同一 Remote 的 `fileLocations` 动作供删除确认读取本代已存在的私人工作目录和文件资料目录。Host 在注册表队列内检查 Bot 身份、创建时间和磁盘归属标记。未创建的目录返回空值。查询路径不会创建目录或读取笔记。文件页旧根笔记的一次性迁移在文件服务内完成，受管事实继续使用 `dsh_bot_memory` 的授权、修订和遗忘接口。
+
+**AGENTS.md 自定义工作指令。** 文件页用 `section: 'workInstructions'` 和当前文件摘要、Bot 版本提交纯文本，自动生成的配置说明单独展示。Host 将已提交的规则保存在 Bot 注册记录，再同步到该代的资料目录。旧 Bot 的可选字段缺省为空。保存后的主聊使用原有原生 persona slot，在下一次组装时通过公开的 `systemPrompt.variable` 插入文字，普通和 complete 角色都支持。其中的 `{{ticket_id}}` 等模板示例按原文传递。仅在当前 Agent 与持久主聊绑定、Bot ID 和创建代际吻合时读取。规则清空后下一轮停止注入，已发出的模型请求保留当时的内容。
+
+### 2a 单次外部派工的接收方与回执
+
+在隔离 Web Profile 分别安装了与宿主匹配的官方 Claude Code、Codex 扩展。两个版本都通过公开的 `registerProvider`、`getProvider` 登记和取回对象。rc.2 还能通过 `list()` 枚举注册名，rc.5 对已知名称逐项查询。两个版本均实测了卸载原注册后以同名新对象注册。包已经安装仍然可以发生对象替换。公开的注册事件只携带 provider，对象合同提供名称、能力、是否继承父上下文等字段。两个官方包的公共入口均导出插件配置与 apply，未提供可将当前注册对象绑定到包、版本和配置代际的回执。当前生产连接目录将这两种注册标为「已登记 · 来源待核实」。
+
+`sessionController.resolveAgent(sessionId)` 在两个隔离宿主均可取得准确父 Agent，获取本身为零模型调用。对受管派工使用现有双布局的 `startActivation`，传准确父级、独立正文、目录与 `delivery: 'caller'`。按原生 stopReason 收尾，子任务输出仅存于插件回执。两个宿主实测，测试 provider 产生的标记可在主聊任务栏展开，下一次正常主聊的模拟模型请求不含该标记。完整边界见[单次派工验收](verification/external-dispatch-slice1.md)。
+
+### 2a 官方执行器的注册绑定
+
+rc.2 与 rc.5 的公开 `pluginPackages.resolution` 都提供活动 Profile、已声明包以及安装范围的子代理版本。连接器只从该 Profile 的安装目录解析匹配版本的官方包公开入口，核对发布包完整性记录与入口摘要，再使用 `ctx.isolate('subagents')` 挂载。官方插件每次应用都在自己的 Cordis 生命周期中交出实际 provider 对象；卸载时撤回该代，重新挂载取得新代。普通全局同名登记仍只提供发现信息。
+
+受管启动继续使用原生 `startActivation` 与 `delivery: 'caller'`。每项已批准操作有独立的临时转发注册。原生按名查找时仅携带操作号，在两版均能保留 Node 异步调用上下文。转发入口重核准确父 Agent、Bot 配置、加载代际、目录归属、完整正文、有效期与取消，然后直接调用所持对象。注册退出或未经转发的回执均会被拒绝。隔离验收与产品限制见[2a 执行器绑定验收](verification/external-dispatch-provider-binding.md)。
+
+### 2a 在主聊按次确认 Codex 文件权限
+
+在 0.2.1-rc.2 和 0.2.2-rc.5 中，官方 Codex 子代理的 `never` 只指定审批策略。插件在已核实的扩展子作用域隔离公开的 `subprocess` 服务，将官方包的启动请求转交原宿主；仅对本次获准进程追加 Codex 原生沙箱参数。默认使用 `read-only`，勾选允许修改后使用 `workspace-write`，清除额外写入根并关闭任务命令的网络访问。任务、权限、目录及原消息标识一起进入一次性授权快照。旧回执缺少权限字段时沿用原记录。
+
+Bot 主会话使用公开的 `llm/stream` 和 `conversation.chat.node` 处理用户显式发给 Codex 的单段文字。主聊显示本地确认说明，客户端在对应消息下挂载派工卡；真正执行沿用所有者 Remote。回执归属原消息，另一个主聊轮次的模型输入继续排除外部结果。实测见[执行器绑定与改码验收](verification/external-dispatch-provider-binding.md)。
+
+### Codex 持续主聊（2b）
+
+`conversation.composer` 的 chain selector 可按 sessionId 接管指定窗口的输入区，原生 pendingInteraction 优先。宿主通过公开的 `ctx.subprocess.spawn` 和 DSH 官方 Codex 扩展依赖的 `@deepseek-ai/dsh-sdk-protocol` 包入口运行 Codex app-server。先核对账号、实际 sandbox、项目指令和 MCP 清单，再使用同一 thread 的 turn/start、turn/interrupt 与 turn/completed。官方 2a 的 SubagentProvider 继续用于单项任务。[持续主聊验收](verification/codex-main-chat.md)
+
+### 个人 Bot 主聊的原生时间线（2026-12-11）
+
+DSH 的公开 `commands.register` 与 `commands.execute(agent, line, [], signal)` 可在指定 Agent 的 Session 中生成 log-only 的 `command/run`、`command/done`。注册设置 `recordInput: false`；日志中只有宿主命令 ID 及将完成事件关联回同一命令的标记。Bot 输入、角色和执行器输出只留在已有受保护的存储域。Host 在同一进程验证此次调度的 Agent、操作号、信号及 handler 返回的宿主命令 ID，随后通过公开的 `ctx.sessions.flush` 持久化。手动输入同名命令不能执行或复用已确认操作。[Host 注册与投影](../packages/dsh-bot/src/host/external-dispatch/timeline.ts)
+
+在 0.2.1-rc.2 和 0.2.2-rc.5，仅替换 `conversation.chat.commandview` 时，只有命令的空白会话仍会显示欢迎页。因此 Client 按本插件的准确命令名及完成标记，使用 `uiConversation.events.register` claim 当前 chat target，成对建立独立 kind 的 `conversation.chat.node`。节点按原生事件序号定位，仅以服务端返回的 command ID、当前 Bot 代、主聊和获授权回执取正文。真实隔离宿主均验证 DSH、Codex、DSH 三轮同一个滚动区域、单次受理和浏览器刷新保持顺序；空白会话的专属节点可在无模型 surface 的条件下离开欢迎页。[Client 时间线](../packages/dsh-bot/src/client/main-chat-timeline.tsx) · [真实混合时间线 UI 检查](../scripts/external-main-chat-timeline-ui.mjs)
+
+升级前 2b 回执缺少原生锚点，原主聊的「此前的 Codex 对话」为仅所有者可读的旧记录入口。两版隔离宿主均验证跨代、跨主聊、单次派工和未完成锚定的新格式记录不会出现在旧视图中，打开与刷新没有外部执行。对合成旧记录执行真实的记忆遗忘后，存储域已清除 `sentText` 和 `output`，已打开的对话框随受保护读模型刷新而移除正文。[历史兼容与遗忘验证](../scripts/external-main-chat-history-ui.mjs)
+
+## 2026-12-13　M0 / M1 工作概览与执行回执
+
+- 本插件沿用 owner 的 `dshBot.capabilities.request`，增加严格校验的 `dispatchSummary`。只读投影按 Bot 代、执行器授权、主聊绑定和记忆 epoch 限定范围。按 ID 精查必须附 Bot 代。窗口默认 30 条，摘要版本变化时放弃旧游标。它不调用原始 `list`、不刷新连接、不回传模型输入、输出、目录或执行凭据。群队列的 `exportPendingCount` 缺失表示无法核实，返回 0 才表示确认没有待处理项。
+- DSH 客户端全局页复用 `useSessionStatus`，右栏读 `uiSession.sessionStatus`。只将已归属的 `pendingInteraction` 投影成一个待答会话。公开状态不保证具体问题数量，用户在原生控件决策。隔离测试通过真实 `approval.request` 与 `userQuestions.ask` 构造原生待答，产品汇总不主动调用它们。
+- 右栏复用同代 Bot 原有的主动工作首屏，跟进、工单、原生交互和外部回执可独立降级。原派工表单首次打开时才挂载。跳转先重读授权摘要，按 Bot 代、会话、回执 ID 和原控件的 ref 匹配。冷历史复用已有 `id:` 可见窗口。没有已挂载的消息时只能回会话核对来源和时间。
+- 两版宿主在原生群成员子会话仍归 subagent 路由所有时，普通 `sessionController.resolveAgent` 会返回 `session/agent-busy`。保持提交前拒绝。仅对已验证的非原生群输入投影排除历史接管，保留原读回执和副本清理。不可仅按名称前缀跳过历史，也不可用再发一条消息唤醒 worker。实测范围见[本批验收](verification/bot-work-review-m01.md)。
+
 ### Bot 工作区内的原生子任务
 
 同一 Bot 新建的工作区子任务复用父会话和子会话原生工具定义的交集。文件、搜索、命令和作业的参数、路径解析、错误及沙箱判定交给 DSH。子任务保留原生的 `never` 审批策略。宿主可以在只读模式展示写入工具，具体写入由宿主拒绝。Bot 禁用项、跨主体通信和私有记忆准入仍然独立校验。
@@ -2331,3 +2561,58 @@ DSH 0.3.0-rc.1 在恢复会话或工具运行环境重置时，可能在 `agent/
 群成员向访客转问时，成员回群的结果可能同时引用原问题的群副本和访客的私有记忆。记忆的来源会话只说明出处。只有在两段 worker 的投递记录、已消费的授权、原群受众、版本引用和副本都核对一致后，才允许将已结束的回群结果作为独立的历史投递处理。该检查只返回布尔值，不会授予新的读写或分享权限。
 
 旧版私聊曾把原生目录或后台任务通知标成未知来源。仅在转问访客自己的工作时，按绑定、创建时间、预设、归档状态、清理范围及读取预算检查同一份主会话。没有活跃 Agent 时使用公开的 sessionPersistence 只读接口和原生 Session 快照。按原始事件、收件箱和工具回执逐一核实，关闭读取句柄后再次确认绑定和版本。没有证据时省略活动信息，不启动 Agent 或消费队列。只向被问的 Bot 提供完成时间与活动类别，向其他 Bot 或群分享仍须符合各自的授权范围。
+
+### 主会话引擎、群任务与时间线报告（2026-12-14）
+
+- 主会话候选来自绑定 Agent 的 `session.snapshotEvents()` 和 `session.surface.nodes`，只取有可见问答且正常结束的完整轮次。原生时间线锚点和外部回执用于还原相同 Bot、相同代和相同会话的 Codex 轮次。上下文预览有期限，确认时重新核对来源、账号、目录及访问范围。预览只保存在内存中，长期记忆依旧走原有授权和版本校验。
+- 主会话的 Codex 进程收到 `terminate()` 后，等待原生 `waitForExit(signal)` 返回成功。超时或失去观测时保留待确认状态。群任务复用独立执行器的激活与停止流程，运行目录通过群根会话的 `workingDirectory.get(session)` 查询，群记录中的初始目录可能已经过时。
+- 在 DSH 0.3.0-rc.1 上，时间线由宿主生成和持久化。插件旁路观察 `purpose: timeline-report` 的公开 LLM 流与 `plugin:timeline/report`、`plugin:timeline/failure` 事件。缺失 finish 或非 stop 结束与正常结束后格式校验失败应区分。宿主超时可能以普通 Error 传给 AbortSignal。观察器原样传递流和错误，不写入原生报告，不切模型。宿主在会话活跃且再次满足条件时约一分钟后可重试，具体调度由宿主决定。
+
+### 普通群的 Bot 执行引擎（2026-12-14）
+
+普通群沿用 DSH 群根会话、成员解析、工作目录和沙箱策略。群模型或成员模型覆盖使用 DSH。未覆盖且已选择 Codex 的成员使用已核验的官方 Codex provider 与 subprocess 服务。Host 的 GroupView.engines 给出成员、目录、可写状态及本次授权范围标识，GroupSend.engines 随原发送操作号提交。只有所有者明确同意的群文本能进入此路径。单次委托只发任务正文，采用只读模式。工作目录切换、成员或权限变化后须重新授权。
+
+群内 Codex 的输入经过 groupChild 与 external-dispatch 两次准入，输出经过 groupResult 回到原群消息流。群投影 ID 不指向原生子会话，禁止用它恢复原生 worker。群线程由群代、成员和 Bot 代分隔，切换引擎时关闭空闲线程，执行中的线程在收尾后释放。空闲上限由 externalDispatch.groupIdleMs 指定（默认 300000 毫秒）。重启后不恢复旧 Codex 进程。宿主仍使用原有公开接口，不新增 DSH 内部 import。
+
+### 主会话引擎与委派权限分离（2026-12-14）
+
+主会话输入区仅依据主会话 ID 匹配当前 Bot。每个 Bot 默认展示 DSH 和 Codex，引擎连接能力取决于宿主开关和已核验的官方扩展。尚未登录的错误由原有 Codex 连接核对流程返回。不会自动安装扩展、授权目录、传送历史或修改 Bot 的 allowedExecutors。
+
+Host 按操作区分权限。带 chatId 的 Codex 主聊仍核对当前 Bot、主会话、已确认连接、目录、访问级别和上下文授权。无 chatId 的单次任务继续要求 allowedExecutors，收回委派权限时隐藏对应派工内容。引用会单独验证来源回执，不能通过主聊读取已失去权限的派工。普通群跟随已选引擎，群模型和成员模型覆盖优先。DSH 成员临时委派仍需单独授权，群写权限仍按原群范围核对。
+
+## 2026-12-14 · DSH 0.3.0-rc.2 的 Codex 连接与记忆写回
+
+- 继续使用公开的 pluginPackages、subagents 与 subprocess。按宿主安装项匹配桌面 profile 中的同版官方扩展。rc.1 和 rc.2 的 Codex 包完整性值各自独立，入口 SHA-256 相同，均使用 @openai/codex 0.153.4。开发依赖锁定不变。此项核验仅覆盖 Codex。
+- 升级时运行 `node scripts/inspect-codex-release.mjs 0.3.0-rc.1 0.3.0-rc.2`。脚本从 npm 官方源获取指定包，校验归档并读取入口摘要和 CLI 版本，不执行包代码或改动许可表。人工审查后才可增加 official.ts 中的固定值，运行隔离绑定和资料测试。入口相同仍不自动信任未知发行版。
+- 未通过的连接仅返回校验阶段及已取得的版本号。没有检查的版本显示横线。重新检测只重试缺失的绑定。身份变更时旧确认不能用于新实例。
+- Codex 主会话「建议记住」校验当前 Bot 代次、会话、交付状态、来源有效性、权限和遗忘代次，排队提交时复核，按私有可读视图回查后报告成功。保留模型来源，重复确认不覆盖旧来源。旧会话读者交集为空时拒绝复制，允许用户在空白表单独立新建私人笔记，不修改历史标签。群复制、已撤销或待清理资料不可通过此入口另存。没有批量迁移旧记录。
+
+## 2026-12-14 · Bot 对话直连 Codex 与官方派工的分工
+
+- 只在 macOS arm64、宿主安装项 `@deepseek-ai/dsh-subagent@0.3.0-rc.2` 上开放本机来源。优先读取 Host 配置 `externalDispatch.codexRuntime`，可设 `source` 为 `auto`、`local`、`bundled`。配置 `path` 时只接受绝对路径，禁止与 bundled 同用。普通消息、Remote 和群配置均不能指定程序路径。未启用 `externalDispatch.enabled` 时不开放外发。
+- 官方包注册只负责单次派工。延续 `pluginPackages.resolution` 的安装版本、锁文件及入口核验。扩展附带的 CLI 可独立通过静态检查取得。对话路径通过公开 `subprocess.resolveExecutable` 发现本机程序。在 Finder 缺少常规 shell 路径时支持唯一的 nvm 安装。macOS 原生目标检查归属、可执行位、写权限、文件身份和 SHA-256。两个已审核发行包为 0.172.0 和 0.153.4。直接启动原生目标，不执行 npm 包装脚本。其他平台及旧宿主维持原附带版连接路径。
+- 构建通过 `@deepseek-ai/dsh-sdk-protocol@0.2.1-rc.2` 的公开导出打包 JSON-RPC 行传输及许可证。校验运行时外部导入仅含 Node 内置模块，避免从官方扩展依赖树借用协议实现。实际执行沿用 Host 的 spawn、terminate 和 waitForExit。握手阶段出现账号通知时复核，连接建成后账号变化让旧线程失效。MCP 清单不完整或含工具错误时拒绝外发。
+- owner 的 dispatch Remote 在 inspectChat/openChat 增加可选来源。旧客户端未声明来源时只走旧附带版，旧偏好不自动改成本机程序。运行时身份包含版本和不可逆程序身份摘要。新增 owner 方法 `dshBot.groups/inspectEngine`，按已存在的群成员范围握手，核对账号和模型并等待探测进程退出。发送沿用 engines.scope 回传核对凭证，投递前再次比对范围和实际账号。明文账号仅返回核对窗口，不写群消息或授权记录。临时委派及单轮写入完成后立即回收。
+- 隔离验证脚本与边界见[解耦验收记录](acceptance/codex-runtime-decoupling-2026-12-14.md)。未验证的 CLI 版本不会自动进入信任列表。
+
+### M10.1～M10.3 执行引擎用量统计（2026-12-15）
+
+- 单聊复用公开的 `sessions.binding(sessionId)` 和现有 `readStatistics`。仅在打开用量面板时订阅当前会话的 `sessionStats`、`tokenUsage`、`modelSelection`、`contextPressure` 投影，关闭时退订。原生输入栏继续使用 DSH 自带的统计。群聊沿用原生子会话的引用、去重和回收机制。
+- 外部引擎从已授权执行的协议响应取得数据。Codex 使用同一线程累计计数的差值。Claude Code 取当轮结果的 `usage`，忽略跨轮的 `modelUsage`。ACP 读 `session/prompt` 结果中的 `usage`，将 `usage_update.used/size` 仅作当前上下文快照。经过本机文本转发的连接只读已授权响应的 `usage`，避免和 CLI 回报重复。合计、缓存与推理数据有冲突或缺失时保留未知状态。上述字段可选，不承诺所有 CLI、模型或版本均有用量。
+- 本次只扩展现有回执的数值字段，不建立聊天副本。单聊在现有 Bot 代次、会话、权限及遗忘过滤后、分页前聚合。按执行器或 ACP 连接 ID 分组，分列主聊和委派，保留最近五次不含正文的执行摘要。当前段只统计存活的同一 chatId。群聊按实际执行的成员汇总，不读取成员单聊。历史字段 `codexUsage` 也承载其他群聊执行器，按 `delivery.codex.engine` 识别，旧记录缺省为 Codex。
+- 仅允许当前 Codex 连接在空闲时由用户主动查询账号额度。切换后失效，客户端和 Host 分别校验。用量页面不触发引擎扫描、登录、模型请求或后台额度轮询，无费用或剩余额度推算。统计口径为已报告数据，未报告的轮次不补零。
+- 新版本可读原有记录。旧版本的严格 schema 可能不认识扩展字段，回退前需保留更新后数据，并使用对应的更新前快照恢复，避免直接降级读取新记录。
+
+### 执行引擎配置开关
+
+- 复用已有 owner 专用的 capabilities Remote、Loader 和 ConfigEditor。Host 用 `loader.locate(ctx.fiber)`、`loader.resolve` 和 `configEditor.entries()` 确认插件项与当前实例。只接受目标和预期的两个布尔值，`configEditor.edit` 回调中复核原始设置、Fiber UID 和在途工作，只合并 `externalDispatch.enabled`。配置服务可能为不同读取返回不同的代理对象，校验以插件项和 Fiber 为准。
+- 仅此开关变化时通过 `loader/volatile-update` 热更新。原有工具注册重新评估 Bot 委派权限。关闭时回收外部线程、清空待授权预览和临时连接，保留持久化选择。写入后核对 Host 的实际值。配置不可编辑、原值冲突和未确认生效分别提示。未直接写 YAML，未引入新的 DSH 依赖。
+- 通过 `pluginPackages.resolution` 中安装范围的子代理组件版本判断本机兼容性。macOS arm64 支持 0.3.0-rc.2 和 0.3.0-rc.3。显示版本来自实际校验名单。页面打开和重新检测不启动模型。显式核对使用既有本机适配器，Codex 登录检查仅运行已核验程序的 `login status`，限制网络、写入、输出和等待时间，页面仅接收状态枚举。
+- 可用 `DSH_HOME="$PWD/.dsh-dev" node scripts/engine-settings-browser.mjs .dsh-dev/engine-settings/dsh-botgroup-0.8.0.tgz` 验证隔离安装与两次冷启动。可选 `--existing` 核对已有设置，`--check-codex` 需要已安装支持的 Codex CLI 且隔离用户未登录，`--unsupported` 用于旧宿主。脚本通过 scripts/dsh 启动隔离 Web 宿主。
+
+### 第一阶段桌面复验（2026-12-19）
+
+- macOS arm64 本机直连支持范围增加 DSH 0.3.0-rc.4。隔离桌面使用通过文件摘要校验的 Codex 0.172.0 完成订阅账号只读对话。本机直连不依赖旧版官方子代理插件成功加载。
+- 新建 Bot 与群分别绑定专属目录。会话的工作目录与 `sandboxPolicy.resolve({ session }).workspaceRoot` 需要分别核对。同群成员共用群目录，历史会话保留绑定。删除托管目录前先调用 `workspaceRegistry.resolveByPath` 取得注册身份，目录删除后用 `get` 或 `list` 复核路径和活跃会话，再决定是否注销。目录删除后无法依赖 realpath 反查。
+- 在对应 Agent 上下文中监听 `llm/stream`，按 sessionId 过滤并规范化错误结束块。在前置 `agent/request-error` 中仅截断额度、认证错误的自动重试，短暂限流交给宿主处理。卸载时注销两个监听。隔离桌面用可控响应验证 429 的两类处理及主动重试。
+- 原生委派传递目标模型前核验 `subagents.getProvider('spawn')` 的 `capabilities.agentOptions`。异步核对路由前预留回执，启动前复核接收方版本。隔离桌面使用两个测试模型，对照子会话请求、记录头和界面选择。未实测 Claude 在线服务。

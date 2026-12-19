@@ -37,7 +37,13 @@ async function setup() {
   ctx.provide('agentPresets', { list: async () => [{ id: 'bot-alpha' }] } as unknown as Context['agentPresets']);
   ctx.provide('sessionController', { list: async () => ({ items: rows }), create, rename, inspect: vi.fn(() => { throw new Error('Must not inspect content'); }) } as unknown as Context['sessionController']);
   const flush = vi.spyOn(ctx.sessions, 'flush').mockResolvedValue(true);
-  const bots = { invalidate: vi.fn(), get: async () => structuredClone(bot), config: { presetIdPrefix: 'bot-' }, ensureBotsWorkspace: async () => ({ workspaceId: 'bots', path: '/bots' }) };
+  const bots = {
+    invalidate: vi.fn(),
+    get: async () => structuredClone(bot),
+    config: { presetIdPrefix: 'bot-' },
+    ensureBotsWorkspace: async () => ({ workspaceId: 'bots', path: '/bots' }),
+    ensureBotWorkspace: async (id: string) => ({ workspaceId: `bot-ws-${id}`, path: `/bots/${id}/home` }),
+  };
   let mains = new MainSessions(ctx, bots as unknown as Context['dshBots']); await mains.start();
   const table = required(ctx.storageDomain.get(mainSessionDomain.name)).table('bindings');
   return { ctx, table, add, rows, create, rename, flush, bots, get mains() { return mains; },
@@ -205,7 +211,7 @@ describe('single main mapping with real JSON store and native title service', ()
   it('opens concurrently only once and persists the mapping across reopen', async () => fixture(async f => {
     expect(await f.mains.find('alpha')).toBeUndefined();
     const [a,b] = await Promise.all([f.mains.open('alpha'), f.mains.open('alpha')]);
-    expect(a).toEqual(b); expect(f.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'bots', agentPreset: 'bot-alpha' });
+    expect(a).toEqual(b); expect(f.create).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'bot-ws-alpha', agentPreset: 'bot-alpha' });
     await f.reopen(); expect(await f.mains.open('alpha')).toEqual(a); expect(f.create).toHaveBeenCalledTimes(1);
   }));
   it('pins against native automatic fallback, syncs Bot rename and repairs a later title change without looping', async () => fixture(async f => {
@@ -321,6 +327,40 @@ describe('single main mapping with real JSON store and native title service', ()
     expect(f.create).toHaveBeenCalledOnce();
     expect(f.mains.boundSessionIds()).toEqual([main.sessionId]);
   }));
+  it.each(['exact', 'id-only', 'queued input', 'other preset'] as const)(
+    'rechecks a native preset switch during the first main rename (%s)', async mode => fixture(async f => {
+      let preset = 'bot-alpha';
+      const rename = required(f.rename.getMockImplementation());
+      f.rename.mockImplementationOnce(async input => {
+        const session = required(f.ctx.sessions.get(input.sessionId));
+        const runMaintenance = <T>(task: (signal: AbortSignal) => Promise<T>) => task(new AbortController().signal);
+        const agent = { ctx: f.ctx, session, status: 'idle', runMaintenance,
+          inbox: { nextTurn: mode === 'queued input' ? [{}] : [], nextStep: [] } } as unknown as Agent;
+        vi.spyOn(f.ctx.agents, 'get').mockReturnValue(agent);
+        preset = mode === 'other preset' ? 'another' : 'standard';
+        vi.spyOn(f.ctx.sessionProjections, 'snapshot').mockImplementation(() =>
+          ({ values: { agentPreset: preset } }) as ReturnType<Context['sessionProjections']['snapshot']>);
+        return rename(input);
+      });
+      const select = vi.fn(async (_agent, value: string) => { preset = value; return value; });
+      Object.assign(f.ctx.agentPresets, { defaultId: 'standard', select });
+      const prepare = vi.spyOn(botContext, 'blankBotPreparation').mockReturnValue(async (agent, owner) => {
+        bindings.set(agent, owner);
+      });
+      try {
+        const open = f.mains.open('alpha', mode === 'id-only' ? undefined : 10);
+        if (mode === 'exact') {
+          expect((await open).sessionId).toEqual(required(f.rows[0]).sessionId);
+          expect(select).toHaveBeenCalledExactlyOnceWith(expect.anything(), 'bot-alpha');
+        } else {
+          await expect(open).rejects.toMatchObject({ code: 'bot/conflict' });
+          expect(select).not.toHaveBeenCalled();
+        }
+        expect(f.create).toHaveBeenCalledOnce();
+        expect(f.mains.boundSessionIds()).toEqual([required(f.rows[0]).sessionId]);
+      } finally { prepare.mockRestore(); }
+    }),
+  );
   it.each(['business history', 'queued input', 'other Bot preset', 'retired live Bot generation'] as const)(
     'keeps an unavailable main untouched with %s', async cause => fixture(async f => {
       const main = await f.mains.open('alpha', 10);

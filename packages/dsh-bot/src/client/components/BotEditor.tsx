@@ -113,7 +113,7 @@ export function BotEditor({
   onSave,
   onCancel,
   onEnsureHome,
-  onEnsureBotsWorkspace,
+  onEnsureBotsWorkspace: _onEnsureBotsWorkspace,
   onPickDirectory,
   t,
 }: BotEditorProps) {
@@ -133,8 +133,6 @@ export function BotEditor({
   const [defaultCwd, setDefaultCwd] = useState(initialBotDraft.defaultCwd);
   const [home, setHome] = useState<string>();
   const [homeFailed, setHomeFailed] = useState(false);
-  const [botsPath, setBotsPath] = useState<string>();
-  const [workspaceFailed, setWorkspaceFailed] = useState(false);
   const [homeAttempt, setHomeAttempt] = useState(0);
   const [picking, setPicking] = useState(false);
   const [pickFailed, setPickFailed] = useState(false);
@@ -269,8 +267,6 @@ export function BotEditor({
     let current = true;
     setHome(undefined);
     setHomeFailed(false);
-    setBotsPath(undefined);
-    setWorkspaceFailed(false);
     if (editing && bot && onEnsureHome)
       void onEnsureHome(bot.id).then(
         (path) => {
@@ -280,19 +276,10 @@ export function BotEditor({
           if (current) setHomeFailed(true);
         },
       );
-    if (editing && onEnsureBotsWorkspace)
-      void onEnsureBotsWorkspace().then(
-        (path) => {
-          if (current) setBotsPath(path);
-        },
-        () => {
-          if (current) setWorkspaceFailed(true);
-        },
-      );
     return () => {
       current = false;
     };
-  }, [editing, bot?.id, onEnsureHome, onEnsureBotsWorkspace, homeAttempt]);
+  }, [editing, bot?.id, onEnsureHome, homeAttempt]);
 
   const chooseDirectory = async () => {
     if (!onPickDirectory || disabled) return;
@@ -604,24 +591,19 @@ export function BotEditor({
             <input
               value={defaultCwd}
               disabled={disabled}
-              placeholder={botsPath ?? t('editor.cwdPlaceholder')}
+              placeholder={home ?? t('editor.cwdPlaceholder')}
               onChange={(event) => setDefaultCwd(event.target.value)}
               aria-invalid={Boolean(errors.defaultCwd)}
               aria-describedby={`${uid}-cwd-hint${errors.defaultCwd ? ` ${uid}-defaultCwd-error` : ''}`}
             />
           </label>
-          <p className={styles.hint} data-bots-workspace="" data-effective-cwd={defaultCwd.trim() ? undefined : ''}>
-            {t('editor.cwdDefault', {
-              path: botsPath ?? t(!editing ? 'editor.cwdWorkspaceOnCreate' : workspaceFailed ? 'editor.cwdWorkspaceUnavailable' : 'editor.cwdWorkspaceLoading'),
-            })}
-          </p>
           {defaultCwd.trim() && (
             <p className={styles.hint} data-effective-cwd="">
               {t('editor.cwdEffective', { path: defaultCwd.trim() })}
             </p>
           )}
-          <p className={styles.hint} data-bot-home="">
-            {t('editor.cwdHome', {
+          <p className={styles.hint} data-bot-home="" data-effective-cwd={defaultCwd.trim() ? undefined : ''}>
+            {t(defaultCwd.trim() ? 'editor.cwdHome' : 'editor.cwdDefault', {
               path:
                 home ??
                 t(editing ? (homeFailed ? 'editor.cwdUnavailable' : 'editor.cwdLoading') : 'editor.cwdAfterSave'),
@@ -655,19 +637,6 @@ export function BotEditor({
           {homeFailed && (
             <p className={styles.error} role="alert">
               {t('editor.cwdHomeError')}{' '}
-              <button
-                type="button"
-                className={styles.button}
-                disabled={disabled}
-                onClick={() => setHomeAttempt((value) => value + 1)}
-              >
-                {t('actions.retry')}
-              </button>
-            </p>
-          )}
-          {workspaceFailed && (
-            <p className={styles.error} role="alert">
-              {t('editor.cwdWorkspaceError')}{' '}
               <button
                 type="button"
                 className={styles.button}

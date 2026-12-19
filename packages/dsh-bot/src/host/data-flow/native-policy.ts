@@ -7,6 +7,7 @@ import type { DshBotRegistry } from '../registry.js';
 import type { ManagedOutlets } from './outlets.js';
 import { canReadLabel } from './labels.js';
 import { isWorkspaceChildRequest, runWorkspaceChildCall } from '../delegate/workspace-child.js';
+import { assertAssignmentFile, hasAssignmentFileTool } from '../supergroup/workspace-files.js';
 
 /** Browser provider registration only publishes a name in rc.2; it exposes no exact
  * Session-owned ToolDefinition catalog. Never infer browser authority from providerName,
@@ -86,13 +87,20 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
     },
     async dispatch<T>(exec: ToolExecution, next: () => Promise<T>, groupWorker = false): Promise<T> {
       const label = assertAllowed(exec);
+      if (hasAssignmentFileTool(agent, exec.name)) {
+        assertAssignmentFile(agent, exec);
+        // An exact admitted workspace path shares the task's existing audience.
+        // Preserve any narrower label and check the path again after later hooks.
+        return next();
+      }
       // File, shell and job results can contain the Bot's private data. Narrow before
       // execution so group return must pass the existing exact-content approval boundary.
       // Keep the worker's inherited input distinct from its own memory reads.
       // flow.label still includes every durable receipt on both dispatch and export.
-      const input = groupWorker && flow.kernel.blocked
+      const input = groupWorker && (flow.kernel.blocked || flow.kernel.isFreshAfterRecovery(agent.session))
         ? flow.kernel.domain.table('flow_sessions').get(agent.session.id)?.label : undefined;
-      await flow.inherit(agent.session.id, { ...(input ?? label), readers: privateSourceTools.has(exec.name) || label.readers === 'shared' ? [bot] : label.readers,
+      await flow.inherit(agent.session.id, { ...(input ?? label), readers: privateSourceTools.has(exec.name) ||
+        (exec.name === 'skill' && registry.config.selfSkillBotIds?.includes(bot.botId)) || label.readers === 'shared' ? [bot] : label.readers,
         originTrust: 'candidate' });
       if (exec.name === 'send_message') {
         const args = exec.arguments as { agent_id?: unknown };

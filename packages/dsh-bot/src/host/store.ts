@@ -2,6 +2,7 @@ import type { Context } from '@deepseek-ai/cordis';
 
 import { botDomain, writer, failure } from './stores/domain.js';
 import { BotStore } from './stores/bots.js';
+import type { UserCwdOptions } from './home.js';
 import { ActivityStore, type ActivityStoreOptions } from './stores/activity.js';
 import { MemoryStore } from './stores/memory.js';
 import { migrationBotDomain, type MigrationBotDomain, type BotDomain } from './stores/domain.js';
@@ -24,7 +25,7 @@ export {
 /** Call once in the owning Host context (inject storageDomain); share the stores. */
 export async function openBotStores(
   ctx: Context,
-  options: ActivityStoreOptions & { beforeClose?: () => Promise<void>; assertOwner?: () => void;
+  options: ActivityStoreOptions & { beforeClose?: () => Promise<void>; assertOwner?: () => void; cwdOptions?: UserCwdOptions;
     memoryV2?: { dataDir: string; timeZone?: string; retrievalConfig?: import('./memory/retrieval-config.js').Config } } = {},
 ): Promise<{
   bots: BotStore;
@@ -49,7 +50,7 @@ export async function openBotStores(
         if (memory) await migratePrivate(legacy as unknown as MigrationBotDomain, memory.kernel);
         const activities = new ActivityStore(domain, options);
         await activities.prune();
-        const bots = new BotStore(domain);
+        const bots = new BotStore(domain, options.cwdOptions);
         stores = { bots, memories: memory ? new V2MemoryStore(memory.kernel, bots) : new MemoryStore(domain),
           activities, ...(memory ? { memoryKernel: memory.kernel } : {}) };
       } catch (error) {

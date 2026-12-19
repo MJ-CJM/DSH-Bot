@@ -134,6 +134,7 @@ export class GroupDeletionService {
     const id = key.groupId;
     const groups = this.state.table('groups');
     const group = groups.get(id);
+    const deletedGroupCwd = group?.cwd;
     if (group && (group.createdAt !== key.groupCreatedAt || group.revision !== receipt.revision ||
         group.rootSessionId !== receipt.rootSessionId || group.supergroup)) throw new OperationError('conflict');
     // The assignment purge uses the still-authoritative turn/delivery references. Clean
@@ -165,7 +166,24 @@ export class GroupDeletionService {
     if (read && belongs(read.group)) await this.state.table('read_state').delete(id);
     const pendingRename = this.state.table('pending_renames').get(id);
     if (pendingRename && belongs(pendingRename.group)) await this.state.table('pending_renames').delete(id);
+    await this.state.taskRecords?.table('books').delete(JSON.stringify([id, key.groupCreatedAt]));
     await this.state.exportReviews?.table('closures').delete(JSON.stringify([id, key.groupCreatedAt]));
     await this.state.table('deletions').put(id, { ...receipt, complete: true });
+    if (deletedGroupCwd && await this.state.registry.isManagedGroupDirectory?.(deletedGroupCwd).catch(() => false)) {
+      const stillReferenced = [...this.state.table('groups').entries()].some(([, row]) => row.cwd === deletedGroupCwd);
+      if (!stillReferenced) {
+        try {
+          const wsRegistry = this.state.ctx.get('workspaceRegistry');
+          const ws = await wsRegistry?.resolveByPath?.(deletedGroupCwd);
+          if (ws && typeof wsRegistry?.delete === 'function') {
+            const archived = new Set(wsRegistry.archivedSessionIds ?? []);
+            const hasActiveSession = ws.sessionIds.some(sessionId => sessionId !== receipt.rootSessionId && !archived.has(sessionId));
+            if (!hasActiveSession) await wsRegistry.delete(ws.id);
+          }
+        } catch {
+          /* Best-effort workspace registration cleanup; never removes files or blocks deletion. */
+        }
+      }
+    }
   }
 }

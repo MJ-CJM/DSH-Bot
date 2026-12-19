@@ -1,3 +1,4 @@
+import { peerRoute } from '../external-dispatch/peer.js';
 import { requiresScopedExchange } from '../memory/exchange-lease.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -15,27 +16,32 @@ import { z } from 'zod';
 import { groupKey, type GroupKey, type GroupView } from '../../shared/groups.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
 import type { BotKey } from '../../shared/identity.js';
-import { supergroupSendGroupInputSchema, supergroupWorkSchema, type SupergroupGroupInputReceipt, type SupergroupSendGroupInput, type SupergroupWork, type SupergroupWorkView } from '../../shared/supergroup.js';
+import { hasCredential } from '../../shared/secrets.js';
+import { supergroupConfigureSchema, supergroupSendGroupInputSchema, supergroupWorkSchema, type LeaderDispatch, type SupergroupGroupInputReceipt, type SupergroupSendGroupInput, type SupergroupWork, type SupergroupWorkView } from '../../shared/supergroup.js';
 import type { DshBotRegistry } from '../registry.js';
 import { committedBot, isCommittedLiveMain } from '../registry/snapshot.js';
 import type { Groups } from '../groups/service.js';
 import type { SupergroupAuthority, SupergroupExpertRequest } from '../groups/supergroup-admission.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { outlets } from '../data-flow/tool-guard.js';
-import { OperationError, Serial, redactedErrorMetadata } from '../common/operations.js';
+import { OperationError, Serial, need, redactedErrorMetadata } from '../common/operations.js';
 import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { availableRoutes } from '../common/model-routes.js';
 import { Config, type SupergroupConfig } from './config.js';
 import { ScopedCollaboration, getScopedCollaborationBinding, type CollaborationScope, type CollaborationResult, type PeerTask } from './collaboration.js';
-import { addressedPeerTask } from './peer-task.js';
+import { addressedDispatchTask, addressedPeerTask, hasAddressedTeamDispatch, leaderDispatchTask, leaderTeamGoal, namedDispatchIntent } from './peer-task.js';
 import { humanAnswers } from '../common/human-answers.js';
 import { confirmationsOff } from '../common/confirmations.js';
 import { precedingPeerAsk } from '../messaging/result-recall.js';
+import { assignmentWorkspace } from './workspace-files.js';
+import { HARMONY_TOOL } from '../extensions/harmony/harmony-tool.js';
 
 export const supergroupDomain = defineDomain({ name: 'dsh_bot_supergroup', version: 1,
   tables: { works: domainTable(supergroupWorkSchema) } });
 export const supergroupInputSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('start'), memberIds: z.array(z.string().min(1)).min(2).max(16) }),
+  z.strictObject({ action: z.literal('dispatch'), botId: z.string().min(1) }),
+  z.strictObject({ action: z.literal('assign'), memberIds: z.array(z.string().min(1)).min(1).max(16) }),
   z.strictObject({ action: z.literal('continue'), workId: z.string().min(1).optional() }),
   z.strictObject({ action: z.literal('status'), workId: z.string().min(1).optional() }),
   z.strictObject({ action: z.literal('cancel'), workId: z.string().min(1).optional() }),
@@ -140,7 +146,7 @@ export class Supergroup {
       hasSharedWork: async (agent, targetId) => {
         const messageId = this.ctx.get('dshBotMessaging')?.provenance(agent).userMessageId;
         const work = messageId && this.domain.table('works').get(`supergroup:${hash([agent.id, messageId])}`);
-        return !!work && !!this.active.get(work.id) && work.readers.some(reader => reader.botId === targetId);
+        return !!work && !work.leaderTeam && !!this.active.get(work.id) && work.readers.some(reader => reader.botId === targetId);
       },
       sharedAnswers: (agent, args) => {
         const messageId = this.ctx.get('dshBotMessaging')?.provenance(agent).userMessageId;
@@ -154,17 +160,29 @@ export class Supergroup {
     // Older source-only fixtures omit Cordis. Real Hosts always provide this service.
     this.releaseCollaboration = this.ctx.provide?.('dshBotCollaboration', this.collaboration);
   }
-  settings(): { enabled: boolean } {
+  settings(): { enabled: boolean; leaderDispatch?: LeaderDispatch } {
     if (this.stopped) throw new OperationError('unavailable');
-    return { enabled: this.config().enabled };
+    const { enabled, leaderDispatch } = this.config();
+    return { enabled, ...(leaderDispatch ? { leaderDispatch } : {}) };
   }
   /** Owner Remote only. Native ConfigEditor owns persistence and volatile apply. */
-  async configure(value: { enabled: boolean; expectedEnabled: boolean }): Promise<{ enabled: boolean }> {
-    const input = z.strictObject({ enabled: z.boolean(), expectedEnabled: z.boolean() }).parse(value);
+  async configure(value: z.input<typeof supergroupConfigureSchema>): Promise<ReturnType<Supergroup['settings']>> {
+    const input = supergroupConfigureSchema.parse(value);
     const before = this.config();
     if (this.stopped) throw new OperationError('unavailable');
     if (before.enabled !== input.expectedEnabled) throw new OperationError('conflict');
-    if (input.enabled === before.enabled) return this.settings();
+    if (input.leaderDispatch && hash(input.leaderDispatch.expected) !== hash(before.leaderDispatch ?? null))
+      throw new OperationError('conflict');
+    const leaderDispatch = input.leaderDispatch ? input.leaderDispatch.value ?? undefined : before.leaderDispatch;
+    const next = Config({ ...before, enabled: input.enabled, leaderDispatch });
+    if (hash(next) === hash(before)) return this.settings();
+    if (input.leaderDispatch?.value) {
+      const { leader, members } = input.leaderDispatch.value;
+      const bots = await this.registry.list();
+      const allowed = supergroupCandidateIds(leader.botId, bots, before);
+      if (![leader, ...members].every(key => bots.some(bot => key.botId === bot.id && key.botCreatedAt === bot.createdAt)) ||
+        !members.every(key => allowed.includes(key.botId))) throw new OperationError('unavailable');
+    }
     const loader = this.ctx.get('loader'), editor = this.ctx.get('configEditor');
     const id = loader?.locate(this.ctx.fiber);
     if (!loader || !editor || !id) throw new OperationError('unavailable');
@@ -180,12 +198,17 @@ export class Supergroup {
       if (this.configDigest() !== hash(before)) throw new OperationError('conflict');
       const previous = raw.supergroup ?? {};
       if (typeof previous !== 'object' || previous === null || Array.isArray(previous)) throw new OperationError('invalid');
-      if (Config(previous).enabled !== input.expectedEnabled) throw new OperationError('conflict');
-      return { ...raw, supergroup: { ...previous, enabled: input.enabled } };
+      if (hash(Config(previous)) !== hash(before)) throw new OperationError('conflict');
+      const supergroup = { ...previous, enabled: input.enabled };
+      if (input.leaderDispatch) {
+        if (leaderDispatch) Object.assign(supergroup, { leaderDispatch });
+        else Reflect.deleteProperty(supergroup, 'leaderDispatch');
+      }
+      return { ...raw, supergroup };
     });
     scope();
     // A successful file write without the expected live Host apply is not success.
-    if (this.configDigest() !== hash({ ...before, enabled: input.enabled })) throw new OperationError('conflict');
+    if (this.configDigest() !== hash(next)) throw new OperationError('conflict');
     return this.settings();
   }
   private config() { return Config(this.registry.config.supergroup); }
@@ -218,7 +241,7 @@ export class Supergroup {
     return value;
   }
   /** The latest substantive input must really be human. Ambient context is not authorization. */
-  private async human(agent: Agent, snapshot = false) {
+  private async human(agent: Agent, snapshot = false, direct = false) {
     const header = agent.session.header, owner = getBotBinding(agent);
     if (this.stopped || !owner || header.parentSession || header.origin === 'subagent' || (header.delegationDepth ?? 0) > 0
       || this.ctx.agents.get(agent.id) !== agent) throw new OperationError('approval-denied');
@@ -235,8 +258,10 @@ export class Supergroup {
     const messaging = this.ctx.get?.('dshBotMessaging');
     const event = agent.session.snapshotEvents().findLast(row => row.type === 'user/message' && !isNativeAmbientMessage(row.data) &&
       !messaging?.isDisplayMessage(agent, row.data));
-    if (event?.type !== 'user/message' || event.data.source.kind !== 'user' || event.data.content.some(block => block.type !== 'text'))
+    if (event?.type !== 'user/message' || event.data.source.kind !== 'user')
       throw new OperationError('approval-denied');
+    if (event.data.content.some(block => block.type !== 'text'))
+      throw new OperationError(direct ? 'dispatch-material-unapproved' : 'approval-denied');
     const text = event.data.content.map(block => block.type === 'text' ? block.text : '').join('\n');
     if (!text.trim()) throw new OperationError('invalid');
     return { owner, bot, messageId: event.data.id, text };
@@ -250,7 +275,15 @@ export class Supergroup {
     const directory = await this.registry.list();
     const bot = directory.find(row => row.id === targetId);
     if (!bot || bot.id === human.owner.botId) throw new OperationError('invalid');
-    if (bot.builtinRole === 'sidekick') {
+    const external = peerRoute(this.registry,{botId:bot.id,botCreatedAt:bot.createdAt});
+    if ((args as {topic?:string}).topic === 'report' || external && (args as {action?:string}).action === 'query') {
+      const tools = (/\p{Script=Han}/u.test(human.text) ? zh : en).tools;
+      return {target:{botId:bot.id,botCreatedAt:bot.createdAt}, messageId:human.messageId,
+        inputDigest:hash(human.text),text:tools[(args as {topic?:string}).topic==='report'?'bot_message.requestReport':'bot_message.queryProgress']};
+    }
+    if (bot.builtinRole === 'sidekick' && external && freeRouteRequired(human.text))
+      throw new Error((/\p{Script=Han}/u.test(human.text) ? zh : en).ui['teamUsage.free']);
+    if (bot.builtinRole === 'sidekick' && !external) {
       const strings = (/\p{Script=Han}/u.test(human.text) ? zh : en).ui;
       // Give the main Bot the real choices, so it never proposes a route this Host cannot run.
       if (!bot.model) {
@@ -264,7 +297,7 @@ export class Supergroup {
     const samePeer = prior?.to.botId === targetId && prior.to.botCreatedAt === bot.createdAt;
     const aliases = samePeer ? [...directory, ...['他', '她', '对方', 'them'].map(name => ({ id: targetId, name }))] : directory;
     let addressed = addressedPeerTask(human.text, targetId, aliases);
-    if (addressed && human.bot.builtinRole === 'chief' && bot.builtinRole === 'sidekick') {
+    if (!external && addressed && human.bot.builtinRole === 'chief' && bot.builtinRole === 'sidekick') {
       const material = addressedPeerTask(human.text, targetId, aliases, true);
       if (!material) throw new OperationError('approval-denied');
       if (material !== addressed) {
@@ -340,6 +373,7 @@ export class Supergroup {
         parent && !parent.scope.readers.some(key => key.botId === target.id && key.botCreatedAt === target.createdAt))
         throw new OperationError('approval-denied');
       const storedWork = this.domain.table('works').get(id);
+      if (storedWork?.leaderTeam) throw new OperationError('approval-denied');
       operationId = hash([agent.session.id, callId]);
       // A direct peer work lives as long as its exchanges: each new exchange for the same human message gets a full
       // window from its own start (live run 2026-12-09: asking the user in between used up the window shared with the
@@ -559,7 +593,7 @@ export class Supergroup {
       const runtime = this.active.get(scope.workId);
       const ownsRuntime = runtime?.controller.signal === scope.signal;
       const pending = operations.some(row => row.state === 'prepared');
-      const state = ['cancelled', 'unknown'].includes(work.state) || !ownsRuntime || (runtime.task && !runtime.priorGroupState) ? work.state
+      const state = ['cancelled', 'unknown'].includes(work.state) || !ownsRuntime || (runtime.task && !work.leaderTeam && !runtime.priorGroupState) ? work.state
         : pending ? 'running' : operations.some(row => row.state === 'unknown') ? 'unknown'
           : operations.every(row => row.state === 'completed') ? runtime.priorGroupState ?? 'completed' : 'partial';
       await this.put({ ...work, state, ...(result.errorCode ? { reason: result.errorCode } : {}), collaboration: { ...collaboration, operations } });
@@ -575,17 +609,38 @@ export class Supergroup {
       }
     });
   }
-  private async pool(owner: BotKey) {
+  private async pool(owner: BotKey, selected?: readonly string[]) {
     const config = this.config();
     if (!config.enabled) throw new OperationError('approval-denied');
     const bots = await this.registry.list(), available = new Map(bots.map(bot => [bot.id, bot]));
     const ids = supergroupCandidateIds(owner.botId, bots, config);
+    if (selected?.some(id => id === owner.botId || !ids.includes(id)))
+      throw new OperationError('unavailable');
     const status = await this.registry.status();
-    return ids.map(id => {
+    return (selected ? [owner.botId, ...selected] : ids).map(id => {
       const bot = available.get(id);
       if (!bot || status.find(row => row.id === id)?.preset.state !== 'ok') throw new OperationError('unavailable');
       return bot;
     });
+  }
+  private async dispatchedText(raw: string, owner: BotKey, target: BotKey) {
+    if (hasCredential(raw)) throw new OperationError('dispatch-material-unapproved');
+    const bots = await this.registry.list();
+    if (!bots.some(bot => bot.id === target.botId && bot.createdAt === target.botCreatedAt)) throw new OperationError('unavailable');
+    const named = namedDispatchIntent(raw, bots);
+    if (named) {
+      if (named.botId !== target.botId) throw new OperationError('dispatch-recipient-unconfirmed');
+      if (!named.task) throw new OperationError('dispatch-task-unconfirmed');
+      return named.task;
+    }
+    const text = addressedDispatchTask(raw, target.botId, bots);
+    if (text) return text;
+    const policy = this.config().leaderDispatch;
+    if (!policy || !same(policy.leader, owner)) throw new OperationError('dispatch-recipient-unconfirmed');
+    const assignment = leaderDispatchTask(raw);
+    if (!assignment) throw new OperationError('dispatch-task-unconfirmed');
+    if (!policy.members.some(member => same(member, target))) throw new OperationError('unavailable');
+    return assignment;
   }
   private workEnabled(work: SupergroupWork) {
     return !this.stopped && (work.id.startsWith('peer:') ? this.registry.config.messagingEnabled : this.config().enabled);
@@ -620,15 +675,21 @@ export class Supergroup {
     signal.throwIfAborted();
   }
   private runtime(work: SupergroupWork, agent: Agent, text: string, messageId: string,
-    revisions: Map<string, number>, signal: AbortSignal, groupInput?: SupergroupAuthority['groupInput'], peerInputDigest?: string): Runtime {
+    revisions: Map<string, number>, signal: AbortSignal, groupInput?: SupergroupAuthority['groupInput'], inputDigest?: string, dispatchText?: string): Runtime {
     const controller = new AbortController();
     const abort = () => controller.abort(signal.reason);
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) abort();
     controller.signal.addEventListener('abort', () => signal.removeEventListener('abort', abort), { once: true });
-    const check = () => this.verifyAuthority(this.read(work.id), agent, messageId, revisions, controller.signal, groupInput, peerInputDigest, true);
+    const check = () => this.verifyAuthority(this.read(work.id), agent, messageId, revisions, controller.signal, groupInput, inputDigest, true);
+    const projectInput = dispatchText !== undefined || work.materials?.length || work.resumes?.some(row => row.messageId === messageId);
     return { controller, text, revisions, generation: this.revocationGeneration, configEpoch: this.configEpoch, turnIds: [], detach: () => signal.removeEventListener('abort', abort), authority: { workId: work.id, origin: agent, messageId, ...(groupInput ? { groupInput } : {}), owner: work.owner,
-      ...((work.materials?.length || work.resumes?.some(row => row.messageId === messageId)) ? { projectInput: (value: string) => this.support.project(this.read(work.id), agent, messageId, value, true) } : {}),
+      ...(work.dispatchTarget ? { dispatchTarget: work.dispatchTarget } : {}),
+      ...(projectInput ? { projectInput: (value: string) => {
+        if (dispatchText !== undefined && hash(value) !== inputDigest) throw new OperationError('conflict');
+        if (work.dispatchTarget) return this.support.text(this.read(work.id), dispatchText ?? value, true);
+        return this.support.project(this.read(work.id), agent, messageId, value, true);
+      } } : {}),
       readers: work.readers, expiresAt: work.expiresAt, check, maxRequests: this.config().maxRequests,
       reserveRequest: () => this.reserveWorkRequest(work.id), requestsUsed: () => this.read(work.id).collaboration?.requests ?? 0 } };
   }
@@ -641,8 +702,103 @@ export class Supergroup {
     if (!row) throw new OperationError('not-found');
     return row;
   }
-  async invoke(agent: Agent, input: SupergroupInput, signal: AbortSignal): Promise<unknown> {
+  workSnapshot(bot:BotKey,children:Set<string>) {
+    const items:import('../../shared/work-status.js').WorkItem[]=[];
+    for(const [,work] of this.domain.table('works').entries()){
+      for(const op of work.collaboration?.operations??[]){
+        if(op.childId)children.add(op.childId);
+        if(!same(op.target,bot) || op.state!=='prepared')continue;
+        const active=this.collaboration?.workActivity(work.id,op.id);
+        if(active?.child)children.add(active.child);
+        items.push({kind:'peer',at:work.updatedAt,engine:active?.engine,
+          state:!active||work.state!=='running'?'unknown':active.started?'running':'queued'});
+      }
+    }
+    return items;
+  }
+  private async assignTeam(agent: Agent, memberIds: readonly string[], signal: AbortSignal) {
+    const human = await this.human(agent, false, true);
+    const ids = [...new Set(memberIds)].sort();
+    if (ids.length !== memberIds.length) throw new OperationError('invalid');
+    const id = `supergroup:${hash([agent.id, human.messageId])}`;
+    return (await this.serial.run(async () => {
+      const config = this.config(), policy = config.leaderDispatch, configDigest = hash(config);
+      const collaboration = this.collaboration;
+      if (!config.enabled || !collaboration || !policy || !same(policy.leader, human.owner)) throw new OperationError('approval-denied');
+      if (ids.length > this.groupMemberLimit()) throw new OperationError('member-limit');
+      if (2 * ids.length > config.maxRequests) throw new OperationError('budget-exhausted');
+      const prior = this.domain.table('works').get(id);
+      if (prior) {
+        if (!prior.leaderTeam || hash(prior.leaderTeam.map(key => key.botId)) !== hash(ids) ||
+          prior.configDigest !== configDigest || !same(prior.owner, human.owner)) throw new OperationError('conflict');
+        return { task: this.active.get(id)?.task ?? { workId: id, state: prior.state, resumed: false,
+          assignments: prior.collaboration?.operations.map(row => ({ botId: row.target.botId, status: row.state })) } };
+      }
+      if (hasCredential(human.text)) throw new OperationError('dispatch-material-unapproved');
+      const directory = await this.registry.list();
+      const goal = leaderTeamGoal(human.text);
+      if (!goal || hasAddressedTeamDispatch(human.text, directory)) throw new OperationError('dispatch-task-unconfirmed');
+      const pool = await this.pool(human.owner, ids);
+      const members = pool.slice(1).map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
+      if (!members.every(member => policy.members.some(allowed => same(member, allowed)))) throw new OperationError('unavailable');
+      const workspace = config.leaderWorkspace ? assignmentWorkspace(config.leaderWorkspace) : undefined;
+      const harmonyConfig = config.leaderHarmony;
+      const extension = harmonyConfig && workspace ? await import('../extensions/harmony/harmony-run.js') : undefined;
+      const harmonyScope = harmonyConfig && workspace && extension?.harmonyTask(harmonyConfig, goal);
+      const harmonyOperators = harmonyScope && harmonyConfig ? pool.slice(1).filter(bot =>
+        !bot.tools.deny.includes(HARMONY_TOOL) && harmonyConfig.operators.some(key => same(key, { botId: bot.id, botCreatedAt: bot.createdAt }))) : [];
+      const subprocess = harmonyOperators.length ? this.ctx.get('subprocess') : undefined;
+      const harmony = harmonyConfig && workspace && harmonyScope && subprocess && extension
+        ? new extension.HarmonyWork(subprocess, harmonyConfig, workspace, harmonyScope.device) : undefined;
+      if (this.configDigest() !== configDigest) throw new OperationError('conflict');
+      const now = Date.now();
+      const work: SupergroupWork = { id, revision: 0, owner: human.owner, originSessionId: agent.id, inputMessageId: human.messageId,
+        inputMessageIds: [human.messageId], configDigest, readers: [human.owner, ...members], leaderTeam: members,
+        createdAt: now, updatedAt: now, expiresAt: now + config.timeoutMs, turnIds: [], groupInputs: [], experts: [], state: 'running',
+        collaboration: { requests: 0, operations: members.map(target => ({
+          id: hash([id, target]), target, digest: hash([human.messageId, goal, target]), state: 'prepared',
+        })) } };
+      const revisions = new Map(pool.map(bot => [bot.id, bot.updatedAt])), inputDigest = hash(human.text);
+      await this.verifyAuthority(work, agent, human.messageId, revisions, signal, undefined, inputDigest, true);
+      await this.put(work);
+      const runtime = this.runtime(work, agent, goal, human.messageId, revisions, signal, undefined, inputDigest);
+      this.active.set(id, runtime);
+      runtime.timer = setTimeout(() => { void this.cancelCurrent(id, 'deadline').catch(() => {}); }, Math.max(1, work.expiresAt - Date.now()));
+      const operations = need(work.collaboration).operations;
+      runtime.task = Promise.all(operations.map(async operation => {
+        const scope: CollaborationScope = { workId: id, operationId: operation.id, origin: agent, messageId: human.messageId,
+          text: goal, owner: human.owner, readers: [human.owner, operation.target], expiresAt: work.expiresAt,
+          signal: runtime.controller.signal, check: runtime.authority.check, ...(workspace ? { workspace } : {}),
+          ...(harmony && harmonyOperators.some(bot => bot.id === operation.target.botId) ? { harmony } : {}) };
+        try {
+          const result = await collaboration.assign(agent, operation.target, scope, runtime.controller.signal);
+          return { botId: operation.target.botId, status: result.status, task: result.actualRequest, result: result.result,
+            errorCode: result.errorCode, diagnostic: result.diagnostic };
+        } catch (error) {
+          this.ctx.logger?.warn?.('[dsh-bot] Leader assignment could not be completed', redactedErrorMetadata(error));
+          const status = scope.signal.aborted ? 'aborted' : 'blocked';
+          await this.finishCollaboration(scope, { workId: id, operationId: operation.id, childId: '', status, result: '' });
+          return { botId: operation.target.botId, status };
+        }
+      })).then(assignments => ({ workId: id, state: this.read(id).state, assignments, ...(harmony?.latest ? { harmony: harmony.latest } : {}) }))
+        .finally(() => { clearTimeout(runtime.timer); runtime.detach(); if (this.active.get(id) === runtime) this.active.delete(id); });
+      void runtime.task.catch(() => {});
+      return { task: runtime.task };
+    })).task;
+  }
+  /** Legacy direct-message calls can reach only the current, explicitly addressed task. */
+  async dispatchAddressedMessage(agent: Agent, botId: string, signal: AbortSignal) {
     signal.throwIfAborted();
+    const human = await this.human(agent, false, true);
+    if (hasCredential(human.text)) throw new OperationError('dispatch-material-unapproved');
+    const named = namedDispatchIntent(human.text, await this.registry.list());
+    if (named?.botId !== botId) throw new OperationError('dispatch-recipient-unconfirmed');
+    if (!named.task) throw new OperationError('dispatch-task-unconfirmed');
+    return this.invoke(agent, { action: 'dispatch', botId }, signal, human.messageId);
+  }
+  async invoke(agent: Agent, input: SupergroupInput, signal: AbortSignal, expectedMessageId?: string): Promise<unknown> {
+    signal.throwIfAborted();
+    if (input.action === 'assign') return this.assignTeam(agent, input.memberIds, signal);
     if (input.action === 'status') {
       const work = this.chosen(agent, input.workId);
       // Status is control metadata. Transcript bodies only leave through result().
@@ -654,7 +810,8 @@ export class Supergroup {
       await this.cancel(work.id, work.revision);
       return { workId: work.id, state: this.read(work.id).state };
     }
-    const human = await this.human(agent);
+    const human = await this.human(agent, false, input.action === 'dispatch');
+    if (expectedMessageId !== undefined && human.messageId !== expectedMessageId) throw new OperationError('conflict');
     const resumed = [...this.domain.table('works').entries()].map(([, work]) => work).find(work => work.originSessionId === agent.id
       && this.support.continuation(work, agent, human.messageId));
     if (resumed && input.action === 'start' && resumed.group) input = { action: 'continue', workId: resumed.id };
@@ -663,24 +820,34 @@ export class Supergroup {
       if (group && (await this.groups.view(group)).members.filter(member => member.removedAt === undefined).length > this.groupMemberLimit())
         throw new OperationError('member-limit');
     }
-    let runtime: Runtime | undefined, work!: SupergroupWork;
+    let runtime: Runtime | undefined, work!: SupergroupWork, memberIds: string[] | undefined;
     await this.serial.run(async () => {
-      if (input.action === 'start') {
+      if (input.action === 'start' || input.action === 'dispatch') {
+        const dispatchId = input.action === 'dispatch' ? input.botId : undefined;
+        if (dispatchId && resumed) throw new OperationError('conflict');
+        memberIds = input.action === 'dispatch' ? [input.botId] : input.memberIds;
         const id = resumed?.id ?? `supergroup:${hash([agent.id, human.messageId])}`;
         const prior = resumed ?? [...this.domain.table('works').entries()].map(([, row]) => row)
           .find(row => row.originSessionId === agent.id && row.inputMessageIds.includes(human.messageId));
+        if (prior?.leaderTeam) throw new OperationError('conflict');
+        if (prior && prior.dispatchTarget?.botId !== dispatchId) throw new OperationError('conflict');
+        if (dispatchId && prior) { work = prior; runtime = this.active.get(prior.id); return; }
         if (prior?.group || prior && ['cancelled', 'unknown'].includes(prior.state)) { work = prior; runtime = this.active.get(prior.id); return; }
         if (prior?.collaboration?.operations.some(row => row.state === 'prepared')) throw new OperationError('conflict');
-        const config = this.config(), pool = await this.pool(human.owner);
-        if (input.memberIds.length > this.groupMemberLimit()) throw new OperationError('member-limit');
-        if (new Set(input.memberIds).size !== input.memberIds.length ||
-          input.memberIds.some(id => !pool.some(bot => bot.id === id))) throw new OperationError('approval-denied');
-        if (prior && input.memberIds.some(id => !prior.readers.some(reader => reader.botId === id))) throw new OperationError('approval-denied');
+        const config = this.config(), configDigest = hash(config), pool = await this.pool(human.owner, dispatchId ? [dispatchId] : undefined);
+        if (memberIds.length > this.groupMemberLimit()) throw new OperationError('member-limit');
+        if (new Set(memberIds).size !== memberIds.length ||
+          memberIds.some(id => !pool.some(bot => bot.id === id))) throw new OperationError('approval-denied');
+        if (prior && memberIds.some(id => !prior.readers.some(reader => reader.botId === id))) throw new OperationError('approval-denied');
+        const readers = pool.map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
+        const dispatchTarget = dispatchId ? need(readers.find(key => key.botId === dispatchId)) : undefined;
+        const directedText = dispatchTarget ? await this.dispatchedText(human.text, human.owner, dispatchTarget) : undefined;
+        if (dispatchTarget && this.configDigest() !== configDigest) throw new OperationError('conflict');
         const now = Date.now();
         const projected = prior ? await this.support.project(prior, agent, human.messageId, human.text) : human.text;
         work = prior ?? await this.put({ id, revision: 0, owner: human.owner, originSessionId: agent.id,
-          inputMessageId: human.messageId, inputMessageIds: [human.messageId], configDigest: this.configDigest(),
-          readers: pool.map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt })), createdAt: now, updatedAt: now,
+          inputMessageId: human.messageId, inputMessageIds: [human.messageId], configDigest: dispatchTarget ? configDigest : this.configDigest(),
+          readers, ...(dispatchTarget ? { dispatchTarget } : {}), createdAt: now, updatedAt: now,
           expiresAt: now + config.timeoutMs, turnIds: [], groupInputs: [], experts: [], state: 'creating' });
         if (work.initialPending) work = await this.put({ ...work, initialPending: false, state: 'creating',
           expiresAt: Date.now() + config.timeoutMs, inputMessageIds: [...new Set([...work.inputMessageIds, human.messageId])] });
@@ -690,25 +857,31 @@ export class Supergroup {
           this.revocationGeneration++;
           this.workRevocations.set(work.id, { generation: this.revocationGeneration, reason: 'group-handoff' });
         }
-        runtime = this.runtime(work, agent, projected, human.messageId, new Map(pool.map(bot => [bot.id, bot.updatedAt])), signal);
+        runtime = this.runtime(work, agent, directedText ?? projected, human.messageId, new Map(pool.map(bot => [bot.id, bot.updatedAt])), signal,
+          undefined, dispatchTarget ? hash(human.text) : undefined, directedText);
       } else {
         work = this.chosen(agent, input.workId);
         if (work.inputMessageIds.includes(human.messageId)) { runtime = this.active.get(work.id); return; }
         if (work.groupInputs.some(row => ['queued', 'running'].includes(row.state)) || !['completed', 'partial'].includes(work.state) || !work.group || work.configDigest !== this.configDigest())
           throw new OperationError('conflict');
-        const pool = await this.pool(human.owner);
+        const pool = await this.pool(human.owner, work.dispatchTarget ? [work.dispatchTarget.botId] : undefined);
         if (work.readers.some(key => !pool.some(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt)))
           throw new OperationError('approval-denied');
-        const projected = await this.support.project(work, agent, human.messageId, human.text);
+        const configDigest = this.configDigest();
+        const directedText = work.dispatchTarget ? await this.dispatchedText(human.text, human.owner, work.dispatchTarget) : undefined;
+        if (work.dispatchTarget && this.configDigest() !== configDigest) throw new OperationError('conflict');
+        const projected = directedText === undefined ? await this.support.project(work, agent, human.messageId, human.text)
+          : await this.support.text(work, directedText);
         work = await this.put({ ...work, state: 'running', reason: undefined, expiresAt: Date.now() + this.config().timeoutMs,
           inputMessageIds: [...work.inputMessageIds, human.messageId] });
-        runtime = this.runtime(work, agent, projected, human.messageId, new Map(pool.map(bot => [bot.id, bot.updatedAt])), signal);
+        runtime = this.runtime(work, agent, projected, human.messageId, new Map(pool.map(bot => [bot.id, bot.updatedAt])), signal,
+          undefined, directedText === undefined ? undefined : hash(human.text), directedText);
       }
       const { id, expiresAt } = work;
       const run = runtime;
       this.active.set(id, run);
       run.timer = setTimeout(() => { void this.cancelCurrent(id, 'deadline').catch(() => {}); }, Math.max(1, expiresAt - Date.now()));
-      run.task = this.execute(work, run, input.action === 'start' ? input.memberIds : undefined)
+      run.task = this.execute(work, run, memberIds)
         .finally(() => this.finishGroupRun(id, run));
       void run.task.catch(() => {});
     });
@@ -746,8 +919,19 @@ export class Supergroup {
       await runtime.authority.check();
       let work = this.read(initial.id);
       if (!work.group) {
+        const origin = runtime.authority.origin;
+        const originCwd = origin.ctx?.get?.('workingDirectory')?.get(origin.session) ?? origin.session.header.cwd;
+        let inheritedCwd: string | undefined;
+        if (originCwd && typeof this.registry.isManagedWorkspacePath === 'function') {
+          const managed = await this.registry.isManagedWorkspacePath(originCwd).catch(() => true);
+          if (!managed) {
+            inheritedCwd = typeof this.registry.resolveUserCwd === 'function'
+              ? await this.registry.resolveUserCwd(originCwd).catch(() => undefined)
+              : originCwd;
+          }
+        }
         const group = await this.groups.createSupergroup({ operationId: work.id, name: runtime.text.trim().slice(0, 64),
-          ...(runtime.authority.origin.session.header.cwd ? { cwd: runtime.authority.origin.session.header.cwd } : {}),
+          ...(inheritedCwd ? { cwd: inheritedCwd } : {}),
           members: memberIds!.map(id => work.readers.find(key => key.botId === id)!), mode: 'natural', historyConfirmed: true }, runtime.authority);
         work = await recordReceipt({ group: groupKey(group) });
       } else await this.groups.refreshSupergroupAuthority(work.group, runtime.authority);
@@ -840,7 +1024,7 @@ export class Supergroup {
   private async expert(request: SupergroupExpertRequest) {
     return this.serial.run(async () => {
       const work = this.read(request.workId), runtime = this.active.get(work.id);
-      if (!runtime || !work.group || work.group.groupId !== request.group.groupId || work.group.groupCreatedAt !== request.group.groupCreatedAt || work.state !== 'running')
+      if (!runtime || !work.group || work.dispatchTarget || work.group.groupId !== request.group.groupId || work.group.groupCreatedAt !== request.group.groupCreatedAt || work.state !== 'running')
         throw new OperationError('approval-denied');
       await runtime.authority.check();
       const digest = hash([request.botId, request.question]), id = `supergroup-expert:${hash([work.id, request.agent.id, request.callId])}`;
@@ -1027,7 +1211,7 @@ export class Supergroup {
           const root = this.ctx.agents.get(SessionId(view.group.rootSessionId));
           const event = root?.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.id === row.messageId);
           if (!root || event?.type !== 'user/message' || row.seq !== Number(event.seq)) throw new OperationError('approval-denied');
-          const pool = await this.pool(work.owner);
+          const pool = await this.pool(work.owner, work.dispatchTarget ? [work.dispatchTarget.botId] : undefined);
           if (work.readers.some(reader => !pool.some(bot => bot.id === reader.botId && bot.createdAt === reader.botCreatedAt))) throw new OperationError('approval-denied');
           const rawText = event.data.content.map(block => block.type === 'text' ? block.text : '').join('\n');
           const text = await this.support.text(work, rawText);

@@ -150,3 +150,9 @@ describe('explicit answer constraints in a named ask', () => {
     expect(addressedPeerTask(request, 'helper', directory, true)).toBe('请只回复 确认，不用其他工具。');
   });
 });
+
+it('extracts an addressed progress check, never its surrounding private commentary',()=>{
+  expect(addressedPeerTask('请向研究员查询当前工作进度','bot-b',bots)).toBe('当前工作进度');
+  expect(addressedPeerTask('请向研究员查询当前工作进度，另附私聊','bot-b',bots)).toBeUndefined();
+  expect(addressedPeerTask('请让研究员汇报当前进度。','bot-b',bots)).toBe('汇报当前进度。');
+});

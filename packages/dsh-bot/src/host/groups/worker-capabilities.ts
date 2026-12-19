@@ -7,7 +7,7 @@ import { OperationError } from '../common/operations.js';
 export type GroupWorkerMode = 'member' | 'guest' | 'memory' | 'supergroup';
 
 const toolsByMode: Record<GroupWorkerMode, readonly string[]> = {
-  member: ['group_message', 'bot_follow_up', 'bot_memory_search', 'bot_memory_list', 'bot_memory_save', 'bot_memory_forget'],
+  member: ['bot_task_status', 'bot_knowledge_check', 'group_message', 'bot_follow_up', 'bot_memory_search', 'bot_memory_list', 'bot_memory_save', 'bot_memory_forget'],
   guest: ['bot_memory_search', 'bot_memory_list'],
   memory: ['bot_memory_search', 'bot_memory_list', 'bot_memory_save'],
   supergroup: ['group_message'],
@@ -45,11 +45,12 @@ export function ownsWorkerCapability(agent: Agent, name: string): boolean {
 
 /** The agent owns the guard through unload and loss of the worker reservation. */
 export function protectWorkerCapabilities(agent: Agent, currentMode: () => GroupWorkerMode | undefined, initialMode = currentMode(),
-  executionPermitted: (name: string) => boolean = () => true) {
+  executionPermitted: (name: string) => boolean = () => true,
+  inScope: (name: string) => boolean = () => true) {
   if (protectedAgents.has(agent)) return;
   const permits = (name: string) => {
     // Native parent messages would bypass the group's result and approval path.
-    if (name === 'send_message') return false;
+    if (!inScope(name) || name === 'send_message') return false;
     const mode = currentMode();
     if (groupWorkerPermits(mode, name) && ownsWorkerCapability(agent, name)) return true;
     return executionWorkerMode(mode) && executionPermitted(name) && externalCapabilities.get(agent)?.(name) === true;

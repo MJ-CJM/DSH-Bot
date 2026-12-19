@@ -80,7 +80,14 @@ export function apply(ctx, config) {
       await mark('foreground'); await send('BG_FOREGROUND');
       assert.ok(JSON.stringify(agent.session.snapshotEvents()).includes('BG_FOREGROUND_ANSWER'));
       assert.equal(a.signal.aborted, false); assert.equal(b.signal.aborted, false);
-      await mark('stop-a'); const receipt = ctx.subagents.interruptByParent(a.id, agent.id, 'continuable'); assert.equal(receipt.accepted, true);
+      await mark('stop-a');
+      if (typeof ctx.subagents.interruptByParent === 'function') {
+        const receipt = ctx.subagents.interruptByParent(a.id, agent.id, 'continuable');
+        assert.equal(receipt.accepted, true);
+      } else {
+        // 0.3 checks the live ancestor and returns void. The signal below proves interruption.
+        await ctx.subagents.interrupt(a.id, { kind: 'ancestor', agent });
+      }
       await wait(() => a.signal.aborted); assert.equal(b.signal.aborted, false);
       await mark('stop-parent');
       await ctx.sessionController.prompt({ sessionId: agent.id, requestId: 'synthetic-parent-stop', mode: 'queue', content: [{ type: 'text', text: 'BG_PARENT_STOP' }] }, lifetime.signal);

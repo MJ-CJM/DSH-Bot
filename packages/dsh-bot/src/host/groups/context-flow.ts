@@ -82,6 +82,9 @@ export function readableGroupMessages(state: GroupState, g: GroupRecord, root: A
   return new Set(rootMessages(g, root).filter(message => publishedGroupCopy(state.registry, g, message, target, index).id).map(message => message.id));
 }
 
+export const groupContextId = (id: string, createdAt: number, membershipRevision: number, copies: readonly string[]) =>
+  `group-context-${digest([id, createdAt, membershipRevision, copies])}`;
+
 /** Only the final rendered message set seeds a projection. An empty set is a fresh owner input, not old root history. */
 export async function groupContextSession(state: GroupState, g: GroupRecord, root: Agent, selectedIds?: readonly string[], messageDigests?: ReadonlyMap<string, string>) {
   const flow = outlets(state.registry);
@@ -105,7 +108,7 @@ export async function groupContextSession(state: GroupState, g: GroupRecord, roo
       return copy;
     });
     flow.checker.checkGroupCopies(copies, target);
-    const session = `group-context-${digest([g.id, g.createdAt, g.membershipRevision, copies])}`;
+    const session = groupContextId(g.id, g.createdAt, g.membershipRevision, copies);
     await flow.inherit(session, { readers: target.members, originTrust: 'candidate', sourceVersions: [],
       restrictions: ['no-egress'], grants: [], ...(copies.length ? { groupCopies: copies } : {}) });
     assertGroupAudience(state, g);

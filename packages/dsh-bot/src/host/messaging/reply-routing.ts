@@ -40,11 +40,11 @@ export class MessagingRouting extends MessagingDelivery {
   async send(agent: Agent, value: unknown, invocationKey: string, signal?: AbortSignal): Promise<MessageReceipt> {
     signal?.throwIfAborted();
     const query = peerQueryInputSchema.safeParse(value).data;
-    if (query?.topic === 'capabilities') throw new OperationError('invalid');
+    if (query && !['previous-result','progress','report'].includes(query.topic)) throw new OperationError('invalid');
     const topic = query?.topic;
     const input: MessageInput = query && topic ? {
       action: 'send', mode: 'ask', priority: 'normal', to: query.to,
-      content: en.tools[topic === 'progress' ? 'bot_message.queryProgress' : 'bot_message.queryResult'],
+      content: en.tools[topic === 'report' ? 'bot_message.requestReport' : topic === 'progress' ? 'bot_message.queryProgress' : 'bot_message.queryResult'],
     } : messageInputSchema.parse(value);
     if (input.action === 'list') throw new OperationError('invalid');
     if (!invocationKey || invocationKey.length > 512) throw new OperationError('invalid');

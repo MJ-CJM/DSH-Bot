@@ -1,3 +1,4 @@
+import { engines } from './engines.js';
 import type { WorkerBinding } from './worker-tool.js';
 import type { SupergroupAuthority, SupergroupExpertHandler } from './supergroup-admission.js';
 import type { Context } from '@deepseek-ai/cordis';
@@ -17,7 +18,7 @@ import {
   type GroupSummary,
 } from '../../shared/groups.js';
 import type { BotKey } from '../../shared/integrations.js';
-import { effectiveGroupMemberLimit } from '../../shared/group-limits.js';
+import { effectiveGroupMemberLimit, effectiveSupergroupMemberLimit } from '../../shared/group-limits.js';
 import type { DshBotRegistry } from '../registry.js';
 import { committedBot } from '../registry/snapshot.js';
 import { OperationError, Serial, need, parse } from '../common/operations.js';
@@ -78,6 +79,7 @@ export class GroupState {
   public naming = new Set<string>();
   public titles = new Map<string, string>();
   public startup = new AbortController();
+  public taskRecords?: Domain<typeof import('./task-records.js').taskDomain>;
   public exportReviews?: Domain<typeof groupExportReviewsDomain>;
   private deliveryWrites = new Map<string, Promise<void>>();
   private turnIndex: RecordIndex = { byOwner: new Map(), ownerById: new Map() };
@@ -212,6 +214,7 @@ export class GroupState {
   async putGroup(g: GroupRecord) {
     const previous = this.table('groups').get(g.id);
     await this.table('groups').put(g.id, parse(groupRecordSchema, g));
+    void engines.get(this.registry)?.invalidate();
     this.changed();
     if (previous && (previous.archived !== g.archived || previous.membershipRevision !== g.membershipRevision ||
         previous.state !== g.state)) this.factChanged({ groupId: g.id, groupCreatedAt: g.createdAt });
@@ -263,9 +266,8 @@ export class GroupState {
     return b;
   }
   memberLimit(supergroup = false) {
-    return effectiveGroupMemberLimit(supergroup
-      ? Math.min(this.registry.config.groupMaxMembers, this.registry.config.supergroup.maxMembers)
-      : this.registry.config.groupMaxMembers);
+    const limit = effectiveGroupMemberLimit(this.registry.config.groupMaxMembers);
+    return supergroup ? Math.min(limit, effectiveSupergroupMemberLimit(this.registry.config.supergroup.maxMembers)) : limit;
   }
   /** All unremoved members occupy a place, including disabled Bots. */
   checkMemberLimit(keys: readonly BotKey[], supergroup = false, previous?: readonly BotKey[]) {

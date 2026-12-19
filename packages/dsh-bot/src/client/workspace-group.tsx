@@ -16,9 +16,9 @@ import { GroupConversationDirectory } from './components/GroupConversationDirect
 import { GroupConversation } from './components/GroupsPanel.js';
 import { sameBot } from '../shared/identity.js';
 import { guestQuestionStatus } from './group-management.js';
-import { answersOwnQuestion, GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
+import { answersOwnQuestion, coordinationDetail, GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
 import { autoFoldLongReplies } from './group-reply-folds.js';
-import { GroupReplyTools } from './components/GroupReplyFolds.js';
+import { GroupReplyTools, useProcessVisible } from './components/GroupReplyFolds.js';
 import { GroupTurnExecution } from './components/GroupTurnExecution.js';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { registerGroupExecution, type ExecutionBridge } from './group-execution.js';
@@ -28,10 +28,17 @@ import { useStyleSheet } from './use-style-sheet.js';
 import css from './styles/groups.module.css?inline';
 import styles from './styles/groups.module.css';
 
+// Restoring a group runs a no-model setup turn. The native tail can have
+// zero height and still add a gap for every restore. Keep its slot mounted
+// and let the normal spacing return as soon as a provider renders a card.
+const emptyGroupProcess = `[data-conversation-content]:has([data-workspace-group-composer])
+  [data-chat-flow-kind="turn-process"]:has([data-turn-process-messages="0"][data-turn-process-tool-calls="0"][data-turn-process-subagents="0"])`;
 const EMPTY_PROCESS_ROW_CSS = `
-  [data-conversation-content]:has([data-workspace-group-composer])
-  [data-chat-flow-kind="turn-process"]:has([data-turn-process-messages="0"][data-turn-process-tool-calls="0"][data-turn-process-subagents="0"]) {
+  ${emptyGroupProcess} {
     display: none;
+  }
+  ${emptyGroupProcess} + [data-chat-flow-kind="turn-tail"]:has([data-slot="conversation.chat.turnTail"]):not(:has([data-slot="conversation.chat.turnTail"] > :not([data-slot-item]:empty))) {
+    margin-top: 0;
   }
 `;
 const botSourceSchema = z.object({ kind: z.literal('dsh-bot-group'), group: groupKeySchema, turnId: z.string().min(1),
@@ -153,6 +160,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
   const round = actions.replyFolds?.forTurn(node.data.group, messageTurn, messageTurn?.id || node.data.message.turnId);
   // The owner may publish an input before the work service assigns a turn.
   const messageRound = publishedInput?.kind === 'input' ? actions.replyFolds?.forTurn(node.data.group, undefined, node.data.message.id) : round;
+  const unfolded = useProcessVisible(round);
   const group = snapshot.view?.group;
   const atRoot = group?.id === node.data.group.groupId && group.createdAt === node.data.group.groupCreatedAt && group.rootSessionId === sessionId;
   const exactInput = Boolean(turn && (turn.inputSeq === undefined || turn.inputSeq === node.data.message.seq));
@@ -203,9 +211,10 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
       }
     }
   }
+  if (round && !unfolded && snapshot.view && coordinationDetail(messageTurn, message, snapshot.view.deliveries)) visible = false;
   useStyleSheet('groups', css, visible);
   if (!visible) return null;
-  return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
+  return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group-turn={node.data.message.turnId} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="before" t={t} />}
     <PublishedGroupMessage round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} hideQuote={answersOwnQuestion(node.data.message, messageTurn)} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
     onOpenSession={onOpenSession} onReply={message => { const row = actions.catalog.getSnapshot().groups.find(group =>
@@ -219,11 +228,11 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
     }} />
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="after" t={t} />}
     {jumpUnavailable && <p role="status">{t('groups.quoteUnavailable')}</p>}
-    {node.data.message.authorKind !== 'bot' && turn && snapshot.view && bots && executionBridge && <GroupTurnExecution
+    {node.data.message.authorKind !== 'bot' && turn && turn.routing?.reason !== 'unmentioned' && snapshot.view && bots && executionBridge && <GroupTurnExecution
       key={JSON.stringify([node.data.group.groupId, node.data.group.groupCreatedAt, turn.id])} view={snapshot.view} turn={turn} actions={actions} bots={bots}
       onOpenExecution={executionBridge.open} executionBridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
     {turn?.guestQuestion && snapshot.view && (!bots || !executionBridge) && <p role="status" data-group-guest-status={turn.id}>{guestQuestionStatus(snapshot.view, turn, t)}</p>}
-    {turn && round && snapshot.view && <GroupReplyTools round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
+    {turn && round && snapshot.view && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
       messages={snapshot.view.messages} deliveries={snapshot.view.deliveries} t={t} />}
   </div>;
 }
