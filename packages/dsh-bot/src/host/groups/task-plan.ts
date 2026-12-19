@@ -5,14 +5,15 @@ import { createHash } from 'node:crypto';
 import type { GroupDelivery, GroupTurn } from '../../shared/groups.js';
 import { latestSteps, topological, type StepRecord, type StepSpec } from '../../shared/task-plan.js';
 import { digest, need, OperationError } from '../common/operations.js';
+import { isolated } from '../owned-skills/vault.js';
 import { assertPath } from '../owned-skills/paths.js';
 import type { GroupState } from './state.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { currentBook, storeBook } from './task-records.js';
 import { supervised, unsafe } from './supervision.js';
 
-const live = (s:StepRecord)=>s.state==='queued'||s.state==='running';
-export const stepHash=(s:StepSpec)=>digest([s.to,s.text.trim(),s.criteria.trim(),[...s.after].sort(),s.file,s.independent]);
+const live = (s:StepRecord)=>s.state==='queued'||s.state==='running'||s.state==='review' && !!s.verification;
+export const stepHash=(s:StepSpec)=>digest([s.to,s.text.trim(),s.criteria.trim(),[...s.after].sort(),s.file,s.independent,...(s.reviewer?[s.reviewer]:[])]);
 const validPath=(name:string)=> !isAbsolute(name) && !/[\\\0]/u.test(name) &&
   name.split('/').every(p=>p && !p.startsWith('.') && p!=='..' && p!=='node_modules');
 /** References are relative to the authorized group workspace. Never return bytes to a Bot. */
@@ -41,11 +42,13 @@ export function validateSteps(history:StepRecord[], specs:StepSpec[], members:Se
   const keys=new Set<string>(), unique=new Set<string>();
   for (const s of specs) {
     if (keys.has(s.key)||!members.has(s.to)||s.file&&!validPath(s.file)) throw new Error('Invalid plan entry');
+    if (s.independent ? !s.reviewer || !members.has(s.reviewer) || s.reviewer===s.to : !!s.reviewer)
+      throw new Error('Independent review requires another eligible member');
     keys.add(s.key);
     const old=previous.get(s.key);
     if (old?.attempt!==s.replaces || old && (live(old)||old.state==='unknown'||old.state==='cancelled'||old.attempt>=3))
       throw new Error('Revision conflict or retry limit');
-    if (old && (old.independent&&!s.independent || old.file&&!s.file || old.after.some(a=>!s.after.includes(a)))) throw new Error('Cannot remove an acceptance gate');
+    if (old && (old.independent&&!s.independent || old.file&&old.file!==s.file || old.after.some(a=>!s.after.includes(a)))) throw new Error('Cannot remove an acceptance gate');
     const hash=stepHash(s);
     if (unique.has(hash)||history.some(v=>v.hash===hash && !(v.key===s.key && old?.state==='stale' && v.attempt===old.attempt)))
       throw new Error('Duplicate assignment');
@@ -92,7 +95,7 @@ export function addSteps(plan:Plan,t:GroupTurn,specs:StepSpec[],requests:string[
   for (const [i,s] of specs.entries()) {
     const attempt=(s.replaces??0)+1;
     const step:StepRecord={key:s.key,to:s.to,turnId:t.id,after:s.after,independent:s.independent,
-      ...(s.file?{file:s.file}:{}),automatic,request:need(requests[i]),hash:stepHash(s),attempt,
+      ...(s.file?{file:s.file}:{}),...(s.reviewer?{reviewer:s.reviewer}:{}),automatic,request:need(requests[i]),hash:stepHash(s),attempt,
       delivery:'work:'+digest([t.group,row.root,s.key,attempt]),state:'waiting',inputs:[],createdAt:Date.now()};
     plan.history.push(step); plan.latest.set(step.key,step);
   }
@@ -131,9 +134,10 @@ export async function projectStep(s:StepRecord, d:GroupDelivery|undefined, lates
     return mark('ready');
   }
   if (d.state==='pending'||d.state==='starting') return mark('queued');
-  if (d.childMessageId && d.childSessionId && !s.accepted) s.accepted=d.acceptedAt??d.startedAt??d.updatedAt;
+  const accepted=d.codex ? !!d.codexThread : !!d.childMessageId;
+  if (accepted && d.childSessionId && !s.accepted) s.accepted=d.acceptedAt??d.startedAt??d.updatedAt;
   if (d.state==='running') return mark('running');
-  if (d.state!=='completed'||d.reasonCode||!d.outputMessageId||d.outputSeq===undefined||!d.childMessageId||!d.childSessionId||!checked)
+  if (d.state!=='completed'||d.reasonCode||!d.outputMessageId||d.outputSeq===undefined||!accepted||!d.childSessionId||!checked)
     return mark('blocked',d.reasonCode??'missing-proof');
   if (s.output && s.output!==d.outputMessageId) return mark('unknown','receipt-mismatch');
   s.output=d.outputMessageId;
@@ -145,8 +149,35 @@ export async function projectStep(s:StepRecord, d:GroupDelivery|undefined, lates
   const version=digest([s.delivery,s.output,d.outputSeq,s.inputs,file]);
   if (s.version && s.version!==version) return mark('stale','artifact-changed');
   s.version=version;
-  // Independent acceptance is reserved for a version-bound verifier in 06.
   mark(s.independent?'review':'submitted',s.independent?'verification-required':undefined);
+}
+
+export function reviewId(step:StepRecord) {
+  return 'verify:'+digest([step.delivery,step.version,step.reviewer]);
+}
+export function reviewDigest(step:StepRecord) {
+  return digest([step.hash,step.attempt,step.version,step.output,step.reviewer]);
+}
+export function projectVerification(step:StepRecord, worker: GroupDelivery, review:GroupDelivery|undefined,
+  turn:GroupTurn, checked:boolean) {
+  const proof=step.verification;
+  if (step.state!=='review' || !proof) return;
+  const block=(reason:string)=>{step.state='blocked';step.reason=reason;};
+  if (!review || proof.version!==step.version || proof.delivery!==reviewId(step) ||
+    review.id!==proof.delivery || review.turnId!==turn.id || step.turnId!==turn.id ||
+    review.triggerMessageId!==step.request || review.requestDigest!==reviewDigest(step) ||
+    review.memberId!==step.reviewer || review.memberId===step.to || review.memberId===turn.leaderMemberId ||
+    review.bot.botId===worker.bot.botId || review.codex || review.state==='unknown' ||
+    (proof.output && proof.output!==review.outputMessageId)) {
+    step.state='unknown';step.reason='verification-mismatch';return;
+  }
+  if (['pending','starting','running'].includes(review.state)) return;
+  if (review.state!=='completed' || review.reasonCode || !checked || !review.childMessageId || !review.childSessionId ||
+    worker.childSessionId===review.childSessionId || !review.outputMessageId || review.outputSeq===undefined ||
+    review.outputMessageId===worker.outputMessageId || !review.reviewVerdict) return block('verification-incomplete');
+  step.verification={...proof,output:review.outputMessageId,verdict:review.reviewVerdict};
+  if (review.reviewVerdict==='fail') return block('verification-rejected');
+  step.state='submitted';delete step.reason;
 }
 
 export async function refreshPlan(state:GroupState,t:GroupTurn) {
@@ -157,9 +188,17 @@ export async function refreshPlan(state:GroupState,t:GroupTurn) {
     const turn=need(state.table('turns').get(s.turnId));
     if (turn.membershipRevision!==plan.group.membershipRevision) continue;
     const d=state.table('deliveries').get(s.delivery);
-    const receipts=plan.rows.find(r=>r.turnId===s.turnId)?.checks?.filter(c=>c.delivery===s.delivery);
-    const checked=receipts?.at(-1)?.state==='passed';
-    await projectStep(s,d,plan.latest,turn,plan.group.cwd,state.cancelledTurns.has(s.turnId),checked);
+    const checks=plan.rows.find(r=>r.turnId===s.turnId)?.checks;
+    const checked=(delivery?:GroupDelivery)=>{
+      if (!delivery) return false;
+      const receipt=checks?.filter(c=>c.delivery===delivery.id).at(-1);
+      return receipt ? receipt.state==='passed' : !isolated(state.registry.config,delivery.bot.botId);
+    };
+    await projectStep(s,d,plan.latest,turn,plan.group.cwd,state.cancelledTurns.has(s.turnId),checked(d));
+    if (d && s.verification) {
+      const review=state.table('deliveries').get(s.verification.delivery);
+      projectVerification(s,d,review,turn,checked(review));
+    }
   }
   if (digest(plan.history)!==before) {
     await save(state,plan);
@@ -178,7 +217,9 @@ export async function advancePlan(state:GroupState,t:GroupTurn,runner:GroupTurnR
   const rows=state.deliveries(t.id);
   if (rows.some(unsafe)) return false;
   const slots=(t.continuationAllowance??0)-rows.filter(r=>r.automatic).length-1;
-  const ready=[...p.latest.values()].filter(s=>s.turnId===t.id && s.state==='ready' && !state.table('deliveries').get(s.delivery));
+  const ready=[...p.latest.values()].filter(s=>s.turnId===t.id && (
+    s.state==='ready' && !state.table('deliveries').get(s.delivery) ||
+    s.state==='review' && !!s.reviewer && !s.verification && !t.stoppedMemberIds?.includes(s.reviewer)));
   const selected=ready.slice(0,Math.max(0,slots));
   if (ready.length>selected.length) {
     for (const s of ready.slice(selected.length)) { s.state='blocked';s.reason='budget-exhausted'; }
@@ -186,38 +227,50 @@ export async function advancePlan(state:GroupState,t:GroupTurn,runner:GroupTurnR
   }
   if (!selected.length) return false;
   for (const s of selected) {
-    s.inputs=need(boundInputs(s,p.latest)); s.state='queued';
+    if (s.state==='review') s.verification={delivery:reviewId(s),version:need(s.version)};
+    else { s.inputs=need(boundInputs(s,p.latest)); s.state='queued'; }
   }
   await save(state,p);
   for(const s of selected) {
-    await runner.enqueue(t,s.to,s.request,s.delivery,undefined,digest([s.hash,s.attempt,s.inputs]));
+    if (s.verification) await runner.enqueue(t,need(s.reviewer),s.request,s.verification.delivery,undefined,reviewDigest(s));
+    else await runner.enqueue(t,s.to,s.request,s.delivery,undefined,digest([s.hash,s.attempt,s.inputs]));
   }
   state.wakeTurns.get(t.id)?.();
   return true;
 }
 
 export async function checkStart(state:GroupState,t:GroupTurn,d:GroupDelivery) {
-  if (!d.id.startsWith('work:')) return;
+  const verifying=d.id.startsWith('verify:');
+  if (!verifying && !d.id.startsWith('work:')) return;
   const p=await refreshPlan(state,t);
+  if (verifying) { requireReview(p,t,d); return; }
   const s=[...p.latest.values()].find(x=>x.delivery===d.id);
   if (s?.state!=='queued' || s.turnId!==t.id || s.to!==d.memberId || s.request!==d.triggerMessageId ||
     !boundInputs(s,p.latest)) throw new OperationError('conflict');
 }
 export function scopedProgress(plan:Plan,memberId:string,leader:boolean) {
-  const mine=[...plan.latest.values()].filter(x=>x.to===memberId);
+  const mine=[...plan.latest.values()].filter(x=>x.to===memberId||x.reviewer===memberId);
   const visible=new Set(mine.flatMap(s=>[s.key,...s.after]));
   return [...plan.latest.values()].filter(s=>leader||visible.has(s.key)).map(s=>({
     key:s.key,attempt:s.attempt,state:s.state,after:leader||s.to===memberId?s.after:undefined,
-    version:s.version,reason:s.reason,owner:s.to,received:!!s.accepted,requiresVerification:s.independent,
+    version:s.version,reason:s.reason,owner:s.to,received:!!s.accepted,requiresVerification:s.independent,reviewer:s.reviewer,verdict:s.verification?.verdict,
   }));
 }
 
+function requireReview(p:Plan,t:GroupTurn,d:GroupDelivery) {
+  const step=[...p.latest.values()].find(x=>x.verification?.delivery===d.id);
+  if (!step || step.state!=='review' || step.turnId!==t.id || step.reviewer!==d.memberId ||
+      reviewDigest(step)!==d.requestDigest || reviewId(step)!==d.id || step.verification?.version!==step.version ||
+      step.request!==d.triggerMessageId || !boundInputs(step,p.latest)) throw new OperationError('conflict');
+  return step;
+}
 // No writes or queue acquisition inside the native dispatch boundary.
 export async function checkLaunch(state:GroupState,t:GroupTurn,d:GroupDelivery) {
-  if (!d.id.startsWith('work:')) return;
+  const verifying=d.id.startsWith('verify:');
+  if (!verifying && !d.id.startsWith('work:')) return;
   const p=planContext(state,t);
-  const step=[...p.latest.values()].find(x=>x.delivery===d.id);
-  if (step?.state!=='queued' || d.memberId!==step.to || p.group.membershipRevision!==t.membershipRevision)
+  const step=verifying ? requireReview(p,t,d) : [...p.latest.values()].find(x=>x.delivery===d.id);
+  if (!step || !verifying && (step.state!=='queued' || d.memberId!==step.to) || p.group.membershipRevision!==t.membershipRevision)
     throw new OperationError('conflict');
   const seen=new Set<string>();
   const verify=async (node:StepRecord):Promise<void>=>{
@@ -235,6 +288,11 @@ export async function checkLaunch(state:GroupState,t:GroupTurn,d:GroupDelivery) 
       await verify(parent);
     }
   };
+  if (verifying && step.file) {
+    const receipt=need(state.table('deliveries').get(step.delivery));
+    const file=await artifactVersion(p.group.cwd,step.file);
+    if (digest([step.delivery,step.output,receipt.outputSeq,step.inputs,file])!==step.version) throw new OperationError('conflict');
+  }
   await verify(step);
   if (state.stopped || state.cancelledTurns.has(t.id) || state.table('deliveries').get(d.id)?.state!=='starting' ||
       state.table('turns').get(t.id)?.stoppedMemberIds?.includes(d.memberId)) throw new OperationError('unavailable');

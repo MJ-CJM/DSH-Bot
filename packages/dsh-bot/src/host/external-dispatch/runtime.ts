@@ -13,7 +13,7 @@ import type { Config } from '../registry-config.js';
 import { codexCliVersion, hasOfficialPin, resolveOfficial, safeVersion } from './official.js';
 
 type Settings = Config['externalDispatch'];
-export type Runtime = { acp?:import('./acp-program.js').AcpBinding; profile?:import("./cli-profile.js").CliProfile; project?: import('./project-snapshot.js').ProjectScope; engine?:Executor; entry: LocalProgram | string; generation: string; model?: string; version: string;
+export type Runtime = { acp?:import('./acp-program.js').AcpBinding; profile?:import("./cli-profile.js").CliProfile; project?: import('./project-snapshot.js').ProjectScope; engine?:Executor; entry: LocalProgram | string; generation: string; previousHostFingerprint?: string; model?: string; version: string;
   source: RuntimeSource; location: string; mode: 'never' };
 export function describeRuntime(r: Runtime) {
   return { ...(r.acp?{connectionId:r.acp.record.id,engineName:r.acp.record.name}:{}), ...(r.engine ? {engine:r.engine} : {}), source:r.source, version:r.version, location:r.location };
@@ -124,8 +124,12 @@ export class CodexRuntimeResolver {
     const add = (kind:RuntimeSource, entry:Runtime['entry'], location:string) => {
       const version = typeof entry==='string' ? codexCliVersion : entry.version;
       const stamp = typeof entry==='string' ? entry : [entry.file,entry.stamp];
-      const generation = [kind,version,digest([host,model,kind,stamp])].join(':');
-      next.set(kind,{ entry, version, generation, source:kind, location, model, mode:'never' });
+      const fingerprint = (release: string | undefined) => [kind,version,digest([release,model,kind,stamp])].join(':');
+      // A desktop upgrade changes the Host component even for the same verified
+      // local binary. Only group inspection may use this to request fresh consent.
+      const previousHostFingerprint = kind === 'local' && host === '0.3.0-rc.4'
+        ? fingerprint('0.3.0-rc.3') : undefined;
+      next.set(kind,{ entry, version, generation:fingerprint(host), previousHostFingerprint, source:kind, location, model, mode:'never' });
     };
     let localError: 'unsupported' | 'ambiguous' | undefined;
     let officialFailed = false;

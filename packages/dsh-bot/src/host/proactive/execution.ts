@@ -1,3 +1,4 @@
+import { visibleTools } from '../common/visible-tools.js';
 import { registerMethodSkill, loadMethodSkill } from "./method-skill.js";
 import type { MethodLoadEvidence } from "../../shared/proactive/method-evaluation.js";
 import { randomUUID } from "node:crypto";
@@ -511,7 +512,7 @@ export class DirectExecution {
 				restrictions: ["no-egress"],
 				grants: [],
 			});
-			if (this.ctx.tools.schemas(agent).length !== 0)
+			if (visibleTools(agent, this.ctx.tools).length !== 0)
 				throw new Error("Tool restriction failed");
 			const source = {
 				kind: "dsh-bot-proactive-ci" as const,

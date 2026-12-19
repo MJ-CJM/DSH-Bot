@@ -8,7 +8,7 @@ export const stepSpec=z.strictObject({
   after:z.array(key).max(32).default([]),
   criteria:z.string().trim().min(1).max(512),
   file:z.string().trim().min(1).max(512).optional(),
-  independent:z.boolean().default(false), replaces:version.optional(),
+  reviewer:resourceId.optional(), independent:z.boolean().default(false), replaces:version.optional(),
 });
 export const planInput=z.array(stepSpec).min(1).max(32);
 export type StepSpec=z.output<typeof stepSpec>;
@@ -17,6 +17,10 @@ export const stepRecord=stepSpec.omit({text:true,criteria:true,replaces:true}).e
   turnId:resourceId, attempt:version, delivery:resourceId, request:z.string().min(1),
   hash:z.string().length(64), automatic:z.boolean(), state:z.enum(planStates),
   inputs:z.array(z.strictObject({key,version:z.string().length(64)})),
+  verification:z.strictObject({
+    delivery:resourceId, version:z.string().length(64),
+    verdict:z.enum(['pass','fail']).optional(), output:z.string().optional(),
+  }).optional(),
   version:z.string().length(64).optional(), reason:z.string().max(160).optional(),
   accepted:z.number().optional(), output:z.string().optional(), createdAt:z.number(),
 });

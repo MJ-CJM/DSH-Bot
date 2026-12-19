@@ -1,7 +1,6 @@
 import { defineDomain, domainTable } from '@deepseek-ai/dsh-storage-domain';
 import type { GroupKey, GroupMessage, GroupRecord, GroupTurn } from '../../shared/groups.js';
 import { taskBook, type TaskBook, type TaskChange, type TaskKind, type TaskRow } from '../../shared/task-records.js';
-import { isolated } from '../owned-skills/vault.js';
 import type { GroupState } from './state.js';
 import { OperationError } from '../common/operations.js';
 
@@ -12,7 +11,7 @@ export const taskDomain = defineDomain({
 });
 const bookId = (g: GroupRecord) => JSON.stringify([g.id, g.createdAt]);
 export function recordsEnabled(state: GroupState, g: GroupRecord) {
-  return Boolean(state.taskRecords && !g.supergroup && g.leader && state.registry.config && isolated(state.registry.config, g.leader.botId));
+  return Boolean(state.taskRecords && !g.supergroup && g.leader);
 }
 
 const classify = (text: string): TaskKind => {
@@ -94,7 +93,7 @@ export function amend(book:TaskBook, edit:TaskChange):TaskBook {
   const moving=book.rows.filter(r=>r.turnId===row.turnId || merge && r.root===row.root);
   const moved=new Set(moving.flatMap(r=>r.plan?.map(x=>x.key)??[]));
   const rest=book.rows.filter(r=>r.root===row.root && !moving.includes(r));
-  if (moved.size && (moving.some(r=>r.plan?.some(x=>x.after.some(k=>!moved.has(k)) || ['waiting','queued','ready','running','unknown'].includes(x.state))) ||
+  if (moved.size && (moving.some(r=>r.plan?.some(x=>x.after.some(k=>!moved.has(k)) || ['waiting','queued','ready','running','review','unknown'].includes(x.state))) ||
     rest.some(r=>r.plan?.some(x=>moved.has(x.key) || x.after.some(k=>moved.has(k)))) ||
     target && book.rows.some(r=>r.root===target.root && r.plan?.some(x=>moved.has(x.key))))) throw new OperationError('conflict');
   return { revision:book.revision+1, rows:book.rows.map(r=>{

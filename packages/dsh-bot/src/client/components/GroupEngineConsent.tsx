@@ -14,7 +14,7 @@ export type InspectedEngine = {
   scope: string; proof: string; account: string; model: string; source: RuntimeSource; version: string;
 };
 export type GroupEngineReview = {
-  key: string; round: boolean; once: boolean; directory: string; canWrite: boolean; write: boolean; instructions: boolean;
+  team?: boolean; key: string; round: boolean; once: boolean; directory: string; canWrite: boolean; write: boolean; instructions: boolean;
   recipients: { route: Route; name: string; avatar: BotAvatarProps['bot'] }[];
   checks?: InspectedEngine[]; failure?: string;
 };
@@ -61,7 +61,7 @@ export function GroupEngineConsent({ review, canSend, onChange, onClose, onSend,
         {review.canWrite && <Checkbox disabled={!ready} checked={write} label={t('groupCode.writeOnce')}
           onChange={value => onChange({ ...review, write: value })} />}
       </div>}
-      <p>{t(review.once ? 'groupCode.once' : 'groupCode.share')}</p>
+      <p>{t(review.team ? 'groupCode.team' : review.once ? 'groupCode.once' : 'groupCode.share')}</p>
     </div>
     <footer className={dialogStyles.dialogFooter}>
       <Button type="button" variant="ghost" onClick={onClose}>{t('actions.cancel')}</Button>

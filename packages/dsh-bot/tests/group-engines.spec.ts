@@ -27,8 +27,10 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
   const deny: string[] = [];
   const wait = vi.fn(async () => true);
   const opening = vi.fn(async () => {});
+  const selection = { fingerprint:'one', account:digest([live?'one':'user','model']) };
+  const codex = { generation:'one', source:'local', entry:{}, previousHostFingerprint:undefined as string | undefined };
   const flow = {
-    kernel:{epoch:1,policyRevision:1,domain:{table:()=>({get:()=>({bot,id:'main',engine:product,source:'local',runtimeFingerprint:'one', connectionId:live?'acp:one':undefined, accountBinding:digest([live?'one':'user','model'])})})}},
+    kernel:{epoch:1,policyRevision:1,domain:{table:()=>({get:()=>({bot,id:'main',engine:product,source:'local',runtimeFingerprint:selection.fingerprint, connectionId:live?'acp:one':undefined, accountBinding:selection.account})})}},
     draft:()=>({}), checker:{grants:{issue:()=>({})}}, admit:async()=>1,
     dispatch:async(_:number,send:()=>unknown)=>send(), label:()=>({}),inherit:async()=>{},
   };
@@ -36,7 +38,7 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
     botSnapshot:()=>({updatedAt:1,tools:{deny}})};
   const ctx = {logger:{warn:vi.fn()},get:(name:string)=> name==='sandboxPolicy' ? {resolve:()=>({mode:'workspace-write',workspaceRoot:process.cwd()})} : {get:()=>process.cwd()}};
   const providers = { runtime:{products:{get:(id:string)=>id===product?{engine:id,generation:'one',source:'local',entry:{},model:'model',
-    acp:live?{record:{id:'acp:one',state:'auth'},program:{verifiedProduct:live},live:{product:live,models:['model'],valid:()=>true}}:undefined}:undefined,supports:(_:string,use:string)=>use==='group'}},mount:async()=>{}, codexChat:()=>({generation:'one',source:'local',entry:{}}) };
+    acp:live?{record:{id:'acp:one',state:'auth'},program:{verifiedProduct:live},live:{product:live,models:['model'],valid:()=>true}}:undefined}:undefined,supports:(_:string,use:string)=>use==='group'}},mount:async()=>{}, codexChat:()=>codex };
   const closed:string[]=[];
   const opened:string[]=[];
   let inspecting=false;
@@ -66,8 +68,33 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
       {memberId:'r',engine:route.engine,scope:proof,once:false,write,instructions:false},'projection','hi',state.startup.signal,async()=>published);};
     return {g,run};
   }
-  return {engine,group,options,opened,closed,bot,deny,wait,opening};
+  return {engine,group,options,opened,closed,bot,deny,wait,opening,selection,codex};
 }
+
+it('requires fresh read-only group consent for the same local Codex after a Host upgrade',async()=>{
+  const {engine,group,options,opened,selection,codex}=runtime();
+  try {
+    const original = options('a').route?.scope;
+    codex.generation='two';
+    expect(options('a').route?.scope).toBe('');
+    codex.previousHostFingerprint='one';
+    const upgraded = options('a').route;
+    expect(upgraded?.scope).toBeTruthy();
+    expect(upgraded?.scope).not.toBe(original);
+    expect(upgraded?.writable).toBe(false);
+    await expect(group('a').run(true)).rejects.toThrow();
+    selection.account=digest(['another user','model']);
+    await expect(group('a').run()).rejects.toThrow();
+    expect(opened).toHaveLength(0);
+    selection.account=digest(['user','model']);
+    await group('a').run();
+    expect(opened).toHaveLength(1);
+    selection.fingerprint='different binary';
+    expect(options('a').route?.scope).toBe('');
+    selection.fingerprint='two';
+    expect(options('a').route?.writable).toBe(true);
+  } finally {await engine.close();}
+});
 
 it('blocks a generic ACP group route even if a provider claims support',async()=>{
   const {engine,options,opened}=runtime(undefined,'acp');

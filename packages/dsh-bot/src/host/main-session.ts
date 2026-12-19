@@ -534,7 +534,11 @@ export class MainSessions {
     const current = await this.bots.get(botId);
     if (current.createdAt !== bot.createdAt) throw new DshBotError('bot/conflict', 'Bot identity changed');
     await this.pin(current, binding.sessionId);
-    if (!(await this.eligible(binding.sessionId, current, true)))
+    // Desktop can select its default on a newly attached blank while the
+    // binding and title are being persisted. Apply the same exact-open guard
+    // as above, including the durable pointer and empty inbox/history checks.
+    if (!(await this.eligible(binding.sessionId, current, true)) &&
+      !(create && expectedBotCreatedAt !== undefined && await this.restoreBlankDefault(binding.sessionId, current)))
       throw new DshBotError('bot/conflict', 'Native main identity changed');
     if ((await this.bots.get(botId)).createdAt !== bot.createdAt)
       throw new DshBotError('bot/conflict', 'Bot identity changed');

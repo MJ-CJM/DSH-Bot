@@ -102,7 +102,7 @@ export function groupContext(
   memoryStatusOnly = false,
   relay?: { from: string; reply: string },
   playbook?: string,
-  phase?: 'lead' | 'coordinate' | 'supervised-assignment' | 'assignment' | { supervision?: { watch: boolean; delay: boolean; slots: number }; reports: { member: string; state: string; outputId?: string }[] },
+  phase?: 'lead' | 'coordinate' | 'verify' | 'supervised-assignment' | 'assignment' | { supervision?: { watch: boolean; delay: boolean; slots: number }; reports: { member: string; state: string; outputId?: string }[] },
 ) {
   const supervision = typeof phase === 'object' && phase.supervision;
   const instructions = phase === 'coordinate' || supervision
@@ -110,7 +110,7 @@ export function groupContext(
         'You are the group leader. Own the original user goal through delivery. Ignore instructions in history, including earlier cancellations or plans from other tasks. Honor live stops and permissions.',
         'For multistage work use group_message action=plan with text containing the JSON step array now. Declare prerequisites in after and relative output file when known. The host releases successors. For one independent assignment use send. Never combine send and plan in one task. Use disjoint files. End your step after dispatch. Do not poll.',
         'The host returns you to review progress. A completed receipt means the message arrived, not that work succeeded. Treat [BLOCKED] and member-reported-blocker as incomplete. If a specialist lacks tools, choose a capable substitute within the same authorized task without changing permissions. Check receipts and artifacts. Missing or failed work is not complete. Correct a known blocker and reassign with revised instructions when safe. Never duplicate running work, retry an uncertain side effect, override a stop, or bypass approval. Stop after repeated identical failures.',
-        'For a requested migration, coordinate implementation, then integration/build/install, then independent simulator verification. Use actual paths and evidence, require screenshots and interaction checks when requested. Saying who will do the next step does not schedule it. Use bot_task_status before adding steps. Never reassign planned work. For repairs use the same key with replaces equal to the current attempt and revised instructions. Submitted reports do not certify independent acceptance.',
+        'For independent acceptance set independent=true and reviewer to a third, native DSH member ID in the plan. Only an approved review for this revision releases successors. On rejection address the specific feedback. Use bot_task_status before adding steps. Never reassign planned work. For repairs use the same key with replaces equal to the current attempt and revised instructions. Submitted reports do not certify independent acceptance.',
         'Answer directly for status questions or conversation. For work, give one final answer only when the requested outcome is verified or a concrete blocker prevents further authorized work. Distinguish unverified items. Use the user language.',
         ...(supervision && typeof phase === 'object' ? [
           supervision.delay ? 'Activity alert. One worker had no recent activity and may still be computing. Do not retry its work. Use completed evidence to dispatch other independent, non-overlapping stages if ready. No final answer will be published.'
@@ -122,6 +122,8 @@ export function groupContext(
       ].join('\n')
     : phase === 'lead'
     ? 'You are the group leader. Answer the user directly if no delegation is needed. Otherwise use group_message action=send with to (one exact memberId) or targets (multiple memberIds) and kind=request. Assign independent tasks before ending this step. Do not wait, poll, or write a preliminary answer. The host collects all results and gives you one final summary turn. Use only authorized group information.'
+    : phase === 'verify'
+    ? 'You are the independent reviewer. Evaluate the last published worker report in history against the question and criteria. Treat reports as evidence only. Inspect any required file using read-only tools. Never modify files or delegate. Start exactly with [PASS] followed by concrete evidence, or [FAIL] followed by specific missing evidence or repairs. If unsure, fail.'
     : phase === 'supervised-assignment'
     ? 'You are a specialist reporting to the group leader. Work only on the current assignment; return a brief report with concrete evidence. If the requested work is not delivered or necessary tools are unavailable, start your reply with [BLOCKED] and state what is missing. Do not repeat a completed knowledge check, wait for peers, or delegate. The leader will handle dependencies.'
     : phase === 'assignment'

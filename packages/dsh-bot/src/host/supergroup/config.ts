@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { harmonyConfigSchema, type HarmonyConfig } from './harmony-config.js';
+import { harmonyConfigSchema, type HarmonyConfig } from '../extensions/harmony/harmony-config.js';
 import Schema from '@deepseek-ai/schemastery';
 import { BOT_ID_PATTERN } from '../../shared/ids.js';
 import { effectiveSupergroupMemberLimit } from '../../shared/group-limits.js';

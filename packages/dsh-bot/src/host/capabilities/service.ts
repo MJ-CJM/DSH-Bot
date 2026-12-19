@@ -1,3 +1,4 @@
+import { visibleTools } from '../common/visible-tools.js';
 import { detectRootInstructions, sharedBotsRoot } from '../memory/root-instructions.js';
 import { saveEngineSwitch } from '../external-dispatch/settings.js';
 import { ExternalDispatch } from '../external-dispatch/service.js';
@@ -206,7 +207,7 @@ export class Capabilities {
           const own = await vault(this.registry.config,r.bot).list();
           return capabilityResult.parse({kind:'inspect',mainSessionId,dataFlow,platform:platformCapabilities(this.ctx),online,
             skillsAvailable:true,skills:own,privateSkills:true,ownSkills:own.map(s=>s.name),extraDirs:[],
-            tools: online && agent ? agent.ctx.tools.schemas(agent).map(tool=>tool.name) : []});
+            tools: online && agent ? visibleTools(agent).map(tool=>tool.name) : []});
         }
         if (skills && agent) {
           try { const workingDirectory = agent.ctx.get('workingDirectory');
@@ -217,7 +218,7 @@ export class Capabilities {
         const ownSkills = (await Promise.all(candidates.map(async entry =>
           await checkedFile(join(root, entry.name, 'SKILL.md'), 65536) === undefined ? undefined : entry.name))).filter((name): name is string => name !== undefined);
         return capabilityResult.parse({ kind: 'inspect', mainSessionId, dataFlow, platform: platformCapabilities(this.ctx), online, skillsAvailable, skills: loaded,
-          ownSkills, tools: online && agent ? agent.ctx.tools.schemas(agent).map(tool => tool.name) : [], extraDirs: bot.skills.extraDirs });
+          ownSkills, tools: online && agent ? visibleTools(agent).map(tool => tool.name) : [], extraDirs: bot.skills.extraDirs });
       }
       const folder = contained(root, r.name); await safeDirectory(folder);
       const file = join(folder, 'SKILL.md'); const before = await checkedFile(file, 65536);

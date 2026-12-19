@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { BOT_ID_PATTERN } from '../../shared/ids.js';
+import { BOT_ID_PATTERN } from '../../../shared/ids.js';
 
 const identifier = z.string().regex(/^[\w][\w-]{0,63}$/u);
 const label = z.string().trim().min(1).max(80);

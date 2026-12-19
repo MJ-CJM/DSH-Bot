@@ -25,8 +25,8 @@ import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
 import type { HumanAnswer } from '../common/human-answers.js';
 import { assertAssignmentFile, hasAssignmentFileTool, registerAssignmentWorkspace, type AssignmentWorkspace } from './workspace-files.js';
-import { HARMONY_TOOL, ownsHarmonyTool, registerHarmonyTool } from './harmony-tool.js';
-import type { HarmonyWork } from './harmony-run.js';
+import { HARMONY_TOOL, ownsHarmonyTool, registerHarmonyTool } from '../extensions/harmony/harmony-tool.js';
+import type { HarmonyWork } from '../extensions/harmony/harmony-run.js';
 import { installWorkerApproval, workerApprovalMatches } from '../groups/worker-approval.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 

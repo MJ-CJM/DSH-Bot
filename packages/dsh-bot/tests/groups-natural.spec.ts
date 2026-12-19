@@ -1,3 +1,5 @@
+import { engines, type GroupEngines } from '../src/host/groups/engines.js';
+import { flowFixture } from './deepening/managed-flow-fixture.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
 import { mkdir } from 'node:fs/promises';
 import { need } from '../src/host/common/operations.js';
@@ -74,7 +76,7 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
     const result = new Promise<SubagentResult>(r => { finish = r; });
     if (onStart) void onStart(input, calls.length).then(finish, error => { errors.push(error instanceof Error ? error.stack : error); finish(answer('fixture-error')); });
     else if (behavior !== 'hold') finish({ output: [{ type: 'text', text: `reply-${calls.length}` }], stopReason: behavior === 'partial' ? 'max-tokens' : 'completed' });
-    const handle = { childId: input.childId, result, dispose: vi.fn(async () => { sequence.push('child-dispose'); finish({ output: [], stopReason: 'aborted' }); }) };
+    const handle = { childId: input.childId, messageId: MessageId('accepted-'+input.childId), result, dispose: vi.fn(async () => { sequence.push('child-dispose'); finish({ output: [], stopReason: 'aborted' }); }) };
     activeChildren.set(input.childId, handle);
     void result.then(() => {
       if (activeChildren.get(input.childId) === handle) activeChildren.delete(input.childId);
@@ -1003,6 +1005,9 @@ describe('per-group flexible leader routing', () => {
       const direct = await send('@alpha 你好');
       expect(direct.orderedMemberIds).toEqual([other.id]);
       expect(direct.leaderMemberId).toBeUndefined();
+      const asked=await send('问一下 alpha：当前状态如何？');
+      expect(asked.orderedMemberIds).toEqual([other.id]);
+      expect(asked.leaderMemberId).toBeUndefined();
       const quote = need((await s.groups.view(key)).messages.find(m => m.turnId === direct.id && m.speaker));
       for (const text of ['刚才是已经执行了一次完整的迁移吗', '为什么是直接发给了A2H UI迁移@A2H-leader', '请让 alpha 检查 UI 迁移']) {
         const turn = await send(text, text.startsWith('刚才') ? quote.id : undefined);
@@ -1030,6 +1035,114 @@ describe('per-group flexible leader routing', () => {
       f.bots.set('beta', { ...old, createdAt: 999 });
       await expect(send('UI 迁移')).rejects.toMatchObject({ code: 'dsh-bot/leader-unavailable' });
     } finally { await s.close(); }
+  }));
+
+  it.each(['codex','claude-code'] as const)('delegates to %s only with an owner grant and records its real thread receipt',engine=>withIntegrations(async f=>{
+    const s=await fixture(f,30000), scopes:Array<{dispose():void}>=[], flow=await flowFixture();
+    try {
+      flow.current.set(beta.botId,beta.botCreatedAt);
+      Object.assign(f.registry,flow.registry(),{list:async()=>[...f.bots.values()]});
+      const g=await s.groups.create({operationId:'team',name:'Team',members:[alpha,beta],mode:'natural',
+        leader:alpha,supervision:true,historyConfirmed:true});
+      const key=groupKey(g),memberId=need((await s.groups.view(key)).members.find(m=>m.bot.botId===beta.botId)).id;
+      const run=vi.fn<GroupEngines['run']>(async (_state,_g,_bot,grant,_id,text,_signal,publish)=>{
+        expect(grant).toMatchObject({engine,memberId,write:false,once:false});
+        expect(text).toContain('External check');
+        await publish('ENGINE_OK','thread-123',async()=>{});
+      });
+      engines.set(f.registry,{inherits:(bot:typeof beta)=>bot.botId===beta.botId,
+        options:()=>[{memberId,inherited:true,engine,scope:'route',directory:f.root,writable:true}],
+        approved:(scope:string,proof:string)=>scope==='route' && proof==='fresh',invalidate:async()=>{},close:async()=>{},run} as never);
+      const grant={memberId,engine,scope:'fresh',write:false,instructions:false,delegate:true};
+      const req={expectedMembershipRevision:1,text:'Check engine',operationId:'grant'};
+      for (const denied of [{write:true},{scope:'stale'}]) {
+        await expect(s.groups.sendOwner(key,{...req,engines:[{...grant,...denied}]})).rejects.toThrow('approval-denied');
+      }
+      f.registry.config.selfSkillBotIds=[beta.botId];
+      await expect(s.groups.sendOwner(key,{...req,engines:[grant]})).rejects.toThrow('approval-denied');
+      f.registry.config.selfSkillBotIds=[];
+      s.setOnStart(async(input,index)=>{
+        const worker = f.createAgent(input.childId); scopes.push(worker.scope);
+        worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(), isSeeded: false,
+          parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
+        Object.assign(worker.value, { inject: vi.fn() });
+        await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
+        await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
+        expect(input.request.agentPreset).toBe('bot-alpha');
+        if (index===1) {
+          const result=await worker.agent.ctx.tools.execute({agent:worker.agent,name:'group_message',
+            arguments:{action:'send',text:'External check',to:memberId,kind:'request'},callId:ToolCallId('assign'),signal:new AbortController().signal});
+          expect(result.isError,JSON.stringify(result)).toBe(false);
+          return answer('PRELIMINARY');
+        }
+        return answer('FINAL');
+      });
+      await s.groups.sendOwner(key,{...req,engines:[grant]});
+      const v=await s.settle(g);
+      expect(run).toHaveBeenCalledOnce();
+      const delivery=need(v.deliveries.find(d=>d.memberId===memberId));
+      expect(s.domain.table('deliveries').get(delivery.id)).toMatchObject({state:'completed',codexThread:'thread-123'});
+      expect(delivery.codexThread).toBeUndefined();
+      expect(v.turns[0]?.delegatedEngines).toBeUndefined();
+      expect(v.turns[0]?.state).toBe('idle');
+      expect((await s.groups.view(key,{},true)).taskIndex?.rows[0]?.plan?.[0]?.state).toBe('submitted');
+    } finally { engines.delete(f.registry);await s.close();for (const scope of scopes) await scope.dispose();await flow.close(); }
+  }));
+
+  it.each(['accept','repair','invalid'])('runs supervised work through an independent reviewer (%s)', scenario=>withIntegrations(async f=>{
+    const s=await fixture(f,30_000), scopes:Array<{dispose():void}>=[];
+    try {
+      Object.assign(f.registry,{list:async()=>[...f.bots.values()]});
+      f.bots.set('gamma',{...need(f.bots.get('beta')),id:'gamma',name:'Gamma'});
+      const g=await s.groups.create({operationId:'plan',name:'Team',members:[alpha,beta,{...beta,botId:'gamma'}],
+        mode:'natural',leader:alpha,supervision:true,historyConfirmed:true});
+      const key=groupKey(g),members=(await s.groups.view(key)).members;
+      const writer=need(members.find(m=>m.bot.botId==='beta')).id, reviewer=need(members.find(m=>m.bot.botId==='gamma')).id;
+      let reviews=0,attempt=0,successors=0;
+      s.setOnStart(async(input,index)=>{
+        const prompt=need(input.request.prompt[0]).text;
+        const worker = f.createAgent(input.childId); scopes.push(worker.scope);
+        worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(), isSeeded: false,
+          parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
+        Object.assign(worker.value, { inject: vi.fn() });
+        await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
+        await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
+        if (input.request.agentPreset==='bot-alpha') {
+          if (index>1 && (scenario!=='repair'||reviews!==1)) return answer('FINAL');
+          const spec={key:'draft',to:writer,reviewer,independent:true,text:index===1?'Write proof':'Repair proof',criteria:'evidence'};
+          const plan=index===1?[spec,{key:'release',to:writer,text:'Release',after:['draft'],criteria:'publish'}]:[{...spec,replaces:1}];
+          const result=await worker.agent.ctx.tools.execute({agent:worker.agent,name:'group_message',
+            arguments:{action:'plan',text:JSON.stringify(plan)},callId:ToolCallId('plan-'+index),signal:new AbortController().signal});
+          expect(result.isError,JSON.stringify(result)).toBe(false);
+          return answer('PRELIMINARY');
+        }
+        if (input.request.agentPreset==='bot-gamma') {
+          expect(prompt).toContain('independent reviewer');
+          expect(prompt).toContain('EVIDENCE_'+attempt);
+          reviews++;
+          return answer(scenario==='invalid'?'yes':scenario==='repair'&&reviews===1?'[FAIL] missing example':'[PASS] checked example');
+        }
+        if (prompt.includes('[release] Release')) {
+          successors++;
+          expect(prompt).toContain('EVIDENCE_'+attempt);
+          return answer('RELEASED');
+        }
+        return answer('EVIDENCE_'+(++attempt));
+      });
+      const request={operationId:'controlled',expectedMembershipRevision:1,text:'Build a project'};
+      await s.groups.sendOwner(key,request);
+      const v=await s.settle(g);
+      const steps=(await s.groups.view(key,{},true)).taskIndex?.rows.flatMap(r=>r.plan??[])??[];
+      expect(reviews,JSON.stringify([steps,v.deliveries.map(d=>[d.state,d.reasonCode])])).toBe(scenario==='repair'?2:1);
+      expect(successors).toBe(scenario==='invalid'?0:1);
+      if (scenario==='repair') expect(steps[0]?.verification?.verdict).toBe('fail');
+      expect(steps.findLast(row=>row.key==='draft')?.state).toBe(scenario==='invalid'?'blocked':'submitted');
+      expect(v.turns[0]?.state).toBe(scenario==='invalid'?'partial':'idle');
+      expect(v.messages.filter(m=>m.text==='FINAL')).toHaveLength(scenario==='invalid'?0:1);
+      const count=s.calls.length;
+      await s.groups.sendOwner(key,request);
+      expect(s.calls).toHaveLength(count);
+    } finally { await s.close(); for (const scope of scopes) await scope.dispose(); }
   }));
 
   it.each([1, 3])('waits for the whole team and publishes exactly one summary with concurrency %s', concurrency => withIntegrations(async f => {

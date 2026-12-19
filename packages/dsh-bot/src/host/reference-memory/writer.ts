@@ -1,3 +1,4 @@
+import { visibleTools } from '../common/visible-tools.js';
 import { withGraphCapability } from '../data-flow/graph-capability.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { randomUUID } from 'node:crypto';
@@ -95,7 +96,7 @@ export class ReferenceWriter {
       this.reasons.set(keyOf(bot), 'invalid-file');
       throw new OperationError('invalid');
     }
-    if (agent.ctx.tools.schemas(agent).some((t) => t.name.startsWith(GRAPH_PREFIX)))
+    if (visibleTools(agent).some((t) => t.name.startsWith(GRAPH_PREFIX)))
       throw new OperationError('conflict');
     const l: Live = {
       bot,
@@ -186,7 +187,7 @@ export class ReferenceWriter {
       } finally {
         if (timer) clearTimeout(timer);
       }
-      const names = new Set(agent.ctx.tools.schemas(agent).map((t) => t.name));
+      const names = new Set(visibleTools(agent).map((t) => t.name));
       if (
         ['create_entities', 'read_graph', 'open_nodes', 'search_nodes', 'delete_entities'].some(
           (n) => !names.has(GRAPH_PREFIX + n),

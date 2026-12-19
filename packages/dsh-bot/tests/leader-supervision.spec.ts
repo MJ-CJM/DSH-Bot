@@ -10,7 +10,7 @@ import { canCoordinate, nextReview, remaining, reportsBlocker } from '../src/hos
 import type { GroupTurn, GroupDelivery } from '../src/shared/groups.js';
 import type { GroupState } from '../src/host/groups/state.js';
 
-const turn = { id: 'turn:1', leaderMemberId: 'lead', protocol: 2, state: 'running', continuationAllowance: 8 } as GroupTurn;
+const turn = { id: 'turn:1', leaderMemberId: 'lead', supervised: true, protocol: 2, state: 'running', continuationAllowance: 8 } as GroupTurn;
 function delivery(id: string, state: GroupDelivery['state'], memberId = 'worker'): GroupDelivery {
   return { id, memberId, state, ordinal: 2, automatic: true } as GroupDelivery;
 }

@@ -341,6 +341,7 @@ export function GroupEditor({
     name: string;
     mode: GroupView['group']['mode'];
     leader?: ReturnType<typeof keyOf>;
+    supervision?: boolean;
     onDemand?: boolean;
     members: ReturnType<typeof keyOf>[];
     memberRoles?: Array<{ bot: ReturnType<typeof keyOf>; role: string }>;
@@ -362,6 +363,7 @@ export function GroupEditor({
     editorForm.current?.querySelector<HTMLInputElement>('fieldset input:not(:disabled)')?.focus({ preventScroll: true });
   }, [editIdentity]);
   const [mode, setMode] = useState<GroupRecord['mode'] | 'leader'>(initial?.group.leader ? 'leader' : initial?.group.mode ?? 'natural');
+  const [supervision, setSupervision] = useState(initial?.group.supervision ?? false);
   const [leaderKey, setLeaderKey] = useState(initial?.group.leader ? memberKeyString(initial.group.leader) : '');
   const [onDemand, setOnDemand] = useState(initial ? initial.group.onDemand ?? false : true);
   const [autoAllowExport, setAutoAllowExport] = useState(true);
@@ -380,8 +382,8 @@ export function GroupEditor({
     ? members.length < originalMembers.current.length && members.every(member => originalMembers.current.some(original => original.botId === member.botId && original.botCreatedAt === member.botCreatedAt))
     : members.length <= limit);
   const [cwd, setCwd] = useState('');
-  const initialDraft = useRef(JSON.stringify([name, mode, leaderKey, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]));
-  useSettingsDraft(!creationSaved && JSON.stringify([name, mode, leaderKey, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]) !== initialDraft.current);
+  const initialDraft = useRef(JSON.stringify([name, mode, leaderKey, supervision, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]));
+  useSettingsDraft(!creationSaved && JSON.stringify([name, mode, leaderKey, supervision, members, cwd, onDemand, roleDrafts, playbook, starterPrompt, autoAllowExport]) !== initialDraft.current);
   const leave = useSettingsLeave();
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -455,7 +457,7 @@ export function GroupEditor({
         const input = {
           name: name.trim() || formatList(members.map(key => bots.find(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt)?.name ?? key.botId), t('activity.locale')).slice(0, 120),
           mode: mode === 'leader' ? 'natural' as const : mode,
-          ...(mode === 'leader' ? { leader } : {}),
+          ...(mode === 'leader' ? { leader, supervision } : {}),
           ...(mode === 'natural' ? { onDemand } : {}),
           members,
           ...(memberRoles.length ? { memberRoles } : {}),
@@ -528,6 +530,14 @@ export function GroupEditor({
             {members.map(member => <option key={memberKeyString(member)} value={memberKeyString(member)}>{memberDisplayName(member)}</option>)}
           </select>
         </label>}
+        {mode === 'leader' && <div className={styles.onDemandGroup}>
+          <label className={styles.onDemandToggle}>
+            <input type="checkbox" data-group-create-supervision="" checked={supervision} disabled={busy || creationSaved}
+              onChange={event => setSupervision(event.target.checked)} />
+            {t('groups.supervision')}
+          </label>
+          <p className={styles.modeHint}>{t('groups.supervisionHint')}</p>
+        </div>}
         {mode === 'natural' && (
           <div className={styles.onDemandGroup} data-group-ondemand-field="">
             <label className={styles.onDemandToggle}>
@@ -918,7 +928,7 @@ export function GroupConversation({
     member.removedAt === undefined && member.bot.botId === bot.id && member.bot.botCreatedAt === bot.createdAt));
   const author = replyTo?.speaker?.bot;
   const replyAuthor = author && memberBots.find(bot => bot.id === author.botId && bot.createdAt === author.botCreatedAt);
-  const addressed = automaticGroup || (view?.group.leader && !/[@＠]/u.test(draft)) ? undefined : matchGroupAddress(draft, bots, replyAuthor, memberBots);
+  const addressed = automaticGroup ? undefined : matchGroupAddress(draft, bots, replyAuthor, memberBots);
   const guest = addressed?.kind === 'match' && guestCandidates.includes(addressed.bot) ? addressed.bot : undefined;
   const via = guest && addressed?.kind === 'match' ? addressed.via : undefined;
   const viaMember = via && mentionTargets.find(member => member.botId === via.id);
@@ -1015,7 +1025,7 @@ export function GroupConversation({
   // A quoted message supplies context to the leader under the default rule.
   // Preview the same recipient that will be asked for engine authorization.
   const leader = ordinary && !mode && view?.group.mode === 'natural' ? view.group.leader : undefined;
-  const direct = leader
+  const direct = leader && addressed?.kind !== 'match'
     ? availableMembers.find(m => m.bot.botId === leader.botId && m.bot.botCreatedAt === leader.botCreatedAt)
     : recipient && mentionTargets.find(member => member.botId === recipient.id);
   const tagged = resolveMentions(draft).memberIds;
@@ -1081,10 +1091,12 @@ export function GroupConversation({
       return;
     }
     const reference = replyTo ?? suggestedQuote;
+    const team = !!(ordinary && !round && !explicit && !guest && leader && view.group.supervision &&
+      audience?.length===1 && availableMembers.some(m=>m.id===audience[0] && m.bot.botId===leader.botId && m.bot.botCreatedAt===leader.botCreatedAt));
     const routes = !ordinary ? [] :
       (view.engines ?? []).filter(route => {
         if (!route.inherited && !explicit) return false;
-        if (round) return true;
+        if (round || team) return true;
         if (audience) return audience.includes(route.memberId);
         return view.group.mode !== 'mention';
       });
@@ -1097,10 +1109,10 @@ export function GroupConversation({
         (explicit && !automaticGroup && (round || resolved.memberIds.length !== 1 || routes.length !== 1 || (routes[0]?.engine??'codex')!==explicit.executor || reference))) {
       setGuestIssue('groupCode.unsupported'); return;
     }
-    const consentKey = JSON.stringify([rootId, draft, round, routes, reference?.id, resolved.memberIds, view.group.replyMode]);
-    const canWrite = !once && !round && resolved.memberIds.length === 1 && routes.length === 1 && !!routes[0]?.writable;
+    const consentKey = JSON.stringify([rootId, draft, round, team, routes, reference?.id, resolved.memberIds, view.group.replyMode]);
+    const canWrite = !team && !once && !round && resolved.memberIds.length === 1 && routes.length === 1 && !!routes[0]?.writable;
     if (consent && consent.key !== consentKey) { setReview(undefined); setGuestIssue('groupCode.unsupported'); return; }
-    if (routes[0] && !consent && (reopen || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
+    if (routes[0] && !consent && (team || reopen || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
       const recipients = routes.map(route => {
         const target = mentionTargets.find(m => m.id === route.memberId);
         const bot = memberBots.find(b => b.id === target?.botId);
@@ -1109,8 +1121,8 @@ export function GroupConversation({
         } };
       });
       const next: GroupEngineReview = {
-        key: consentKey, round, once, canWrite, write: false, recipients, directory: routes[0].directory,
-        instructions: !once && routes.every(r => approved.some(a => a.scope === r.scope && a.instructions)),
+        key: consentKey, team, round, once, canWrite, write: false, recipients, directory: routes[0].directory,
+        instructions: !team && !once && routes.every(r => approved.some(a => a.scope === r.scope && a.instructions)),
       };
       setReview(next);
       void (async () => {
@@ -1133,10 +1145,10 @@ export function GroupConversation({
     if(routes.some(r=>!proof(r.scope)))return;
     if (consent) {
       setReview(undefined);
-      if (!once) setApproved(routes.map(r => ({ scope: r.scope, proof:proof(r.scope), instructions: consent.instructions })));
+      if (!team && !once) setApproved(routes.map(r => ({ scope: r.scope, proof:proof(r.scope), instructions: consent.instructions })));
     }
     const base = {
-      ...(routes.length ? { engines: routes.map(r => ({...(r.engine?{engine:r.engine}:{}),memberId: r.memberId, scope: proof(r.scope), write: canWrite && !!consent?.write,
+      ...(routes.length ? { engines: routes.map(r => ({...(team?{delegate:true as const}:{}),...(r.engine?{engine:r.engine}:{}),memberId: r.memberId, scope: proof(r.scope), write: canWrite && !!consent?.write,
         instructions: consent?.instructions ?? approved.find(a => a.scope === r.scope)?.instructions ?? false })) } : {}),
       expectedMembershipRevision: view.group.membershipRevision,
       ...(!automaticGroup && !sharedDraft.followup && view.group.replyMode ? { expectedReplyMode: view.group.replyMode } : {}),

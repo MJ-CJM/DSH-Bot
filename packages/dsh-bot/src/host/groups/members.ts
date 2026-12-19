@@ -40,6 +40,7 @@ export class GroupMembers {
     const target = authority?.dispatchTarget;
     const input = target ? parse(singleDispatchCreateSchema, value) : parse(groupCreateSchema, value);
     const leader = input.leader;
+    if (input.supervision && !leader) throw new OperationError('invalid');
     if (leader && (authority || input.mode !== 'natural' || !input.members.some(bot => sameBot(bot, leader))))
       throw new OperationError('invalid');
     const first = input.members[0];
@@ -91,7 +92,7 @@ export class GroupMembers {
         name: input.name,
         rootSessionId: `${GROUP_ROOT_SESSION_PREFIX}${randomUUID()}`,
         rootPresetId: GROUP_ROOT_PRESET,
-        ...(input.leader ? { leader: input.leader } : {}),
+        ...(input.leader ? { leader: input.leader, supervision: input.supervision ?? false } : {}),
         cwd,
         mode: input.mode,
         ...(input.onDemand !== undefined ? { onDemand: input.onDemand } : {}),
@@ -324,7 +325,8 @@ export class GroupMembers {
         if (!input.members.some(bot => sameBot(bot, leader))) throw new OperationError('leader-unavailable');
         try { await this.state.validateMembers([leader]); } catch { throw new OperationError('leader-unavailable'); }
       }
-      const { leader: _previousLeader, memberModelSelections: _selections, playbook: _oldPlaybook, starterPrompt: _oldStarterPrompt, ...record } = g;
+      if (input.supervision && !leader) throw new OperationError('invalid');
+      const { supervision: _previousSupervision, leader: _previousLeader, memberModelSelections: _selections, playbook: _oldPlaybook, starterPrompt: _oldStarterPrompt, ...record } = g;
       const resolvedPlaybook = input.playbook === undefined ? g.playbook : (input.playbook ?? undefined);
       const resolvedStarterPrompt = input.starterPrompt === undefined ? g.starterPrompt : (input.starterPrompt ?? undefined);
       // Write intent revision first. A partial multi-table failure makes the group unavailable until reconciled.
@@ -332,7 +334,7 @@ export class GroupMembers {
         ...record,
         // Losing a chosen recipient must never silently redirect the next message to the whole group.
         ...(g.replyMode?.kind === 'member' && !retainedMemberIds.has(g.replyMode.memberId) ? { replyMode: { kind: 'mentions' as const } } : {}),
-        ...(leader ? { leader } : {}),
+        ...(leader ? { leader, supervision: input.supervision ?? g.supervision ?? false } : {}),
         ...(memberSelections?.length ? { memberModelSelections: memberSelections } : {}),
         ...(removedMembers || removedSelections ? { modelRevision: (g.modelRevision ?? 0) + 1 } : {}),
         name: input.name,

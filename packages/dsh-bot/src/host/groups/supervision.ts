@@ -1,12 +1,10 @@
 import type { GroupDelivery, GroupTurn } from '../../shared/groups.js';
-import { isolated } from '../owned-skills/vault.js';
 import { digest } from '../common/operations.js';
 import type { GroupState } from './state.js';
 
 export function supervised(state: GroupState, t: GroupTurn) {
   if (!t.leaderMemberId || t.protocol !== 2 || t.guestQuestion || t.proactive || t.ownerFollowUp || t.memoryStatusOnly) return false;
-  const g = state.record(t.group);
-  return !g.supergroup && !!g.leader && !!state.registry.config && isolated(state.registry.config, g.leader.botId);
+  return t.supervised === true && !state.record(t.group).supergroup;
 }
 
 // An approved report can be delivered successfully while its work is blocked.
@@ -15,8 +13,13 @@ export function reportsBlocker(text: string) {
   const first = text.trimStart().split('\n', 1)[0]?.replace(/[*#_]/gu, '').trim();
   return !!first && /^(?:\[BLOCKED\]|【受阻】|(?:回执|状态|结论|任务状态|status)\s*[:：]\s*(?:受阻|阻塞|blocked)|受阻[，。：:])/iu.test(first);
 }
+export function reviewVerdict(text:string) {
+  const match=/^\[(PASS|FAIL)\]\s+(\S[\s\S]*)$/u.exec(text.trim());
+  if (!match || /\[(?:PASS|FAIL|BLOCKED)\]/iu.test(match[2]??'')) return;
+  return match[1]==='PASS' ? 'pass' as const : 'fail' as const;
+}
 export const needsAttention = (d: GroupDelivery) =>
-  d.state === 'failed' || (d.state === 'completed' && d.reasonCode === 'member-reported-blocker');
+  d.state === 'failed' || (d.state === 'completed' && (d.reasonCode === 'member-reported-blocker' || d.reviewVerdict==='fail'));
 export const delayed = (d: GroupDelivery) => d.id.startsWith('group-delay:');
 export const watching = (d: GroupDelivery) => d.id.startsWith('group-watch:') || delayed(d);
 export const reviewing = (d: GroupDelivery) => d.id.startsWith('group-review:') || watching(d);
@@ -39,7 +42,9 @@ export function nextReview(t: GroupTurn, rows: GroupDelivery[], watch: boolean, 
   if (watch) {
     if (overdue && work.some(d => d.id === overdue && d.state === 'running'))
       return 'group-delay:' + digest([t.id, overdue]);
-    const failures = work.filter(needsAttention).map(d => d.id).sort();
+    // A repair already issued at a checkpoint handles earlier failures.
+    const lastReview=rows.reduce((n,d)=>d.memberId===t.leaderMemberId && reviewing(d)?Math.max(n,d.ordinal):n,-1);
+    const failures = work.filter(d=>d.ordinal>lastReview && needsAttention(d)).map(d => d.id).sort();
     if (!failures.length) return;
     return 'group-watch:' + digest([t.id, failures]);
   }

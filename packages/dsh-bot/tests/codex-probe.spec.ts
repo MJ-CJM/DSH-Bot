@@ -111,6 +111,17 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     });
     expect(resolver.codexDiagnostic()).toBeUndefined();
 
+    const older = new CodexRuntimeResolver();
+    await older.discover(makeContext('0.3.0-rc.3'), config);
+    const previous = older.get('local')?.generation;
+    expect(previous).toBeTruthy();
+    expect(older.get('local')?.previousHostFingerprint).toBeUndefined();
+    expect(resolver.get('local')?.generation).not.toBe(previous);
+    expect(resolver.get('local')?.previousHostFingerprint).toBe(previous);
+    expect(resolver.view().runtimes[0]).not.toHaveProperty('previousHostFingerprint');
+    await older.discover(makeContext('0.3.0-rc.3'), { ...config, codexModel: 'different-model' }, true);
+    expect(older.get('local')?.generation).not.toBe(previous);
+
     // Mutating/replacing the symlink after discovery invalidates the runtime and marks it changed/unsupported.
     await unlink(link);
     await symlink(decoy.file, link);
@@ -374,7 +385,7 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     const extRoot = join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-subagent-codex');
     await mkdir(join(extRoot, 'lib'), { recursive: true });
     await writeFile(join(extRoot, 'package.json'), JSON.stringify({
-      name: '@deepseek-ai/dsh-subagent-codex', version: '0.3.0-rc.4', main: 'lib/index.js',
+      name: '@deepseek-ai/dsh-subagent-codex', version: '0.3.0-rc.3', main: 'lib/index.js',
     }));
 
     const untrustedLocal = await makeExecutable('untrusted-local-codex', '#!/bin/sh\necho bad\n', 0o755);
@@ -383,7 +394,7 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
         resolution: {
           profileDir,
           localPackageNames: ['@deepseek-ai/dsh-subagent-codex'],
-          entries: [{ scope: 'installation', name: '@deepseek-ai/dsh-subagent', version: '0.3.0-rc.4' }],
+          entries: [{ scope: 'installation', name: '@deepseek-ai/dsh-subagent', version: '0.3.0-rc.3' }],
         },
       } : id === 'subprocess' ? { resolveExecutable: async () => untrustedLocal.file } : undefined,
     } as unknown as Context;
@@ -394,7 +405,7 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     await providers.runtime.discover(ctx, config, true);
 
     // Official single-task extension reports unreviewed in connections[], while main-chat runtime reports local failure without masking it as unreviewed.
-    expect(providers.list().find(c => c.executor === 'codex')?.diagnostic).toMatchObject({ host: '0.3.0-rc.4', reason: 'unreviewed' });
+    expect(providers.list().find(c => c.executor === 'codex')?.diagnostic).toMatchObject({ host: '0.3.0-rc.3', reason: 'unreviewed' });
     expect(providers.runtime.view()).toMatchObject({ runtimes: [], engineIssue: 'unsupported' });
     expect(providers.runtime.view().codexDiagnostic).toBeUndefined();
 

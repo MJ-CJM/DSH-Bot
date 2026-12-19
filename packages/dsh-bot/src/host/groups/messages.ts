@@ -187,7 +187,7 @@ export class GroupMessages {
         // Optional for older Clients; source-only fixtures may omit Host config.
         ...(this.state.registry.config?.groupConcurrentMembers === undefined ? {}
           : { concurrentMembersDefault: this.state.registry.config.groupConcurrentMembers }),
-        turns,
+        turns: turns.map(({delegatedEngines: _grants,...turn})=>turn),
         deliveries: turns.flatMap(t => this.state.deliveries(t.id).map(stored => {
           const delivery = projectExportReview(this.state, stored);
           const staleExportClosedAt = closed.get(delivery.id);

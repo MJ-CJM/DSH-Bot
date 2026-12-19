@@ -76,12 +76,12 @@ describe('A2H task ledger',()=>{
     expect(r).toMatchObject({calls:2,failures:1,decisions:1,answers:1,input:25,output:4,unknown:1,measured:1});
     expect(JSON.stringify(r)).not.toContain('PRIVATE');
   });
-  it('limits recording to groups with opted-in leaders',()=>{
+  it('supports ordinary leader groups independently of private skills',()=>{
     const state={taskRecords:{},registry:{config:{selfSkillBotIds:['leader']}}} as unknown as GroupState;
     const g={leader:{botId:'leader'}} as GroupRecord;
     expect(recordsEnabled(state,g)).toBe(true);
     expect(recordsEnabled(state,{...g,leader:undefined})).toBe(false);
-    expect(recordsEnabled(state,{...g,leader:{botId:'other',botCreatedAt:1}})).toBe(false);
+    expect(recordsEnabled(state,{...g,leader:{botId:'other',botCreatedAt:1}})).toBe(true);
   });
   it('denies non-owner task reads and edits before any records are loaded',async()=>{
     const peer=Object.assign(Object.create(GroupsRemote.prototype),{ctx:{invocation:{peer:{principal:{kind:'bot'}}}}}) as GroupsRemote;

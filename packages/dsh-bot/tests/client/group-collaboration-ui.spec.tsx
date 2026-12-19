@@ -202,6 +202,7 @@ describe('Manual group creation & settings collaboration UI', () => {
         revision: current.group.revision + 1,
       };
       if (input.leader) record.leader = input.leader;
+      if (input.supervision!==undefined) record.supervision=input.supervision;
       if (input.leader === null) delete record.leader;
       if (input.playbook === null) delete record.playbook;
       if (input.starterPrompt === null) delete record.starterPrompt;
@@ -334,9 +335,12 @@ describe('Manual group creation & settings collaboration UI', () => {
     const selectedLeader = current.members[1];
     if (!selectedLeader) throw new Error('Missing second member');
     await fill(leader, selectedLeader.id);
+    const supervision=app.container.querySelector('[data-group-settings-supervision]') as HTMLInputElement;
+    expect(supervision.checked).toBe(false);
+    await click(supervision);
     await click(saveBtn);
     await vi.waitFor(() => expect(current.group.leader).toEqual(selectedLeader.bot));
-    expect(edit.mock.calls[2]?.[1]).toMatchObject({ mode: 'natural', leader: selectedLeader.bot });
+    expect(edit.mock.calls[2]?.[1]).toMatchObject({ mode: 'natural', leader: selectedLeader.bot, supervision:true });
     await vi.waitFor(() => expect(saveBtn.disabled).toBe(true));
     await fill(routing, 'natural');
     await click(saveBtn);

@@ -1,5 +1,5 @@
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
-import { ownsHarmonyTool } from '../supergroup/harmony-tool.js';
+import { ownsHarmonyTool } from '../extensions/harmony/harmony-tool.js';
 import { nativeRegistry, workspaceRoot, type RootService } from './workspace-root-registry.js';
 import { registeredTool } from './tool-definition.js';
 import { requiresScopedExchange } from '../memory/exchange-lease.js';

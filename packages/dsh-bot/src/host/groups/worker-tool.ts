@@ -74,7 +74,8 @@ export function protectGroupWorker(agent: Agent) {
     if (name !== 'web_search' && name !== 'web_fetch') return true;
     const registry = liveMemberState(agent)?.state.registry;
     return !registry?.memoryKernel?.snapshot.forgotten.size || registry.memoryAdmission?.offersToolDuringCleanup(agent, name) === true;
-  });
+  }, name => !getGroupWorkerBinding(agent)?.deliveryId.startsWith('verify:') ||
+    ['read','read_image','glob','grep','bot_knowledge_check','bot_task_status'].includes(name));
 }
 function activateWorkerMode(agent: Agent, binding: WorkerBinding, mode: GroupWorkerMode, state: GroupState) {
   modes.set(binding, { mode, state });

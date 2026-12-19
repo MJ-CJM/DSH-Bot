@@ -1221,7 +1221,8 @@ it('only delivers the explicitly addressed owner question to a guest and publish
         f.registry.config.groupTaskTimeoutMs = 10000;
         const visitor = { ...need(f.bots.get('alpha')), id: 'visitor', name: 'Jarvis', createdAt: 5 };
         f.bots.set(visitor.id, visitor);
-        const group = await s.createGroup(), key = groupKey(group);
+        const group = await s.groups.create({operationId:'leader-guest',name:'Team',mode:'natural',
+          members:[alpha,beta],leader:beta,supervision:true,historyConfirmed:true}), key = groupKey(group);
         const view = await s.groups.view(key);
         const first = await s.groups.send(key, { operationId: 'earlier', expectedMembershipRevision: 1,
           text: 'UNRELATED_GROUP_HISTORY', memberIds: [need(view.members[0]).id] });

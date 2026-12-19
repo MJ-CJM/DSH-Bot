@@ -2,11 +2,11 @@ import type { Context } from '@deepseek-ai/cordis';
 import { createHash } from 'node:crypto';
 import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { OperationError } from '../common/operations.js';
+import { OperationError } from '../../common/operations.js';
 import type { HarmonyConfig } from './harmony-config.js';
 import { type HarmonyDeviceReceipt, smokeHarmony } from './harmony-device.js';
 import { harmonyCommand, harmonyProcessProfile, harmonyToolchain } from './harmony-process.js';
-import { assignmentWorkspace, type AssignmentWorkspace } from './workspace-files.js';
+import { assignmentWorkspace, type AssignmentWorkspace } from '../../supergroup/workspace-files.js';
 
 export type HarmonyAction = 'build' | 'verify';
 interface BuildReceipt { exitCode: number | null; durationMs: number; log: string; hap?: string; sha256?: string; error?: string }

@@ -2,10 +2,10 @@ import { spawnSync } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from 'vitest';
-import { harmonyConfigSchema } from '../src/host/supergroup/harmony-config.js';
-import { appLayout, tapPoint } from '../src/host/supergroup/harmony-device.js';
-import { harmonyProcessProfile } from '../src/host/supergroup/harmony-process.js';
-import { harmonyTask } from '../src/host/supergroup/harmony-run.js';
+import { harmonyConfigSchema } from '../src/host/extensions/harmony/harmony-config.js';
+import { appLayout, tapPoint } from '../src/host/extensions/harmony/harmony-device.js';
+import { harmonyProcessProfile } from '../src/host/extensions/harmony/harmony-process.js';
+import { harmonyTask } from '../src/host/extensions/harmony/harmony-run.js';
 
 const project = harmonyConfigSchema.parse({
   projectName: 'JetSnack', projectDir: '/projects/jetsnack', devEco: '/Tools/DevEco.app/Contents',

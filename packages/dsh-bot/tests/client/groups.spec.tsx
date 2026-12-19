@@ -114,6 +114,26 @@ describe('workspace group composer and management', () => {
         engines: [{ memberId: 'member:beta', write: false }] });
     } finally { await f.close(); }
   });
+  it('requires new read-only consent for every supervised team turn', async()=>{
+    const f=await composer();
+    try {
+      const leader=f.data.members[0];
+      if (!leader) throw new Error('missing leader');
+      Object.assign(f.data.group,{mode:'natural',leader:leader.bot,supervision:true});
+      f.data.engines=[{memberId:'member:beta',scope:'b'.repeat(64),inherited:true,directory:'/workspace/project',writable:true}];
+      await f.remount();
+      for (const text of ['First check','Second check']) {
+        await fill(field(f.element,f.t('groups.message')),text);
+        await click(button(f.element,f.t('groups.send')));
+        const dialog=document.querySelector('[data-group-engine-consent]');
+        expect(dialog?.textContent).toContain(f.t('groupCode.team'));
+        expect(dialog?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+        await click(button(document,f.t('groupCode.sendRead')));
+        expect(f.send.mock.calls.at(-1)?.[1]).toMatchObject({text,engines:[{memberId:'member:beta',delegate:true,write:false}]});
+      }
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
   it('keeps the draft on a stale preference and skips engine checks for an unaddressed post', async () => {
     const f = await composer();
     try {

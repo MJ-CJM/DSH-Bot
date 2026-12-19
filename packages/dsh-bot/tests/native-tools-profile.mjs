@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm';
 export const name = 'native-tools-profile';
-export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'sessionController', 'schedule'];
+export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'sessionController', 'schedule', 'sessionProjections'];
 const ambient = new Set(['runtime-context', 'time-context', 'agent-instructions', 'tmux-context']);
 class NativeAdapter extends LlmAdapter {
   getAgent; steps; calls = [];
@@ -22,7 +22,9 @@ class NativeAdapter extends LlmAdapter {
       const step = afterSchedule ? (!alreadyDelegated ? this.delegateStep : undefined) : this.steps[count];
       if (step) {
         const definition = agent.ctx.tools.get(step.name, agent); assert.ok(definition, `Real native provider missing: ${step.name}`);
-        const schema = agent.ctx.tools.schemas(agent).find(tool => tool.name === step.name); assert.ok(schema);
+        const tools = agent.ctx.tools;
+        const catalog = typeof tools.schemas === 'function' ? tools.schemas(agent) : tools.getAll(agent);
+        assert.ok(catalog.some(tool => tool.name === step.name));
         // Native published schemas are retained in the receipt; argument fields must actually be declared.
         for (const key of Object.keys(step.args)) assert.ok(Object.hasOwn(definition.parameters.properties ?? definition.parameters, key), `${step.name}.${key} missing in native public parameters`);
         const id = ToolCallId(`native-smoke-${count}`), args = JSON.stringify(step.args);
@@ -49,11 +51,14 @@ export function apply(ctx, config) {
     const timer = setTimeout(() => lifetime.abort(new Error(`Native tools deadline: ${phase}`)), 60000);
     let path; const text = 'REAL_NATIVE_FILE_BYTES\n';
     const command = "printf 'REAL_NATIVE_PROCESS_OUTPUT'";
+    const targeted = typeof ctx.schedule.run === 'function';
     const defineSteps = workdir => { adapter.steps = [
       { name: 'write', args: { file_path: path, content: text } },
       { name: 'read', args: { file_path: path } },
       { name: 'bash', args: { command, description: 'Print one synthetic native process marker', workdir } },
-      { name: 'schedule_create', args: { title: 'Synthetic future task', prompt: 'NATIVE_SCHEDULE_TASK', after_seconds: 3600 } },
+      { name: 'schedule_create', args: { title: 'Synthetic future task', prompt: 'NATIVE_SCHEDULE_TASK', ...(targeted
+        ? { rrule: 'DTSTART:' + new Date(Date.now()+3600000).toISOString().replace(/[-:]/g,'').replace(/[.]\d+Z$/,'Z') + '\nRRULE:FREQ=DAILY;COUNT=1', target:'this_session' }
+        : { after_seconds: 3600 }) } },
     ]; };
     adapter.delegateStep = { name: 'bot_delegate', args: { targetBotId: 'native-smoke', task: 'NATIVE_POST_SCHEDULE_CHILD', title: 'Synthetic post-schedule child' } };
     adapter.getAgent = id => ctx.agents.get(id);
@@ -73,11 +78,12 @@ export function apply(ctx, config) {
       await ctx.loader.await(); assert.deepEqual(ctx.llm.listProviders(), []);
       releases.push(ctx.llm.registerAdapter(['dp-b6b'], adapter)); await ctx.dshBots.waitUntilReady();
       await wait(() => ctx.dshBots.mainSessions);
-      const workspace = await ctx.dshBots.ensureBotsWorkspace();
-      path = resolve(workspace.path, `native-artifact-${config.outputDir.split('/').at(-1)}.txt`); defineSteps(workspace.path);
       await ctx.dshBots.create({ id: 'native-smoke', name: 'Synthetic native smoke', template: 'standard',
         model: { provider: 'dp-b6b', model: 'fixture' }, memory: { enabled: false, injectLimit: 0 } });
       const main = await ctx.dshBots.openConversation('native-smoke'); agent = (await ctx.sessionController.resolveAgent(main.sessionId)).agent; assert.ok(agent);
+      const workdir = agent.ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd;
+      assert.ok(workdir.startsWith(config.outputDir + '/'));
+      path = resolve(workdir, 'native-artifact.txt'); defineSteps(workdir);
       const definitions = ['write', 'read', 'bash', 'schedule_create'].map(name => {
         const definition = agent.ctx.tools.get(name, agent); assert.ok(definition, `Real native provider missing: ${name}`); return { name, parameters: definition.parameters };
       }); await save('native-schemas', definitions);
@@ -92,19 +98,21 @@ export function apply(ctx, config) {
       assert.ok(JSON.stringify(results[2].data.message.content).includes('REAL_NATIVE_PROCESS_OUTPUT')); assert.equal(approvals, 4);
       const labels = { beforeSchedule: ctx.dshBots.memoryOutlets.label(agent.id) }; await save('labels', labels);
       await mark('future-schedule');
-      const tasks = await ctx.schedule.list({ sessionId: agent.id }); assert.equal(tasks.length, 1); const task = tasks[0];
+      const tasks = targeted ? (await ctx.schedule.list()).items : await ctx.schedule.list({ sessionId: agent.id }); assert.equal(tasks.length, 1); const task = tasks[0];
       assert.ok(Date.parse(task.scheduledAt) > Date.now() + 3000000);
-      // Public CAS update explicitly arms the native timer; there is no public schedule.runNow API.
-      const changed = await ctx.schedule.update({ sessionId: agent.id, id: task.id, expected: task, change: { kind: 'at', at: new Date(Date.now() + 1200).toISOString() } }, lifetime.signal);
-      assert.equal(changed.updated, true);
+      // The target-based scheduler supports immediate delivery. Older Hosts use a CAS timer update.
+      if (targeted) assert.equal(task.target.sessionId, agent.id);
+      const changed = targeted ? await ctx.schedule.run({id:task.id}, lifetime.signal) : await ctx.schedule.update({ sessionId: agent.id, id: task.id, expected: task, change: { kind: 'at', at: new Date(Date.now() + 1200).toISOString() } }, lifetime.signal);
+      if (targeted) assert.equal(changed.id,task.id); else assert.equal(changed.updated, true);
       const receipt = await wait(async () => {
-        const history = await ctx.schedule.history({ sessionId: agent.id, id: task.id, limit: 10 }); return history.records?.[0];
+        const history = await ctx.schedule.history({ ...(targeted ? {} : { sessionId: agent.id }), id: task.id, limit: 10 });
+        return history.records?.[0];
       });
       await wait(() => agent.session.snapshotEvents().some(event => event.type === 'assistant/message' && JSON.stringify(event.data).includes('NATIVE_SCHEDULE_RESPONSE')));
       await agent.whenIdle();
       await mark('native-outcome-projection');
-      const projection = await ctx.sessionController.projections({ sessionId: agent.id }, lifetime.signal);
-      const outcomes = projection?.values.dshBotRoutineOutcomes; assert.ok(outcomes, 'Real product outcome projection missing');
+      const projection = ctx.sessionProjections.stateOf(agent.session, 'dshBotRoutineOutcomes');
+      const outcomes = projection?.records; assert.ok(outcomes, 'Real product outcome projection missing');
       const outcome = outcomes.find(row => row.messageId === receipt.messageId); assert.ok(outcome); assert.equal(outcome.state, 'responded');
       labels.afterSchedule = ctx.dshBots.memoryOutlets.label(agent.id); await save('labels', labels);
       await mark('post-schedule-human-self-delegate');

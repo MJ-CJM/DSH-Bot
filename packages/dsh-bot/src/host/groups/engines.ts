@@ -133,15 +133,20 @@ export class GroupEngines {
           acp.program.verifiedProduct === acp.live.product && acp.live.models.includes(runtime?.model ?? '') &&
           acp.live.valid())
         : !engine || this.providers.runtime.products.supports(engine,'group');
+      // The old selection can only open a read-only review. inspect() still
+      // checks the saved account/model and issues a new proof for this Host.
+      const current = !!runtime && p?.runtimeFingerprint === runtime.generation;
+      const reviewUpgrade = (!engine || engine === 'codex') && runtime?.source === 'local' &&
+        !!runtime.previousHostFingerprint && p?.runtimeFingerprint === runtime.previousHostFingerprint;
       const ready=supported && this.bots.config.externalDispatch.enabled && runtime && (!inherited ||
-        (p?.source===runtime.source && p.runtimeFingerprint===runtime.generation && !!p.accountBinding));
+        (p?.source===runtime.source && (current || reviewUpgrade) && !!p.accountBinding));
       const project=runtime?.project?.directory===directory?runtime.project:undefined;
-      const canWrite = inherited && writable && engine !== 'acp' &&
+      const canWrite = inherited && current && writable && engine !== 'acp' &&
         !bot.tools.deny.some(k => k === 'write' || k === 'edit') &&
         (!engine || (!!project?.editable && this.providers.runtime.products.supports(engine, 'write')));
       const scope = !ready || !inode || !kernel || kernel.blocked || bot.tools.deny.some(k=>['read','subagent','subagent_'+(engine??'codex').replaceAll('-','_'),engine??'codex'].includes(k)) ? '' :
         digest([this.nonce,g.id,g.createdAt,g.membershipRevision,g.modelRevision,g.playbook,g.memberRoles,
-          m.id,m.bot,bot.updatedAt,p?.id,p?.accountBinding,runtime.generation,inherited,directory,inode,writable,canWrite,kernel.epoch,kernel.policyRevision]);
+          m.id,m.bot,bot.updatedAt,p?.id,p?.accountBinding,p?.runtimeFingerprint,runtime.generation,inherited,directory,inode,writable,canWrite,kernel.epoch,kernel.policyRevision]);
       return { ...(engine==='acp'?{engineName:p?.engineName}:{}), ...(engine?{engine,files:project?.files,editable:project?.editable}:{}), memberId:m.id, inherited, scope, directory, writable:canWrite };
     });
   }

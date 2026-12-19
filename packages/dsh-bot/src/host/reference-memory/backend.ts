@@ -1,3 +1,4 @@
+import { visibleTools } from '../common/visible-tools.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { type BotKey, sameBot } from '../../shared/integrations.js';
 import { type GraphStatus, GRAPH_PREFIX } from '../../shared/reference-memory.js';
@@ -10,7 +11,7 @@ export class ReferenceBackend extends ReferenceWriter {
   status(bot: BotKey): GraphStatus {
     const binding = this.binding(bot),
       l = this.live.get(keyOf(bot));
-    const tools = l?.child ? l.agent.ctx.tools.schemas(l.agent).filter((t) => t.name.startsWith(GRAPH_PREFIX)) : [];
+    const tools = l?.child ? visibleTools(l.agent).filter((t) => t.name.startsWith(GRAPH_PREFIX)) : [];
     return {
       bot,
       ...(binding ? { binding } : {}),
@@ -80,7 +81,7 @@ export class ReferenceBackend extends ReferenceWriter {
       old?.agent === agent &&
       old.identity === binding.fileIdentity &&
       old.accepting &&
-      agent.ctx.tools.schemas(agent).some((t) => t.name === `${GRAPH_PREFIX}read_graph`)
+      visibleTools(agent).some((t) => t.name === `${GRAPH_PREFIX}read_graph`)
     )
       return;
     try {

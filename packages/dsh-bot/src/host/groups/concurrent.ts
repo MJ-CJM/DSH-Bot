@@ -63,7 +63,7 @@ export class ConcurrentGroups {
       const plan=controlled ? await refreshPlan(this.state,t) : undefined;
       if (plan && (!plan.row || t.membershipRevision!==g.membershipRevision || t.state!=='running')) throw new OperationError('conflict');
       if (plan?.history.some(x=>x.state==='unknown')) throw new OperationError('recovery-needed');
-      const tasks=specs??recipients.map(to=>{
+      const tasks:StepSpec[]=specs??recipients.map(to=>{
         const last=plan && [...plan.latest.values()].reverse().find(x=>x.automatic && x.to===to && x.state==='blocked');
         return {key:last?.key??'work-'+digest([to,input.text]).slice(0,12),to,text:input.text,after:[],criteria:'Published work report',independent:false,
           ...(last?{replaces:last.attempt}:{})};
@@ -73,10 +73,14 @@ export class ConcurrentGroups {
           throw new OperationError('conflict');
         if (!specs && plan.history.some(x=>!x.automatic)) throw new OperationError('conflict');
         if (specs && plan.history.some(x=>x.automatic)) throw new OperationError('conflict');
+        for (const task of tasks) {
+          this.runner.delegatedPermission(t,g,need(members.find(m=>m.id===task.to)));
+          if (task.reviewer) this.runner.delegatedPermission(t,g,need(members.find(m=>m.id===task.reviewer)),true);
+        }
         if (tasks.every(s=>plan.latest.get(s.key)?.hash===stepHash(s) && !s.replaces))
           return {status:'duplicate',steps:scopedProgress(plan,d.memberId,true)};
         validateSteps(plan.history,tasks,new Set(members.filter(m=>m.id!==d.memberId && !t.stoppedMemberIds?.includes(m.id)).map(m=>m.id)));
-        if (this.state.deliveries(t.id).filter(r=>r.automatic).length+tasks.length+1>(t.continuationAllowance??0))
+        if (this.state.deliveries(t.id).filter(r=>r.automatic).length+tasks.length+tasks.filter(s=>s.independent).length+1>(t.continuationAllowance??0))
           throw new OperationError('budget-exhausted');
       }
       const root = need(this.state.roots.get(g.id)), bot = await this.state.bot(d.bot),

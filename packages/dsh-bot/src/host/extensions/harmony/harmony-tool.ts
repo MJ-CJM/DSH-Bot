@@ -1,10 +1,10 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
-import en from '../../../locale/en.json' with { type: 'json' };
-import { OperationError } from '../common/operations.js';
+import en from '../../../../locale/en.json' with { type: 'json' };
+import { OperationError } from '../../common/operations.js';
 import type { HarmonyWork } from './harmony-run.js';
-import { hasAssignmentFileTool } from './workspace-files.js';
+import { hasAssignmentFileTool } from '../../supergroup/workspace-files.js';
 
 export const HARMONY_TOOL = 'bot_harmony_verify';
 const registered = new WeakMap<Agent, { definition: ToolDefinition; active(): boolean }>();

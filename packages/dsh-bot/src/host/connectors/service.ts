@@ -1,3 +1,4 @@
+import { visibleTools } from '../common/visible-tools.js';
 import { registeredTool } from '../data-flow/tool-definition.js';
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { hasOperationCode } from '../../shared/operation-errors.js';
@@ -57,7 +58,7 @@ export class Connectors {
         ...structuredClone(e.status),
         toolCount:
           e.child && e.definition
-            ? l.agent.ctx.tools.schemas(l.agent).filter((t) => t.name.startsWith(`mcp__${e.definition?.serverName}__`))
+            ? visibleTools(l.agent).filter((t) => t.name.startsWith(`mcp__${e.definition?.serverName}__`))
                 .length
             : 0,
       })),
@@ -359,7 +360,7 @@ export class Connectors {
       const generation = this.generation(a);
       e.status.desiredRevision = generation;
       e.definition = d;
-      if (l.agent.ctx.tools.schemas(l.agent).some((t) => t.name.startsWith(`mcp__${d.serverName}__`))) {
+      if (visibleTools(l.agent).some((t) => t.name.startsWith(`mcp__${d.serverName}__`))) {
         e.status.state = 'unavailable';
         e.status.reasonCode = 'namespace-conflict';
         continue;
@@ -458,8 +459,7 @@ export class Connectors {
         e.status.appliedRevision = generation;
         e.status.state = 'ready';
         delete e.status.reasonCode;
-        e.status.toolCount = l.agent.ctx.tools
-          .schemas(l.agent)
+        e.status.toolCount = visibleTools(l.agent)
           .filter((t) => t.name.startsWith(`mcp__${d.serverName}__`)).length;
         // A save racing connection leaves the applied generation accurately marked.
         if (

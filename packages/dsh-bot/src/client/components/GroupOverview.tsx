@@ -213,20 +213,23 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const townSaved = townSavedKey === currentGroupKey;
   const committedLeader = view?.members.find(row => view.group.leader && sameBot(row.bot, view.group.leader) && row.removedAt === undefined)?.id ?? '';
   const committedMode = view?.group.leader ? 'leader' : view?.group.mode ?? 'natural';
+  const committedSupervision = view?.group.supervision ?? false;
   const committedOnDemand = view?.group.onDemand ?? false;
   const committedPlaybook = view?.group.playbook ?? '';
   const committedStarter = view?.group.starterPrompt ?? '';
-  const collabBaselineKey = `${currentGroupKey}:${committedMode}:${committedLeader}:${committedOnDemand}:${committedPlaybook}\u0000${committedStarter}`;
+  const collabBaselineKey = `${currentGroupKey}:${committedMode}:${committedLeader}:${committedSupervision}:${committedOnDemand}:${committedPlaybook}\u0000${committedStarter}`;
   const [collabDraft, setCollabDraft] = useState<{
     base: string;
     mode: GroupRecord['mode'] | 'leader';
     leaderId: string;
+    supervision: boolean;
     onDemand: boolean;
     playbook: string;
     starterPrompt: string;
   }>();
   const [collabSavedKey, setCollabSavedKey] = useState<string>();
   const activeMode = collabDraft?.base === collabBaselineKey ? collabDraft.mode : committedMode;
+  const activeSupervision = collabDraft?.base === collabBaselineKey ? collabDraft.supervision : committedSupervision;
   const activeLeader = collabDraft?.base === collabBaselineKey ? collabDraft.leaderId : committedLeader;
   const activeOnDemand = collabDraft?.base === collabBaselineKey ? collabDraft.onDemand : committedOnDemand;
   const activePlaybook = collabDraft?.base === collabBaselineKey ? collabDraft.playbook : committedPlaybook;
@@ -240,7 +243,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     view &&
       !view.group.archived &&
       !view.group.supergroup &&
-      (activeMode !== committedMode || (activeMode === 'leader' && activeLeader !== committedLeader) ||
+      (activeMode !== committedMode || (activeMode === 'leader' && (activeLeader !== committedLeader || activeSupervision !== committedSupervision)) ||
         (activeMode === 'natural' && activeOnDemand !== committedOnDemand) ||
         trimmedPlaybook !== committedPlaybook ||
         trimmedStarter !== committedStarter),
@@ -399,7 +402,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                 const nextMode = event.currentTarget.value as GroupRecord['mode'] | 'leader';
                 setCollabSavedKey(undefined);
                 setCollabDraft({
-                  base: collabBaselineKey,
+                  base: collabBaselineKey, supervision: activeSupervision,
                   leaderId: activeLeader,
                   mode: nextMode,
                   onDemand: nextMode === 'natural'
@@ -417,13 +420,26 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
             </select>
           </label>
           <p className={styles.modeHint} data-group-mode-hint="">{t(`groups.modeHint.${activeMode}`)}</p>
+          {activeMode === 'leader' && <>
+            <label className={styles.onDemandToggle}>
+              <input type="checkbox" data-group-settings-supervision="" checked={activeSupervision}
+                disabled={busy || view.group.archived || view.group.state !== 'ready'}
+                onChange={event => {
+                  setCollabSavedKey(undefined);
+                  setCollabDraft({ base: collabBaselineKey, mode: 'leader', leaderId: activeLeader, supervision: event.target.checked,
+                    onDemand: activeOnDemand, playbook: activePlaybook, starterPrompt: activeStarter });
+                }} />
+              {t('groups.supervision')}
+            </label>
+            <p className={styles.modeHint}>{t('groups.supervisionHint')}</p>
+          </>}
           {activeMode === 'leader' ? <label className={styles.collaborationField}>
             <span>{t('groups.leaderLabel')}</span>
             <select className={`${styles.collaborationControl} ${styles.collaborationSelect}`} data-group-settings-leader=""
               disabled={busy || view.group.archived || view.group.state !== 'ready'} value={chosenLeader?.id ?? ''}
               onChange={event => {
                 setCollabSavedKey(undefined);
-                setCollabDraft({ base: collabBaselineKey, mode: 'leader', leaderId: event.currentTarget.value,
+                setCollabDraft({ base: collabBaselineKey, supervision: activeSupervision, mode: 'leader', leaderId: event.currentTarget.value,
                   onDemand: activeOnDemand, playbook: activePlaybook, starterPrompt: activeStarter });
               }}>
               <option value="" disabled>{t('groups.leaderChoose')}</option>
@@ -444,7 +460,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                     const nextOnDemand = event.currentTarget.checked;
                     setCollabSavedKey(undefined);
                     setCollabDraft({
-                      base: collabBaselineKey,
+                      base: collabBaselineKey, supervision: activeSupervision,
                       leaderId: activeLeader,
                       mode: activeMode,
                       onDemand: nextOnDemand,
@@ -473,7 +489,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                 setCollabSavedKey(undefined);
                 const nextValue = event.currentTarget.value;
                 setCollabDraft({
-                  base: collabBaselineKey,
+                  base: collabBaselineKey, supervision: activeSupervision,
                   leaderId: activeLeader,
                   mode: activeMode,
                   onDemand: activeOnDemand,
@@ -500,7 +516,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                 setCollabSavedKey(undefined);
                 const nextValue = event.currentTarget.value;
                 setCollabDraft({
-                  base: collabBaselineKey,
+                  base: collabBaselineKey, supervision: activeSupervision,
                   leaderId: activeLeader,
                   mode: activeMode,
                   onDemand: activeOnDemand,
@@ -519,7 +535,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               disabled={busy || restart || view.group.archived || view.group.state !== 'ready' || !collabDirty || (activeMode === 'leader' && !chosenLeader) || playbookOverLimit || starterOverLimit}
               onClick={() => {
                 const savedOnDemand = activeMode === 'natural' ? activeOnDemand : committedOnDemand;
-                const nextBaselineKey = `${currentGroupKey}:${activeMode}:${activeMode === 'leader' ? activeLeader : ''}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
+                const nextBaselineKey = `${currentGroupKey}:${activeMode}:${activeMode === 'leader' ? activeLeader : ''}:${activeMode === 'leader' && activeSupervision}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
                 setBusy(true);
                 setError(false);
                 setCollabSavedKey(undefined);
@@ -530,7 +546,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                     expectedMembershipRevision: view.group.membershipRevision,
                     name: view.group.name,
                     mode: activeMode === 'leader' ? 'natural' : activeMode,
-                    ...(activeMode === 'leader' ? { leader: chosenLeader?.bot } : view.group.leader ? { leader: null } : {}),
+                    ...(activeMode === 'leader' ? { leader: chosenLeader?.bot, supervision: activeSupervision } : view.group.leader ? { leader: null } : {}),
                     ...(activeMode === 'natural' ? { onDemand: activeOnDemand } : {}),
                     members: members.map(member => member.bot),
                     playbook: trimmedPlaybook ? trimmedPlaybook : null,

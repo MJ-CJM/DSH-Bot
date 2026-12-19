@@ -2,7 +2,7 @@ import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { expect,it } from 'vitest';
-import { artifactVersion, projectStep, boundInputs, scopedProgress, stepHash, validateSteps } from '../lib/host/groups/task-plan.js';
+import { artifactVersion, projectStep, reviewId, reviewDigest, projectVerification, boundInputs, scopedProgress, stepHash, validateSteps } from '../lib/host/groups/task-plan.js';
 import { digest } from '../lib/host/common/operations.js';
 import { latestSteps, stepSpec, type StepRecord } from '../lib/shared/task-plan.js';
 import type { GroupDelivery,GroupTurn } from '../lib/shared/groups.js';
@@ -91,4 +91,31 @@ it('limits a member to own work and immediate dependencies',()=>{
   expect(scopedProgress(p,'test',false).map(x=>x.key)).toEqual(['build','test']);
   expect(scopedProgress(p,'none',false)).toEqual([]);
   expect(scopedProgress(p,'lead',true)).toHaveLength(4);
+});
+
+it('never accepts an unbound, self-authored, stale, or unapproved review',async()=>{
+  for (const reviewer of [undefined,'build','other']) {
+    expect(()=>validateSteps([],[{...input('build'),independent:true,reviewer}],roster)).toThrow();
+  }
+  const s:StepRecord={...node('build'),independent:true,reviewer:'test'};
+  const worker={...receipt(s),bot:{botId:'build',botCreatedAt:1}};
+  await projectStep(s,worker,latestSteps([s]),t,'',false,true);
+  if (!s.version) throw new Error('Missing version');
+  s.verification={version:s.version,delivery:reviewId(s)};
+  const review:GroupDelivery={...worker,bot:{botId:'test',botCreatedAt:2},id:reviewId(s),memberId:'test',
+    requestDigest:reviewDigest(s),childSessionId:'reviewer',outputMessageId:'review',reviewVerdict:'pass'};
+  for(const patch of [{memberId:'build'},{bot:worker.bot},{requestDigest:'old'},{childSessionId:'child'},{state:'failed' as const},
+      {outputMessageId:'published'},{reviewVerdict:undefined},{outputSeq:undefined}]) {
+    const candidate={...s};
+    projectVerification(candidate,worker,{...review,...patch},t,true);
+    expect(candidate.state).not.toBe('submitted');
+  }
+  const stale={...s,version:'0'.repeat(64)};
+  projectVerification(stale,worker,review,t,true);
+  expect(stale.state).toBe('unknown');
+  const denied={...s};
+  projectVerification(denied,worker,review,t,false);
+  expect(denied.state).toBe('blocked');
+  projectVerification(s,worker,review,t,true);
+  expect(s.state).toBe('submitted');
 });

@@ -1,5 +1,5 @@
 import { ownsWorkerCapability, registerWorkerExternalCapabilities } from '../groups/worker-capabilities.js';
-import { ownsHarmonyTool } from '../supergroup/harmony-tool.js';
+import { ownsHarmonyTool } from '../extensions/harmony/harmony-tool.js';
 import { isAdmittedSupergroupInput } from '../supergroup/input-capability.js';
 import { graphCapability } from './graph-capability.js';
 import { connectorDestination, connectorDispatch } from './connector-boundary.js';

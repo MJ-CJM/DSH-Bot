@@ -163,7 +163,7 @@ export class GroupTurns {
       if (mentions?.memberIds.length && input.memberIds.length && (mentions.memberIds.length !== input.memberIds.length ||
         input.memberIds.some(id => !mentions.memberIds.includes(id)))) throw new OperationError('conflict');
       const repliedBot = replied?.speaker && candidates.find(bot => sameBot(replied.speaker!.bot, { botId: bot.id, botCreatedAt: bot.createdAt }));
-      const address = coordinated && !mentions?.memberIds.length ? undefined : matchGroupAddress(input.text, candidates, replyMember ? repliedBot : undefined, roster.map(row => row.bot));
+      const address = matchGroupAddress(input.text, candidates, replyMember ? repliedBot : undefined, roster.map(row => row.bot));
       if (address?.kind === 'nonmember-mention' && (addressable || checkMentions)) throw new OperationError('mention-not-member');
       // An explicit memberId identifies the intermediary only. Never downgrade a failed relay to a member task.
       if (addressable && address?.kind === 'ambiguous' && address.relay) throw new OperationError('guest-ambiguous');
@@ -171,7 +171,7 @@ export class GroupTurns {
       if (addressed?.kind === 'ambiguous') throw new OperationError('guest-ambiguous');
       if ((input.expectedGuest || input.expectedRelay) && !addressed) throw new OperationError('guest-changed');
       const memberIds = !input.memberIds.length && !input.round && mentions ? mentions.memberIds : input.memberIds;
-      if (!coordinated && addressable && !memberIds.length && !addressed && hasExplicitBotAddress(input.text)) throw new OperationError('guest-unavailable');
+      if (addressable && !memberIds.length && !addressed && hasExplicitBotAddress(input.text)) throw new OperationError('guest-unavailable');
       const target = addressed?.kind === 'match' ? { botId: addressed.bot.id, botCreatedAt: addressed.bot.createdAt } : undefined;
       const namedMember = target && memberRows.find(m => m.removedAt === undefined && sameBot(m.bot, target));
       const guest: GroupTurn['guestQuestion'] = target && !namedMember && addressed?.kind === 'match' ? { bot: target, name: addressed.bot.name, ...(addressed.bot.builtinRole ? { builtinRole: addressed.bot.builtinRole } : {}) } : undefined;
@@ -203,7 +203,8 @@ export class GroupTurns {
         }
       }
       const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false, leader: undefined } : g, memberRows, input.text,
-        memberIds, input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions, replyMode);
+        namedMember && !memberIds.length && !input.round && coordinated ? [namedMember.id] : memberIds,
+        input.memoryStatusOnly ? undefined : namedMember?.id ?? replyMember?.id, input.memoryStatusOnly && !memberIds.length ? true : input.round, this.state.registry.config.groupMaxTurns, descriptions, replyMode);
       const selected = guest ? [{ id: guestDeliveryKey(guest.bot), bot: guest.bot }] : need(choice).selected;
       const leaderMemberId = coordinated && !guest && !input.round && selected.length === 1 &&
         selected[0] && g.leader && sameBot(selected[0].bot, g.leader) ? selected[0].id : undefined;
@@ -228,6 +229,17 @@ export class GroupTurns {
         if (!ownerInput || !route?.scope || (!route.inherited && !explicit) || consent.engine !== route.engine ||
           !runtime?.approved(route.scope, consent.scope)) throw new OperationError('approval-denied');
       }
+      const delegatedEngines:NonNullable<GroupTurn['delegatedEngines']>=[];
+      for (const grant of consents.values()) {
+        if (!grant.delegate) continue;
+        const route=engineRoutes.find(r=>r.memberId===grant.memberId);
+        const member=memberRows.find(m=>m.id===grant.memberId);
+        if (!leaderMemberId || !g.supervision || grant.write || grant.memberId===leaderMemberId || explicit ||
+            !route?.inherited || !member || input.fileReceiptIds.length || isolated(this.state.registry.config,member.bot.botId))
+          throw new OperationError('approval-denied');
+        delegatedEngines.push({memberId:grant.memberId,engine:grant.engine,scope:grant.scope,write:false,
+          instructions:grant.instructions,engineName:route.engineName});
+      }
       const codex = new Map<string,NonNullable<import('../../shared/groups.js').GroupDelivery['codex']>>();
       for(const m of selected){
         const route=engineRoutes.find(r=>r.memberId===m.id);
@@ -242,6 +254,7 @@ export class GroupTurns {
           throw new OperationError('approval-denied');
         codex.set(m.id,{...consent,...(route.engineName ? { engineName:route.engineName } : {}),once:!route.inherited});
       }
+      if (leaderMemberId && g.supervision && codex.has(leaderMemberId)) throw new OperationError('approval-denied');
       const provider = this.state.ctx.subagents.getProvider('spawn');
       if (proactive) await proactive.check();
       else if (!owner && selected.length && (
@@ -290,7 +303,8 @@ export class GroupTurns {
         membershipRevision: g.membershipRevision,
         orderedMemberIds: [...selected.map(m => m.id), ...(guest?.via ? [guest.via.memberId] : [])],
         ...(!restricted && !g.supergroup && choice ? { routing: choice.routing } : {}),
-        ...(leaderMemberId ? { leaderMemberId } : {}),
+        ...(delegatedEngines.length ? { delegatedEngines } : {}),
+        ...(leaderMemberId ? { leaderMemberId, supervised: g.supervision === true } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
         ...(relayApproval ? { relayApprovalId: relayApproval.id } : {}),
         mode: restricted ? 'round-robin' : g.mode,

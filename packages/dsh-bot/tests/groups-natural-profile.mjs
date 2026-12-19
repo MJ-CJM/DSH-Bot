@@ -26,7 +26,7 @@ class GroupAdapter extends LlmAdapter {
         yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'group_message', arguments: args } };
         yield { type: 'finish', reason: { kind: 'tool-calls' } }; return;
       }
-      text = this.alphaChildren.size === 1 ? 'NATURAL_A_WAITING' : 'NATURAL_A_CONTINUED_WITH_B';
+      text = serialized.includes('NATURAL_B_VERIFIED_42') ? 'NATURAL_A_CONTINUED_WITH_B' : 'NATURAL_A_WAITING';
       if (this.alphaChildren.size > 1) assert.ok(serialized.includes('NATURAL_B_VERIFIED_42'));
     } else { assert.ok(serialized.includes('NATURAL_PERSONA_BETA')); assert.ok(serialized.includes('NATURAL_B_QUESTION')); text = 'NATURAL_B_VERIFIED_42'; }
     yield { type: 'block-start', index: 0, blockType: 'text' };
@@ -64,8 +64,8 @@ export function apply(ctx, config) {
       const turn = await groups.send(key, { operationId: 'native-mutual', text: 'NATURAL_USER_QUESTION', memberIds: [members.find(m => m.bot.botId === 'alpha').id], expectedMembershipRevision: 1 });
       const done = await wait(async () => { const v = await view(); return v.turns.find(t => t.id === turn.id && !['accepted', 'running'].includes(t.state)) && v; });
       await save('mutual-view', done);
-      assert.equal(done.turns.find(t => t.id === turn.id).state, 'completed');
-      assert.deepEqual(done.deliveries.filter(d => d.turnId === turn.id).map(d => d.bot.botId), ['alpha', 'beta', 'alpha']);
+      assert.equal(done.turns.find(t => t.id === turn.id).state, 'idle');
+      assert.deepEqual(done.deliveries.filter(d => d.turnId === turn.id && d.state === 'completed').map(d => d.bot.botId), ['alpha', 'beta', 'alpha']);
       assert.deepEqual(done.messages.map(m => m.text), ['NATURAL_USER_QUESTION', 'NATURAL_B_QUESTION', 'NATURAL_A_WAITING', 'NATURAL_B_VERIFIED_42', 'NATURAL_A_CONTINUED_WITH_B']);
       assert.equal(done.messages.filter(m => m.authorKind === 'user').length, 1);
       const root = ctx.agents.get(group.rootSessionId); assert.ok(root);
@@ -74,7 +74,7 @@ export function apply(ctx, config) {
       const upload = await ctx.fileUploads.upload(root, { data: Buffer.from('native attachment fixture').toString('base64'), name: 'native-group-input.txt' }, controller.signal);
       const inputTurn = await groups.send(key, { operationId: 'native-file', text: '', fileReceiptIds: [upload.receiptId], memberIds: [members[0].id], expectedMembershipRevision: 1 });
       const fileDone = await wait(async () => { const v = await view(); return v.turns.find(t => t.id === inputTurn.id && !['accepted', 'running'].includes(t.state)) && v; });
-      assert.equal(fileDone.turns.find(t => t.id === inputTurn.id).state, 'completed');
+      assert.equal(fileDone.turns.find(t => t.id === inputTurn.id).state, 'idle');
       const inputMessage = fileDone.messages.find(m => m.id === inputTurn.inputMessageId);
       assert.equal(inputMessage.attachments[0].attachment.attachmentId, upload.file.attachmentId);
       assert.equal(ctx.fileUploads.resolve(root, upload.receiptId), undefined);

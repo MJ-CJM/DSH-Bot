@@ -35,6 +35,9 @@ const pins: Record<string, Partial<Record<Executor, Pin>>> = {
       integrity: 'sha512-0FPl2cQjPa715a+tzIbEDLi3FMK3IwQlkgVLU+dqfWEtBqBcfiePi7u/F+s542kcb3ruDe975grTS3ixj/75Jg==',
     },
   },
+  '0.3.0-rc.4': {
+    codex: { sha256: codex03, integrity: 'sha512-pRY8IuVNhvzdg8Tav1AkR/pjULUfp5KxkHyJZeHdXUTFQxP/Hp52Tpx/1Lhu/5MhEw+66i7fLzM1nZ6HwpTmMg==' },
+  },
   '0.3.0-rc.2': {
     'claude-code': {sha256:'5ac99df9644bad5b08547b5283d665eeb1ff398e371572e19fbad8d7fb50f69b',integrity:'sha512-45oT3GJ7zZfDNbEUNppo7GBZypmIiyS0sVQ4gsXDNTCFg+HyrHOae1J3ThODzZNauVSIgTzA/GyFCXqwB7OFFQ=='},
     opencode: {sha256:'dcbe1c12ee3b4246b95813380fab72d5b041b4dab247deb89327822da5b94ebc',integrity:'sha512-8dSVFV6jrIyxHbQq67nsEU7ZoI1F1tatfcuEc7KFoOcGCckWRQPxbajsVavTffOmgrNd2WmdmAZjVXc5JvXn5A=='},

@@ -34,8 +34,7 @@ import { humanAnswers } from '../common/human-answers.js';
 import { confirmationsOff } from '../common/confirmations.js';
 import { precedingPeerAsk } from '../messaging/result-recall.js';
 import { assignmentWorkspace } from './workspace-files.js';
-import { HarmonyWork, harmonyTask } from './harmony-run.js';
-import { HARMONY_TOOL } from './harmony-tool.js';
+import { HARMONY_TOOL } from '../extensions/harmony/harmony-tool.js';
 
 export const supergroupDomain = defineDomain({ name: 'dsh_bot_supergroup', version: 1,
   tables: { works: domainTable(supergroupWorkSchema) } });
@@ -744,12 +743,13 @@ export class Supergroup {
       if (!members.every(member => policy.members.some(allowed => same(member, allowed)))) throw new OperationError('unavailable');
       const workspace = config.leaderWorkspace ? assignmentWorkspace(config.leaderWorkspace) : undefined;
       const harmonyConfig = config.leaderHarmony;
-      const harmonyScope = harmonyConfig && workspace && harmonyTask(harmonyConfig, goal);
+      const extension = harmonyConfig && workspace ? await import('../extensions/harmony/harmony-run.js') : undefined;
+      const harmonyScope = harmonyConfig && workspace && extension?.harmonyTask(harmonyConfig, goal);
       const harmonyOperators = harmonyScope && harmonyConfig ? pool.slice(1).filter(bot =>
         !bot.tools.deny.includes(HARMONY_TOOL) && harmonyConfig.operators.some(key => same(key, { botId: bot.id, botCreatedAt: bot.createdAt }))) : [];
       const subprocess = harmonyOperators.length ? this.ctx.get('subprocess') : undefined;
-      const harmony = harmonyConfig && workspace && harmonyScope && subprocess
-        ? new HarmonyWork(subprocess, harmonyConfig, workspace, harmonyScope.device) : undefined;
+      const harmony = harmonyConfig && workspace && harmonyScope && subprocess && extension
+        ? new extension.HarmonyWork(subprocess, harmonyConfig, workspace, harmonyScope.device) : undefined;
       if (this.configDigest() !== configDigest) throw new OperationError('conflict');
       const now = Date.now();
       const work: SupergroupWork = { id, revision: 0, owner: human.owner, originSessionId: agent.id, inputMessageId: human.messageId,

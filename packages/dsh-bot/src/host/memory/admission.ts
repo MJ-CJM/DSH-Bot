@@ -1,6 +1,6 @@
 import { ownsSupergroupTool } from '../supergroup/tool.js';
 import { retainedHistoryMessageInput } from '../../shared/messaging.js';
-import { ownsHarmonyTool } from '../supergroup/harmony-tool.js';
+import { ownsHarmonyTool } from '../extensions/harmony/harmony-tool.js';
 import { hasAssignmentFileTool } from '../supergroup/workspace-files.js';
 import { beginMemberStep, cleanMember, cleanMemberTool, isMemberStep } from '../groups/cleanup-admission.js';
 import { independentGroupReads } from './group-reads.js';
