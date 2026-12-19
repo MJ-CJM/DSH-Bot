@@ -195,25 +195,32 @@ describe('Bot preset context using the published scope and tool services', () =>
   }));
   it('adds concise English private home and workspace guidance per Agent even when memory is disabled', async () => withFixture(async ({ ctx, preset, agent, ensureHome }) => {
     const alpha = await preset('alpha');
-    const first = agent(alpha.key);
+    const first = agent(alpha.key, '/fixture/dsh-bot/bots/alpha/home');
     const second = agent(alpha.key, '/fixture/user-workspace');
+    const legacy = agent(alpha.key, '/fixture/dsh-bot/bots');
     await first.announce();
     await second.announce();
+    await legacy.announce();
     const text = async (subject: Agent) => (await ctx.systemPrompt.assemble({ scope: subject, agent: subject })).sections
       .find((section) => section.name === 'dsh-bot:home')?.text;
     for (const subject of [first.subject, second.subject]) {
       const guidance = await text(subject);
       expect(guidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home".');
-      expect(guidance).toContain('Bots share the root "/fixture/dsh-bot/bots" without isolation');
+      expect(guidance).toContain('Other Bots’ private directories are separate.');
+      expect(guidance).not.toContain('without isolation');
       expect(guidance).toContain('File access follows native permissions and approval');
       expect(guidance).not.toMatch(/\p{Script=Han}/u);
     }
+    const legacyGuidance = await text(legacy.subject);
+    expect(legacyGuidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home".');
+    expect(legacyGuidance).toContain('This legacy session uses the shared root "/fixture/dsh-bot/bots" without isolation');
     // The native directory service projects the effective cwd on every request.
     // A Bot's persistent prompt must not pin the session's original directory.
     expect(await text(second.subject)).toContain('native current working directory');
     expect(await text(second.subject)).not.toContain('/fixture/user-workspace');
-    expect(ensureHome).toHaveBeenCalledTimes(2);
+    expect(ensureHome).toHaveBeenCalledTimes(3);
     await first.scope.dispose();
+    await legacy.scope.dispose();
     expect(await text(first.subject)).toBeUndefined();
     expect(await text(second.subject)).toContain('/fixture/dsh-bot/bots/alpha/home');
     await alpha.plugin.dispose();

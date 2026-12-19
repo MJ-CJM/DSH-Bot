@@ -12,6 +12,7 @@ export const OPERATION_CODES = {
   'message-too-large': 'dsh-bot/message-too-large',
   'dispatch-scope': 'dsh-bot/dispatch-scope',
   'codex-not-installed': 'dsh-bot/codex-not-installed',
+  'codex-ambiguous': 'dsh-bot/codex-ambiguous',
   'codex-unsupported': 'dsh-bot/codex-unsupported',
   'codex-sign-in-required': 'dsh-bot/codex-sign-in-required',
   'answers-not-sent': 'dsh-bot/answers-not-sent',

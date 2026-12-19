@@ -4,8 +4,8 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { OperationError } from '../common/operations.js';
 
 // Direct local CLIs use the public subprocess service. Official extensions have a separate integrity matrix.
-export const directEngineHost = (host?: string): host is '0.3.0-rc.2' | '0.3.0-rc.3' =>
-  host === '0.3.0-rc.2' || host === '0.3.0-rc.3';
+export const directEngineHost = (host?: string): host is '0.3.0-rc.2' | '0.3.0-rc.3' | '0.3.0-rc.4' =>
+  host === '0.3.0-rc.2' || host === '0.3.0-rc.3' || host === '0.3.0-rc.4';
 
 // SHA-256 of the actual Apple Silicon binary inside the integrity-checked npm release.
 // The npm entry point is only a hint. Never evaluate it or use its choice of node.
@@ -24,7 +24,11 @@ function identity(file: string) {
 function target(path: string) {
   if (process.platform !== 'darwin' || process.arch !== 'arm64' || !isAbsolute(path))
     throw new OperationError('codex-unsupported');
-  const real = realpathSync(path);
+  let real: string;
+  try { real = realpathSync(path); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new OperationError('codex-not-installed');
+    throw error;
+  }
   if (!real.endsWith('/@openai/codex/bin/codex.js')) return real;
   const root = dirname(dirname(real));
   for (const folder of [join(root, 'node_modules/@openai'), dirname(root)]) {
@@ -34,6 +38,9 @@ function target(path: string) {
     }
   }
   throw new OperationError('codex-not-installed');
+}
+export function resolveProgramTarget(path: string) {
+  return target(path);
 }
 export interface LocalProgram { file: string; version: string; stamp: string; valid(): boolean }
 export async function verifyProgram(path: string, releases: ReadonlyMap<string,string> = versions): Promise<LocalProgram> {

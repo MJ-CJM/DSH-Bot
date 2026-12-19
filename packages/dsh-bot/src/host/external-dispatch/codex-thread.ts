@@ -204,16 +204,23 @@ export class CodexThread {
     await this.wire.request('initialize', { clientInfo: { name: 'dsh_bot', version: '1' } }, signal);
     this.wire.notify('initialized');
     this.email = await this.account(signal);
-    const settings = z.object({ config: z.object({ mcp_servers: z.record(z.string(), z.unknown()).nullish() }) })
-      .parse(await this.wire.request('config/read', { cwd, includeLayers: false }, signal));
-    const mcp = Object.fromEntries(Object.keys(settings.config.mcp_servers ?? {}).map(name => [name, { enabled: false }]));
-    const reply = started.parse(await this.wire.request('thread/start', {
-      config: { mcp_servers: mcp, web_search: 'disabled',
-        sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true },
-        features: { ...(this.timeouts.peerTextOnly ? {shell_tool:false,unified_exec:false,shell_snapshot:false} : {}), apps: false, plugins: false, hooks: false,
-        memories: false, multi_agent: false, computer_use: false, code_mode: false } },
-      cwd, model, ephemeral: true, sandbox: access, approvalPolicy: 'never',
-    }, signal));
+    let settings: { config: { mcp_servers?: Record<string, unknown> | null } };
+    let reply: z.infer<typeof started>;
+    try {
+      settings = z.object({ config: z.object({ mcp_servers: z.record(z.string(), z.unknown()).nullish() }) })
+        .parse(await this.wire.request('config/read', { cwd, includeLayers: false }, signal));
+      const mcp = Object.fromEntries(Object.keys(settings.config.mcp_servers ?? {}).map(name => [name, { enabled: false }]));
+      reply = started.parse(await this.wire.request('thread/start', {
+        config: { mcp_servers: mcp, web_search: 'disabled',
+          sandbox_workspace_write: { writable_roots: [], network_access: false, exclude_tmpdir_env_var: true, exclude_slash_tmp: true },
+          features: { ...(this.timeouts.peerTextOnly ? {shell_tool:false,unified_exec:false,shell_snapshot:false} : {}), apps: false, plugins: false, hooks: false,
+          memories: false, multi_agent: false, computer_use: false, code_mode: false } },
+        cwd, model, ephemeral: true, sandbox: access, approvalPolicy: 'never',
+      }, signal));
+    } catch (error) {
+      if (error instanceof z.ZodError) throw new OperationError('codex-unsupported');
+      throw error;
+    }
     const expectedSandbox = access === 'workspace-write' ? 'workspaceWrite' : 'readOnly';
     if (reply.cwd !== cwd || reply.sandbox.type !== expectedSandbox || (model && reply.model !== model) || this.closed) {
       throw new OperationError('conflict');
@@ -238,9 +245,15 @@ export class CodexThread {
     throw new OperationError('codex-unsupported');
   }
   private async checkTools(signal: AbortSignal) {
-    const inventory = z.object({ nextCursor: z.string().nullish(), data: z.array(z.object({
-      runtimeStatus: z.literal('disabled'), toolsError: z.null().optional(), tools: z.record(z.string(), z.unknown()),
-    })) }).parse(await this.wire.request('mcpServerStatus/list', { threadId: this.id, limit: 100 }, signal));
+    let inventory: { nextCursor?: string | null; data: { runtimeStatus: 'disabled'; toolsError?: null; tools: Record<string, unknown> }[] };
+    try {
+      inventory = z.object({ nextCursor: z.string().nullish(), data: z.array(z.object({
+        runtimeStatus: z.literal('disabled'), toolsError: z.null().optional(), tools: z.record(z.string(), z.unknown()),
+      })) }).parse(await this.wire.request('mcpServerStatus/list', { threadId: this.id, limit: 100 }, signal));
+    } catch (error) {
+      if (error instanceof z.ZodError) throw new OperationError('codex-unsupported');
+      throw error;
+    }
     if (inventory.nextCursor || inventory.data.some(server => Object.keys(server.tools).length)) throw new OperationError('conflict');
   }
   async validate() {

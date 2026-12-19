@@ -447,8 +447,12 @@ export class ExternalDispatch {
         record.tools.deny.some(k=>[op.engine,'subagent','subagent_'+op.engine?.replaceAll('-','_'),'read'].includes(k)) ||
         (op.access==='workspace-write' && !this.connections.runtime.products.supports(op.engine,'write'))))
       throw new OperationError('approval-denied');
-    if (!connection) throw new OperationError(this.connections.runtime.view().engineIssue === 'missing'
-      ? 'codex-not-installed' : 'codex-unsupported');
+    if (!connection) {
+      if (op.engine && op.engine !== 'codex') throw new OperationError('unavailable');
+      const issue = this.connections.runtime.view().engineIssue;
+      throw new OperationError(issue === 'missing'
+        ? 'codex-not-installed' : issue === 'ambiguous' ? 'codex-ambiguous' : 'codex-unsupported');
+    }
     const runtime = describeRuntime(connection);
     if (!this.parent(bot, op.sessionId)) await this.ctx.get('sessionController')?.resolveAgent(SessionId(op.sessionId));
     const parent = need(this.parent(bot, op.sessionId));

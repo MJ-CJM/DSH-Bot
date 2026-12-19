@@ -24,7 +24,7 @@ describe('explicit delegation and discovery', () => {
     expect(task('不要让 ' + name + ' 核对')).toBeUndefined();
     expect(task('用 ' + name + 'CLI 核对')).toBeUndefined();
   });
-  it.each(['0.3.0-rc.2','0.3.0-rc.3'])('keeps an unavailable product distinct from Codex and denies a spawn without the original activation on %s', async (version) => {
+  it.each(['0.3.0-rc.2','0.3.0-rc.3','0.3.0-rc.4'])('keeps an unavailable product distinct from Codex and denies a spawn without the original activation on %s', async (version) => {
     const directory = new ProductDirectory();
     const ctx = {
       get: () => ({

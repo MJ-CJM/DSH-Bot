@@ -27,11 +27,12 @@ async function surface() {
 const operationId = '00000000-0000-4000-8000-000000000001';
 const sessionId = 'first-chat' as SessionBotBadgeProps['sessionId'];
 const record = bot({ id: 'new-bot', name: 'Migration helper', avatar: '🐙' });
-const catalog = { loaded: true, loading: false, pollIntervalMs: 5000, entries: [{ bot: record,
-  status: { id: record.id, mainSessionId: sessionId, presetId: 'preset', preset: { state: 'ok' as const } } }] };
+const defaultCatalogEntry = { bot: record,
+  status: { id: record.id, mainSessionId: sessionId, presetId: 'preset', preset: { state: 'ok' as const } } };
+const catalog = { loaded: true, loading: false, pollIntervalMs: 5000, entries: [defaultCatalogEntry] };
 const emptyActivity = { loaded: true, loading: false, pollIntervalMs: 5000, sessions: [], bots: [] };
 function props(language: 'en' | 'zh' = 'en', selectedBot = record): SessionBotBadgeProps {
-  return { sessionId, useCatalog: (selector: Parameters<SessionBotBadgeProps['useCatalog']>[0]) => selector({ ...catalog, entries: [{ ...catalog.entries[0]!, bot: selectedBot }] }), useActivity: (selector: Parameters<SessionBotBadgeProps['useActivity']>[0]) => selector(emptyActivity),
+  return { sessionId, useCatalog: (selector: Parameters<SessionBotBadgeProps['useCatalog']>[0]) => selector({ ...catalog, entries: [{ ...defaultCatalogEntry, bot: selectedBot }] }), useActivity: (selector: Parameters<SessionBotBadgeProps['useActivity']>[0]) => selector(emptyActivity),
     t: (key: keyof typeof en.ui) => (language === 'en' ? en.ui : zh.ui)[key], onMarkRead: vi.fn(), onOpenBot: vi.fn() } as unknown as SessionBotBadgeProps;
 }
 it('explains an exhausted greeting budget without inviting a duplicate model call', async () => {
@@ -42,6 +43,50 @@ it('explains an exhausted greeting budget without inviting a duplicate model cal
   expect(container.textContent).toContain(zh.ui['onboarding.outputLimit']);
   expect(container.querySelector('button')).toBeNull();
 });
+it.each([
+  ['quota-exhausted', 'onboarding.quotaExhausted'],
+  ['rate-limited', 'onboarding.rateLimited'],
+  ['auth-failed', 'onboarding.authFailed'],
+  ['model-request-failed', 'onboarding.modelFailed'],
+] as const)('renders actionable onboarding failure hint and manual retry for %s in en and zh', async (reason, key) => {
+  for (const language of ['en', 'zh'] as const) {
+    const { root, container } = await surface();
+    const ui = (language === 'en' ? en : zh).ui;
+    let state: OnboardingStatus = { botId: record.id, operationId, sessionId, state: 'failed', reason, retryable: true };
+    const read = vi.fn(async () => state);
+    const retry = vi.fn(async () => { state = { ...state, state: 'submitted', reason: undefined, retryable: false }; return state; });
+    await act(async () => root.render(<FirstChatHint {...props(language)} onOnboardingStatus={read} onRetryOnboarding={retry} />));
+    expect(container.textContent).toContain(ui[key]);
+    expect(container.querySelector('[data-bot-first-chat]')?.getAttribute('data-onboarding-reason')).toBe(reason);
+    const btn = container.querySelector('button');
+    expect(btn?.textContent).toBe(ui['onboarding.retry']);
+    expect(retry).not.toHaveBeenCalled();
+    await act(async () => btn?.click());
+    expect(retry).toHaveBeenCalledExactlyOnceWith({ botId: record.id, operationId, sessionId });
+    expect(container.querySelector('button')).toBeNull();
+  }
+});
+it.each(['quota-exhausted', 'auth-failed', 'rate-limited'] as const)(
+  'stops polling and never auto-triggers manual recovery for failed onboarding (%s)',
+  async (reason) => {
+    vi.useFakeTimers();
+    const { root, container } = await surface();
+    const read = vi.fn(async (): Promise<OnboardingStatus> => ({
+      botId: record.id, operationId, sessionId, state: 'failed', reason, retryable: true,
+    }));
+    const retry = vi.fn(async (): Promise<OnboardingStatus> => ({
+      botId: record.id, operationId, sessionId, state: 'submitted', retryable: false,
+    }));
+    await act(async () => root.render(<FirstChatHint {...props('zh')} onOnboardingStatus={read} onRetryOnboarding={retry} />));
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(retry).not.toHaveBeenCalled();
+    expect(container.querySelector('button')?.textContent).toBe(zh.ui['onboarding.retry']);
+  },
+);
 it('uses the manual-create command and starts only after successful native navigation; model failure preserves navigation', async () => {
   const app = await mountClient(); disposers.push(app.dispose);
   const page = app.main.inject?.() as unknown as BotsPageInjected;

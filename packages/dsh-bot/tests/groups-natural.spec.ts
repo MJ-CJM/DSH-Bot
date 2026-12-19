@@ -17,7 +17,7 @@ import { groupKey, type GroupRecord } from '../src/shared/groups.js';
 import { isOwnedGroupTool, getGroupWorkerBinding } from '../src/host/groups/worker-tool.js';
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], groupRoundTimeoutMs = 1000) {
   const roots = new Map<string, AgentHandle>(); const persisted = new Map<string, AgentHandle>(); const sequence: string[] = [];
-  const config = Config({ dataDir: f.root, seedExamples: false, groupRoundTimeoutMs, groupTaskTimeoutMs: groupRoundTimeoutMs });
+  const config = Config({ dataDir: `${f.root}/data`, seedExamples: false, groupRoundTimeoutMs, groupTaskTimeoutMs: groupRoundTimeoutMs });
   Object.assign(f.registry, { config, status: async () => [...f.bots.keys()].map(id => ({ id, presetId: `bot-${id}`, preset: { state: 'ok' } })) });
   const workspaces = new Map<string, { id: string; path: string; sessionIds: SessionId[]; attachSession(id: SessionId): Promise<void> }>();
   const workspaceRegistry = { create: vi.fn(async (path: string) => {
@@ -432,11 +432,13 @@ describe('group attachment native opener bridge', () => {
 });
 
 describe('native workspace root opening and ownership', () => {
-  it('attaches new roots to the Bots workspace and serializes concurrent open/send without a new root', () => withIntegrations(async f => {
+  it('attaches new roots to their own per-group workspace and serializes concurrent open/send without a new root', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
-      const g = await s.createGroup(); expect(g.cwd).toBe(f.root);
-      const workspace = need(s.workspaces.get(f.root)); expect(workspace.sessionIds).toContain(g.rootSessionId);
+      const g = await s.createGroup();
+      expect(g.cwd).not.toBe(f.root);
+      expect(g.cwd).toContain('/dsh-bot/groups/');
+      const workspace = need(s.workspaces.get(g.cwd)); expect(workspace.sessionIds).toContain(g.rootSessionId);
       const [opened, again] = await Promise.all([s.groups.open(groupKey(g)), s.groups.open(groupKey(g)),
         s.groups.send(groupKey(g), { operationId: 'open-send', text: 'workspace question', expectedMembershipRevision: 1 })]);
       expect(opened).toEqual({ sessionId: g.rootSessionId, workspaceId: workspace.id }); expect(again).toEqual(opened);

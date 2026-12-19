@@ -1,6 +1,6 @@
 import { migrateMemoryDeny } from '../../shared/memory-tool-names.js';
 import { DshBotError, parseInput } from '../errors.js';
-import { validateDefaultCwd } from '../home.js';
+import { resolveUserCwd, validateDefaultCwd, type UserCwdOptions } from '../home.js';
 import { botIdSchema } from '../../shared/ids.js';
 import {
   botRegistryStateSchema,
@@ -28,7 +28,7 @@ import {
 import type { BuiltinSeed } from '../../shared/builtin-team.js';
 
 export class BotStore {
-  constructor(private readonly domain: BotDomain) {}
+  constructor(private readonly domain: BotDomain, private readonly cwdOptions?: UserCwdOptions) {}
 
   async migrateMemoryTools(): Promise<void> {
     await write(this.domain, async () => {
@@ -66,7 +66,7 @@ export class BotStore {
       const version = useTeam ? { seedVersion: 2 as const } : {};
       const inputs: readonly BuiltinSeed[] = useTeam ? team : legacy;
       const examples = inputs.map(({ builtinRole, ...input }) => ({ ...parseInput(botCreateSchema, input), builtinRole }));
-      await Promise.all(examples.map(example => validateDefaultCwd(example.defaultCwd)));
+      await Promise.all(examples.map(example => validateDefaultCwd(example.defaultCwd, this.cwdOptions)));
       await state.put('examples', botRegistryStateSchema.parse({ status: 'pending', ...version }));
       for (const example of examples) {
         if (bots.get(example.id)) continue;
@@ -108,7 +108,7 @@ export class BotStore {
   async create(input: BotCreateInput, createdAt = Date.now(), onboarding?: BotRecord['onboarding'], builtinRole?: BotRecord['builtinRole']): Promise<BotRecord> {
     const fields = parseInput(botCreateSchema, input);
     if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
-    await validateDefaultCwd(fields.defaultCwd);
+    if (fields.defaultCwd !== undefined) fields.defaultCwd = await resolveUserCwd(fields.defaultCwd, this.cwdOptions);
     const now = parseInput(timestampSchema, createdAt);
     return write(this.domain, async () => {
       const table = this.domain.table('bots');
@@ -123,7 +123,7 @@ export class BotStore {
     const key = parseInput(botIdSchema, id);
     const fields = normalizeBotPatch(parseInput(botPatchSchema, patch));
     if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
-    await validateDefaultCwd(fields.defaultCwd);
+    if (fields.defaultCwd !== undefined) fields.defaultCwd = await resolveUserCwd(fields.defaultCwd, this.cwdOptions);
     const expected = parseInput(timestampSchema.optional(), expectedUpdatedAt);
     return write(this.domain, async () =>
       publicBot(

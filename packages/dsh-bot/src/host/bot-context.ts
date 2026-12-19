@@ -23,6 +23,7 @@ import { registerNotifyTool } from './notifications/tool.js';
 import { BOT_FOLLOW_UP_TOOL_NAME, registerFollowUpTool } from './proactive/follow-up-tool.js';
 import type {} from './connectors/service.js';
 import type { Context } from '@deepseek-ai/cordis';
+import { realpath } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { Agent, SessionStartSource } from '@deepseek-ai/dsh-agent';
 import { scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope';
@@ -208,9 +209,16 @@ export function apply(ctx: Context, config: Config): void {
         if (cleanTask || groupChild) throw new Error('Task execution uses its inherited workspace');
         const { path } = await ctx.dshBots.ensureHome(botId);
         const root = dirname(dirname(path));
+        const [canonCwd, canonRoot] = await Promise.all([
+          header.cwd ? realpath(header.cwd).catch(() => header.cwd) : Promise.resolve(undefined),
+          realpath(root).catch(() => root),
+        ]);
+        const legacyShared = canonCwd === canonRoot;
         homeText = [
           `Your private working directory is ${JSON.stringify(path)}. Use it for Bot-owned files.`,
-          `Bots share the root ${JSON.stringify(root)} without isolation. Use the native current working directory for project tasks.`,
+          legacyShared
+            ? `This legacy session uses the shared root ${JSON.stringify(root)} without isolation. Use the native current working directory for project tasks.`
+            : 'Use the native current working directory for project tasks. Other Bots’ private directories are separate.',
           'File access follows native permissions and approval.',
         ].join('\n');
       } catch {

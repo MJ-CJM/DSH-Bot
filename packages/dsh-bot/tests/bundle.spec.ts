@@ -212,7 +212,7 @@ describe('built bundle contract', () => {
         'bot_dispatch_agent.description', 'bot_dispatch_agent.project',
         'bot_follow_up.approval', 'bot_follow_up.description', 'bot_follow_up.guidance',
         'bot_group_recall.description', 'bot_group_recall.guidance',
-        'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.delete',
+        'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.defaultCwdPreview', 'bot_manage.approval.delete',
         'bot_manage.approval.deleteMemories', 'bot_manage.approval.keepMemories', 'bot_manage.approval.personaPreview',
         'bot_manage.approval.selfDelete', 'bot_manage.approval.selfUpdate', 'bot_manage.approval.update',
         'bot_memory.confirm.approval', 'bot_message.answersNotSent', 'bot_message.approval', 'bot_message.approvalOffNotice', 'bot_message.approvalOffReply', 'bot_message.approvalOffSend', 'bot_message.description', 'bot_message.dispatchScope', 'bot_message.engineFailed', 'bot_message.engineReview', 'bot_message.engineScope', 'bot_message.exchangeClosed', 'bot_message.exchangeTimedOut', 'bot_message.failedError', 'bot_message.failedModel', 'bot_message.failedStopped', 'bot_message.fullAccessDispatchGuidance', 'bot_message.fullAccessGuidance', 'bot_message.interruptWarning', 'bot_message.peerGuidance', 'bot_message.progressEvidence', 'bot_message.progressReceipt', 'bot_message.queryProgress', 'bot_message.queryResult',

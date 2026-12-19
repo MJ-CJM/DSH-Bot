@@ -8,7 +8,7 @@ import type { BotsWorkspace } from '../../shared/remote-contract.js';
 import type { BotRecord, BotCreateInput } from '../../shared/schema.js';
 import { DshBotError } from '../errors.js';
 import { BotFiles } from '../bot-files.js';
-import { BotHomes } from '../home.js';
+import { BotHomes, GroupWorkspaces, type UserCwdOptions } from '../home.js';
 import { composeBotPreset, ensureBotSkillsDirectory } from '../composer.js';
 import { openBotStores } from '../store.js';
 import type { MainSessions } from '../main-session.js';
@@ -70,8 +70,10 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
   protected changeRevision = 0;
   protected readonly changeListeners = new Set<() => void>();
   protected readonly watchOwner: Context;
+  protected readonly dshHome: string;
   protected readonly files: BotFiles;
   protected readonly homes: BotHomes;
+  protected readonly groupWorkspaces: GroupWorkspaces;
   protected readonly memoryOwnerDir: string;
   protected releaseResources?: () => Promise<void>;
   protected closeTask?: Promise<void>;
@@ -87,9 +89,11 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
     const parsed = Config(config);
     this.memoryAdmission = new MemoryAdmission(ctx, parsed.presetIdPrefix);
     const home = resolveDshHome();
+    this.dshHome = home;
     // Skill dataDir changes must not create a second writer for the same native storage.
     this.memoryOwnerDir = resolve(home, 'dsh-bot');
     this.homes = new BotHomes(home);
+    this.groupWorkspaces = new GroupWorkspaces(home);
     this.files = new BotFiles(home);
     this.config = { ...parsed, dataDir: resolve(parsed.dataDir.replace(/^\$DSH_HOME(?=\/|$)/, home)) };
     this.ready = (async () => {
@@ -114,6 +118,10 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
       },
       'dsh-bot: startup guard',
     );
+  }
+
+  protected cwdOptions(): UserCwdOptions {
+    return { dshHome: this.dshHome, dataDir: this.config.dataDir };
   }
 
   async [Service.init](): Promise<void> {
@@ -178,6 +186,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
       this.releaseResources = shutdown;
       try {
         this.stores = await openBotStores(this.ctx, {
+          cwdOptions: this.cwdOptions(),
           memoryV2: { dataDir: this.memoryOwnerDir, timeZone: this.config.quotaTimeZone,
             retrievalConfig: this.config.memoryRetrieval },
           assertOwner: this.assertOwner,

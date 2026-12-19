@@ -91,13 +91,19 @@ export class Capabilities {
         if ((await this.registry.get(bot.id)).createdAt !== bot.createdAt) throw new OperationError('conflict');
         const mainSessionId = this.registry.mainSessions?.boundMainSnapshot(bot.id, bot.createdAt)?.sessionId;
         const session = mainSessionId ? this.ctx.get('sessions')?.get(SessionId(mainSessionId)) : undefined;
+        const coldHeader = mainSessionId && !session
+          ? (await this.ctx.get('sessionPersistence')?.stat(SessionId(mainSessionId)))?.header
+          : undefined;
+        const sessionCwd = session
+          ? (this.ctx.get('workingDirectory')?.get(session) ?? session.header.cwd)
+          : coldHeader?.cwd;
         const pending = session && this.ctx.get('sessionProjections')?.stateOf(session, 'modelSelection')?.pending;
         const logged = session?.requestHeader()?.config;
         let defaultModel: { provider: string; model: string } | undefined;
         try { defaultModel = this.ctx.get('agentDefaultModel')?.currentSelection(); }
         catch { /* A Host can have no configured default. */ }
         return capabilityResult.parse({ kind: 'workspace', roots, homeLocation: join(roots.root, bot.id, 'home'),
-          mainSessionId, sessionCwd: session?.header.cwd, defaultModel, sessionModel: pending ? { ...pending, source: 'pending' }
+          mainSessionId, sessionCwd, defaultModel, sessionModel: pending ? { ...pending, source: 'pending' }
             : logged ? { ...logged, source: 'lastUsed' } : undefined });
       }
       if (r.action === 'setWorkingDirectory' || r.action === 'directoryAccess') {

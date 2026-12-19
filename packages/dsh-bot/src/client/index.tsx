@@ -165,7 +165,16 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const town = createTownActions(ctx, config, async () => {
     await Promise.all([catalog.refresh(), activity.refresh(), baseGroups.catalog.refresh()]);
   }, () => (t('activity.locale').startsWith('zh') ? 'zh' : 'en'));
-  const groups = { ...baseGroups, followUp, dispatch: undefined as NonNullable<BotsPageInjected['materialsWorkspace']>['dispatch'],
+  const groups = {
+    ...baseGroups,
+    catalog: {
+      ...baseGroups.catalog,
+      refresh: async () => {
+        await Promise.all([baseGroups.catalog.refresh(), catalog.refresh(), activity.refresh()]);
+      },
+    },
+    followUp,
+    dispatch: undefined as NonNullable<BotsPageInjected['materialsWorkspace']>['dispatch'],
     async saveToTown(group: GroupKey) {
       await town.captureGroup({ group });
     },
@@ -436,6 +445,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     }), memoryRemote, openSession, groupRecall),
     onRefresh: refresh,
     getCatalogSnapshot: catalog.getSnapshot,
+    isCatalogRefreshing: catalog.isRefreshing,
     getPreferredWorkspace: () => preferredWorkspace,
     onPollInterval: (value) => {
       const interval = Config({ pollIntervalMs: value }).pollIntervalMs;

@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { engineName } from '../../shared/external-dispatch.js';
 import { engines } from './engines.js';
 import { groupContextId } from './context-flow.js';
@@ -86,11 +87,26 @@ export class Groups {
   /** Whether this session is the root of a known group (including roots created before the `group-root-` ids). */
   dispatchDirectory(target: import('../../shared/external-dispatch.js').DispatchGroup, bot: BotKey) {
     const group = this.state.record({ groupId: target.groupId, groupCreatedAt: target.groupCreatedAt });
+    if (this.state.reasons.has(group.id)) return undefined;
     const agent = this.state.roots.get(group.id)?.agent;
-    return agent && !group.archived && !group.supergroup && group.state === 'ready' &&
+    const dir = agent && !group.archived && !group.supergroup && group.state === 'ready' &&
       group.membershipRevision === target.membershipRevision && this.state.members(group).some(m =>
         m.id === target.memberId && m.enabled && m.removedAt === undefined && sameBot(bot, m.bot))
         ? agent.ctx.get('workingDirectory')?.get(agent.session) : undefined;
+    if (!dir) return undefined;
+    if (typeof this.state.registry.isManagedWorkspacePathSync === 'function' && dir !== group.cwd) {
+      try {
+        const canonical = realpathSync(dir);
+        const canonicalGroup = (() => { try { return realpathSync(group.cwd); } catch { return group.cwd; } })();
+        if (canonical !== dir) return undefined;
+        if (canonical !== canonicalGroup && this.state.registry.isManagedWorkspacePathSync(canonical)) {
+          return undefined;
+        }
+      } catch {
+        return undefined;
+      }
+    }
+    return dir;
   }
   allowsReadOnlyDispatch(target: import('../../shared/external-dispatch.js').DispatchGroup, bot: BotKey, cwd: string) {
     return this.dispatchDirectory(target, bot) === cwd;

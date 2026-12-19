@@ -42,6 +42,30 @@ export function sortBotEntries(
   );
 }
 
+/** Order Bot candidates for group creation and roster management consistently with
+ * "My Bots": recently created custom Bots stay near the top by creation time even
+ * before any conversation succeeds (such as after a failed onboarding greeting),
+ * while built-in Bots without activity stay after active and newly created Bots. */
+export function sortGroupCandidateEntries(
+  entries: readonly BotCatalogEntry[],
+  activities: readonly BotActivity[],
+  locale: string,
+): BotCatalogEntry[] {
+  const times = new Map(activities.map((item) => [item.botId, item.lastActivityAt]));
+  const recency = (entry: BotCatalogEntry) => {
+    const activeAt = times.get(entry.bot.id) ?? 0;
+    const createdAt = entry.bot.builtinRole ? 0 : entry.bot.createdAt;
+    return Math.max(activeAt, createdAt);
+  };
+  return [...entries].sort(
+    (a, b) =>
+      recency(b) - recency(a) ||
+      a.bot.name.localeCompare(b.bot.name, locale) ||
+      b.bot.createdAt - a.bot.createdAt ||
+      a.bot.id.localeCompare(b.bot.id),
+  );
+}
+
 export interface SessionRow {
   id: SessionId;
   title: string;

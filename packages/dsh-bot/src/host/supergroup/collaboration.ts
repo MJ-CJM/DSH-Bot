@@ -19,6 +19,7 @@ import { outlets } from '../data-flow/tool-guard.js';
 import { reserveDelegate } from '../delegate/continuation.js';
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
 import { digest, OperationError, redactedErrorMetadata } from '../common/operations.js';
+import { assertBotRoute, botAgentOptions, isModelCatalog } from '../common/model-routes.js';
 import { compatibleActivationSpec, nativeRelayContent, supportsContinuableSpawn } from '../common/subagent-activation.js';
 import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
 import { isWorkingDirectoryNotice } from '../common/working-directory-notice.js';
@@ -512,9 +513,18 @@ export class ScopedCollaboration {
         await check();
         const current = await committedBot(this.registry, bot);
         if (!current) throw new OperationError('conflict');
+        const agentOptions = botAgentOptions(current);
+        if (agentOptions) {
+          const provider = this.ctx.subagents?.getProvider('spawn');
+          if (!provider?.capabilities.agentOptions) throw new OperationError('unavailable');
+          const llm = this.ctx.get('llm');
+          if (isModelCatalog(llm)) await assertBotRoute(llm, current.id, agentOptions, dispatchSignal);
+          dispatchSignal.throwIfAborted();
+          await check();
+        }
         return this.ctx.subagents.startActivation(compatibleActivationSpec({ childId, provider: 'spawn', delivery: 'caller',
           label: current.name, signal: dispatchSignal,
-          request: { parent: agent, agentPreset: presetId, prompt, maxDepth: prepared.maxDepth } }));
+          request: { parent: agent, agentPreset: presetId, ...(agentOptions ? { agentOptions } : {}), prompt, maxDepth: prepared.maxDepth } }));
       };
       const accept = async () => {
         await check();

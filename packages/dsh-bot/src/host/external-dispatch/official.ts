@@ -41,7 +41,9 @@ const pins: Record<string, Partial<Record<Executor, Pin>>> = {
     codex: { sha256: codex03, integrity: 'sha512-IBdivO62Qqvb2LBnIwv9/YcqZ04U6VZkXZB0oj7lC6+fqzaFqC4uixcw1aXp9UzrjyvXcPp9rpDNAO2IMIV8tA==' },
   },
 };
-const safeVersion = (v: unknown) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v) && v.length < 48 ? v : undefined;
+export const safeVersion = (v: unknown) => typeof v === 'string' && /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.test(v) && v.length < 48 ? v : undefined;
+export const hasOfficialPin = (host: string | undefined, id: Executor) =>
+  !!host && Object.hasOwn(pins, host) && !!pins[host]?.[id];
 
 interface Resolution {
   profileDir?: string;
@@ -65,9 +67,17 @@ export async function resolveOfficial(ctx: Context, id: Executor, diagnose?: (is
   if (!resolution.localPackageNames.includes(name)) return;
   const directory = resolution.profileDir;
   const root = join(directory, 'node_modules', name);
-  const location = relative(await realpath(join(directory, 'node_modules')), await realpath(root));
-  if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) return report('entry');
-  const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  let rootReal: string;
+  let manifest: { name?: unknown; version?: unknown; dependencies?: Record<string, unknown> };
+  try {
+    rootReal = await realpath(root);
+    const location = relative(await realpath(join(directory, 'node_modules')), rootReal);
+    if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) return report('entry');
+    manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return report('missing');
+    throw error;
+  }
   info.extension = safeVersion(manifest.version);
   if (manifest.name !== name || manifest.version !== version) return report('version');
   const pin = Object.hasOwn(pins, version) && pins[version]?.[id];
@@ -77,7 +87,7 @@ export async function resolveOfficial(ctx: Context, id: Executor, diagnose?: (is
   if (lock.packages?.[name+'@'+version]?.resolution?.integrity !== pin.integrity) return;
   report('entry');
   const entry = createRequire(join(directory, 'package.json')).resolve(name);
-  if (await realpath(entry) !== join(await realpath(root), 'lib/index.js') ||
+  if (await realpath(entry) !== join(rootReal, 'lib/index.js') ||
     createHash('sha256').update(await readFile(entry)).digest('hex') !== pin.sha256) return;
   if (id === 'codex' && pin.sha256 === codex03) {
     report('cli');

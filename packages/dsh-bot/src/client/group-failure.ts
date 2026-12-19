@@ -1,5 +1,6 @@
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupFailure } from '../shared/groups.js';
+import { normalizeModelFailure } from '../shared/model-failure.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 
@@ -15,10 +16,12 @@ export function groupFailureText(failure: GroupFailure, t: Translate): string {
   if ((!failure.code || failure.code === 'UNKNOWN' || failure.code === 'DSH_BOT_SIDEKICK_MODEL') &&
       (failure.message === en.ui['teamUsage.chooseModel'] || failure.message === zh.ui['teamUsage.chooseModel']))
     return t('groups.failure.sidekickModel');
-  switch (failure.code) {
+  const normalized = normalizeModelFailure(failure);
+  switch (normalized.code) {
     case 'DSH_BOT_MODEL_UNAVAILABLE': return t('groups.failure.modelUnavailable');
     case 'QUOTA':
     case 'ACCOUNT_QUOTA': return t('groups.failure.quota');
+    case 'RATE_LIMIT': return t('groups.failure.rateLimit');
     case 'AUTH': return t('groups.failure.auth');
     case 'ACCOUNT_SIGNED_OUT': return t('groups.failure.accountSignedOut');
     case 'ACCOUNT_SIGN_IN_REQUIRED': return t('groups.failure.accountSignInRequired');
@@ -29,8 +32,10 @@ export function groupFailureText(failure: GroupFailure, t: Translate): string {
 }
 
 /** Machine facts kept beside the readable text, e.g. `QUOTA · 402`. */
-export const groupFailureCode = (failure: GroupFailure) =>
-  [failure.code, failure.status].filter(part => part !== undefined).join(' · ');
+export const groupFailureCode = (failure: GroupFailure) => {
+  const normalized = normalizeModelFailure(failure);
+  return [normalized.code, normalized.status].filter(part => part !== undefined).join(' · ');
+};
 
 /** Readable cause for a non-completed native stop reason; the raw value is never shown alone. */
 export function groupStopText(stopReason: string, failure: GroupFailure | undefined, t: Translate): string {

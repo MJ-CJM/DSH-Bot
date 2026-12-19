@@ -17,6 +17,7 @@ import {
   botManageRemoveOptionsSchema,
 } from '../../shared/schema.js';
 import { DshBotError, parseInput } from '../errors.js';
+import { resolveUserCwd } from '../home.js';
 import { availableRoutes, routeAdvertised } from '../common/model-routes.js';
 import { redactedErrorMetadata } from '../common/operations.js';
 import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
@@ -26,6 +27,7 @@ export const BOT_MANAGE_TOOL_NAME = 'bot_manage';
 type Registry = Pick<DshBotRegistry, 'list' | 'get' | 'create' | 'update' | 'remove' | 'config'> & {
   memoryFor(botId: string): Pick<ReturnType<DshBotRegistry['memoryFor']>, 'count'>;
   noteUnsavedRole?: DshBotRegistry['noteUnsavedRole'];
+  resolveUserCwd?: DshBotRegistry['resolveUserCwd'];
 };
 /** Appended to a role update that was not written, so the model states plainly what was and was not saved.
  * Neutral about why: the error above it carries the real reason (rejected approval, policy or Host guard). */
@@ -275,6 +277,15 @@ export function registerBotManageTool(
                   .replace('{route}', () => `${route.provider}/${route.model}`)
                   .replace('{routes}', () => routes.length ? routes.join(en.ui['teamUsage.routeSeparator']) : en.ui['teamUsage.noRoutes']));
               }
+              // Refuse an invalid or internal managed defaultCwd before asking for approval,
+              // and show the canonical resolved path in the approval preview.
+              const requestedCwd = args.action === 'create' || args.action === 'update' ? args.input.defaultCwd : undefined;
+              let resolvedCwd: string | undefined;
+              if (typeof requestedCwd === 'string') {
+                resolvedCwd = registry.resolveUserCwd
+                  ? await registry.resolveUserCwd(requestedCwd)
+                  : await resolveUserCwd(requestedCwd, { dataDir: registry.config.dataDir });
+              }
               exec.signal.throwIfAborted();
               const deleteMemories = args.action === 'delete' && (args.input?.deleteMemories ?? true);
               const count = deleteMemories ? await registry.memoryFor(args.id).count(exec.signal) : 0;
@@ -308,6 +319,11 @@ export function registerBotManageTool(
                     persona: JSON.stringify(reviewed.persona),
                     createdAt: reviewed.expectedCreatedAt ?? '',
                     updatedAt: reviewed.expectedUpdatedAt ?? '',
+                  });
+                }
+                if (resolvedCwd !== undefined) {
+                  operation += translate(dictionary, 'bot_manage.approval.defaultCwdPreview', {
+                    path: JSON.stringify(resolvedCwd),
                   });
                 }
                 // Enrich an existing ask too, so another policy cannot accidentally

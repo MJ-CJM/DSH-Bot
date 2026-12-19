@@ -2,6 +2,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { MessageId } from '@deepseek-ai/dsh-llm';
 import type { BotKey } from '../../shared/identity.js';
 import type { DshBotRegistry } from '../registry.js';
+import { protectModelFailure } from './model-failure-guard.js';
 /** Agent-owned protection survives retained presets; a stopped service rejects old sources. */
 export function protectOnboarding(agent: Agent, bot: BotKey, registry: DshBotRegistry) {
   return agent.ctx.effect(() => {
@@ -10,6 +11,7 @@ export function protectOnboarding(agent: Agent, bot: BotKey, registry: DshBotReg
     let superseded = false;
     let disposed = false;
     let rewaking = false;
+    const modelFailure = protectModelFailure(agent);
     const pre = agent.ctx.on('agent/pre-step', async (payload, next) => {
       const messages = payload.messages.filter(m => m.source.kind === 'dsh-bot-onboarding');
       if (messages.length) {
@@ -69,6 +71,6 @@ export function protectOnboarding(agent: Agent, bot: BotKey, registry: DshBotReg
           agent.inbox.remove(staleId);
       });
     });
-    return () => { disposed = true; pre(); guard(); request(); inserted(); end(); };
+    return () => { disposed = true; modelFailure(); pre(); guard(); request(); inserted(); end(); };
   }, 'dsh-bot: text-only onboarding');
 }

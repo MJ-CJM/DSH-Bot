@@ -129,7 +129,7 @@ export class AcpDirectory {
     const builtins: EngineDirectory['builtins'] = [
       {
         engine: 'codex',
-        status: view.runtimes.length ? 'ready' : view.engineIssue === 'unsupported' ? 'unsupported' : 'missing',
+        status: view.runtimes.length ? 'ready' : view.engineIssue === 'ambiguous' ? 'ambiguous' : view.engineIssue && view.engineIssue !== 'missing' ? 'unsupported' : 'missing',
         version: view.runtimes[0]?.version,
         login: this.codexCheck?.login,
         checkedAt: this.codexCheck?.checkedAt,

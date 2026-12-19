@@ -5,6 +5,7 @@ import type { DispatchPage, DispatchRow } from '../shared/external-dispatch.js';
 
 export function codexSetupError(reason: unknown) {
   if (hasOperationCode(reason, 'codex-not-installed')) return 'engine.codexNotInstalled';
+  if (hasOperationCode(reason, 'codex-ambiguous')) return 'engine.codexAmbiguous';
   if (hasOperationCode(reason, 'codex-unsupported')) return 'engine.codexUnsupported';
   if (hasOperationCode(reason, 'codex-sign-in-required')) return 'engine.codexSignInRequired';
 }

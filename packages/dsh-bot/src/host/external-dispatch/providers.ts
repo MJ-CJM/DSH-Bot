@@ -40,8 +40,10 @@ export class DispatchProviders {
         const releasePrevious = this.releases.get(id);
         if (releasePrevious) { await releasePrevious(); this.releases.delete(id); }
         if (this.closed) return;
+        this.issues.delete(id);
         const release = await mountOfficial(ctx, id, (id === 'codex' ? config.codexModel : config.claudeCodeModel)?.trim() || undefined, value => {
           if (value && !this.closed) {
+            this.issues.delete(id);
             if(product)this.productGeneration.set(id,product.generation);
             this.bindings.set(id, value);
           }

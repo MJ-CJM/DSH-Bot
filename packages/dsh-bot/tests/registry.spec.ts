@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol';
@@ -172,9 +172,9 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     expect(create).toHaveBeenCalledTimes(2); // failed startup, then one actual create
   }));
 
-  it('ensures a private home under the public DSH home, separately from configured skill data', async () => withFacility(async ({ start, root }) => {
+  it('ensures a private home under the public DSH home, separately from configured skill data', async () => withFacility(async ({ start, root, userDir }) => {
     const { registry, stop } = await start();
-    await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: root });
+    await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: userDir });
     const expected = join(root, 'dsh-bot', 'bots', 'alpha', 'home');
     await expect(stat(expected)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await registry.ensureHome('alpha')).toEqual({ path: expected });
@@ -187,24 +187,35 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     expect(await restarted.registry.ensureHome('alpha')).toEqual({ path: expected });
   }));
 
-  it('validates supplied default directories before changing storage or presets', async () => withFacility(async ({ start, root, presets }) => {
+  it('validates supplied default directories before changing storage or presets', async () => withFacility(async ({ start, root, userDir, presets }) => {
     const { registry } = await start();
-    const file = join(root, 'plain-file');
+    const file = join(userDir, 'plain-file');
     await writeFile(file, 'Not a directory');
-    const original = await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: root });
+    const storages = join(root, 'storages');
+    const credentials = join(root, 'credentials');
+    await mkdir(storages, { recursive: true });
+    await mkdir(credentials, { recursive: true });
+    const original = await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: userDir });
     const calls = [...presets.calls];
-    for (const defaultCwd of ['./relative', '', join(root, 'missing'), file]) {
+    for (const defaultCwd of ['./relative', '', join(userDir, 'missing'), file, root, join(root, 'dsh-bot'), storages, credentials]) {
       await expect(registry.create({ id: 'beta', name: 'Beta', defaultCwd })).rejects.toMatchObject({ code: 'bot/invalid' });
       await expect(registry.update('alpha', { defaultCwd })).rejects.toMatchObject({ code: 'bot/invalid' });
     }
     expect(presets.calls).toEqual(calls);
     expect(await registry.get('alpha')).toEqual(original);
+    // Unrelated updates still work when a previously saved defaultCwd later vanishes on disk.
+    const ephemeral = join(userDir, 'ephemeral-project');
+    await mkdir(ephemeral);
+    await registry.update('alpha', { defaultCwd: ephemeral });
+    await rm(ephemeral, { recursive: true });
+    expect((await registry.update('alpha', { name: 'Alpha Renamed' })).name).toBe('Alpha Renamed');
+    await expect(registry.update('alpha', { defaultCwd: ephemeral })).rejects.toMatchObject({ code: 'bot/invalid' });
     expect(await registry.update('alpha', { defaultCwd: null })).not.toHaveProperty('defaultCwd');
   }));
 
-  it('preserves homes by default and deletes only explicitly requested owned homes, never defaultCwd', async () => withFacility(async ({ start, root }) => {
+  it('preserves homes by default and deletes only explicitly requested owned homes, never defaultCwd', async () => withFacility(async ({ start, userDir }) => {
     const { registry } = await start();
-    const user = join(root, 'chosen-directory');
+    const user = join(userDir, 'chosen-directory');
     await mkdir(user); await writeFile(join(user, 'keep.txt'), 'User data');
     const original = await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: user });
     const owner = { botId: original.id, botCreatedAt: original.createdAt };

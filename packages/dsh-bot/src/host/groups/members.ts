@@ -20,7 +20,8 @@ import {
 import { resourceId } from '../../shared/identity.js';
 import { groupSetConcurrencySchema } from '../../shared/group-concurrency.js';
 import { OperationError, digest, need, parse, redactedErrorMetadata } from '../common/operations.js';
-import { validateDefaultCwd } from '../home.js';
+import { DshBotError } from '../errors.js';
+import { resolveUserCwd } from '../home.js';
 
 import { sameBot, terminal } from './model.js';
 import type { GroupState } from './state.js';
@@ -56,11 +57,22 @@ export class GroupMembers {
       await this.state.validateMembers(input.members);
       this.state.route();
       if (!normalizeSessionTitle(input.name, Number.MAX_SAFE_INTEGER)) throw new OperationError('invalid');
-      const cwd = input.cwd ?? (await this.state.registry.ensureBotsWorkspace()).path;
-      if (input.cwd)
-        await validateDefaultCwd(cwd).catch(() => {
+      let cwd: string;
+      if (input.cwd !== undefined) {
+        const resolveCwd = typeof this.state.registry.resolveUserCwd === 'function'
+          ? (value: string) => this.state.registry.resolveUserCwd(value)
+          : (value: string) => resolveUserCwd(value, { dataDir: this.state.registry.config?.dataDir });
+        cwd = await resolveCwd(input.cwd).catch(() => {
           throw new OperationError('invalid');
         });
+      } else {
+        cwd = (
+          await this.state.registry.ensureGroupWorkspace(id, input.name).catch((error) => {
+            if (error instanceof DshBotError && error.code === 'bot/invalid') throw new OperationError('invalid');
+            throw new OperationError('unavailable');
+          })
+        ).path;
+      }
       const at = Date.now();
       const g: GroupRecord = {
         id,

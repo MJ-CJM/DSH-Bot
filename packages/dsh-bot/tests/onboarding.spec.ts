@@ -90,6 +90,164 @@ describe('onboarding durable eligibility and conservative recovery', () => {
     ] as unknown as Parameters<typeof onboardingEvidence>[0];
     expect(onboardingEvidence(events, msg)).toMatchObject({ state: 'failed', reason: 'welcome-output-limit', assistantId: undefined });
   });
+  it('classifies onboarding turn/end error reasons accurately without treating all 429s identically', () => {
+    const msg = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: { kind: 'user' } });
+    const makeEvents = (error: { code: string; status?: number; message: string }) => [
+      { type: 'turn/start', data: { turn: 1 } }, { type: 'user/message', data: msg },
+      { type: 'turn/end', data: { turn: 1, reason: { kind: 'error', error } } },
+    ] as unknown as Parameters<typeof onboardingEvidence>[0];
+    expect(onboardingEvidence(makeEvents({ code: 'RATE_LIMIT', status: 429, message: 'HTTP 429 code 1113: 余额不足或无可用资源包，请充值' }), msg))
+      .toMatchObject({ state: 'failed', reason: 'quota-exhausted', ended: true });
+    expect(onboardingEvidence(makeEvents({ code: 'RATE_LIMIT', status: 429, message: 'Too Many Requests' }), msg))
+      .toMatchObject({ state: 'failed', reason: 'rate-limited', ended: true });
+    expect(onboardingEvidence(makeEvents({ code: 'AUTH', status: 401, message: 'Invalid key' }), msg))
+      .toMatchObject({ state: 'failed', reason: 'auth-failed', ended: true });
+    expect(onboardingEvidence(makeEvents({ code: 'SERVER', status: 500, message: 'Upstream failure' }), msg))
+      .toMatchObject({ state: 'failed', reason: 'model-request-failed', ended: true });
+  });
+  it('marks confirmed model-error failures without assistant text as manually retryable, never output-limit or partial text', async () => fixture(async f => {
+    const draft = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: {
+      kind: 'dsh-bot-onboarding', botId: 'alpha', botCreatedAt: 10, operationId: f.operationId,
+      sessionId: 'main', inputId: 'x', context: { form: 'notice', summary: 'Introduction' },
+    } });
+    const input = { ...draft, source: { ...draft.source, inputId: draft.id } };
+    const id = JSON.stringify(['alpha', 10]);
+    for (const reason of ['quota-exhausted', 'rate-limited', 'auth-failed', 'model-request-failed'] as const) {
+      await f.table.put(id, { botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main', state: 'failed', reason, updatedAt: 1, input });
+      expect(await f.service.status('alpha')).toMatchObject({ state: 'failed', reason, retryable: true });
+    }
+    await f.table.put(id, { botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main', state: 'failed', reason: 'quota-exhausted', assistantId: 'partial-visible', updatedAt: 1, input });
+    expect((await f.service.status('alpha')).retryable).toBe(false);
+    await f.table.put(id, { botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main', state: 'failed', reason: 'welcome-output-limit', updatedAt: 1, input });
+    expect((await f.service.status('alpha')).retryable).toBe(false);
+    await f.table.put(id, { botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main', state: 'failed', reason: 'aborted', updatedAt: 1, input });
+    expect((await f.service.status('alpha')).retryable).toBe(false);
+  }));
+  it('keeps a failed onboarding receipt manually retryable when manual retry races a still-unwinding non-idle agent without human input', async () => fixture(async f => {
+    const draft = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: {
+      kind: 'dsh-bot-onboarding', botId: 'alpha', botCreatedAt: 10, operationId: f.operationId,
+      sessionId: 'main', inputId: 'x', context: { form: 'notice', summary: 'Introduction' },
+    } });
+    const input = { ...draft, source: { ...draft.source, inputId: draft.id } };
+    await f.table.put(JSON.stringify(['alpha', 10]), {
+      botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main',
+      state: 'failed', reason: 'quota-exhausted', updatedAt: 1, input,
+    });
+    f.agent.status = 'running';
+    const result = await f.service.dispatch({ botId: 'alpha', operationId: f.operationId, sessionId: 'main' }, true);
+    expect(result).toMatchObject({ state: 'failed', reason: 'quota-exhausted', retryable: true });
+    expect(f.agent.followup).not.toHaveBeenCalled();
+  }));
+  it('preserves retryable failed state when agent becomes non-idle or service stops after put(dispatching), while still honoring real user preemption', async () => fixture(async f => {
+    const draft = createUserMessage({ content: [{ type: 'text', text: 'welcome' }], source: {
+      kind: 'dsh-bot-onboarding', botId: 'alpha', botCreatedAt: 10, operationId: f.operationId,
+      sessionId: 'main', inputId: 'x', context: { form: 'notice', summary: 'Introduction' },
+    } });
+    const input = { ...draft, source: { ...draft.source, inputId: draft.id } };
+    const id = JSON.stringify(['alpha', 10]);
+
+    // Case 1: agent flips non-idle during await put('dispatching') with no human/assistant activity.
+    await f.table.put(id, {
+      botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main',
+      state: 'failed', reason: 'quota-exhausted', updatedAt: 1, input,
+    });
+    const rawUpdate = f.table.update.bind(f.table);
+    let flipped = false;
+    const updateSpy = vi.spyOn(f.table, 'update').mockImplementation(async (key, updater) => {
+      const saved = await rawUpdate(key, updater);
+      if (!flipped && saved.state === 'dispatching') {
+        flipped = true;
+        f.agent.status = 'running';
+      }
+      return saved;
+    });
+    try {
+      const result = await f.service.dispatch({ botId: 'alpha', operationId: f.operationId, sessionId: 'main' }, true);
+      expect(result).toMatchObject({ state: 'failed', reason: 'quota-exhausted', retryable: true });
+      expect(await f.service.status('alpha')).toMatchObject({ state: 'failed', reason: 'quota-exhausted', retryable: true });
+      expect(f.table.get(id)).toMatchObject({ state: 'failed', reason: 'quota-exhausted', input });
+      expect(f.agent.followup).not.toHaveBeenCalled();
+    } finally {
+      updateSpy.mockRestore();
+      f.agent.status = 'idle';
+    }
+
+    // Case 2: real human message arrives during await put('dispatching') -> must still become skipped/user-first.
+    let preempted = false;
+    const preemptSpy = vi.spyOn(f.table, 'update').mockImplementation(async (key, updater) => {
+      const saved = await rawUpdate(key, updater);
+      if (!preempted && saved.state === 'dispatching') {
+        preempted = true;
+        f.events.push({ type: 'user/message', data: createUserMessage({ content: [{ type: 'text', text: '我先发消息' }], source: { kind: 'user' } }) });
+      }
+      return saved;
+    });
+    try {
+      const skipped = await f.service.dispatch({ botId: 'alpha', operationId: f.operationId, sessionId: 'main' }, true);
+      expect(skipped).toMatchObject({ state: 'skipped', reason: 'user-first', retryable: false });
+      expect(f.agent.followup).not.toHaveBeenCalled();
+    } finally {
+      preemptSpy.mockRestore();
+      f.events.length = 0;
+    }
+
+    // Case 3: service.close() starts during await put('dispatching') -> must restore retryable failed receipt instead of skipped/user-first.
+    await f.table.put(id, {
+      botId: 'alpha', botCreatedAt: 10, operationId: f.operationId, sessionId: 'main',
+      state: 'failed', reason: 'quota-exhausted', updatedAt: 2, input,
+    });
+    let closingPromise: Promise<void> | undefined;
+    const stopSpy = vi.spyOn(f.table, 'update').mockImplementation(async (key, updater) => {
+      const saved = await rawUpdate(key, updater);
+      if (!closingPromise && saved.state === 'dispatching') {
+        closingPromise = f.service.close();
+      }
+      return saved;
+    });
+    try {
+      const duringClose = await f.service.dispatch({ botId: 'alpha', operationId: f.operationId, sessionId: 'main' }, true);
+      await closingPromise;
+      expect(duringClose).toMatchObject({ state: 'failed', reason: 'quota-exhausted', retryable: true });
+      expect(f.agent.followup).not.toHaveBeenCalled();
+      const reopened = new Onboarding(f.ctx, f.registry as unknown as ConstructorParameters<typeof Onboarding>[1]);
+      await reopened.start();
+      try {
+        expect(await reopened.status('alpha')).toMatchObject({ state: 'failed', reason: 'quota-exhausted', retryable: true });
+      } finally {
+        await reopened.close();
+      }
+    } finally {
+      stopSpy.mockRestore();
+    }
+  }));
+  it('updates welcome controls on a switched model during manual retry and restores the ordinary budget afterward', async () => fixture(async f => {
+    const first = await startWelcome(f);
+    const firstRoute = { provider: 'glm-myself', model: 'glm-5.3-flash', maxTokens: 8192 };
+    const firstCapped = await f.service.requestConfig(f.agent as unknown as Agent, firstRoute, true);
+    expect(firstCapped.maxTokens).toBe(1024);
+    first.header(firstCapped, 'initial');
+    first.add('turn/end', { turn: 1, reason: { kind: 'error', error: { code: 'QUOTA', status: 429, message: 'code 1113 余额不足或无可用资源包，请充值' } } });
+
+    const secondDraft = createUserMessage({ content: [{ type: 'text', text: 'welcome-retry' }], source: {
+      kind: 'dsh-bot-onboarding', botId: 'alpha', botCreatedAt: 10, operationId: f.operationId,
+      sessionId: 'main', inputId: 'y', context: { form: 'notice', summary: 'Introduction' },
+    } });
+    const secondInput = { ...secondDraft, source: { ...secondDraft.source, inputId: secondDraft.id } };
+    const existing = f.table.get(first.id);
+    if (!existing?.input) throw new Error('Expected persisted onboarding receipt');
+    await f.table.put(first.id, { ...existing, state: 'submitted', reason: undefined, priorInputs: [existing.input], input: secondInput });
+    first.add('model/selection', selectedRoute);
+    first.add('turn/start', { turn: 2 });
+    first.add('user/message', secondInput);
+
+    const switchedCapped = await f.service.requestConfig(f.agent as unknown as Agent, { ...selectedRoute, maxTokens: 4096 }, true);
+    expect(switchedCapped).toEqual({ ...selectedRoute, maxTokens: 1024 });
+    first.header(switchedCapped, 'change');
+    first.add('turn/end', { turn: 2, reason: { kind: 'completed' } });
+    first.add('turn/start', { turn: 3 });
+
+    expect(await first.resolveConfig(switchedCapped)).toEqual({ ...selectedRoute, maxTokens: 4096 });
+  }));
   it.each([
     { prior: undefined, configured: undefined, expected: 1024 },
     { prior: 8192, configured: undefined, expected: 1024 },

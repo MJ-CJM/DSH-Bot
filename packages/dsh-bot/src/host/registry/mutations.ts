@@ -1,7 +1,7 @@
 import { migrateMemoryDeny } from '../../shared/memory-tool-names.js';
 import { type BotCreateInput, type BotRecord, botCreateSchema, botSchema } from '../../shared/schema.js';
 import { DshBotError, parseInput } from '../errors.js';
-import { validateDefaultCwd } from '../home.js';
+import { resolveUserCwd } from '../home.js';
 import { RegistryPresets } from './presets.js';
 import type { BotChanged } from './types.js';
 
@@ -14,7 +14,7 @@ export abstract class RegistryMutations extends RegistryPresets {
   protected async createRecord(input: BotCreateInput, action: 'create' | 'duplicate', onboarding?: BotRecord['onboarding'], builtinRole?: BotRecord['builtinRole']): Promise<BotRecord> {
     const fields = parseInput(botCreateSchema, input);
     fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
-    await validateDefaultCwd(fields.defaultCwd);
+    if (fields.defaultCwd !== undefined) fields.defaultCwd = await resolveUserCwd(fields.defaultCwd, this.cwdOptions());
     if (this.stores.bots.list().some((bot) => bot.id === fields.id)) {
       throw new DshBotError('bot/conflict', `Bot '${fields.id}' already exists`);
     }

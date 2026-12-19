@@ -5,6 +5,7 @@ import type { ModelMenu } from './local-agent.js';
 
 import type { Context } from '@deepseek-ai/cordis';
 import { digest } from '../common/operations.js';
+import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { Config } from '../registry-config.js';
 import type { DispatchPage, Executor } from '../../shared/external-dispatch.js';
 import { verifyProgram } from './local-program.js';
@@ -33,6 +34,12 @@ export class ProductDirectory {
   private claudeCheck?: { signature: string; login: 'subscription' | 'signedOut' | 'unknown'; checkedAt: number };
   private connections = new Map<Executor, Map<string, Runtime>>();
   private menus = new Map<string, ModelMenu & { signature: string; accounts?: Map<string, string> }>();
+  clear() {
+    this.rows.clear();
+    this.connections.clear();
+    this.menus.clear();
+    this.claudeCheck = undefined;
+  }
   has(id: Executor) {
     return this.rows.has(id);
   }
@@ -89,7 +96,10 @@ export class ProductDirectory {
       } catch (error) {
         next.connections.delete(item.id);
         row.options = undefined;
-        row.status = (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'missing' : 'unsupported';
+        row.status =
+          (error as NodeJS.ErrnoException).code === 'ENOENT' || hasOperationCode(error, 'codex-not-installed')
+            ? 'missing'
+            : 'unsupported';
       }
     }
     if (signal?.aborted) return;

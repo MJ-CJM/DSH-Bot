@@ -121,7 +121,7 @@ export const dispatchPage = z.object({
     login:z.enum(['subscription','api','unknown','signedOut','profile']).optional(), defaultModel:z.string().optional(),
     options:z.array(z.object({auth:z.enum(['cli','api']),model:z.string(),option:z.string(),preferred:z.boolean()})).optional(),
     version:z.string().optional(), project:z.boolean(), write:z.boolean(), group:z.boolean() })).optional(),
-  runtimes: z.array(runtimeView).optional(), engineIssue: z.enum(['missing','unsupported','changed']).optional(),
+  runtimes: z.array(runtimeView).optional(), engineIssue: z.enum(['missing','unsupported','changed','ambiguous']).optional(), codexDiagnostic: connectorDiagnostic.optional(),
   inspection: chatInspection.optional(), preference: mainChatPreference.optional(), chatAvailable: z.boolean().optional(), chat: chatView.optional(), previewChars: z.number(), taskCount: z.number().int().nonnegative().optional(), legacyCount: z.number().int().nonnegative().optional(), connections: z.array(z.object({ executor, version: z.string().optional(), diagnostic: connectorDiagnostic.optional(), status: z.enum(['absent', 'unverified', 'verified']) })),
   rows: z.array(dispatchRow), preview: z.object({ id: z.uuid(), digest: z.string(), executor, messageId: z.string().min(1).max(256).optional(), access: access.optional(), directory: z.string(), text: z.string(), version: z.string().optional(), mode: z.string().optional(), model: z.string().optional() }).optional(),
 });

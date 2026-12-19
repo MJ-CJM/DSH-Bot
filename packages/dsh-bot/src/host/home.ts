@@ -1,8 +1,10 @@
 import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { chmod, link, lstat, mkdir, mkdtemp, open, readdir, realpath, rename, rm, rmdir, stat, unlink } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { constants, type BigIntStats, type Stats } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { constants, lstatSync, realpathSync, statSync, type BigIntStats, type Stats } from 'node:fs';
+import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import { z } from 'zod';
+import { Serial } from './common/operations.js';
 import { homeVolumeUuid } from './home-volume.js';
 import { botIdSchema } from '../shared/ids.js';
 import { DshBotError, parseInput } from './errors.js';
@@ -16,6 +18,17 @@ const ownerSchema = z.strictObject({
   ino: z.string().regex(/^\d+$/),
 });
 type Owner = z.output<typeof ownerSchema>;
+const groupIdSchema = z.string().regex(/^group:[a-f0-9]{64}$/u);
+const groupDirNameSchema = z.string().regex(/^[a-z0-9](?:[a-z0-9-]{0,36}[a-z0-9])?$/u);
+const groupOwnerSchema = z.strictObject({
+  owner: z.literal('dsh-bot-group'),
+  version: z.literal(1),
+  groupId: groupIdSchema,
+  path: z.string(),
+  dev: z.string().regex(/^\d+$/),
+  ino: z.string().regex(/^\d+$/),
+});
+type GroupOwner = z.output<typeof groupOwnerSchema>;
 type HomePaths = { root: string; home: string; marker: string; volumeMarker: string };
 type BotRevision = { createdAt: number; updatedAt: number };
 type Removal = { reviewedHome?: string; revision?: BotRevision };
@@ -98,18 +111,177 @@ async function saveVolume(path: string, proof: z.output<typeof volumeSchema>) {
 }
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const invalidHome = (message: string) => new DshBotError('bot/invalid', `Private home: ${message}`);
+const invalidGroupWorkspace = (message: string) => new DshBotError('bot/invalid', `Group workspace: ${message}`);
+
+async function ensureManagedDirectory(
+  path: string,
+  root: string,
+  create: boolean,
+  onInvalid: (message: string) => DshBotError = invalidHome,
+): Promise<boolean> {
+  if (create) {
+    try {
+      await mkdir(path, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+  }
+  let info: Stats;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    if (!create && missing(error)) return false;
+    throw error;
+  }
+  if (!info.isDirectory() || info.isSymbolicLink())
+    throw onInvalid('directory components must not be symlinks or files');
+  const canonical = await realpath(path);
+  const suffix = relative(root, canonical);
+  if (canonical !== path || suffix === '' || suffix === '..' || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) {
+    throw onInvalid('resolved directory escapes its owner root');
+  }
+  return true;
+}
+
+export function groupWorkspaceDirName(groupId: string, groupName?: string): string {
+  const id = parseInput(groupIdSchema, groupId);
+  const shortHash = id.slice('group:'.length, 'group:'.length + 12);
+  const slug = (groupName ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .slice(0, 24)
+    .replace(/-+$/gu, '');
+  const candidate = slug ? `${slug}-${shortHash}` : `group-${shortHash}`;
+  return parseInput(groupDirNameSchema, candidate);
+}
 
 /** A user-selected cwd is only validated, never created, chmod'ed or deleted. */
-export async function validateDefaultCwd(path: string | undefined): Promise<void> {
-  if (path === undefined) return;
-  if (!isAbsolute(path) || path.includes('\0'))
+export interface UserCwdOptions {
+  dshHome?: string;
+  dataDir?: string;
+}
+
+function containsPath(parent: string, child: string): boolean {
+  const suffix = relative(parent, child);
+  return suffix === '' || (!isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith(`..${sep}`));
+}
+
+/** Resolve the deepest existing ancestor via realpath so macOS/symlink prefixes match even before subdirs exist. */
+async function canonicalizePrefix(target: string): Promise<string> {
+  let current = resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const base = await realpath(current);
+      return tail.length ? join(base, ...tail.reverse()) : base;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(target);
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/** Synchronous counterpart of `canonicalizePrefix` for fail-closed restore checks. */
+function canonicalizePrefixSync(target: string): string {
+  let current = resolve(target);
+  const tail: string[] = [];
+  for (;;) {
+    try {
+      const base = realpathSync(current);
+      return tail.length ? join(base, ...tail.reverse()) : base;
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) return resolve(target);
+      tail.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+async function protectedRoots(options?: UserCwdOptions): Promise<string[]> {
+  const candidates = [
+    options?.dshHome ?? resolveDshHome(),
+    ...(options?.dataDir ? [options.dataDir] : []),
+  ];
+  return Promise.all(candidates.map(candidate => canonicalizePrefix(candidate)));
+}
+
+function protectedRootsSync(options?: UserCwdOptions): string[] {
+  const candidates = [
+    options?.dshHome ?? resolveDshHome(),
+    ...(options?.dataDir ? [options.dataDir] : []),
+  ];
+  return candidates.map(candidate => canonicalizePrefixSync(candidate));
+}
+
+async function isCanonicalManagedPath(canonical: string, options?: UserCwdOptions): Promise<boolean> {
+  const roots = await protectedRoots(options);
+  return roots.some(root => containsPath(root, canonical));
+}
+
+function isCanonicalManagedPathSync(canonical: string, options?: UserCwdOptions): boolean {
+  const roots = protectedRootsSync(options);
+  return roots.some(root => containsPath(root, canonical));
+}
+
+/** Fail-closed check: returns true for any path inside `$DSH_HOME` or `dataDir`, symlinks into them, or unreadable paths. */
+export async function isManagedWorkspacePath(candidate: string, options?: UserCwdOptions): Promise<boolean> {
+  if (!candidate || !isAbsolute(candidate) || candidate.includes('\0') || candidate.split(/[\\/]/u).includes('..')) {
+    return true;
+  }
+  try {
+    const canonical = await realpath(candidate);
+    return await isCanonicalManagedPath(canonical, options);
+  } catch {
+    return true;
+  }
+}
+
+/** Synchronous fail-closed check for managed DSH/Bot paths (used by synchronous writable-root restoration). */
+export function isManagedWorkspacePathSync(candidate: string, options?: UserCwdOptions): boolean {
+  if (!candidate || !isAbsolute(candidate) || candidate.includes('\0') || candidate.split(/[\\/]/u).includes('..')) {
+    return true;
+  }
+  try {
+    const info = lstatSync(candidate);
+    if (!info.isDirectory() && !info.isSymbolicLink()) return true;
+    const canonical = realpathSync(candidate);
+    if (!statSync(canonical).isDirectory()) return true;
+    return isCanonicalManagedPathSync(canonical, options);
+  } catch {
+    return true;
+  }
+}
+
+/** Validate a user-supplied working directory and return its canonical realpath.
+ * Rejects relative paths, parent traversal, non-directories, and any path (direct or symlink)
+ * pointing to `$DSH_HOME`, `$DSH_HOME/dsh-bot/*`, DSH internal state dirs, or `config.dataDir`.
+ */
+export async function resolveUserCwd(path: string, options?: UserCwdOptions): Promise<string> {
+  if (!isAbsolute(path) || path.includes('\0') || path.split(/[\\/]/u).includes('..'))
     throw new DshBotError('bot/invalid', 'defaultCwd must be an existing absolute directory');
+  let canonical: string;
   try {
     if (!(await stat(path)).isDirectory()) throw new Error('Not a directory');
+    canonical = await realpath(path);
   } catch (error) {
     throw new DshBotError('bot/invalid', 'defaultCwd must be an existing absolute directory', { cause: error });
   }
+  if (await isCanonicalManagedPath(canonical, options)) {
+    throw new DshBotError('bot/invalid', 'defaultCwd must not point to an internal DSH or Bot managed directory');
+  }
+  return canonical;
 }
+
+export async function validateDefaultCwd(path: string | undefined, options?: UserCwdOptions): Promise<void> {
+  if (path === undefined) return;
+  await resolveUserCwd(path, options);
+}
+
+export type PreparedHomeRemoval = (() => Promise<void>) & { readonly path?: string };
 
 /** Directory ownership is separate from Bot records, so keeping a home across
  * Bot deletion/recreation or Host restart never silently transfers user data.
@@ -120,29 +292,18 @@ export class BotHomes {
   private readonly reviewKey = randomBytes(32);
   constructor(private readonly dshHome: string, private readonly volumeUuid = homeVolumeUuid) {}
 
-  private async directory(path: string, root: string, create: boolean): Promise<boolean> {
-    if (create) {
-      try {
-        await mkdir(path, { mode: 0o700 });
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      }
-    }
-    let info: Stats;
-    try {
-      info = await lstat(path);
-    } catch (error) {
-      if (!create && missing(error)) return false;
-      throw error;
-    }
-    if (!info.isDirectory() || info.isSymbolicLink())
-      throw invalidHome('directory components must not be symlinks or files');
-    const canonical = await realpath(path);
-    const suffix = relative(root, canonical);
-    if (canonical !== path || suffix === '' || suffix === '..' || suffix.startsWith(`..${sep}`) || isAbsolute(suffix)) {
-      throw invalidHome('resolved directory escapes its owner root');
-    }
-    return true;
+  private directory(path: string, root: string, create: boolean): Promise<boolean> {
+    return ensureManagedDirectory(path, root, create, invalidHome);
+  }
+
+  /** Fail-closed check for whether a candidate directory resolves inside managed DSH/Bot directories. */
+  containsManagedPath(candidate: string, dataDir?: string): Promise<boolean> {
+    return isManagedWorkspacePath(candidate, { dshHome: this.dshHome, ...(dataDir ? { dataDir } : {}) });
+  }
+
+  /** Read-only lookup of the shared Bots root; never creates directories. */
+  async existingRoot(): Promise<string | undefined> {
+    return (await this.botsRoot(false))?.path;
   }
 
   private async botsRoot(create: boolean) {
@@ -290,7 +451,7 @@ export class BotHomes {
 
   /** Validate before deleting a Bot. Recheck after its successful store commit;
    * an absent home is a no-op, and unowned paths are never adopted or deleted. */
-  async prepareRemoval(botId: string, reviewedHome?: string, revision?: BotRevision): Promise<() => Promise<void>> {
+  async prepareRemoval(botId: string, reviewedHome?: string, revision?: BotRevision): Promise<PreparedHomeRemoval> {
     const paths = await this.paths(botId, false);
     if (!paths || !(await this.directory(paths.home, paths.root, false))) {
       if (reviewedHome) throw invalidHome('the reviewed directory is missing');
@@ -298,7 +459,7 @@ export class BotHomes {
     }
     const removal = { reviewedHome, revision };
     const expected = await this.owned(paths, botId, removal);
-    return async () => {
+    return Object.assign(async () => {
       const current = await this.paths(botId, false);
       if (!current || current.home !== paths.home) throw invalidHome('directory changed before removal');
       const actual = await this.owned(current, botId, removal);
@@ -336,6 +497,211 @@ export class BotHomes {
       } catch (error) {
         if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
       }
+    }, { path: paths.home });
+  }
+}
+
+async function saveGroupOwner(path: string, owner: GroupOwner) {
+  const tmp = path + '.' + randomUUID();
+  const handle = await open(tmp, 'wx', 0o600);
+  try {
+    try {
+      await handle.writeFile(JSON.stringify(owner), 'utf8');
+    } finally {
+      await handle.close();
+    }
+    await link(tmp, path);
+  } finally {
+    await unlink(tmp).catch(() => {});
+  }
+}
+
+/** Per-group default workspace allocator under `$DSH_HOME/dsh-bot/groups/<dir>`.
+ * Ownership markers live in `$DSH_HOME/dsh-bot/groups/.owners/` outside each
+ * group's workspace-write root so group members cannot tamper with them.
+ * Group directories are never automatically moved or deleted.
+ */
+export class GroupWorkspaces {
+  private readonly queue = new Serial();
+  constructor(private readonly dshHome: string, private readonly volumeUuid = homeVolumeUuid) {}
+
+  private async groupsRoot(create: boolean) {
+    if (create) await mkdir(this.dshHome, { recursive: true, mode: 0o700 });
+    let root: string;
+    try {
+      root = await realpath(this.dshHome);
+    } catch (error) {
+      if (!create && missing(error)) return undefined;
+      throw error;
+    }
+    let parent = root;
+    for (const component of ['dsh-bot', 'groups']) {
+      parent = join(parent, component);
+      if (!(await ensureManagedDirectory(parent, root, create, invalidGroupWorkspace))) return undefined;
+    }
+    const owners = join(parent, '.owners');
+    if (!(await ensureManagedDirectory(owners, root, create, invalidGroupWorkspace))) return undefined;
+    return { root, path: parent, owners };
+  }
+
+  private async identity(path: string, groupId: string, info: BigIntStats): Promise<GroupOwner> {
+    if (!info.isDirectory()) throw invalidGroupWorkspace('expected a group directory');
+    return {
+      owner: 'dsh-bot-group',
+      version: 1,
+      groupId,
+      path: await realpath(path),
+      dev: String(info.dev),
+      ino: String(info.ino),
     };
+  }
+
+  private async verifyOwned(
+    dir: string,
+    markerPath: string,
+    volumePath: string,
+    root: string,
+    groupsDir: string,
+    groupId: string,
+  ): Promise<string> {
+    if (dirname(dir) !== groupsDir || !groupDirNameSchema.safeParse(basename(dir)).success)
+      throw invalidGroupWorkspace('recorded directory escapes groups root');
+    if (!(await ensureManagedDirectory(dir, root, false, invalidGroupWorkspace))) {
+      throw invalidGroupWorkspace('recorded directory is missing');
+    }
+    const info = await lstat(dir, { bigint: true });
+    const current = await this.identity(dir, groupId, info);
+    let marker: Marker;
+    let saved: GroupOwner;
+    let volume: z.output<typeof volumeSchema> | undefined;
+    try {
+      marker = await readMarker(markerPath);
+      saved = groupOwnerSchema.parse(marker.value);
+      try {
+        volume = volumeSchema.parse((await readMarker(volumePath)).value);
+      } catch (error) {
+        if (!missing(error)) throw error;
+      }
+    } catch (cause) {
+      throw new DshBotError('bot/invalid', 'Group workspace ownership cannot be verified; existing directory was preserved', { cause });
+    }
+    if (saved.groupId !== groupId || saved.path !== current.path || saved.ino !== current.ino) {
+      throw invalidGroupWorkspace('directory was replaced or is not owned by this group');
+    }
+    const mountedAsRecorded = saved.dev === current.dev;
+    if (volume) {
+      if (volume.markerHash !== marker.hash || volume.birthtimeNs !== String(info.birthtimeNs)) {
+        throw invalidGroupWorkspace('volume evidence belongs to a different directory');
+      }
+      if (!mountedAsRecorded) {
+        const verifiedVolume = await this.volumeUuid(dir, info.dev);
+        if (!verifiedVolume || volume.volumeUuid !== verifiedVolume) {
+          throw invalidGroupWorkspace('group workspace volume could not be verified');
+        }
+      }
+    } else if (!mountedAsRecorded) {
+      throw invalidGroupWorkspace('group workspace mount changed');
+    } else if (info.birthtimeNs > 0n) {
+      const uuid = await this.volumeUuid(dir, info.dev);
+      if (uuid) {
+        await saveVolume(volumePath, { version: 1, markerHash: marker.hash, birthtimeNs: String(info.birthtimeNs), volumeUuid: uuid });
+      }
+    }
+    return current.path;
+  }
+
+  async ensure(groupId: string, groupName?: string): Promise<{ path: string }> {
+    return this.queue.run(async () => {
+      try {
+        const id = parseInput(groupIdSchema, groupId);
+        const hex = id.slice('group:'.length);
+        const roots = await this.groupsRoot(true);
+        if (!roots) throw invalidGroupWorkspace('root is unavailable');
+        await chmod(roots.path, 0o700);
+        await chmod(roots.owners, 0o700);
+        const markerPath = join(roots.owners, `${hex}.json`);
+        const volumePath = join(roots.owners, `${hex}.volume.json`);
+
+        // If an ownership marker already exists for this groupId, reuse and verify it
+        // rather than minting a second directory on idempotent retries.
+        let existingMarker: GroupOwner | undefined;
+        try {
+          existingMarker = groupOwnerSchema.parse((await readMarker(markerPath)).value);
+        } catch (error) {
+          if (!missing(error)) {
+            throw new DshBotError('bot/invalid', 'Group workspace ownership cannot be verified; existing directory was preserved', { cause: error });
+          }
+        }
+        if (existingMarker) {
+          const verified = await this.verifyOwned(existingMarker.path, markerPath, volumePath, roots.root, roots.path, id);
+          await chmod(verified, 0o700);
+          return { path: verified };
+        }
+
+        const dirName = groupWorkspaceDirName(id, groupName);
+        const dir = join(roots.path, dirName);
+        let createdDir = false;
+        try {
+          await mkdir(dir, { mode: 0o700 });
+          createdDir = true;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+            throw invalidGroupWorkspace('unowned directory already exists at target path; existing files were preserved');
+          }
+          throw error;
+        }
+        let createdMarker = false;
+        try {
+          await ensureManagedDirectory(dir, roots.root, false, invalidGroupWorkspace);
+          const owner = await this.identity(dir, id, await lstat(dir, { bigint: true }));
+          await saveGroupOwner(markerPath, owner);
+          createdMarker = true;
+          const verified = await this.verifyOwned(dir, markerPath, volumePath, roots.root, roots.path, id);
+          await chmod(verified, 0o700);
+          return { path: verified };
+        } catch (error) {
+          if (createdDir) {
+            if (createdMarker) {
+              await unlink(markerPath).catch(() => {});
+              await unlink(volumePath).catch(() => {});
+            }
+            await rmdir(dir).catch(() => {});
+          }
+          throw error;
+        }
+      } catch (error) {
+        if (error instanceof DshBotError) throw error;
+        throw new DshBotError('bot/unavailable', 'Cannot create or access the group workspace directory', { cause: error });
+      }
+    });
+  }
+
+  /** Whether a directory is a managed per-group workspace (`$DSH_HOME/dsh-bot/groups/<dirName>`). */
+  async isManagedGroupDirectory(candidate: string): Promise<boolean> {
+    try {
+      const roots = await this.groupsRoot(false);
+      if (!roots) return false;
+      const canonical = await realpath(candidate);
+      return dirname(canonical) === roots.path && groupDirNameSchema.safeParse(basename(canonical)).success;
+    } catch {
+      return false;
+    }
+  }
+
+  async existingDirectory(groupId: string): Promise<string | undefined> {
+    const id = parseInput(groupIdSchema, groupId);
+    const hex = id.slice('group:'.length);
+    const roots = await this.groupsRoot(false);
+    if (!roots) return undefined;
+    const markerPath = join(roots.owners, `${hex}.json`);
+    const volumePath = join(roots.owners, `${hex}.volume.json`);
+    let saved: GroupOwner;
+    try {
+      saved = groupOwnerSchema.parse((await readMarker(markerPath)).value);
+    } catch (error) {
+      if (missing(error)) return undefined;
+      throw new DshBotError('bot/invalid', 'Group workspace ownership cannot be verified; existing directory was preserved', { cause: error });
+    }
+    return this.verifyOwned(saved.path, markerPath, volumePath, roots.root, roots.path, id);
   }
 }

@@ -8,6 +8,7 @@ const releases = [
   ['0.3.0-rc.2', 'sha512-IBdivO62Qqvb2LBnIwv9/YcqZ04U6VZkXZB0oj7lC6+fqzaFqC4uixcw1aXp9UzrjyvXcPp9rpDNAO2IMIV8tA=='],
   ['0.3.0-rc.1', 'sha512-0FPl2cQjPa715a+tzIbEDLi3FMK3IwQlkgVLU+dqfWEtBqBcfiePi7u/F+s542kcb3ruDe975grTS3ixj/75Jg=='],
   ['0.3.0-rc.3', 'sha512-unreviewed'],
+  ['0.3.0-rc.4', 'sha512-unreviewed'],
 ] as const;
 for (const [version, integrity] of releases) {
 
@@ -43,7 +44,7 @@ it.each(['old provider', 'wrong lock', 'modified entry', 'missing executor'])(
       const diagnostic = vi.fn();
       expect(await mountOfficial(ctx, executor, undefined, publish, diagnostic)).toBeUndefined();
       const reason = scenario === 'missing executor' ? 'missing' : scenario === 'old provider' ? 'version' :
-        version === '0.3.0-rc.3' ? 'unreviewed' : scenario === 'wrong lock' ? 'integrity' : 'entry';
+        (version === '0.3.0-rc.3' || version === '0.3.0-rc.4') ? 'unreviewed' : scenario === 'wrong lock' ? 'integrity' : 'entry';
       expect(diagnostic).toHaveBeenLastCalledWith(expect.objectContaining({ reason, host: version }));
       expect(publish).not.toHaveBeenCalled();
     } finally {

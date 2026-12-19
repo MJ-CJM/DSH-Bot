@@ -69,7 +69,11 @@ export function deferred() {
 
 async function facility() {
   await mkdir(isolatedHome, { recursive: true });
-  const root = await mkdtemp(join(isolatedHome, 't04-registry-'));
+  const base = await mkdtemp(join(isolatedHome, 't04-registry-'));
+  const root = join(base, 'dsh-home');
+  const userDir = join(base, 'user-project');
+  await mkdir(root, { recursive: true });
+  await mkdir(userDir, { recursive: true });
   const previousHome = process.env.DSH_HOME;
   process.env.DSH_HOME = root;
   const restoreHome = () => {
@@ -107,7 +111,7 @@ async function facility() {
       return { registry, stop: () => fork.dispose() };
     };
     return {
-      ctx, root, presets, start,
+      ctx, root, userDir, presets, start,
       workspaces: async () => {
         const headers: { id: ReturnType<typeof SessionId>; cwd: string; createdAt: number }[] = [];
         ctx.provide('sessionPersistence', { list: async () => headers.map((header) => ({ header })) } as unknown as Context['sessionPersistence']);
@@ -132,11 +136,11 @@ async function facility() {
       },
       close: async () => {
         opening.mockRestore();
-        try { await ctx.fiber.dispose(); } finally { restoreHome(); await rm(root, { recursive: true, force: true }); }
+        try { await ctx.fiber.dispose(); } finally { restoreHome(); await rm(base, { recursive: true, force: true }); }
       },
     };
   } catch (error) {
-    try { await ctx.fiber.dispose(); } finally { restoreHome(); await rm(root, { recursive: true, force: true }); }
+    try { await ctx.fiber.dispose(); } finally { restoreHome(); await rm(base, { recursive: true, force: true }); }
     throw error;
   }
 }

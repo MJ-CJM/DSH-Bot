@@ -769,8 +769,19 @@ export class Supergroup {
       await runtime.authority.check();
       let work = this.read(initial.id);
       if (!work.group) {
+        const origin = runtime.authority.origin;
+        const originCwd = origin.ctx?.get?.('workingDirectory')?.get(origin.session) ?? origin.session.header.cwd;
+        let inheritedCwd: string | undefined;
+        if (originCwd && typeof this.registry.isManagedWorkspacePath === 'function') {
+          const managed = await this.registry.isManagedWorkspacePath(originCwd).catch(() => true);
+          if (!managed) {
+            inheritedCwd = typeof this.registry.resolveUserCwd === 'function'
+              ? await this.registry.resolveUserCwd(originCwd).catch(() => undefined)
+              : originCwd;
+          }
+        }
         const group = await this.groups.createSupergroup({ operationId: work.id, name: runtime.text.trim().slice(0, 64),
-          ...(runtime.authority.origin.session.header.cwd ? { cwd: runtime.authority.origin.session.header.cwd } : {}),
+          ...(inheritedCwd ? { cwd: inheritedCwd } : {}),
           members: memberIds!.map(id => work.readers.find(key => key.botId === id)!), mode: 'natural', historyConfirmed: true }, runtime.authority);
         work = await recordReceipt({ group: groupKey(group) });
       } else await this.groups.refreshSupergroupAuthority(work.group, runtime.authority);

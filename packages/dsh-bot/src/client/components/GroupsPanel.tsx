@@ -1,4 +1,5 @@
 import { builtinName } from '../../shared/builtin-team.js';
+import { isManagedInternalWorkspacePath } from '../../shared/workspace-paths.js';
 import { engineName } from '../../shared/external-dispatch.js';
 import { explicitEngineTask } from '../../shared/group-engine.js';
 import { GroupEngineConsent, type GroupEngineReview, type InspectedEngine } from './GroupEngineConsent.js';
@@ -121,7 +122,7 @@ export function GroupsPanel({
   onOpenSession,
   initialCreate = false,
   visible = true,
-  selectedGroup, onSelectGroup, onOpenBot, onCreateFinished, onNotice,
+  selectedGroup, onSelectGroup, onOpenBot, onCreateFinished, onRefreshBots, onNotice,
   workspaces, onPickDirectory,
   t,
 }: {
@@ -135,6 +136,7 @@ export function GroupsPanel({
   onSelectGroup?(value: PageIdentity | undefined): void;
   onOpenBot?(bot: BotRecord): void;
   onCreateFinished?(): void;
+  onRefreshBots?(): void;
   onNotice?(text: string, error?: boolean): void;
   actions: GroupActions;
   bots: BotRecord[];
@@ -160,7 +162,7 @@ export function GroupsPanel({
   const [creating, setCreating] = useState(initialCreate);
   const [created, setCreated] = useState<GroupRecord>();
   const createdRef = useRef<GroupRecord>();
-  const startCreate = () => navigation.leave(() => { createdRef.current = undefined; setCreated(undefined); setCreating(true); });
+  const startCreate = () => navigation.leave(() => { createdRef.current = undefined; setCreated(undefined); setCreating(true); onRefreshBots?.(); });
   useEffect(() => {
     if (!visible && !initialCreate) {
       setCreating(false);
@@ -280,7 +282,11 @@ function GroupWorkspaceField({ cwd, onChange, workspaces = [], onPickDirectory, 
   const hintId = useId();
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
-  const known = workspaces.filter((row, index) => row.path && workspaces.findIndex(other => other.path === row.path) === index);
+  const known = workspaces.filter((row, index) =>
+    row.path
+    && (!isManagedInternalWorkspacePath(row.path) || row.path === cwd)
+    && workspaces.findIndex(other => other.path === row.path) === index,
+  );
   const items: MenuEntry[] = [
     { id: 'default', label: t('groups.workspaceUseDefault') },
     ...(known.length ? [{ type: 'label' as const, id: 'known', text: t('groups.workspaceKnown') },

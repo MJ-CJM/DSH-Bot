@@ -62,6 +62,7 @@ it('distinguishes an unprojected send from an accepted turn whose executor faile
 
 it('only identifies typed Codex setup refusals, never an ambiguous transport message', () => {
   expect(codexSetupError({ code: 'dsh-bot/codex-not-installed' })).toBe('engine.codexNotInstalled');
+  expect(codexSetupError({ code: 'dsh-bot/codex-ambiguous' })).toBe('engine.codexAmbiguous');
   expect(codexSetupError({ code: 'dsh-bot/codex-unsupported' })).toBe('engine.codexUnsupported');
   expect(codexSetupError({ code: 'dsh-bot/codex-sign-in-required' })).toBe('engine.codexSignInRequired');
   expect(codexSetupError(new Error('dsh-bot/codex-sign-in-required'))).toBeUndefined();

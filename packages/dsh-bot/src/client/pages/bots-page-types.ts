@@ -69,6 +69,7 @@ export interface BotsPageInjected extends ChatLauncherActions {
   createMemoryPanel(id: string): Omit<MemoryPanelProps, 'bot' | 't'> & { dispose(): void };
   onRefresh(): Promise<void>;
   getCatalogSnapshot?: BotCatalog['getSnapshot'];
+  isCatalogRefreshing?: () => boolean;
   onPollInterval(value: number): void;
   onInstallBuiltin?(input: import('../../shared/schema.js').InstallBuiltin): Promise<void>;
   onCreate(input: BotCreateInput): Promise<void>;

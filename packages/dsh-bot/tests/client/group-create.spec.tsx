@@ -119,3 +119,26 @@ it('keeps a typed path without a Host picker and reports a failed picker', async
     expect(group.textContent).toContain(en.ui['groups.workspaceDefault']);
   } finally { await failing.close(); }
 });
+
+it('filters managed internal Bot and Group workspaces from the existing-workspaces dropdown', async () => {
+  const f = await mountCreate({
+    workspaces: [
+      { path: '/Users/me/.dsh/dsh-bot/bots', title: 'Bots' },
+      { path: '/Users/me/.dsh/dsh-bot/bots/alpha/home', title: 'Alpha' },
+      { path: '/Users/me/.dsh/dsh-bot/groups/team-1234567890ab', title: 'Team' },
+      { path: '/work/real-project', title: 'real-project' },
+    ],
+    onPickDirectory: vi.fn(async () => null),
+  });
+  try {
+    const group = f.form.querySelector('fieldset[data-group-workspace]') as HTMLElement;
+    await click(button(group, en.ui['groups.workspaceChoose']));
+    const rows = [...group.querySelectorAll('[role="menu"] [role="menuitem"]')].map(row => row.textContent);
+    expect(rows).toEqual([
+      en.ui['groups.workspaceUseDefault'],
+      '/work/real-project',
+      en.ui['groups.workspaceOtherFolder'],
+      en.ui['groups.workspaceType'],
+    ]);
+  } finally { await f.close(); }
+});

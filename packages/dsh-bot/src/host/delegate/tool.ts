@@ -10,14 +10,18 @@ import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { delegateToolInputSchema } from '../../shared/delegate.js';
+import { hasOperationCode } from '../../shared/operation-errors.js';
 import { getBotBinding } from '../bot-context.js';
 import { assertInteractiveOrigin } from './guard.js';
 import { confirmationsOff, fullAccess } from '../common/confirmations.js';
+import { assertBotRoute, botAgentOptions, isModelCatalog } from '../common/model-routes.js';
 import { supportsContinuableSpawn } from '../common/subagent-activation.js';
+import { DshBotError } from '../errors.js';
 import type {} from '../automation/coordinator.js';
 import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
 
 export const BOT_DELEGATE_TOOL_NAME = 'bot_delegate';
+const SPAWN_MODEL_UNSUPPORTED_MESSAGE = 'Native spawn does not support Bot model selection';
 export function registerDelegateTool(owner: Agent): () => void {
   const ctx = owner.ctx;
   const approved = new WeakMap<ToolExecution, { id: string; createdAt: number; updatedAt: number }>();
@@ -161,8 +165,15 @@ export function registerDelegateTool(owner: Agent): () => void {
                 if (requiresScopedExchange(ctx.get('dshBots')?.memoryKernel) && value.status !== 'completed') throw new Error(EXCHANGE_FAILED);
                 return value;
               } catch (error) {
+                if (exec.signal.aborted || lifetime.signal.aborted) throw error;
                 if (requiresScopedExchange(ctx.get('dshBots')?.memoryKernel)) throw new HarnessError(EXCHANGE_FAILED, 'automation/unavailable');
-                if (selection.stamp && !(error instanceof HarnessError) && !exec.signal.aborted)
+                if (error instanceof DshBotError && error.code === 'bot/preset-failed') {
+                  throw new HarnessError(error.message, error.code);
+                }
+                if (hasOperationCode(error, 'unavailable')) {
+                  throw new HarnessError(error instanceof Error ? error.message : 'Native delegation unavailable', 'dsh-bot/unavailable');
+                }
+                if (selection.stamp && !(error instanceof HarnessError))
                   throw new HarnessError(en.tools['bot_message.engineFailed'].replace('{engine}','Bot'),'automation/peer-engine');
                 throw error;
               }
@@ -206,14 +217,36 @@ export function registerDelegateTool(owner: Agent): () => void {
                 if (prior.args !== serialized) throw new HarnessError('Invocation changed', 'automation/conflict');
                 return await prior.receipt;
               }
-              const pending = startDelegate(registry, owner, binding,
-                { botId: target.id, botCreatedAt: target.createdAt }, `${step}:${key}`, {
-                provider: 'spawn',
-                label: args.title ?? target.name,
-                delivery: 'parent',
-                signal: AbortSignal.any([exec.signal, lifetime.signal]),
-                request: { parent: owner, agentPreset: status.presetId, prompt: [{ type: 'text', text: args.task }] },
-              }, lifetime.signal);
+              // Reserve this call before waiting for the provider catalog so retries share one activation.
+              const pending = (async () => {
+                const dispatchSignal = AbortSignal.any([exec.signal, lifetime.signal]);
+                const agentOptions = botAgentOptions(target);
+                if (agentOptions) {
+                  const provider = native.getProvider('spawn');
+                  if (!provider?.capabilities.agentOptions) {
+                    throw new HarnessError(SPAWN_MODEL_UNSUPPORTED_MESSAGE, 'automation/unavailable');
+                  }
+                  const llm = ctx.get('llm');
+                  if (isModelCatalog(llm)) await assertBotRoute(llm, target.id, agentOptions, dispatchSignal);
+                  dispatchSignal.throwIfAborted();
+                  if (registry.botSnapshot(target.id, target.createdAt)?.updatedAt !== target.updatedAt) {
+                    throw new HarnessError('Bot changed during model selection', 'automation/conflict');
+                  }
+                }
+                return startDelegate(registry, owner, binding,
+                  { botId: target.id, botCreatedAt: target.createdAt }, `${step}:${key}`, {
+                  provider: 'spawn',
+                  label: args.title ?? target.name,
+                  delivery: 'parent',
+                  signal: dispatchSignal,
+                  request: {
+                    parent: owner,
+                    agentPreset: status.presetId,
+                    ...(agentOptions ? { agentOptions } : {}),
+                    prompt: [{ type: 'text', text: args.task }],
+                  },
+                }, lifetime.signal);
+              })();
               starts.add(pending);
               const receipt = pending
                 .then(async (activation) => {
@@ -233,9 +266,15 @@ export function registerDelegateTool(owner: Agent): () => void {
               receipts.set(key, { args: serialized, receipt });
               return await receipt;
             } catch (error) {
+              if (exec.signal.aborted || lifetime.signal.aborted) throw error;
               const code =
                 error && typeof error === 'object' && 'code' in error ? String(error.code) : 'automation/unavailable';
-              throw new HarnessError('Delegate request could not be accepted', code);
+              const message = error instanceof DshBotError && error.code === 'bot/preset-failed'
+                ? error.message
+                : error instanceof HarnessError && error.code === 'automation/unavailable' && error.message === SPAWN_MODEL_UNSUPPORTED_MESSAGE
+                  ? error.message
+                  : 'Delegate request could not be accepted';
+              throw new HarnessError(message, code);
             }
           },
         }),

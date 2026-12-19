@@ -77,11 +77,19 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
   const source = other ? 'local' : picked ?? page?.runtimes?.[0]?.source;
   const runtime = other ? undefined : page?.runtimes?.find(r=>r.source===source);
   const changedSource = !!page?.preference && ((other && !!selectedOption && page.preference.runtimeFingerprint!==selectedOption.option) || (page.preference.engine??'codex')!==selected || (!!page.runtimes && (page.preference.source ?? 'bundled')!==source));
-  const diagnostic = !page?.runtimes && page?.enabled && page.connections.find(c => c.executor === 'codex')?.diagnostic;
-  const unavailable = (connections: DispatchPage['connections'] = []) =>
-    page && !page.enabled ? 'engine.disabled' : page?.engineIssue==='missing' ? 'engine.codexMissing' :
-    page?.engineIssue ? 'engine.codexUnsupported' : connections.some(c => c.executor === 'codex' && c.status === 'absent')
-      ? 'engine.codexMissing' : connections.some(c => c.executor === 'codex' && c.status === 'unverified')
+  const codexDiagnostic = (current: Pick<DispatchPage, 'enabled' | 'chatAvailable' | 'runtimes' | 'codexDiagnostic' | 'connections'> | undefined) => {
+    if (!current?.enabled || current.chatAvailable || current.runtimes?.length) return undefined;
+    if (current.codexDiagnostic) return current.codexDiagnostic;
+    if (current.runtimes) return undefined;
+    return current.connections.find(c => c.executor === 'codex')?.diagnostic;
+  };
+  const diagnostic = codexDiagnostic(page);
+  const unavailable = (current: Pick<DispatchPage, 'enabled' | 'engineIssue' | 'connections'> | undefined = page) =>
+    current && !current.enabled ? 'engine.disabled' : current?.engineIssue === 'missing' ? 'engine.codexMissing' :
+    current?.engineIssue === 'ambiguous' ? 'engine.codexAmbiguous' :
+    current?.engineIssue === 'changed' ? 'engine.changed' :
+    current?.engineIssue ? 'engine.codexUnsupported' : current?.connections.some(c => c.executor === 'codex' && c.status === 'absent')
+      ? 'engine.codexMissing' : current?.connections.some(c => c.executor === 'codex' && c.status === 'unverified')
         ? 'engine.codexUnsupported' : 'engine.codexUnavailable';
   // A disabled selected segment leaves no tabbable item in the native roving tablist.
   const target = other || (selected==='codex' && page?.products?.length) ? 'codex' : codexAvailable ? selected : 'dsh';
@@ -142,7 +150,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
       const result = await store.request({ op: 'refreshConnections', ...(engine?{probe:engine}:{}), ...(page?.runtimes?{target:'engine' as const}:{}) });
       if(engine){setInspection(undefined);return;}
       if (result.chatAvailable) setTarget('codex');
-      else if (!result.connections.some(c => c.executor === 'codex' && c.diagnostic)) setError(unavailable(result.connections));
+      // Discovery status is rendered from the current page. A verified binary can still fail login or handshake.
     } catch (reason) { setError(codexSetupError(reason) ?? 'engine.bindError'); }
     finally { lock.current = false; setBusy(false); }
   }
@@ -215,7 +223,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
         className={styles.engineSegment}
         options={[
           { value: 'dsh', label: 'DSH' },
-          { value: 'codex', label: 'Codex', disabled: !codexAvailable, title: !codexAvailable ? t(unavailable(page?.connections)) : undefined },
+          { value: 'codex', label: 'Codex', disabled: !codexAvailable, title: !codexAvailable ? t(unavailable(page)) : undefined },
         ]}
         onChange={next => { setTarget(next); setError(undefined); }}
       />}
@@ -261,7 +269,18 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
                 {t(product.engine==='opencode'?'engine.product.opencodeHelp':'engine.product.claudeHelp')}
               </p>}
             </>}
-            {(!other||available)&&<>
+            {!other && !codexAvailable && <>
+              {diagnostic ? <>
+                <p className={styles.sectionNote}>{t('engine.versions', {
+                  host: diagnostic.host ?? '—', extension: diagnostic.extension ?? '—', cli: diagnostic.cli ?? '—',
+                })}</p>
+                <p role="alert" className={styles.errorBanner}>{t(`engine.issue.${diagnostic.reason}`)}</p>
+              </> : !error && <p className={styles.sectionNote}>{t(unavailable(page))}</p>}
+              {page?.enabled && <Button size="sm" variant="outline" disabled={busy || stale} onClick={() => void probe()}>
+                {t('engine.probe')}
+              </Button>}
+            </>}
+            {(!other ? codexAvailable : available) && <>
             {!other && page?.runtimes && <details className={styles.sourcesDetails} open={!runtime || undefined}>
               <summary>{t('engine.source')} · {runtime ? t(`engine.${runtime.source}`) + ' · ' + runtime.version : t('engine.changed')}</summary>
               {page.runtimes.map(r=><label key={r.source} className={styles.directoryRow}>
@@ -314,7 +333,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
           </>}
           </section>
 
-          {(!other||available)&&<section className={styles.groupCard}>
+          {(!other ? codexAvailable : available) && <section className={styles.groupCard}>
             <h3 className={styles.sectionTitle}>{t('engine.contextSection')}</h3>
             <p className={styles.sectionNote}>{t(other?'engine.product.identityText':'engine.identity', { name: bot.name })}</p>
             {bot.persona.prefix && (
@@ -409,13 +428,13 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
       <div {...panelProps('dsh')} id={`${uid}-engine-dsh-panel`}
         hidden={target !== 'dsh'} className={styles.enginePanel}>
         <section className={styles.groupCard}>
-          {!other && !codexAvailable && <>
+          {target === 'dsh' && !other && !codexAvailable && <>
             {diagnostic ? <>
               <p className={styles.sectionNote}>{t('engine.versions', {
                 host: diagnostic.host ?? '—', extension: diagnostic.extension ?? '—', cli: diagnostic.cli ?? '—',
               })}</p>
               <p role="alert" className={styles.errorBanner}>{t(`engine.issue.${diagnostic.reason}`)}</p>
-            </> : !error && <p className={styles.sectionNote}>{t(unavailable(page?.connections))}</p>}
+            </> : !error && <p className={styles.sectionNote}>{t(unavailable(page))}</p>}
             {page?.enabled && <Button size="sm" variant="outline" disabled={busy || stale} onClick={() => void probe()}>
               {t('engine.probe')}
             </Button>}

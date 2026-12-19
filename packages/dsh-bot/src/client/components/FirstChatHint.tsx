@@ -52,10 +52,17 @@ export function FirstChatHint({ sessionId, useCatalog, useActivity, onOnboarding
   const safePending = status?.state === 'pending' && status.retryable;
   const failed = unavailable || status?.state === 'failed';
   const greeting = entry.bot.builtinRole ? `builtin.${entry.bot.builtinRole}.firstChat` as const : 'chat.firstMessage';
-  const failure = status?.reason === 'welcome-output-limit' ? 'onboarding.outputLimit' : 'onboarding.failed';
+  const failure =
+    status?.reason === 'welcome-output-limit' ? 'onboarding.outputLimit'
+      : status?.reason === 'quota-exhausted' ? 'onboarding.quotaExhausted'
+      : status?.reason === 'rate-limited' ? 'onboarding.rateLimited'
+      : status?.reason === 'auth-failed' ? 'onboarding.authFailed'
+      : status?.reason === 'model-request-failed' ? 'onboarding.modelFailed'
+      : 'onboarding.failed';
   const key = transportFailed && safePending ? 'onboarding.deliveryFailed' : safePending ? 'onboarding.notDispatched' : failed ? failure : status?.state === 'uncertain' ? 'onboarding.uncertain' :
     status && ['pending', 'dispatching', 'submitted'].includes(status.state) ? 'onboarding.pending' : greeting;
   return <span role="note" data-bot-first-chat={botId} data-onboarding-state={status?.state ?? (unavailable ? 'unavailable' : 'none')}
+    data-onboarding-reason={status?.reason}
     style={{ color: 'var(--dsw-alias-label-secondary)', fontSize: '0.875rem', maxWidth: '28rem', overflowWrap: 'anywhere', whiteSpace: 'pre-line' }}>
     {key === 'chat.firstMessage' && entry.bot.starterPrompt
       ? [entry.bot.description, t('town.tryExample', { prompt: entry.bot.starterPrompt })].filter(Boolean).join('\n')

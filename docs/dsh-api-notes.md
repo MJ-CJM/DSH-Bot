@@ -2551,3 +2551,10 @@ Host 按操作区分权限。带 chatId 的 Codex 主聊仍核对当前 Bot、�
 - 仅此开关变化时通过 `loader/volatile-update` 热更新。原有工具注册重新评估 Bot 委派权限。关闭时回收外部线程、清空待授权预览和临时连接，保留持久化选择。写入后核对 Host 的实际值。配置不可编辑、原值冲突和未确认生效分别提示。未直接写 YAML，未引入新的 DSH 依赖。
 - 通过 `pluginPackages.resolution` 中安装范围的子代理组件版本判断本机兼容性。macOS arm64 支持 0.3.0-rc.2 和 0.3.0-rc.3。显示版本来自实际校验名单。页面打开和重新检测不启动模型。显式核对使用既有本机适配器，Codex 登录检查仅运行已核验程序的 `login status`，限制网络、写入、输出和等待时间，页面仅接收状态枚举。
 - 可用 `DSH_HOME="$PWD/.dsh-dev" node scripts/engine-settings-browser.mjs .dsh-dev/engine-settings/dsh-botgroup-0.8.0.tgz` 验证隔离安装与两次冷启动。可选 `--existing` 核对已有设置，`--check-codex` 需要已安装支持的 Codex CLI 且隔离用户未登录，`--unsupported` 用于旧宿主。脚本通过 scripts/dsh 启动隔离 Web 宿主。
+
+### 第一阶段桌面复验（2026-12-19）
+
+- macOS arm64 本机直连支持范围增加 DSH 0.3.0-rc.4。隔离桌面使用通过文件摘要校验的 Codex 0.172.0 完成订阅账号只读对话。本机直连不依赖旧版官方子代理插件成功加载。
+- 新建 Bot 与群分别绑定专属目录。会话的工作目录与 `sandboxPolicy.resolve({ session }).workspaceRoot` 需要分别核对。同群成员共用群目录，历史会话保留绑定。删除托管目录前先调用 `workspaceRegistry.resolveByPath` 取得注册身份，目录删除后用 `get` 或 `list` 复核路径和活跃会话，再决定是否注销。目录删除后无法依赖 realpath 反查。
+- 在对应 Agent 上下文中监听 `llm/stream`，按 sessionId 过滤并规范化错误结束块。在前置 `agent/request-error` 中仅截断额度、认证错误的自动重试，短暂限流交给宿主处理。卸载时注销两个监听。隔离桌面用可控响应验证 429 的两类处理及主动重试。
+- 原生委派传递目标模型前核验 `subagents.getProvider('spawn')` 的 `capabilities.agentOptions`。异步核对路由前预留回执，启动前复核接收方版本。隔离桌面使用两个测试模型，对照子会话请求、记录头和界面选择。未实测 Claude 在线服务。

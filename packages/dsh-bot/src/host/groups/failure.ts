@@ -1,5 +1,6 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { GROUP_FAILURE_MESSAGE_MAX, type GroupFailure } from '../../shared/groups.js';
+import { normalizeModelFailure } from '../../shared/model-failure.js';
 
 const clip = (text: string) => {
   if (text.length <= GROUP_FAILURE_MESSAGE_MAX) return text;
@@ -22,7 +23,8 @@ export function memberRunFailure(agent: Pick<Agent, 'session'> | undefined, star
     if (event?.type !== 'turn/end') continue;
     const reason = event.data.reason;
     if (event.time < startedAt || reason.kind !== 'error') return undefined;
-    const { code, status, message } = reason.error;
+    const normalized = normalizeModelFailure(reason.error);
+    const { code, status, message } = normalized;
     const requestId = reason.error.requestId ?? /\brequest_id\s*[:=]\s*([\w.-]{1,128})(?=[\s),"'\]]|$)/i.exec(message)?.[1];
     return {
       ...(code ? { code: code.slice(0, 64) } : {}),
