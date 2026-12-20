@@ -23,7 +23,11 @@ describe('Antigravity engine UI visibility & honest auth guidance', () => {
       products: [
         { engine: 'claude-code', status: 'identity', login: 'subscription', version: '2.1.348', project: false, write: false, group: false },
         { engine: 'opencode', status: 'ready', login: 'profile', version: '2.5.1', defaultModel: 'zhipuai/glm-5.4', options: [{ auth: 'cli', model: 'zhipuai/glm-5.4', option: 'oc1', preferred: true }], project: false, write: false, group: true },
-        { engine: 'antigravity', status: 'ready', login: 'api', version: '1.6.0', defaultModel: 'gemini-4-neon', options: [{ auth: 'api', model: 'gemini-4-neon', option: 'agy1', preferred: true }], project: false, write: false, group: true },
+        { engine: 'antigravity', status: 'ready', login: 'api', version: '1.6.1', defaultModel: 'gemini-4-neon', options: [
+          { auth: 'api', model: 'gemini-4-neon', option: 'agy1', preferred: true },
+          { auth: 'api', model: 'gemini-4-neon-high', option: 'agy2', preferred: false },
+          { auth: 'api', model: 'gemini-4-carbon', option: 'agy3', preferred: false },
+        ], project: false, write: false, group: true },
       ],
       acp: [{ id: 'acp:1886c643-802e-434d-939a-ef5ac14ad1a2', name: 'Goose Local', state: 'ready', option: 'goose' }],
       connections: [{ executor: 'codex', status: 'verified' }],
@@ -74,6 +78,21 @@ describe('Antigravity engine UI visibility & honest auth guidance', () => {
       expect(document.body.textContent).toContain('engine.antigravityKeys');
       expect(document.body.textContent).toContain('engine.antigravityPinned');
       expect(document.body.textContent).not.toContain('engine.product.pinned');
+      const picker = (id: string) => document.querySelector<HTMLSelectElement>('option[value="' + id + '"]')?.closest('select');
+      const levels = picker('agy2');
+      expect(levels).not.toBe(picker('agy3'));
+      expect(levels?.textContent).toContain('groups.reasoningDefault');
+      expect(levels?.textContent).toContain('high');
+      const choose = async (id: string) => {
+        const select = picker(id);
+        if (!select) throw Error('missing option ' + id);
+        await act(async () => { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); });
+      };
+      await choose('agy2');
+      expect(picker('agy3')?.value).toBe('agy1');
+      expect(levels?.value).toBe('agy2');
+      await choose('agy3');
+      expect(picker('agy2')).toBeUndefined();
       const probes = () => requests.filter(op => op.op === 'refreshConnections');
       expect(probes()).toHaveLength(0);
       await act(async () => { detect?.click(); });
@@ -85,7 +104,7 @@ describe('Antigravity engine UI visibility & honest auth guidance', () => {
     }
   });
 
-  it('shows API key requirement instead of misleading OAuth guide and does not offer picker use when only CLI signed in', async () => {
+  it('explains local sign-in and optional API keys but keeps the picker blocked until ACP returns models', async () => {
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
     const ops: AcpOperation[] = [];
     const onUse = vi.fn();
@@ -128,11 +147,12 @@ describe('Antigravity engine UI visibility & honest auth guidance', () => {
       expect(mount.textContent).toContain('Antigravity');
       expect(mount.textContent).toContain('1.6.0');
       expect(mount.textContent).toContain('engine.login.signedIn');
+      expect(mount.textContent).toContain('engine.product.antigravityHelp');
       expect(mount.textContent).toContain('engine.product.api');
       expect(mount.textContent).toContain('GEMINI_API_KEY');
       expect(mount.textContent).toContain('DSH_BOT_ANTIGRAVITY_API_KEY');
       expect(mount.textContent).not.toContain('engines.guide');
-      // Must NOT offer a misleading "use/recheck" picker button when no API identity is configured.
+      // Login alone is not an ACP model binding.
       expect([...mount.querySelectorAll('button')].some((b) => b.textContent?.trim() === 'acp.recheck')).toBe(false);
       const checkBtn = [...mount.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'engine.antigravityDetect');
       expect(checkBtn).toBeDefined();

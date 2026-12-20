@@ -85,6 +85,11 @@ function mockAcpServerScript(options: {
   noModeAck?: boolean;
   wrongSession?: boolean;
   oversized?: boolean;
+  google?: boolean;
+  refuseList?: boolean;
+  effort?: boolean;
+  ignoreEffort?: boolean;
+  notice?: string;
 }) {
   return `
 const readline = require('node:readline');
@@ -108,6 +113,7 @@ const cfg = ${JSON.stringify({
     currentModel: options.currentModel ?? 'gemini-3.1-pro',
   })};
 let authenticated = false;
+let effort = 'low';
 let currentModel = cfg.currentModel;
 let currentMode = cfg.initialMode;
 let currentSessionMode = cfg.sessionMode;
@@ -119,6 +125,8 @@ function configOptions(includeMode = !cfg.omitModeConfig) {
   return [
     { id: 'model', name: 'Model', category: 'model', type: 'select', currentValue: currentModel,
       options: cfg.models.map(v => ({ value: v, name: v })) },
+    ...(cfg.effort ? [{ id: 'thought_level', type: 'select', name: 'Effort', currentValue: effort,
+      options: ['low','high'].map(v => ({ value: v, name: v })) }] : []),
     ...(includeMode ? [{ id: 'mode', name: 'Mode', category: 'mode', type: 'select', currentValue: currentMode,
       options: [{ value: 'default', name: 'Default' }, { value: 'plan', name: 'Plan' }, { value: 'accept-edits', name: 'Accept edits' }] }] : []),
   ];
@@ -129,11 +137,17 @@ rl.on('line', (line) => {
   if (req.method === 'initialize') {
     send({ jsonrpc: '2.0', id: req.id, result: {
       protocolVersion: 1,
-      agentCapabilities: { loadSession: true },
+      agentCapabilities: { loadSession: true, sessionCapabilities: { list: {} } },
       agentInfo: { name: cfg.agentName, version: cfg.agentVersion },
       authMethods: cfg.authMethods,
     } });
+  } else if (req.method === 'session/list') {
+    if (!cfg.google || cfg.refuseList || process.env.GEMINI_API_KEY)
+      return send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'Authentication required' } });
+    authenticated = true;
+    send({ jsonrpc: '2.0', id: req.id, result: { sessions: [] } });
   } else if (req.method === 'authenticate') {
+    if (cfg.google) process.exit(45);
     if (req.params?.methodId === 'gemini-api-key' && process.env.GEMINI_API_KEY) {
       authenticated = true;
       send({ jsonrpc: '2.0', id: req.id, result: {} });
@@ -141,12 +155,16 @@ rl.on('line', (line) => {
       send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'Authentication required' } });
     }
   } else if (req.method === 'session/new') {
+    if (cfg.refuseList) process.exit(46);
     if (!authenticated) {
       send({ jsonrpc: '2.0', id: req.id, error: { code: -32000, message: 'Authentication required' } });
       return;
     }
     send({ jsonrpc: '2.0', id: req.id, result: {
       sessionId,
+      ...(cfg.effort ? { models: { availableModels: [
+        { modelId: 'gemini-4-neon-high' }, { modelId: 'not-announced-high' }, { modelId: 'gemini-4-neon-invalid' },
+      ] } } : {}),
       modes: { currentModeId: currentSessionMode, availableModes: [{ id: 'default', name: 'Default' }, { id: 'accept-edits', name: 'Accept edits' }] },
       configOptions: configOptions(),
     } });
@@ -157,6 +175,7 @@ rl.on('line', (line) => {
     send({ jsonrpc: '2.0', id: req.id, result: {} });
   } else if (req.method === 'session/set_config_option') {
     if (req.params?.configId === 'model') currentModel = req.params.value;
+    if (req.params?.configId === 'thought_level' && !cfg.ignoreEffort) effort = req.params.value;
     if (req.params?.configId === 'mode') currentMode = req.params.value;
     const includeMode = !(cfg.dropModeOnModelSet && req.params?.configId === 'model');
     send({ jsonrpc: '2.0', id: req.id, result: { configOptions: configOptions(includeMode) } });
@@ -176,7 +195,7 @@ rl.on('line', (line) => {
     }
     const text = req.params?.prompt?.[0]?.text ?? '';
     send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'usage_update', used: 120, size: 1048576 } } });
-    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'agy:' + currentModel + ':' + setModeCalled + ':' + text } } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: cfg.notice ?? 'agy:' + currentModel + ':' + setModeCalled + ':' + text } } } });
     send({ jsonrpc: '2.0', id: req.id, result: { stopReason: 'end_turn', usage: { totalTokens: 15, inputTokens: 10, outputTokens: 5 } } });
   } else if (req.method === 'session/cancel') {
     if ('id' in req || req.params.sessionId !== sessionId || pending === undefined) process.exit(22);
@@ -312,6 +331,7 @@ describe('Antigravity engine contracts, scope separation & profiles', () => {
     expect(await runStatus('Not signed in\n', '', 0)).toBe('signedOut');
     expect(await runStatus('', "Error: not signed in; run 'agy login' to sign in\n", 1)).toBe('signedOut');
     expect(await runStatus('Not authenticated\n', '', 0)).toBe('signedOut');
+    expect(await runStatus('', 'Error: could not verify saved credentials: no such host\n', 1)).toBe('unknown');
     expect(await runStatus('Check if authenticated\n', '', 0)).toBe('unknown');
     expect(await runStatus('Logged in\n', 'Not signed in\n', 0)).toBe('signedOut');
     expect(await runStatus('Signed in\n', '', 0)).toBe('signedIn');
@@ -325,7 +345,10 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
       expect(spec.argv[0]).toBe('/usr/bin/sandbox-exec');
       expect(spec.argv[1]).toBe('-p');
       expect(spec.argv[3]).toBe('/opt/agy');
-      expect(spec.argv.slice(4)).toEqual(['acp']);
+      expect(spec.argv.slice(4)).toEqual(['acp', '--sandbox', '--disable-telemetry', '--include-default-customizations=false',
+        '--gemini-dir', join(String(spec.env?.HOME), '.gemini'), '--app-data-dir', 'dsh-bot']);
+      expect(spec.argv[2]).not.toContain('/usr/bin/security');
+      expect(spec.env?.AGY_CLI_DISABLE_AUTO_UPDATE).toBe('true');
       expect(spec.env?.GEMINI_API_KEY).toBe('dummy-key');
       expect(spec.env?.ANTHROPIC_API_KEY).toBeUndefined();
       return { command: process.execPath, args: ['-e', script], env: { PATH: process.env.PATH, GEMINI_API_KEY: spec.env?.GEMINI_API_KEY } };
@@ -374,7 +397,8 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
     for (const opts of [{ noModeAck: true, sessionMode: 'accept-edits' }, { models: [] }]) {
       await expect(openAgent('antigravity', binary, makeRuntime(mockAcpServerScript(opts)), 'gemini-4-neon', 5000, {}, new AbortController().signal, profile)).rejects.toThrow();
     }
-    for (const opts of [{ wrongSession: true }, { oversized: true }]) {
+    for (const opts of [{ wrongSession: true }, { oversized: true }, { notice: '⚠ agent executor error: opaque' },
+      { notice: 'API key not valid. Please pass a valid API key.' }]) {
       const thread = await openAgent('antigravity', binary, makeRuntime(mockAcpServerScript(opts)), 'gemini-4-neon', 5000, {}, new AbortController().signal, profile);
       try {
         await expect(thread.send('test', new AbortController().signal, () => {})).rejects.toThrow();
@@ -463,6 +487,67 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
     expect(calls).toHaveLength(4);
   });
 
+  it('uses the active agy account only after an explicit check and rejects stale identity, lost authorization and missing effort acknowledgement', async () => {
+    for (const key of ['GEMINI_API_KEY', 'DSH_BOT_ANTIGRAVITY_API_KEY', 'GEMINI_API_BASE_URL', 'GOOGLE_GEMINI_BASE_URL']) vi.stubEnv(key, '');
+    let account = 'fixture@example.invalid', refuseList = false, ignoreEffort = false;
+    const { runtime, calls } = fakeSubprocess(spec => {
+      expect(spec.argv[2]).toContain('(with-filter (process-path "/usr/bin/security")');
+      expect(spec.argv[2]).toContain('(deny file-write*)');
+      expect(spec.argv[2]).toContain('(deny process-exec)');
+      expect(spec.env?.GEMINI_API_KEY).toBeUndefined();
+      expect(spec.env?.HOME).toBe(homedir());
+      expect(spec.env?.CFFIXED_USER_HOME).not.toBe(homedir());
+      if (spec.argv[4] === 'login') {
+        expect(spec.argv.slice(4)).toEqual(['login', '--status']);
+        const status = 'Signed in as ' + account + ' (Google OAuth).';
+        return { command: process.execPath, args: ['-e', 'console.error("settings unavailable"); console.log(' + JSON.stringify(status) + ')'] };
+      }
+      expect(spec.argv.slice(4)).toEqual(['acp', '--sandbox', '--disable-telemetry', '--include-default-customizations=false',
+        '--gemini-dir', join(String(spec.env?.CFFIXED_USER_HOME), '.gemini'), '--app-data-dir', 'dsh-bot']);
+      return { command: process.execPath, args: ['-e', mockAcpServerScript({ google: true, effort: true, refuseList, ignoreEffort })] };
+    });
+    const ctx = { get: (name: string) => name === 'subprocess' ? runtime : name === 'pluginPackages'
+      ? { resolution: { entries: [{ scope: 'installation', name: '@deepseek-ai/dsh-subagent', version: '0.3.0-rc.4' }] } } : undefined } as unknown as Context;
+    const binary = { file: '/opt/agy', version: '1.6.0', stamp: 'fixed', valid: () => true };
+    vi.spyOn(programs, 'verifyProgram').mockResolvedValue(binary);
+    const config = Config({ externalDispatch: { ...Config({}).externalDispatch, enabled: false,
+      agents: [{ id: 'antigravity', enabled: true, auth: 'cli', path: binary.file }] } }).externalDispatch;
+    const products = new ProductDirectory();
+    await products.scan(ctx, config);
+    expect(calls).toHaveLength(0);
+    await products.scan(ctx, config, 'antigravity');
+    const view = products.view().products?.[0];
+    expect(view).toMatchObject({ status: 'ready', login: 'signedIn', group: true });
+    expect(JSON.stringify(view)).not.toContain(account);
+    expect(view?.options?.map(o => o.model)).toEqual(['gemini-3.1-pro', 'gemini-4-neon', 'gemini-4-hydrogen', 'gemini-4-neon-high']);
+    const selected = view?.options?.find(o => o.model === 'gemini-4-neon-high');
+    const count = calls.length;
+    await products.scan(ctx, config);
+    expect(calls).toHaveLength(count);
+    const profile = products.get('antigravity', selected?.option)?.profile;
+    expect(profile?.agyLogin).toBe(true);
+    const start = () => openAgent('antigravity', binary, runtime, 'gemini-4-neon-high', 5000, {}, new AbortController().signal, profile);
+    ignoreEffort = true;
+    await expect(start()).rejects.toThrow();
+    ignoreEffort = false;
+    const thread = await start();
+    try {
+      const before = vi.fn();
+      account = 'changed@example.invalid';
+      await expect(thread.send('do not send', new AbortController().signal, before)).rejects.toThrow();
+      expect(before).not.toHaveBeenCalled();
+      expect(thread.closed).toBe(true);
+      await expect(start()).rejects.toThrow();
+    } finally {
+      expect(await thread.waitForClose()).toBe(true);
+    }
+    refuseList = true;
+    await products.scan(ctx, config, 'antigravity');
+    expect(products.view().products?.[0]).toMatchObject({ login: 'signedIn', status: 'identity', options: [], probeIssue: 'handshake' });
+    await products.scan(ctx, config);
+    expect(products.get('antigravity', selected?.option)).toBeUndefined();
+  });
+
   it('discovers Antigravity in ProductDirectory and keeps CLI login status separate from API readiness', async () => {
     vi.stubEnv('GEMINI_API_KEY', '');
     vi.stubEnv('DSH_BOT_ANTIGRAVITY_API_KEY', '');
@@ -521,11 +606,11 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
 
 const localAgy = join(homedir(), '.local/bin/agy');
 describe.skipIf(process.env.DSH_BOT_TEST_LOCAL_AGY !== '1' || process.platform !== 'darwin' || process.arch !== 'arm64' || !existsSync(localAgy))(
-  'local installed agy 1.6.0 offline ACP verification',
+  'local pinned agy offline ACP verification',
   () => {
     it('verifies binary SHA-256 and completes real offline initialize + authenticate + session/new model discovery', async () => {
       const verified = await programs.verifyProgram(localAgy, releases.antigravity);
-      expect(verified.version).toBe('1.6.0');
+      expect(['1.6.0', '1.6.1']).toContain(verified.version);
       const { runtime } = fakeSubprocess((spec) => ({
         command: '/usr/bin/sandbox-exec',
         args: spec.argv.slice(1),
@@ -539,6 +624,10 @@ describe.skipIf(process.env.DSH_BOT_TEST_LOCAL_AGY !== '1' || process.platform !
       expect(await thread.waitForClose()).toBe(true);
       expect(menu?.models).toContain('gemini-4-neon');
       expect(menu?.models).toContain('gemini-4-hydrogen');
+      if (verified.version === '1.6.1') {
+        expect(menu?.models).toContain('gemini-4-neon-xhigh');
+        expect(menu?.models).not.toContain('gemini-3.1-pro-xhigh');
+      }
       expect(menu?.current).toBeTruthy();
       // Exercise the same binding path as chat, but only allow a local listener.
       // Keep the full product sandbox and never send a prompt.
@@ -549,7 +638,8 @@ describe.skipIf(process.env.DSH_BOT_TEST_LOCAL_AGY !== '1' || process.platform !
         args[1] += '(deny network*)(allow network-inbound network-bind (local ip "localhost:*"))';
         return { command: '/usr/bin/sandbox-exec', args, env: spec.env as NodeJS.ProcessEnv };
       });
-      const model = menu?.current === 'gemini-4-neon' ? 'gemini-4-hydrogen' : 'gemini-4-neon';
+      const model = verified.version === '1.6.1' ? 'gemini-4-hydrogen-medium' :
+        menu?.current === 'gemini-4-neon' ? 'gemini-4-hydrogen' : 'gemini-4-neon';
       const selected = await openAgent('antigravity', verified, offline.runtime, model, 10000, {}, new AbortController().signal, profile);
       try {
         await selected.validate();

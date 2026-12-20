@@ -4,6 +4,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { acpOperation, type AcpOperation, type AcpSpec, type EngineDirectory } from '../../shared/acp.js';
 import { acpCatalog, catalogArgs, catalogName } from '../../shared/acp-catalog.js';
 import { EngineCatalog } from './EngineCatalog.js';
+import { AntigravityHelp } from './AntigravityHelp.js';
 import { executorNames } from '../../shared/external-dispatch.js';
 import { useSettingsDraft } from './SettingsNavigation.js';
 import { useStyleSheet } from '../use-style-sheet.js';
@@ -624,18 +625,15 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
                       )}
                       {builtin.engine !== 'codex' && builtin.login && builtin.login !== 'signedOut' &&
                         (builtin.login !== 'signedIn' || builtin.engine === 'antigravity') &&
-                        <p>{t(builtin.engine === 'antigravity' && builtin.login === 'api' ? 'engine.antigravityKeys' : `engine.login.${builtin.login}`)}</p>}
+                        <p>{t(builtin.engine === 'antigravity' && builtin.login === 'api' ? 'engine.antigravityKeys' :
+                          builtin.engine === 'antigravity' && builtin.login === 'unknown'
+                            ? builtin.checkedAt ? 'engine.antigravityUnconfirmed' : 'engine.antigravityUnchecked'
+                            : `engine.login.${builtin.login}`)}</p>}
                       {builtin.login === 'signedOut' && builtin.engine === 'codex' && <p>{t('engines.loginHelp')}</p>}
                       {builtin.probeIssue && <p role="alert">{t(`engine.probeIssue.${builtin.probeIssue}`)}</p>}
-                      {builtin.status === 'identity' && (
-                        <p>
-                          {builtin.engine === 'antigravity' ? (
-                            <>{t('engine.product.antigravityHelp')} {t('engine.product.cli')} · <code>GEMINI_API_KEY</code> / {t('engine.product.api')} · <code>DSH_BOT_ANTIGRAVITY_API_KEY</code></>
-                          ) : (
-                            t(builtin.engine === 'claude-code' ? 'engine.product.claudeHelp' : 'engine.product.opencodeHelp')
-                          )}
-                        </p>
-                      )}
+                      {builtin.status === 'identity' && (builtin.engine === 'antigravity'
+                        ? <AntigravityHelp t={t} />
+                        : <p>{t(builtin.engine === 'claude-code' ? 'engine.product.claudeHelp' : 'engine.product.opencodeHelp')}</p>)}
                       {env && data.available && (builtin.status === 'ready' || builtin.status === 'identity') && (
                         <div className={styles.actions}>
                           <Button size="sm" variant="outline" disabled={busy}

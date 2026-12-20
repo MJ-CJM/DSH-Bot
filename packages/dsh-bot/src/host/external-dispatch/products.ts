@@ -24,6 +24,7 @@ export const releases = {
     ['52dc2da18359f8f0b39d7fafed41a530bdb6dbcf2a8a7715bbc19b69d9b2b815', '2.5.0'],
   ]),
   antigravity: new Map([
+    ['dac8e7543ff4327494157505beac2f0ceb9f4f36c8a2040a7508da451c3c202f', '1.6.1'],
     ['9889c696113f356c7e76061a569c38a992d375c55b611a27b4081a3f8ca74a4f', '1.6.0'],
   ]),
   'qwen-code': new Map<string, string>(),
@@ -35,7 +36,7 @@ export class ProductDirectory {
   private rows = new Map<Executor, Product>();
   // This snapshot is descriptive only. It never creates an API profile or grants a model.
   private claudeCheck?: { signature: string; login: 'subscription' | 'signedOut' | 'unknown'; checkedAt: number };
-  private antigravityCheck?: { signature: string; login: 'signedIn' | 'signedOut' | 'unknown'; checkedAt: number };
+  private antigravityCheck?: { signature: string; login: 'signedIn' | 'signedOut' | 'unknown'; checkedAt: number; account?: string };
   private connections = new Map<Executor, Map<string, Runtime>>();
   private menus = new Map<string, ModelMenu & { signature: string; accounts?: Map<string, string> }>();
   clear() {
@@ -142,7 +143,7 @@ export class ProductDirectory {
     row.options = [];
     // Existing pinned path/model configurations keep their original API identity.
     const legacy = !item.auth && item.path && item.model;
-    const cli = legacy || item.auth === 'api' ? undefined : cliProfile(id);
+    let cli = legacy || item.auth === 'api' ? undefined : cliProfile(id);
     const api = apiProfile(id);
     row.defaultModel = item.model ?? cli?.model;
     row.login = cli?.authFile ? 'profile' : cli?.key?.() ? 'api' : 'unknown';
@@ -160,21 +161,38 @@ export class ProductDirectory {
     } else if (id === 'claude-code' && api) {
       row.login = 'api';
     } else if (cli && id === 'antigravity' && !cli.key?.() && !api) {
+      // A malformed explicit key is not consent to switch billing identity.
+      if (process.env.GEMINI_API_KEY || process.env.DSH_BOT_ANTIGRAVITY_API_KEY) throw new OperationError('unavailable');
+      // Passive discovery never starts agy or checks the system login.
       const signature = digest([host, binary.file, binary.stamp, cli.identity]);
       if (probe) {
+        this.menus.delete('antigravity:cli');
         const { antigravityStatus } = await import('./cli-status.js');
-        const login = await antigravityStatus(ctx, binary, signal);
-        this.antigravityCheck = { signature, login, checkedAt: Date.now() };
+        let account: string | undefined;
+        const login = await antigravityStatus(ctx, binary, signal, value => { account = value; });
+        this.antigravityCheck = { signature, login, checkedAt: Date.now(), account };
       }
       if (this.antigravityCheck?.signature === signature && cli.valid() && binary.valid()) {
         row.login = this.antigravityCheck.login;
         row.checkedAt = this.antigravityCheck.checkedAt;
       }
+      const account = this.antigravityCheck?.account;
+      const original = cli;
+      cli = row.login === 'signedIn' && account ? {
+        auth: 'cli', agyLogin: true, identity: digest([signature, account]),
+        valid: () => original.valid() && !process.env.DSH_BOT_ANTIGRAVITY_API_KEY,
+        verify: async stop => {
+          const { antigravityStatus } = await import('./cli-status.js');
+          let current: string | undefined;
+          const state = await antigravityStatus(ctx, binary, stop, value => { current = value; });
+          if (state !== 'signedIn' || current !== account) throw new OperationError('unavailable');
+        },
+      } : undefined;
     } else if (id === 'antigravity' && (cli?.key?.() || api)) {
       row.login = 'api';
     }
     for (const profile of [cli, api]) {
-      if (!profile || (!profile.key?.() && !profile.authFile && !profile.database)) continue;
+      if (!profile || (!profile.key?.() && !profile.authFile && !profile.database && !profile.agyLogin)) continue;
       const cache = id + ':' + profile.auth;
       const signature = digest([binary.stamp, profile.identity]);
       const cached = this.menus.get(cache);
@@ -194,6 +212,7 @@ export class ProductDirectory {
             discovered = m;
           });
           if (!(await thread.waitForClose())) throw new OperationError('recovery-needed');
+          if (profile.agyLogin) await profile.verify?.(signal);
           if (!discovered || !profile.valid()) throw Error('probe failed');
           menu = { ...discovered, signature, accounts };
           this.menus.set(cache, menu);

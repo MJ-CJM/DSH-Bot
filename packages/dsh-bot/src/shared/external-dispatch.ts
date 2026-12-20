@@ -13,6 +13,13 @@ export type ConnectorDiagnostic = z.infer<typeof connectorDiagnostic>;
 
 export const taskExecutorIds = ['claude-code', 'codex', 'opencode', 'qwen-code', 'deveco'] as const;
 export const executorIds = [...taskExecutorIds, 'antigravity'] as const;
+// Only interpret an effort suffix when agy also lists the base model.
+export function agyVariant(id: string, models: ReadonlySet<string>) {
+  const split = id.lastIndexOf('-');
+  const model = id.slice(0, split), effort = id.slice(split + 1);
+  return split > 0 && models.has(model) && /^(?:none|low|medium|high|xhigh|max)$/.test(effort)
+    ? { model, effort } : undefined;
+}
 export const executor = z.enum([...executorIds, 'acp']);
 export type Executor = z.infer<typeof executor>;
 export const executorNames = { acp:'ACP', 'claude-code': 'Claude Code', codex: 'Codex', opencode: 'OpenCode', antigravity: 'Antigravity', 'qwen-code': 'Qwen Code', deveco: 'DevEco Code' };

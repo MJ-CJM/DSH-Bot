@@ -82,6 +82,7 @@ export type CliProfile = {
   valid: () => boolean;
   model?: string;
   authFile?: string;
+  agyLogin?: true;
   database?: string;
   verify?: (signal: AbortSignal) => Promise<void>;
   key?: () => string | undefined;

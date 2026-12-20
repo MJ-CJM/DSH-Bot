@@ -5,7 +5,7 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {openTextGate, type TextGate} from './acp-text.js';
 import {ProfileError} from './acp-profile.js';
 import type { AcpBinding } from './acp-program.js';
@@ -15,6 +15,7 @@ import { need, OperationError } from '../common/operations.js';
 import type { LocalProgram } from './local-program.js';
 import type { EngineThread, EngineTimeouts } from './engine-thread.js';
 import { apiProfile, matchesClaude, validModel } from './cli-profile.js';
+import { agyEnvironment, agyFailure, agyModelMenu, agySandbox, agyVariants } from './antigravity.js';
 
 import { acpContext, acpUsage, claudeUsage } from './agent-usage.js';
 import type { EngineUsage } from '../../shared/engine-usage.js';
@@ -39,7 +40,7 @@ function bounded<T>(op: Promise<T>, signal: AbortSignal) {
 
 // Never give an agent the Bot home or the host environment. Even its own shell,
 // plugins and native file APIs must be constrained, independently of approval callbacks.
-export function isolatedLaunch(file: string, home: string, authFile?: string, offline = false, database?: string, agy = false) {
+export function isolatedLaunch(file: string, home: string, authFile?: string, offline = false, database?: string, agy = false, googleLogin = false) {
   const literal = (path: string) => {
     if (/[\p{Cc}"\\]/u.test(path)) throw failed();
     return '"' + path + '"';
@@ -66,7 +67,7 @@ export function isolatedLaunch(file: string, home: string, authFile?: string, of
   const local = !offline ? '' : agy
     ? '(deny network*)(allow network-inbound network-bind (local ip "localhost:*"))'
     : '(deny network*)(allow network* (remote ip "localhost:*") (local ip "localhost:*"))';
-  return ['/usr/bin/sandbox-exec', '-p', profile + readOnly + db + local + (agy ? '(deny mach-lookup)' : ''), file];
+  return ['/usr/bin/sandbox-exec', '-p', profile + readOnly + db + local + (agy ? agySandbox(googleLogin, offline, literal) : ''), file];
 }
 
 export function prepareAgentHome(
@@ -76,6 +77,7 @@ export function prepareAgentHome(
   key?: string,
   authFile?: string,
   database?: string,
+  googleLogin = false,
 ) {
   const cwd = join(home, 'chat');
   mkdirSync(cwd, { recursive: true });
@@ -91,7 +93,7 @@ export function prepareAgentHome(
     XDG_DATA_HOME: join(home, 'data'),
     XDG_STATE_HOME: join(home, 'state'),
     ANTHROPIC_API_KEY: engine === 'antigravity' ? undefined : key,
-    ...(engine === 'antigravity' ? { CFFIXED_USER_HOME: home, GEMINI_API_KEY: key } : {}),
+    ...(engine === 'antigravity' ? { ...agyEnvironment(home, googleLogin), GEMINI_API_KEY: key } : {}),
     CLAUDE_CONFIG_DIR: config,
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
@@ -131,6 +133,7 @@ export async function initializeAcp(
   child: SubprocessHandle,
   onUpdate: import('@agentclientprotocol/sdk').Client['sessionUpdate'],
   invalidate?: () => void,
+  observe?: (message: unknown) => void,
 ) {
   const { ClientSideConnection, ndJsonStream } = await import('@agentclientprotocol/sdk');
   const input = Readable.toWeb(need(child.stdout)) as ReadableStream<Uint8Array>;
@@ -144,12 +147,19 @@ export async function initializeAcp(
       controller.enqueue(chunk);
     },
   })) : input;
+  const stream = ndJsonStream(Writable.toWeb(need(child.stdin)), frames);
+  if (observe) stream.readable = stream.readable.pipeThrough(new TransformStream({
+    transform(message, controller) {
+      observe(message);
+      controller.enqueue(message);
+    },
+  }));
   const rpc = new ClientSideConnection(
     () => ({
       requestPermission: async () => ({ outcome: { outcome: 'cancelled' as const } }),
       sessionUpdate: onUpdate,
     }),
-    ndJsonStream(Writable.toWeb(need(child.stdin)), frames),
+    stream,
   );
   const hello = await rpc.initialize({ protocolVersion: 1, clientCapabilities: {} });
   if (hello.protocolVersion !== 1) throw failed();
@@ -167,9 +177,13 @@ async function connectAcp(
   discover?: Discover,
   acp?: AcpBinding,
   engine?: Executor,
+  googleLogin = false,
 ): Promise<Protocol> {
-  const child = launch(acp ? [] : ['acp']);
   const antigravity = !acp && engine === 'antigravity';
+  const catalog = antigravity ? agyModelMenu() : undefined;
+  const child = launch(acp ? [] : antigravity
+    ? ['acp', '--sandbox', '--disable-telemetry', '--include-default-customizations=false',
+        '--gemini-dir', join(dirname(cwd), '.gemini'), '--app-data-dir', 'dsh-bot'] : ['acp']);
   const goose=acp?.live?.product==='goose';
   const mode=goose?'approve':'default';
   const expected=acp?.live ? goose?model:model+'(openai)' : acp?.record.model;
@@ -178,11 +192,13 @@ async function connectAcp(
     busy = false,
     ready = false;
   let latestModeId: string | undefined;
+  let variant: { model: string; effort: string } | undefined;
   const checkedSelection = (items: readonly { id: string; category?: string | null; currentValue: unknown }[]) => {
     const matches = (key: string) => items.filter(item => item.id === key || item.category === key);
     const modes = matches('mode'), models = matches('model');
     return modes.length === 1 && modes[0]?.currentValue === 'default' &&
-      models.length === 1 && models[0]?.currentValue === model;
+      models.length === 1 && models[0]?.currentValue === (variant?.model ?? model) &&
+      (!variant || (matches('thought_level').length === 1 && matches('thought_level')[0]?.currentValue === variant.effort));
   };
   let usage: EngineUsage | undefined;
   let context: ReturnType<typeof acpContext>;
@@ -210,18 +226,26 @@ async function connectAcp(
     }
     if (busy && update.sessionUpdate === 'usage_update') context = acpContext(update);
     if (busy && update.sessionUpdate === 'agent_message_chunk' && update.content.type === 'text') {
+      if (antigravity && agyFailure(update.content.text)) return invalidate();
       if (output.length + update.content.text.length > 1048576) return invalidate();
       output += update.content.text;
     }
-  }, acp || antigravity ? invalidate : undefined);
+  }, acp || antigravity ? invalidate : undefined, catalog?.observe);
   if (acp?.record.template==='qwen' && (hello.agentInfo?.name!=='qwen-code' || hello.agentInfo.version!==version))throw failed();
   if (acp?.probe) {
     return {prompt:async()=>{throw failed();},interrupt:async()=>{},close:()=>{child.stdin?.end();}};
   }
   if (antigravity) {
     if (hello.agentInfo?.name !== 'Antigravity ACP Server' || hello.agentInfo.version !== version) throw failed();
-    if (!hello.authMethods?.some((m) => m.id === 'gemini-api-key')) throw failed();
-    await rpc.authenticate({ methodId: 'gemini-api-key' });
+    const methodId = googleLogin ? 'oauth-personal' : 'gemini-api-key';
+    if (!hello.authMethods?.some((m) => m.id === methodId)) throw failed();
+    if (googleLogin) {
+      // Do not start interactive OAuth. Confirm agy's own login before creating
+      // a session. A status string alone must never make an account usable.
+      if (!hello.agentCapabilities?.sessionCapabilities?.list) throw failed();
+      const listed = await rpc.listSessions({ cwd });
+      if (listed.sessions.length || listed.nextCursor) throw failed();
+    } else await rpc.authenticate({ methodId });
   } else if (!acp && (hello.agentInfo?.name !== 'OpenCode' || hello.agentInfo.version !== version)) {
     throw failed();
   }
@@ -252,13 +276,16 @@ async function connectAcp(
       child.stdin?.end();
     }
   };
+  let variants: ReturnType<typeof agyVariants> | undefined;
   if (antigravity) {
     const modeOptions = session.configOptions?.filter(o => o.id === 'mode' || o.category === 'mode');
     const modelOptions = session.configOptions?.filter(o => o.id === 'model' || o.category === 'model');
     const menu = modelOptions?.[0];
     if (modeOptions?.length !== 1 || modelOptions?.length !== 1 || menu?.type !== 'select') throw failed();
-    if (!discover && !menu.options.some(item => 'value' in item
-      ? item.value === model : item.options.some(option => option.value === model))) throw failed();
+    const names = menu.options.flatMap(item => 'value' in item ? [item.value] : item.options.map(o => o.value));
+    variants = agyVariants(names, catalog?.available(id));
+    variant = variants.get(model);
+    if (!discover && !variant && !names.includes(model)) throw failed();
   }
   if (discover) {
     const option = session.configOptions?.find((o) => o.id === 'model' || o.category === 'model');
@@ -268,6 +295,7 @@ async function connectAcp(
       if ('value' in item) models.push(item.value);
       else for (const sub of item.options) models.push(sub.value);
     }
+    if (variants) models.push(...variants.keys());
     discover({ current: option.currentValue, models });
     return {
       prompt: async () => {
@@ -294,8 +322,18 @@ async function connectAcp(
     }
     const modelOpt = session.configOptions?.find((o) => o.id === 'model' || o.category === 'model');
     if (!modelOpt) throw failed();
-    const result = await rpc.setSessionConfigOption({ sessionId: id, configId: modelOpt.id, value: model });
-    if (!result.configOptions.some((o) => o.id === modelOpt.id && o.currentValue === model)) throw failed();
+    const baseModel = variant?.model ?? model;
+    let result = await rpc.setSessionConfigOption({ sessionId: id, configId: modelOpt.id, value: baseModel });
+    if (!result.configOptions.some((o) => o.id === modelOpt.id && o.currentValue === baseModel)) throw failed();
+    if (variant) {
+      const levels = result.configOptions.filter(o => o.id === 'thought_level');
+      const level = levels[0];
+      if (levels.length !== 1 || level?.type !== 'select' ||
+          !level.options.some(o => 'value' in o && o.value === variant?.effort) ||
+          result.configOptions.filter(o => o.id === 'mode' || o.category === 'mode').length !== 1 ||
+          !result.configOptions.some(o => o.id === 'mode' && o.currentValue === 'default')) throw failed();
+      result = await rpc.setSessionConfigOption({ sessionId: id, configId: level.id, value: variant.effort });
+    }
     if (
       antigravity &&
       ((latestModeId !== undefined && latestModeId !== 'default') ||
@@ -318,7 +356,7 @@ async function connectAcp(
         const literal = antigravity ? text.replace(/(^|[\s\u0085])\/(?=[^/\s\u0085]+(?:[\s\u0085]|$))/gu, '$1/\u200b') : text;
         const res = await rpc.prompt({ sessionId: id, prompt: [{ type: 'text', text: literal }] });
         if (res.stopReason === 'cancelled') return;
-        if (res.stopReason !== 'end_turn') throw failed();
+        if (res.stopReason !== 'end_turn' || (antigravity && agyFailure(output))) throw failed();
         usage = acpUsage(res.usage);
         return output;
       } finally {
@@ -480,7 +518,8 @@ export async function openAgent(
     if (engine !== 'opencode' && engine !== 'claude-code' && engine !== 'antigravity') throw failed();
     if (!profile?.valid() || (!discover && !validModel(engine, model))) throw failed();
     key = profile.key?.();
-    if (!key && !profile.authFile && !profile.database) throw failed();
+    if (profile.agyLogin && (engine !== 'antigravity' || profile.auth !== 'cli' || !profile.verify || key || profile.authFile || profile.database)) throw failed();
+    if (!key && !profile.authFile && !profile.database && !profile.agyLogin) throw failed();
     if (!discover) await profile.verify?.(signal);
   }
   const home = await realpath(await mkdtemp(join(tmpdir(), 'dsh-bot-agent-')));
@@ -533,13 +572,13 @@ export async function openAgent(
   try {
     const staged=await acp?.program.stage(home);
     if(staged&&acp?.live)gate=await openTextGate(acp.live,model,staged);
-    const env = staged?.env ?? prepareAgentHome(home, engine, model, key, profile.authFile, profile.database);
+    const env = staged?.env ?? prepareAgentHome(home, engine, model, key, profile.authFile, profile.database, profile.agyLogin);
     const start = AbortSignal.any([signal, end.signal, AbortSignal.timeout(timeout)]);
     const launch: Launch = (args) => {
       if (child || closed || !binary.valid() || !profile.valid() || start.aborted) throw failed();
       child = subprocess.spawn({
-        argv: staged?.argv ?? [...isolatedLaunch(binary.file, home, profile.authFile, !!discover, profile.database,
-          engine === 'antigravity'), ...args],
+        argv: staged?.argv ?? [...isolatedLaunch(binary.file, home, profile.authFile, !!discover && !profile.agyLogin,
+          profile.database, engine === 'antigravity', profile.agyLogin), ...args],
         cwd,
         env: isolatedEnv(env),
         stdio: { stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' },
@@ -551,7 +590,7 @@ export async function openAgent(
     };
     const connect =
       engine === 'opencode' || engine === 'antigravity' || acp
-        ? connectAcp(launch, cwd, model, binary.version, close, discover, acp, engine)
+        ? connectAcp(launch, cwd, model, binary.version, close, discover, acp, engine, !!profile.agyLogin)
         : connectClaude(launch, binary.file, cwd, model, env, discover);
     protocol = await bounded(connect, start);
     await validate();
@@ -581,7 +620,12 @@ export async function openAgent(
     },
     currentContext: () => latestContext,
     async send(text, cancel, before, progress, onUsage, received) {
-      await profile.verify?.(cancel);
+      try {
+        await profile.verify?.(cancel);
+      } catch (error) {
+        if (profile.agyLogin) close();
+        throw error;
+      }
       await validate();
       if (busy) throw new OperationError('conflict');
       cancel.throwIfAborted();

@@ -11,12 +11,13 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { hasOperationCode } from '../../shared/operation-errors.js';
-import { engineName,executorNames, type Executor, baseChoice, handoffPrefix, type ContextChoice, dispatchIntro, remainingTaskChars, type DispatchPage } from '../../shared/external-dispatch.js';
+import { agyVariant, engineName,executorNames, type Executor, baseChoice, handoffPrefix, type ContextChoice, dispatchIntro, remainingTaskChars, type DispatchPage } from '../../shared/external-dispatch.js';
 import type { BotRecord } from '../../shared/schema.js';
 import type { DispatchActions } from './ExternalDispatch.js';
 import { codexSetupError } from '../main-chat-draft.js';
 import { selectedAcp, AcpSwitch,type AcpChoice} from './AcpSwitch.js';
 import { HistorySelection } from './HistorySelection.js';
+import { AntigravityHelp } from './AntigravityHelp.js';
 import { Modal } from './Modal.js';
 import { mainChatState, useMainChatState, type MainChatState } from '../main-chat-state.js';
 import { useStyleSheet } from '../use-style-sheet.js';
@@ -74,6 +75,13 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
   const options=product?.options;
   const selectedOption=options?.find(o=>o.option===(selection??page?.preference?.runtimeFingerprint))
     ??options?.find(o=>o.preferred)??options?.[0];
+  const sourceOptions = options?.filter(o => o.auth === selectedOption?.auth) ?? [];
+  const modelNames = new Set(sourceOptions.map(o => o.model));
+  const variant = (model: string) => selected === 'antigravity' ? agyVariant(model, modelNames) : undefined;
+  const baseModels = sourceOptions.filter(o => !variant(o.model));
+  const selectedBase = selectedOption && (variant(selectedOption.model)?.model ?? selectedOption.model);
+  const baseModel = baseModels.find(o => o.model === selectedBase);
+  const efforts = baseModel ? sourceOptions.filter(o => variant(o.model)?.model === baseModel.model) : [];
   const source = other ? 'local' : picked ?? page?.runtimes?.[0]?.source;
   const runtime = other ? undefined : page?.runtimes?.find(r=>r.source===source);
   const changedSource = !!page?.preference && ((other && !!selectedOption && page.preference.runtimeFingerprint!==selectedOption.option) || (page.preference.engine??'codex')!==selected || (!!page.runtimes && (page.preference.source ?? 'bundled')!==source));
@@ -244,7 +252,9 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
               </div>
               <p role="status" className={styles.sectionNote}>
                 {busy&&!inspection?t('engine.product.checking'):product.engine==='antigravity' && product.status==='identity' && !product.checkedAt && !product.probeIssue
-                  ? t('engine.antigravityUnchecked') : product.login&&product.status!=='unsupported'&&product.status!=='unverified'
+                  ? t('engine.antigravityUnchecked')
+                  : product.engine === 'antigravity' && product.checkedAt && product.login === 'unknown'
+                  ? t('engine.antigravityUnconfirmed') : product.login&&product.status!=='unsupported'&&product.status!=='unverified'
                   ?t(product.engine === 'antigravity' && product.login === 'api' ? 'engine.antigravityKeys' : `engine.login.${product.login}`)
                   :t(`engine.product.${product.status}`)}
               </p>
@@ -255,27 +265,35 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
                   <span className={styles.fieldLabel}>{t('engine.product.auth')}</span>
                   <select className={styles.engineSelect} disabled={busy||stale} value={selectedOption.auth}
                     onChange={e=>changeOption(options.find(o=>o.auth===e.target.value)?.option)}>
-                    {(['cli','api'] as const).map(auth=><option value={auth} key={auth}
+                    {(['cli','api'] as const).filter(auth=>product.engine !== 'antigravity' || product.login !== 'signedIn' || auth === 'cli').map(auth=><option value={auth} key={auth}
                       disabled={!options.some(o=>o.auth===auth)}>{product.engine === 'antigravity'
-                        ? auth === 'cli' ? 'GEMINI_API_KEY' : 'DSH_BOT_ANTIGRAVITY_API_KEY'
+                        ? auth === 'cli' ? product.login === 'signedIn' ? t('engine.antigravityLogin') : 'GEMINI_API_KEY' : 'DSH_BOT_ANTIGRAVITY_API_KEY'
                         : t(`engine.product.${auth}`)}</option>)}
                   </select>
                 </label>
                 <label className={styles.field}>
                   <span className={styles.fieldLabel}>{t('engine.model')}</span>
-                  <select className={styles.engineSelect} disabled={busy||stale} value={selectedOption.option}
+                  <select className={styles.engineSelect} disabled={busy||stale} value={baseModel?.option ?? selectedOption.option}
                     onChange={e=>changeOption(e.target.value)}>
-                    {options.filter(o=>o.auth===selectedOption.auth).map(o=><option key={o.option} value={o.option}>
+                    {baseModels.map(o=><option key={o.option} value={o.option}>
                       {o.preferred?t('engine.product.default')+' · ':''}{o.model}</option>)}
                   </select>
                 </label>
+                {baseModel && efforts.length > 0 && <label className={styles.field}>
+                  <span className={styles.fieldLabel}>{t('groups.reasoning')}</span>
+                  <select className={styles.engineSelect} disabled={busy||stale} value={selectedOption.option}
+                    onChange={e=>changeOption(e.target.value)}>
+                    <option value={baseModel.option}>{t('groups.reasoningDefault')}</option>
+                    {efforts.map(o=><option key={o.option} value={o.option}>{o.model.slice(baseModel.model.length + 1)}</option>)}
+                  </select>
+                </label>}
                 <p className={styles.sectionNote}>{t(product.engine === 'antigravity' ? 'engine.antigravityPinned' : 'engine.product.pinned')}</p>
               </>}
-              {!busy&&!available&&product.status==='identity'&&<p className={styles.sectionNote}>
+              {!busy&&!available&&product.status==='identity'&&<div className={styles.sectionNote}>
                 {product.engine==='antigravity'
-                  ? <>{t('engine.product.antigravityHelp')} {t('engine.product.cli')} · <code>GEMINI_API_KEY</code> / {t('engine.product.api')} · <code>DSH_BOT_ANTIGRAVITY_API_KEY</code></>
+                  ? <AntigravityHelp t={t} />
                   : t(product.engine==='opencode'?'engine.product.opencodeHelp':'engine.product.claudeHelp')}
-              </p>}
+              </div>}
             </>}
             {!other && !codexAvailable && <>
               {diagnostic ? <>

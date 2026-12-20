@@ -1,5 +1,12 @@
 # DSH API 核实记录
 
+## 2026-12-20 · Antigravity CLI 1.6.1 和本机账号
+
+- 继续使用 DSH 公开的 `subprocess` 服务，运行经过摘要校验的 `agy`。仅打开入口不启动检测。没有配置密钥时，由 `agy login --status` 联网核验现有 Google 登录。插件仅从成功的标准输出构造账号摘要，失败或无法识别身份时不建立连接。密钥来源仍单独使用离线目录探测。
+- Google 登录通过 `@agentclientprotocol/sdk@1.4.0` 的 `ClientSideConnection.listSessions({ cwd })` 检查临时目录，要求空列表且无后续页，再调用 `newSession`。不调用交互式认证或读取日常聊天。密钥路径按 `gemini-api-key` 单独认证。每次启动使用独立的 `--gemini-dir`，`--app-data-dir` 使用相对名。保留沙箱并拒绝工具授权。
+- 标准 SDK 的 `NewSessionResponse` 不包含 agy 扩展字段 `models`。通过公开的 `ndJsonStream().readable` 在解析前只记录该会话的模型 ID。只展示同时匹配基础模型与返回列表的推理等级。通过 `setSessionConfigOption` 依次确认模型和 `thought_level`，持续检查 `default` 权限。
+- 在 macOS arm64 和 Desktop 0.3.0-rc.4 上，已用现有登录实测模型目录，通过编译后的 Host 与实际 Desktop 确认非默认模型与推理等级。没有启动登录、发起推理或配置 Claude。详见[实测记录](acceptance/2026-12-20-agy-login.md)。
+
 ## 2026-12-19 · DSH 0.2.1-rc.2 与 0.3.0-rc.4 的旧功能回归
 
 - 只需要工具名或判断工具目录是否为空时，0.2.1 使用 `tools.schemas(agent)`，0.3 使用 `tools.getAll(agent)`。必须传入实际执行的 Agent，读取它所在作用域的工具。目录缺失或读取抛错时直接报错，避免把无法检查的子任务误判为没有工具。旧版执行器投影仍用完整的 schema。

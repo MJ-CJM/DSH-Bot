@@ -2,7 +2,9 @@ import type { Context } from '@deepseek-ai/cordis';
 import { mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { isolatedEnv } from './local-agent.js';
+import { isolatedEnv, isolatedLaunch } from './local-agent.js';
+import { agyEnvironment } from './antigravity.js';
+import { digest } from '../common/operations.js';
 import type { LocalProgram } from './local-program.js';
 
 // Only the official CLI checks its login. Never return the JSON or proxy its tokens.
@@ -14,11 +16,12 @@ export async function codexStatus(ctx: Context, binary: LocalProgram, signal: Ab
   const status = await cliStatus(ctx, binary, signal, 'codex');
   return status === 'subscription' ? 'unknown' : status;
 }
-export async function antigravityStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal) {
-  const status = await cliStatus(ctx, binary, signal, 'antigravity');
+type Account = (fingerprint: string) => void;
+export async function antigravityStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal, account?: Account) {
+  const status = await cliStatus(ctx, binary, signal, 'antigravity', account);
   return status === 'subscription' || status === 'api' ? 'unknown' : status;
 }
-async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal, kind: 'codex' | 'claude' | 'antigravity') {
+async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal, kind: 'codex' | 'claude' | 'antigravity', account?: Account) {
   const service = ctx.get('subprocess');
   if (!service || !binary.valid() || signal.aborted) return 'unknown';
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'dsh-cli-status-')));
@@ -31,11 +34,14 @@ async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal
       '") (literal "/dev/null"))';
     const args =
       kind === 'codex' ? ['login', 'status'] : kind === 'antigravity' ? ['login', '--status'] : ['auth', 'status', '--json'];
+    const agy = kind === 'antigravity';
     const child = service.spawn({
       cwd,
-      argv: ['/usr/bin/sandbox-exec', '-p', profile, binary.file, ...args],
+      argv: agy ? [...isolatedLaunch(binary.file, cwd, undefined, false, undefined, true, true), ...args]
+        : ['/usr/bin/sandbox-exec', '-p', profile, binary.file, ...args],
       env: isolatedEnv({
         HOME: homedir(),
+        ...(agy ? agyEnvironment(cwd, true) : {}),
         PATH: '/usr/bin:/bin',
         USER: process.env.USER,
         TMPDIR: cwd,
@@ -55,7 +61,12 @@ async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal
       if (data.length <= 16384) data += String(chunk);
       if (data.length > 16384) child.terminate();
     };
-    if (kind === 'codex' || kind === 'antigravity') child.stderr?.on('data', read);
+    let diagnostic = '';
+    if (agy) child.stderr?.on('data', chunk => {
+      if (diagnostic.length <= 16384) diagnostic += String(chunk);
+      if (diagnostic.length > 16384) child.terminate();
+    });
+    else if (kind === 'codex') child.stderr?.on('data', read);
     else child.stderr?.resume();
     child.stdout?.on('data', read);
     try {
@@ -71,8 +82,15 @@ async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal
       }
       if (kind === 'antigravity') {
         const { exitCode, signal: terminated } = await child.done;
-        if (terminated || exitCode === null) return 'unknown';
-        if (/\bnot (?:signed in|logged in|authenticated)\b/i.test(data)) return 'signedOut';
+        if (terminated || exitCode === null || diagnostic.length > 16384) return 'unknown';
+        if (/\bnot (?:signed in|logged in|authenticated)\b/i.test(data + '\n' + diagnostic)) return 'signedOut';
+        // A successful real agy check may also warn on stderr about blocked
+        // settings. Only the single positive stdout identity binds a runtime.
+        const match = /^signed in as ([^\s@]+@[^\s@]+) \(Google OAuth\)\.?$/i.exec(data.trim());
+        if (exitCode === 0 && match?.[1]) {
+          account?.(digest(['agy-google', match[1].toLowerCase()]));
+          return 'signedIn';
+        }
         if (exitCode === 0 && /^(?:signed in|logged in|authenticated)(?: as [^\r\n]+)?[.!]?$/i.test(data.trim())) return 'signedIn';
         return 'unknown';
       }
