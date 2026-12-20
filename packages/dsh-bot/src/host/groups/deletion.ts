@@ -1,4 +1,4 @@
-import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session';
+import { type SessionEvent, SessionId } from '@deepseek-ai/dsh-session';
 import { GROUP_ROOT_PRESET, groupKeySchema, type GroupKey, type GroupRecord } from '../../shared/groups.js';
 import { OperationError, parse } from '../common/operations.js';
 import { terminal, type GroupDeletion } from './model.js';
@@ -187,6 +187,14 @@ export class GroupDeletionService {
     await this.state.taskRecords?.table('books').delete(JSON.stringify([id, key.groupCreatedAt]));
     await this.state.exportReviews?.table('closures').delete(JSON.stringify([id, key.groupCreatedAt]));
     await this.state.table('deletions').put(id, { ...result, complete: result.native?.state !== 'pending' });
+    if (result.native?.state === 'removed') {
+      const { ctx } = this.state;
+      const sessionId = SessionId(result.rootSessionId);
+      if (!ctx.sessions.get(sessionId) && !ctx.agents.get(sessionId)) {
+        try { ctx.emit('api-session/removed', sessionId); }
+        catch { ctx.logger.warn('[dsh-bot] could not notify the native group list'); }
+      }
+    }
     if (deletedGroupCwd && await this.state.registry.isManagedGroupDirectory?.(deletedGroupCwd).catch(() => false)) {
       const stillReferenced = [...this.state.table('groups').entries()].some(([, row]) => row.cwd === deletedGroupCwd);
       if (!stillReferenced) {

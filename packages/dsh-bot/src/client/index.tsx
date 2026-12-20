@@ -189,6 +189,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     returnAfterDeletion(group: GroupKey, rootSessionId: string, section: 'groups' | 'recent') {
       if (!active) return;
+      refreshNativeList();
       if (pageNavigation.group?.id === group.groupId && pageNavigation.group.createdAt === group.groupCreatedAt) delete pageNavigation.group;
       const currentPanel = ctx.layout.panelInfo?.getSnapshot().activePanelId;
       if (currentPanel) return;
@@ -216,6 +217,34 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     'dsh-bot: action lifetime',
   );
+  // The first native list may predate Host recovery of a released main.
+  // Refresh metadata only. Never open, retain or dispose a session here.
+  function refreshNativeList() {
+    if (active) void sessions.refresh().catch(() => {
+      // A list read cannot undo a committed deletion. Leave retries to DSH.
+    });
+  }
+  ctx.effect(() => {
+    let done = false;
+    let offList: (() => void) | undefined;
+    const reconcile = () => {
+      if (done || !active) return;
+      const bots = catalog.getSnapshot();
+      if (!bots.loaded || bots.error) return;
+      const list = sessions.list.getSnapshot();
+      if (list.phase === 'pending') {
+        offList ??= sessions.list.subscribe(reconcile);
+        return;
+      }
+      done = true;
+      offList?.();
+      offList = undefined;
+      if (list.ids.length) queueMicrotask(refreshNativeList);
+    };
+    const offBots = catalog.watch?.(reconcile);
+    reconcile();
+    return () => { offBots?.(); offList?.(); };
+  }, 'dsh-bot: reconcile native session list after Host startup');
   const remote = (): DshBotRemoteMethods => {
     const service = ctx.get('remote.dshBot');
     if (!active || !service) throw new Error(t('errors.unavailable'));
@@ -499,7 +528,10 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     onUpdate: (id, patch) => mutate(() => remote().update(id, patch)),
     onDuplicate: (id, newId) => mutate(() => remote().duplicate(id, newId)),
     onReadFileLocations: owner => readBotFileLocations(ctx, owner),
-    onDelete: (id, options) => mutate(() => remote().delete(id, options)),
+    onDelete: async (id, options) => {
+      await mutate(() => remote().delete(id, options));
+      if (options.deleteSession) refreshNativeList();
+    },
     onEnsureHome: async (id) => unwrap(await remote().ensureHome(id)).path,
     onEnsureBotsWorkspace: async () => unwrap(await remote().ensureBotsWorkspace()).path,
     onPickDirectory:

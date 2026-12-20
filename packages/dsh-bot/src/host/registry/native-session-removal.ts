@@ -134,6 +134,7 @@ export class NativeSessionRemoval {
         await moveSessionFile(this.home, id, current, ticket.fingerprint);
       } finally { await lock.close(); }
     } else requireSafe(await wasSessionMoved(this.home, id, ticket.fingerprint));
+    requireSafe(!await persistence.stat(id) && !live() && authorized());
     // Clear the temporary archive flag only after the log is outside DSH.
     // A crash between these writes resumes via the recovery fingerprint.
     const ws = this.ctx.workspaceRegistry;
@@ -142,6 +143,12 @@ export class NativeSessionRemoval {
     }
     if (ws.archivedSessionIds.includes(id)) await ws.unarchiveSession(id);
     await this.tickets.put(id, { ...ticket, status: 'removed' });
+    // An earlier list pull can still be in flight. Let the native controller
+    // apply the removal to that pull too, without disposing a live session.
+    if (!live()) {
+      try { this.ctx.emit('api-session/removed', id); }
+      catch { this.ctx.logger.warn('[dsh-bot] could not notify the native session list'); }
+    }
   }
   /** Return true only for post-commit failures. The registry must still
    * publish its change and finish any separately approved home cleanup. */

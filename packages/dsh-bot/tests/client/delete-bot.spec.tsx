@@ -2,7 +2,7 @@ import { refreshBots } from './bot-ui-helpers.js';
 // @vitest-environment jsdom
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client';
+import type { ISessions, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client';
 import { capabilityRequest } from '../../src/shared/capabilities-contract.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
@@ -15,6 +15,28 @@ function summary(running: boolean): SessionSummary {
     retainedBy: {}, projectionValues: { agentPreset: 'host-selected/alpha-bot' } };
 }
 describe('discoverable Bot deletion with the existing confirmation and Host method', () => {
+  it('refreshes a nonempty startup list once after the Host catalog is available without opening a session', async () => {
+    const old = summary(false);
+    const app = await mount([], 'en', undefined, {}, undefined, false, { ids: [old.id], byId: { [old.id]: old } });
+    const sessions = app.ctx.sessions as unknown as ISessions;
+    await refreshBots(app);
+    await refreshBots(app);
+    expect(sessions.refresh).toHaveBeenCalledTimes(1);
+    expect(app.createSession).not.toHaveBeenCalled();
+  });
+  it('waits for the native list and releases its startup listener before refreshing', async () => {
+    const old = summary(false);
+    const app = await mount([], 'en', undefined, {}, undefined, false, { phase: 'pending' });
+    const sessions = app.ctx.sessions as unknown as ISessions;
+    await refreshBots(app);
+    // Detach the page's own session subscription, leaving only the startup listener.
+    await app.unmountPage();
+    expect(app.sessionListeners.size).toBe(1);
+    expect(sessions.refresh).not.toHaveBeenCalled();
+    await app.setSessions({ ids: [old.id], byId: { [old.id]: old }, phase: 'ready' });
+    expect(sessions.refresh).toHaveBeenCalledTimes(1);
+    expect(app.sessionListeners.size).toBe(0);
+  });
   it.each([
     ['bots', 'en'], ['bots', 'zh'], ['recent', 'en'], ['recent', 'zh'],
   ] as const)('%s opens deletion from More, preserves by cancel, deletes selected and retains the next Bot (%s)', async (section, language) => {
@@ -40,6 +62,8 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(field(dialog, t['delete.memories'])); await click(field(dialog, t['delete.home']));
     await click(button(dialog, t['actions.delete']));
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', { deleteSession: true, deleteMemories: false, deleteHome: true, expectedCreatedAt: 13, expectedUpdatedAt: 29 });
+    expect((app.ctx.sessions as unknown as ISessions).refresh).toHaveBeenCalledTimes(1);
+    expect(app.container.textContent).toContain(t['delete.sessionRelease']);
     expect(app.container.querySelector('li > [data-bot-id="beta-bot"]')).not.toBeNull();
     expect(app.createSession).not.toHaveBeenCalled();
   });
@@ -96,6 +120,8 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(dialog, t['actions.delete']));
     expect(app.remote.methods.delete).toHaveBeenCalledTimes(2);
     expect(app.remote.methods.delete).toHaveBeenLastCalledWith(record.id, { ...expected, deleteSession: false });
+    expect((app.ctx.sessions as unknown as ISessions).refresh).not.toHaveBeenCalled();
+    expect(app.container.textContent).not.toContain(t['delete.sessionRelease']);
     expect(app.container.querySelector('dialog')).toBeNull();
     expect(app.container.textContent).toContain(t['delete.keptSuccess']);
   });

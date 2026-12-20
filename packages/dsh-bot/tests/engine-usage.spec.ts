@@ -4,12 +4,24 @@ import { engineName, type DispatchRow } from '../src/shared/external-dispatch.js
 import { summarizeEngines } from '../src/shared/usage-summary.js';
 import { formatUsagePercent, cachePercent, groupStatisticsWorkers, statisticsByEngine, codexStatistics } from '../src/client/group-statistics.js';
 import type { GroupDelivery } from '../src/shared/groups.js';
+import { engineUsage } from '../src/shared/engine-usage.js';
 
 const usage = acpUsage({ inputTokens: 15, outputTokens: 5, cachedReadTokens: 11, cachedWriteTokens: 7, totalTokens: 38 });
 const row = (values: Partial<DispatchRow>) => ({ executor: 'opencode', generation: 'local:2', chatId: 'B',
   state: 'completed', createdAt: 1, usage, userText: 'private', directory: '/private', ...values }) as DispatchRow;
 
 describe('execution usage', () => {
+  it('preserves reported zeros and unknown cache without non-JSON fields in native messages', () => {
+    const raw = { uncachedInputTokens: 6, cacheReadTokens: -0, cacheWriteTokens: 0, outputTokens: 2,
+      reasoningTokens: undefined, contextUsed: 0, contextWindow: undefined, cacheUnreported: undefined, totalTokens: 8 };
+    expect(engineUsage.parse(raw)).toStrictEqual({ uncachedInputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0,
+      outputTokens: 2, contextUsed: 0, totalTokens: 8 });
+    expect(Object.hasOwn(raw, 'contextWindow')).toBe(true);
+    expect(acpUsage({ inputTokens: 6, outputTokens: 2, totalTokens: 8 })).toStrictEqual({
+      uncachedInputTokens: 6, cacheReadTokens: 0, cacheWriteTokens: 0, cacheUnreported: true, outputTokens: 2, totalTokens: 8 });
+    expect(engineUsage.safeParse({ ...raw, unknownField: undefined }).success).toBe(false);
+    expect(engineUsage.safeParse({ ...raw, totalTokens: 7 }).success).toBe(false);
+  });
   it('keeps small non-zero context readings visible', () => {
     expect([0, 0.00012, 0.0694, 0.0759, 6.31, 105].map(n => formatUsagePercent(n, 'zh-CN')))
       .toEqual(['0', '<0.01', '0.07', '0.08', '6.3', '100']);

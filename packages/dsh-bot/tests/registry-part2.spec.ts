@@ -9,6 +9,19 @@ import { openBotStores } from '../lib/host/store.js';
 import { withFacility, deferred } from './fixtures/registry.js';
 
 describe('DshBotRegistry with JSON storage and a preset service double', () => {
+  it('waits for session recovery before publishing the catalog without blocking registry work', async () => withFacility(async ({ start }) => {
+    const { registry } = await start();
+    const recovering = deferred();
+    registry.sessionRecovery = recovering.promise;
+    const publish = vi.fn();
+    const catalog = registry.catalogInfo().then(publish);
+    try {
+      await registry.list();
+      expect(publish).not.toHaveBeenCalled();
+    } finally { recovering.resolve(); }
+    await catalog;
+    expect(publish).toHaveBeenCalledOnce();
+  }));
   it('exposes the configured prefix even with zero Bots and reports isolated legacy avatar warnings', async () => withFacility(async ({ start, unit }) => {
     const first = await start({ presetIdPrefix: 'custom-review-' });
     expect(await first.registry.catalogInfo()).toEqual({ presetIdPrefix: 'custom-review-' });

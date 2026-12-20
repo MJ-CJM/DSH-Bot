@@ -280,7 +280,10 @@ export function useBotsPage({
       await action();
       if (alive()) {
         if (errorKey === 'errors.delete') setShowDetail(false);
-        if (successKey) setToast({ text: t(successKey), error: false });
+        if (successKey) {
+          const note = errorKey === 'errors.delete' && deleteSession ? ' ' + t('delete.sessionRelease') : '';
+          setToast({ text: t(successKey) + note, error: false });
+        }
         setDialog(undefined);
       }
     } catch (error: unknown) {

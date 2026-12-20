@@ -67,6 +67,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     });
   }
   onboarding?: Onboarding;
+  sessionRecovery?: Promise<void>;
   supergroup?: Supergroup;
   private readonly personaListeners = new Set<() => void>();
   /** Role descriptions proposed in chat that were not written. Process-local: a Host restart
@@ -349,6 +350,8 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
 
   @Remote
   async catalogInfo(): Promise<CatalogInfo> {
+    // Recovery itself needs the registry queue. Never wait inside enqueue.
+    await this.sessionRecovery;
     return this.enqueue(() => ({ presetIdPrefix: this.config.presetIdPrefix }));
   }
 

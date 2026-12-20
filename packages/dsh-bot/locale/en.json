@@ -1032,6 +1032,7 @@
     "delete.sessionRemovalBlocked": "Session ownership could not be verified or DSH declined to remove the session. The Bot is still here. Try again later or clear the main session checkbox.",
     "delete.sessionCleanupFailed": "The Bot was deleted, but main session cleanup is incomplete. Check the native DSH session list and local session records.",
     "delete.success": "Bot and its memories deleted.",
+    "delete.sessionRelease": "If the native session is in use, cleanup resumes after DSH releases it. Restart DSH normally if it still appears in search.",
     "duplicate.title": "Duplicate Bot",
     "duplicate.description": "Copy “{name}” with its configuration. Memories are not copied.",
     "duplicate.id": "New Bot ID",

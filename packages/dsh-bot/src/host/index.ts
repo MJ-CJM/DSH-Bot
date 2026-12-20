@@ -102,6 +102,9 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   new AutomationStatusRemote(ctx, () => structuredClone(status));
   ctx.effect(() => ctx.typert.register(TYPERT), 'dsh-bot: Host Remote contract');
   const registry = new DshBotRegistry(ctx, structuredClone(applied), () => ctx.loader.await());
+  // The registry is reachable before main and group removal journals replay.
+  let recoveryFinished!: () => void;
+  registry.sessionRecovery = new Promise<void>(resolve => { recoveryFinished = resolve; });
   new DshBotMemoryRemote(ctx);
   new DshBotActivityRemote(ctx);
   if (registry.config.enableBotManageInStandard) registerStandardBotManage(ctx);
@@ -253,6 +256,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       }, 'dsh-bot: groups');
       if (!groups) throw new Error('Groups startup failed');
       await groups.start();
+      recoveryFinished();
       ctx.effect(() => ctx.provide('dshBotGroups', groups as Groups), 'dsh-bot: groups service');
       await ctx.effect(async () => {
         const domain = await ctx.storageDomain.open(supergroupDomain);
@@ -293,7 +297,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     .catch((error) => {
       status = { state: 'failed', reason: 'startup-failed' };
       ctx.logger.error('[dsh-bot] startup failed', { phase: 'startup', ...redactedErrorMetadata(error) });
-    });
+    }).finally(recoveryFinished);
   ctx.effect(
     () => async () => {
       stopping = true;

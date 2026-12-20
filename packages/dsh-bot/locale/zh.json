@@ -1032,6 +1032,7 @@
     "delete.sessionRemovalBlocked": "无法确认主会话归属，或 DSH 拒绝移除会话。Bot 尚未删除。请稍后重试，或取消勾选主会话删除选项。",
     "delete.sessionCleanupFailed": "Bot 已删除，但主会话清理未完成。请检查 DSH 原生会话列表和本地会话记录。",
     "delete.success": "已删除 Bot 及其记忆。",
+    "delete.sessionRelease": "如果原生会话仍在使用，DSH 释放后会继续清理。若搜索仍显示该会话，请正常重启 DSH。",
     "duplicate.title": "复制 Bot",
     "duplicate.description": "复制“{name}”的配置，不复制记忆。",
     "duplicate.id": "新 Bot ID",

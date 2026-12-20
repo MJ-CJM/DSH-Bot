@@ -75,6 +75,7 @@ async function fixture() {
     pinSession: vi.fn(async () => { state.pinned = true; }),
   };
   const ctx = {
+    emit: vi.fn(),
     storageDomain: { open: vi.fn(async () => domain) },
     sessionPersistence: { stat, open },
     sessions: { get: () => state.hot ? { id, header: state.header } : undefined, flush: vi.fn(async () => true) },
@@ -104,6 +105,27 @@ async function fixture() {
 }
 
 describe('Bot removal with an exact native main session', () => {
+  it('notifies the native list only after cold recovery and never repeats a completed removal', async () => {
+    const f = await fixture();
+    f.state.hot = true;
+    await expect(f.run()).resolves.toBe(false);
+    expect(f.ctx.emit).not.toHaveBeenCalled();
+    f.state.hot = false;
+    await f.restart();
+    expect(f.ctx.emit).toHaveBeenCalledExactlyOnceWith('api-session/removed', id);
+    expect(f.ctx.emit).toHaveBeenCalledAfter(f.ws.unarchiveSession);
+    expect(f.ctx.emit).toHaveBeenCalledAfter(f.table.put);
+    await f.restart();
+    expect(f.ctx.emit).toHaveBeenCalledOnce();
+  });
+  it('does not announce removal while the backend still reports a session after the move', async () => {
+    const f = await fixture();
+    f.move.mockImplementationOnce(async () => { f.state.moved = true; });
+    await expect(f.run()).resolves.toBe(true);
+    expect(f.removed()).toBe(false);
+    expect(f.ctx.emit).not.toHaveBeenCalled();
+    expect(f.ws.unarchiveSession).not.toHaveBeenCalled();
+  });
   it('journals admission before commit, moves under a write lease, then records completion exactly once', async () => {
     const f = await fixture();
     expect(f.ctx.storageDomain.open).toHaveBeenCalledWith(expect.objectContaining({ name: 'dsh_bot_session_removal' }));

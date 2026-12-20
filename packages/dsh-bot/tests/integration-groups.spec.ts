@@ -371,6 +371,8 @@ it('sets the effective directory on the existing root and rejects stale or archi
 }));
 it('moves only the confirmed cold root, preserving independent Bots and sibling group history on replay', () => withIntegrations(async f => {
   const s = await fixture(f, true);
+  const removed = vi.fn();
+  const off = f.ctx.on('api-session/removed', removed);
   try {
     const g = await s.createGroup();
     const other = await s.createGroup('other');
@@ -389,7 +391,9 @@ it('moves only the confirmed cold root, preserving independent Bots and sibling 
     await expect(s.groups.deleteGroup(key, current.revision)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     await expect(s.groups.deleteGroup({ ...key, groupCreatedAt: 1 }, archived.revision)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     expect(s.move).not.toHaveBeenCalled();
+    expect(removed).not.toHaveBeenCalled();
     await expect(s.groups.deleteGroup(key, archived.revision)).resolves.toBe(true);
+    expect(removed).toHaveBeenCalledExactlyOnceWith(g.rootSessionId);
     expect(s.archiveSession).not.toHaveBeenCalled();
     expect(s.archivedSessionIds).toEqual([]);
     expect(s.resume).not.toHaveBeenCalled();
@@ -414,7 +418,8 @@ it('moves only the confirmed cold root, preserving independent Bots and sibling 
     await expect(s.groups.open(key)).rejects.toMatchObject({ code: 'dsh-bot/not-found' });
     await expect(s.groups.view(key)).rejects.toMatchObject({ code: 'dsh-bot/not-found' });
     expect((await s.groups.view(groupKey(other))).members).toHaveLength(2);
-  } finally { await s.close(); }
+    expect(removed).toHaveBeenCalledOnce();
+  } finally { off(); await s.close(); }
 }));
 
 it('releases an owned hot root before locking, moves it once and detaches only that session without archiving', () => withIntegrations(async f => {
@@ -1478,9 +1483,14 @@ it('only delivers the explicitly addressed owner question to a guest and publish
         const group = await s.groups.create({operationId:'leader-guest',name:'Team',mode:'natural',
           members:[alpha,beta],leader:beta,supervision:true,historyConfirmed:true}), key = groupKey(group);
         const view = await s.groups.view(key);
+        // Wait for this turn's durable writes before checking the whole group.
+        const settleTurn = async (id: string) => {
+          await s.groups.waitForTurn(id);
+          return s.settle(group);
+        };
         const first = await s.groups.send(key, { operationId: 'earlier', expectedMembershipRevision: 1,
           text: 'UNRELATED_GROUP_HISTORY', memberIds: [need(view.members[0]).id] });
-        const completed = await s.settle(group);
+        const completed = await settleTurn(first.id);
         const delivery = need(completed.deliveries.find(d => d.turnId === first.id));
         const flowId = need(delivery.inputFlowId), contextId = need(delivery.inputFlowSessionId);
         const isIsolated = (id: string, session: string) =>
@@ -1505,7 +1515,7 @@ it('only delivers the explicitly addressed owner question to a guest and publish
         s.start.mockImplementationOnce(native);
         const turn = await s.groups.sendOwner(key, request);
         expect((await s.groups.sendOwner(key, request)).id).toBe(turn.id);
-        const result = await s.settle(group);
+        const result = await settleTurn(turn.id);
         expect(result.members).toEqual(view.members);
         expect(result.turns.find(t => t.id === turn.id)?.guestQuestion).toEqual({ bot: request.expectedGuest, name: 'Jarvis' });
         const deliveries = result.deliveries.filter(d => d.turnId === turn.id);
@@ -1528,7 +1538,7 @@ it('only delivers the explicitly addressed owner question to a guest and publish
           result: Promise.resolve({ output: [{ type: 'text', text: 'UNFINISHED_GUEST_OUTPUT' }], stopReason: 'error' }),
           dispose: vi.fn(async () => {}) }));
         const failed = await s.groups.sendOwner(key, { ...request, operationId: 'guest-failure' });
-        const failedView = await s.settle(group);
+        const failedView = await settleTurn(failed.id);
         expect(failedView.deliveries.find(d => d.turnId === failed.id)).toMatchObject({ state: 'failed', acceptedAt: expect.any(Number) });
         expect(failedView.messages.some(m => m.text === 'UNFINISHED_GUEST_OUTPUT')).toBe(false);
         const secret = 'GUEST_PRIVATE_RESULT_CANARY';
@@ -1540,7 +1550,7 @@ it('only delivers the explicitly addressed owner question to a guest and publish
               output: [{ type: 'text', text: secret }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
           });
           const privateTurn = await s.groups.sendOwner(key, { ...request, operationId: `private-${allow}` });
-          const heldView = await s.settle(group);
+          const heldView = await settleTurn(privateTurn.id);
           const held = need(heldView.deliveries.find(d => d.turnId === privateTurn.id));
           expect(held.reasonCode).toBe('export-approval-required');
           expect(JSON.stringify(heldView)).not.toContain(secret);
