@@ -16,6 +16,8 @@ export const DSH_BOT_ERROR_CODES = [
   'bot/unavailable',
   'bot/home-removal-blocked',
   'bot/home-cleanup-failed',
+  'bot/session-removal-blocked',
+  'bot/session-cleanup-failed',
 ] as const;
 
 /** Codes this plugin raises with the native `HarnessError` (tools and the model route checks). */

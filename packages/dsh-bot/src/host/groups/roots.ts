@@ -117,12 +117,13 @@ export class GroupRoots {
           const g = [...this.state.table('groups').entries()]
             .map(([, value]) => value)
             .find((g) => g.rootSessionId === session.id);
-          if (!g || !this.state.roots.has(g.id) || event.data.title === this.state.titles.get(session.id)) return;
+          if (!g || this.state.table('deletions').get(g.id) || !this.state.roots.has(g.id) ||
+              event.data.title === this.state.titles.get(session.id)) return;
           this.state.repairing.add(session.id);
           void this.state.queue
             .run(async () => {
               const current = this.state.table('groups').get(g.id);
-              if (current && !this.state.stopped) await this.rename(current);
+              if (current && !this.state.stopped && !this.state.table('deletions').get(g.id)) await this.rename(current);
             })
             .catch(() => {
               this.state.reasons.set(g.id, 'root-unavailable');

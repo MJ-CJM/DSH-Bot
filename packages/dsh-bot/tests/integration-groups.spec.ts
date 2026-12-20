@@ -1,6 +1,7 @@
 import { engines } from '../src/host/groups/engines.js';
 import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
 import { ForgetRunner } from '../src/host/memory/forget-runner.js';
+import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { need } from '../src/host/common/operations.js';
@@ -31,18 +32,40 @@ import { MemoryAdmission } from '../src/host/memory/admission.js';
 import { independentMemoryOwner } from '../src/host/memory/cleanup-scope.js';
 import { protectDataFlow } from '../src/host/data-flow/tool-guard.js';
 import { assertWorkerExecution, registerWorkerCapability } from '../src/host/groups/worker-capabilities.js';
+import { inspectSessionFile, moveSessionFile, wasSessionMoved } from '../src/host/registry/native-session-files.js';
+
+vi.mock('../src/host/registry/native-session-files.js', () => ({
+  inspectSessionFile: vi.fn(), moveSessionFile: vi.fn(), wasSessionMoved: vi.fn(),
+}));
+
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], verifyRoot = false) {
   const roots = new Map<string, AgentHandle>(); const persisted = new Map<string, AgentHandle>(); const sequence: string[] = [];
   const config = Config({ dataDir: f.root, seedExamples: false, groupRoundTimeoutMs: 1000, groupTaskTimeoutMs: 1000 });
   Object.assign(f.registry, { config, list: async () => [...f.bots.values()], status: async () => [...f.bots.keys()].map(id => ({ id, presetId: `bot-${id}`, preset: { state: 'ok' } })) });
-  const workspaces = new Map<string, { id: string; path: string; sessionIds: SessionId[]; attachSession(id: SessionId): Promise<void> }>();
+  const workspaces = new Map<string, { id: string; path: string; sessionIds: SessionId[];
+    attachSession(id: SessionId): Promise<void>; detachSession(id: SessionId): Promise<void> }>();
   const archivedSessionIds: SessionId[] = [];
+  const pinnedSessionIds: SessionId[] = [];
   const archiveSession = vi.fn(async (id: SessionId) => {
     if (!archivedSessionIds.includes(id)) archivedSessionIds.push(id);
   });
-  const workspaceRegistry = { archiveSession, archivedSessionIds, create: vi.fn(async (path: string) => {
+  const removeId = (ids: SessionId[], id: SessionId) => {
+    const i = ids.indexOf(id);
+    if (i >= 0) ids.splice(i, 1);
+  };
+  const unarchiveSession = vi.fn(async (id: SessionId) => removeId(archivedSessionIds, id));
+  const unpinSession = vi.fn(async (id: SessionId) => removeId(pinnedSessionIds, id));
+  const workspaceRegistry = { archiveSession, archivedSessionIds, pinnedSessionIds, unarchiveSession, unpinSession,
+    list: () => [...workspaces.values()], create: vi.fn(async (path: string) => {
     let workspace = workspaces.get(path);
-    if (!workspace) { workspace = { id: `workspace-${workspaces.size}`, path, sessionIds: [], async attachSession(id: SessionId) { if (!this.sessionIds.includes(id)) this.sessionIds.push(id); } }; workspaces.set(path, workspace); }
+    if (!workspace) {
+      workspace = {
+        id: 'workspace-' + workspaces.size, path, sessionIds: [],
+        async attachSession(id: SessionId) { if (!this.sessionIds.includes(id)) this.sessionIds.push(id); },
+        async detachSession(id: SessionId) { removeId(this.sessionIds, id); },
+      };
+      workspaces.set(path, workspace);
+    }
     return workspace;
   }) };
   f.ctx.provide('workspaceRegistry', workspaceRegistry as never);
@@ -52,7 +75,13 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   const create = vi.fn(async ({ sessionId, meta }: { sessionId: SessionId; meta?: { cwd?: string; agentPreset?: string } }) => {
     const session = Session.create(sessionId, undefined, { version: 4, id: sessionId, createdAt: Date.now(), isSeeded: false, ...meta });
     let activity = Promise.resolve();
-    const agent = { id: sessionId, session, ctx: f.ctx, inbox: { nextTurn: [], nextStep: [] }, whenIdle: vi.fn(() => activity),
+    let maintenance = false;
+    const agent = { id: sessionId, session, ctx: f.ctx, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, whenIdle: vi.fn(() => activity),
+      runMaintenance: vi.fn(async (work: (signal: AbortSignal) => Promise<unknown>) => {
+        if (maintenance || agent.status !== 'idle') throw new Error('active work');
+        maintenance = true;
+        try { return await work(new AbortController().signal); } finally { maintenance = false; }
+      }),
       followup: vi.fn((message: import('@deepseek-ai/dsh-llm').UserMessage) => {
         // Native lifecycle service double; real turn/blank/model behavior is verified by groups-workspace-profile.
         activity = (async () => {
@@ -73,20 +102,58 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
         void activity.catch(() => {});
       }),
     } as unknown as Agent;
-    const h = { agent, dispose: vi.fn(async () => { sequence.push('root-dispose'); roots.delete(sessionId); }) }; roots.set(sessionId, h); persisted.set(sessionId, h); return h;
+    const h = { agent, dispose: vi.fn(async () => {
+      if (maintenance) throw new Error('Disposing within maintenance would deadlock');
+      sequence.push('root-dispose'); roots.delete(sessionId);
+    }) };
+    roots.set(sessionId, h); persisted.set(sessionId, h); return h;
   });
   const resume = vi.fn(async ({ resumeSessionId }: { resumeSessionId: string }) => { const h = persisted.get(resumeSessionId); if (!h || roots.has(resumeSessionId)) throw new Error('ownership'); roots.set(resumeSessionId, h); return h; });
   // Child agents are only Session holders here: the runner reads their native turn/end failure.
   const children = new Map<string, Agent>();
   f.ctx.provide('agents', { get: (id: string) => roots.get(id)?.agent ?? children.get(id), create, resume } as unknown as typeof f.ctx.agents);
-  const flush = vi.fn(async () => true); f.ctx.provide('sessions', { flush, get: (id: string) => roots.get(id)?.agent.session } as unknown as typeof f.ctx.sessions);
+  const flush = vi.fn(async () => true); f.ctx.provide('sessions', {
+    flush, get: (id: string) => roots.get(id)?.agent.session, list: () => [...roots.values()].map(h => h.agent.session),
+  } as unknown as typeof f.ctx.sessions);
   const rename = vi.fn(async ({ title }: { title: string }) => ({ title, renamed: true }));
   f.ctx.provide('sessionController', { rename, projections: async () => ({ kind: 'sequenced', values: { agentPreset: GROUP_ROOT_PRESET } }) } as unknown as typeof f.ctx.sessionController);
+  // Keep live and stored sessions, write leases and moved logs distinct across
+  // actual domain restarts. File identity and rename use a separate test double.
+  const writers = new Set<string>(), moved = new Map<string, string>();
+  const snapshot = (id: string) => {
+    const session = persisted.get(id)?.agent.session;
+    if (!session) return;
+    const revision = createHash('sha256').update(JSON.stringify([session.header, session.snapshotEvents()])).digest('hex');
+    return { header: session.header, revision, sizeBytes: 512, formatStatus: 'current',
+      location: { kind: 'jsonl', path: join(f.root, 'sessions', '--synthetic--', id, 'session.v4.jsonl') } };
+  };
+  const stat = vi.fn(async (id: string) => snapshot(id));
+  const open = vi.fn(async (id: string, mode: 'read' | 'write') => {
+    const session = need(persisted.get(id)).agent.session;
+    if (mode === 'write') {
+      if (writers.has(id) || roots.has(id)) throw Object.assign(new Error('Owned'), { name: 'SessionAlreadyOwnedError' });
+      writers.add(id); sequence.push('write-lock');
+    }
+    return {
+      header: session.header,
+      read: async (offset: number, count: number) => ({ events: session.snapshotEvents().slice(offset, offset + count) }),
+      close: async () => { if (mode === 'write') { writers.delete(id); sequence.push('unlock'); } },
+    };
+  });
+  const inspect = vi.mocked(inspectSessionFile).mockReset().mockImplementation(async (_home, id, observed) => {
+    const actual = need(snapshot(id));
+    if (observed.header.id !== id || observed.revision !== actual.revision) throw new Error('Stale snapshot');
+    return actual.revision;
+  });
+  const move = vi.mocked(moveSessionFile).mockReset().mockImplementation(async (_home, id, observed, fingerprint) => {
+    if (!writers.has(id) || roots.has(id) || moved.has(id) || observed.header.id !== id ||
+        observed.revision !== fingerprint || snapshot(id)?.revision !== fingerprint) throw new Error('Unsafe move');
+    sequence.push('move'); persisted.delete(id); moved.set(id, fingerprint);
+  });
+  const wasMoved = vi.mocked(wasSessionMoved).mockReset().mockImplementation(async (_home, id, fingerprint) =>
+    !persisted.has(id) && moved.get(id) === fingerprint);
   if (verifyRoot) f.ctx.provide('sessionPersistence', {
-    stat: async (id: string) => { const header = persisted.get(id)?.agent.session.header; return header && { header }; },
-    open: async (id: string) => ({ read: async (offset: number, count: number) => ({
-      events: persisted.get(id)?.agent.session.snapshotEvents().slice(offset, offset + count) ?? [],
-    }), close: async () => {} }),
+    stat, open, list: async () => [...persisted.keys()].map(id => need(snapshot(id))),
   } as unknown as typeof f.ctx.sessionPersistence);
   let behavior: 'success' | 'hold' | 'partial' | 'throw' | 'quota' | 'quota-empty' = 'success';
   const calls: { preset: string; prompt: string; signal: AbortSignal }[] = [];
@@ -112,12 +179,19 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   const createGroup = (op = 'create-1') => groups.create({ operationId: op, name: 'Same name', members: [alpha, beta], mode: 'mention', historyConfirmed: true });
   const settle = async (g: GroupRecord) => { await vi.waitFor(async () => expect((await groups.view(groupKey(g))).turns.every(t => !['running', 'accepted'].includes(t.state))).toBe(true)); return groups.view(groupKey(g)); };
   return { get groups() { return groups; }, get domain() { return domain; }, createGroup, settle, calls, create, resume, flush, rename, roots, workspaces, archiveSession, archivedSessionIds, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
+    persisted, writers, moved, open, stat, inspect, move, wasMoved, pinnedSessionIds, unpinSession, unarchiveSession,
     async seedUncertain(turnId: string) {
       const t = domain.table('turns').get(turnId); if (!t) throw new Error();
       await domain.table('turns').put(t.id,{...t,state:'running'});
       for (const [id,d] of domain.table('deliveries').entries()) if (d.turnId === turnId) await domain.table('deliveries').put(id,{...d,state:'running'});
     },
-    async reopen() { await groups.close(); domain = await f.ctx.storageDomain.open(groupsDomain); groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start(); }, close: () => groups.close() };
+    async reopen(beforeStart?: () => Promise<unknown>) {
+      await groups.close();
+      await beforeStart?.();
+      domain = await f.ctx.storageDomain.open(groupsDomain);
+      groups = new Groups(f.ctx, f.registry, domain, () => {});
+      await groups.start();
+    }, close: () => groups.close() };
 }
 it.each(['cancel', 'stopMember', 'deadline'] as const)('releases a queued member on %s without waiting for another turn', action => withIntegrations(async f => {
   const s = await fixture(f), state = (s.groups as unknown as { state: GroupState }).state;
@@ -295,7 +369,7 @@ it('sets the effective directory on the existing root and rejects stale or archi
     expect(set).toHaveBeenCalledTimes(1);
   } finally { await s.close(); }
 }));
-it('deletes only the confirmed group generation and keeps native history and independent Bot identity', () => withIntegrations(async f => {
+it('moves only the confirmed cold root, preserving independent Bots and sibling group history on replay', () => withIntegrations(async f => {
   const s = await fixture(f, true);
   try {
     const g = await s.createGroup();
@@ -309,10 +383,23 @@ it('deletes only the confirmed group generation and keeps native history and ind
     const deliveries = (await s.groups.view(key)).deliveries;
     expect(deliveries.length).toBeGreaterThan(0);
     const archived = await s.groups.archive(key, current.revision);
+    expect(s.roots.has(g.rootSessionId)).toBe(false);
+    const stored = need(await s.stat(g.rootSessionId));
+    const sibling = need(await s.stat(other.rootSessionId));
     await expect(s.groups.deleteGroup(key, current.revision)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     await expect(s.groups.deleteGroup({ ...key, groupCreatedAt: 1 }, archived.revision)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect(s.move).not.toHaveBeenCalled();
     await expect(s.groups.deleteGroup(key, archived.revision)).resolves.toBe(true);
-    expect(s.archivedSessionIds).toEqual([g.rootSessionId]);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.archivedSessionIds).toEqual([]);
+    expect(s.resume).not.toHaveBeenCalled();
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), g.rootSessionId, stored, stored.revision);
+    expect(s.moved.get(g.rootSessionId)).toBe(stored.revision);
+    expect(await s.stat(g.rootSessionId)).toBeUndefined();
+    expect(await s.stat(other.rootSessionId)).toEqual(sibling);
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: true, native: { state: 'removed', fingerprint: stored.revision, cwd: g.cwd, sessionCreatedAt: stored.header.createdAt },
+    });
     expect([...f.bots.values()]).toEqual(originalBots);
     expect(s.domain.table('turns').get(turn.id)).toBeUndefined();
     for (const delivery of deliveries) expect(s.domain.table('deliveries').get(delivery.id)).toBeUndefined();
@@ -320,10 +407,164 @@ it('deletes only the confirmed group generation and keeps native history and ind
     await s.reopen();
     expect((await s.groups.list()).map(row => row.group.id)).toEqual([other.id]);
     await expect(s.groups.deleteGroup(key, archived.revision)).resolves.toBe(true);
+    expect(s.move).toHaveBeenCalledOnce();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.resume.mock.calls.every(([input]) => input.resumeSessionId === other.rootSessionId)).toBe(true);
     await expect(s.createGroup()).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     await expect(s.groups.open(key)).rejects.toMatchObject({ code: 'dsh-bot/not-found' });
     await expect(s.groups.view(key)).rejects.toMatchObject({ code: 'dsh-bot/not-found' });
     expect((await s.groups.view(groupKey(other))).members).toHaveLength(2);
+  } finally { await s.close(); }
+}));
+
+it('releases an owned hot root before locking, moves it once and detaches only that session without archiving', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup();
+    const id = g.rootSessionId as SessionId;
+    const root = need(s.roots.get(id));
+    const native = root.agent.session.snapshotEvents();
+    const before = need(await s.stat(id));
+    const workspace = need(s.workspaces.get(g.cwd));
+    const sibling = 'unrelated-session' as SessionId;
+    await workspace.attachSession(sibling);
+    const detach = vi.spyOn(workspace, 'detachSession');
+    s.pinnedSessionIds.push(sibling, id);
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).resolves.toBe(true);
+    expect(root.dispose).toHaveBeenCalledOnce();
+    expect(root.agent.runMaintenance).toHaveBeenCalledOnce();
+    expect(root.agent.session.snapshotEvents()).toEqual(native);
+    expect(s.sequence).toEqual(['root-dispose', 'write-lock', 'move', 'unlock']);
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), id, before, before.revision);
+    expect(s.writers.size).toBe(0);
+    expect(s.roots.has(id)).toBe(false);
+    expect(await s.stat(id)).toBeUndefined();
+    expect(detach).toHaveBeenCalledExactlyOnceWith(id);
+    expect(detach).toHaveBeenCalledAfter(s.move);
+    expect(workspace.sessionIds).toEqual([sibling]);
+    expect(s.unpinSession).toHaveBeenCalledExactlyOnceWith(id);
+    expect(s.pinnedSessionIds).toEqual([sibling]);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.archivedSessionIds).toEqual([]);
+  } finally { await s.close(); }
+}));
+
+it('waits for the native owner of a borrowed root and retries only on its actual disposal event', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup(), id = g.rootSessionId;
+    await s.reopen(() => s.resume({ resumeSessionId: id }));
+    const borrowed = need(s.roots.get(id));
+    vi.mocked(borrowed.dispose).mockClear();
+    const before = need(await s.stat(id));
+    await s.groups.deleteGroup(groupKey(g), g.revision);
+    expect(borrowed.dispose).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({ complete: false, native: { state: 'pending' } });
+    expect(s.domain.table('groups').get(g.id)).toBeUndefined();
+    const { session } = borrowed.agent;
+    await borrowed.dispose();
+    f.ctx.emit(scopeTarget(session, borrowed.agent), 'session/disposed', session);
+    await vi.waitFor(() => expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: true, native: { state: 'removed', fingerprint: before.revision },
+    }));
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), id, before, before.revision);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+  } finally { await s.close(); }
+}));
+
+it.each(['running', 'nextStep', 'nextTurn'] as const)('refuses %s work before releasing a hot root', reason => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup();
+    const root = need(s.roots.get(g.rootSessionId));
+    if (reason === 'running') Object.assign(root.agent, { status: 'running' });
+    else Object.assign(root.agent.inbox, { [reason]: [createUserMessage({ source: { kind: 'user' }, content: [] })] });
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).rejects.toMatchObject({ code: 'dsh-bot/busy' });
+    expect(root.dispose).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').size).toBe(0);
+  } finally { await s.close(); }
+}));
+
+it('persists the reviewed root after write contention and retries without a setup turn on restart', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup();
+    const id = g.rootSessionId as SessionId;
+    const before = need(await s.stat(id));
+    s.writers.add(id);
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
+    expect(s.open.mock.calls.some(([session, mode]) => session === id && mode === 'write')).toBe(true);
+    expect(s.move).not.toHaveBeenCalled();
+    expect(await s.stat(id)).toEqual(before);
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: false, native: { state: 'pending', fingerprint: before.revision, cwd: g.cwd, sessionCreatedAt: before.header.createdAt },
+    });
+    s.writers.delete(id);
+    await s.reopen();
+    expect(s.resume).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: true, native: { state: 'removed', fingerprint: before.revision },
+    });
+    expect(s.domain.table('groups').get(g.id)).toBeUndefined();
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), id, before, before.revision);
+    expect(s.writers.size).toBe(0);
+    expect(await s.stat(id)).toBeUndefined();
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).resolves.toBe(true);
+    expect(s.move).toHaveBeenCalledOnce();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+  } finally { await s.close(); }
+}));
+
+it('rejects a changed log before reacquiring the writer for an interrupted removal', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup(), id = g.rootSessionId;
+    const before = need(await s.stat(id));
+    s.writers.add(id);
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
+    s.writers.delete(id);
+    const session = need(s.persisted.get(id)).agent.session;
+    session.append('turn/start', { turn: 2 });
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } });
+    expect((await s.stat(id))?.revision).not.toBe(before.revision);
+    s.open.mockClear();
+    await s.reopen();
+    expect(s.open.mock.calls.some(([, mode]) => mode === 'write')).toBe(false);
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.resume).not.toHaveBeenCalled();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: false, native: { state: 'pending', fingerprint: before.revision },
+    });
+    expect(s.persisted.has(id)).toBe(true);
+  } finally { await s.close(); }
+}));
+
+it('requires matching recovery evidence when the source vanished before the receipt was updated', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup(), key = groupKey(g);
+    const archived = await s.groups.archive(key, g.revision);
+    const id = g.rootSessionId;
+    const before = need(await s.stat(id));
+    await s.domain.table('deletions').put(g.id, {
+      group: key, revision: archived.revision, rootSessionId: id, complete: false,
+      native: { state: 'pending', fingerprint: before.revision, cwd: g.cwd, sessionCreatedAt: before.header.createdAt },
+    });
+    s.persisted.delete(id);
+    await s.reopen();
+    expect(s.wasMoved).toHaveBeenCalledWith(expect.any(String), id, before.revision);
+    expect(s.domain.table('deletions').get(g.id)?.complete).toBe(false);
+    expect(s.domain.table('groups').get(g.id)).toEqual(archived);
+    s.moved.set(id, before.revision);
+    await s.reopen();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({ complete: true, native: { state: 'removed' } });
+    expect(s.domain.table('groups').get(g.id)).toBeUndefined();
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.archiveSession).not.toHaveBeenCalled();
   } finally { await s.close(); }
 }));
 
@@ -346,11 +587,12 @@ it('refuses active work, protected work and a root belonging to another group be
     const current = (await s.groups.view(key)).group;
     await expect(s.groups.deleteGroup(key, current.revision)).rejects.toMatchObject({ code: 'dsh-bot/busy' });
     expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
     expect(s.domain.table('deletions').size).toBe(0);
   } finally { await s.close(); }
 }));
 
-it('resumes a partial deletion without recreating the group and leaves an uncommitted native archive untouched', () => withIntegrations(async f => {
+it('resumes legacy partial deletion without upgrading old archives to native removal authority', () => withIntegrations(async f => {
   const s = await fixture(f, true);
   try {
     const g = await s.createGroup();
@@ -362,18 +604,29 @@ it('resumes a partial deletion without recreating the group and leaves an uncomm
     await s.reopen();
     expect(s.domain.table('deletions').get(g.id)?.complete).toBe(true);
     expect(s.domain.table('deletions').get(other.id)).toBeUndefined();
+    expect(s.persisted.has(g.rootSessionId)).toBe(true);
+    expect(s.archivedSessionIds).toEqual([g.rootSessionId]);
+    expect(s.move).not.toHaveBeenCalled();
     expect((await s.groups.list()).map(row => row.group.id)).toEqual([other.id]);
     expect((await s.groups.view(groupKey(other))).members).toHaveLength(2);
   } finally { await s.close(); }
 }));
 
-it('rejects an orphaned foreign root by its original native setup and recovers after native archive admission refuses', () => withIntegrations(async f => {
+it('honors native workspace activity and rejects an orphaned foreign root by its original native setup', () => withIntegrations(async f => {
   const s = await fixture(f, true);
   try {
     const g = await s.createGroup();
     const key = groupKey(g);
-    s.archiveSession.mockRejectedValueOnce(Object.assign(new Error(), { name: 'WorkspaceActiveSessionError' }));
+    const checked: string[] = [];
+    const off = f.ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
+      checked.push(sessionId);
+      return [...await next(), { kind: 'turn' as const }];
+    });
     await expect(s.groups.deleteGroup(key, g.revision)).rejects.toMatchObject({ code: 'dsh-bot/busy' });
+    await off();
+    expect(checked).toContain(g.rootSessionId);
+    expect(s.roots.has(g.rootSessionId)).toBe(true);
+    expect(s.move).not.toHaveBeenCalled();
     expect(s.domain.table('deletions').get(g.id)).toBeUndefined();
     expect((await s.groups.view(key)).members).toHaveLength(2);
     const archived = await s.groups.archive(key, g.revision);
@@ -383,7 +636,8 @@ it('rejects an orphaned foreign root by its original native setup and recovers a
     await table.delete(other.id);
     await table.put(g.id, { ...archived, rootSessionId: other.rootSessionId });
     await expect(s.groups.deleteGroup(key, archived.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
-    expect(s.archiveSession).toHaveBeenCalledTimes(1);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
     expect(s.archivedSessionIds).toEqual([]);
     expect(table.get(g.id)?.archived).toBe(true);
   } finally { await s.close(); }

@@ -4,6 +4,10 @@ import { effective, type Fact } from './temporal.js';
 
 export interface JudgedFact extends Fact { state: MemoryVersion['status']; supersededBy?: string }
 const trust = { candidate: 0, user_stated: 1, user_confirmed: 2 };
+export function pendingModelFact({ version, payload }: Fact): boolean {
+  return version.scope === 'private' && version.trust === 'candidate' && version.legacyKind === 'fact' &&
+    (version.provenance.channel === 'model' || payload.legacy?.source?.by === 'model');
+}
 export function factKey({ payload: p, version: v }: Fact): string | undefined {
   if (v.kind === 'user_event' || !p.subject?.trim() || !p.factKey?.trim()) return;
   return JSON.stringify([p.subject, p.factKey, Object.entries(p.qualifiers ?? {}).sort(([a], [b]) => a.localeCompare(b))]);
@@ -23,6 +27,13 @@ export function adjudicate(facts: readonly Fact[], at: number, bot?: BotKey, man
   for (const row of rows) {
     if (row.state !== 'active') continue;
     if (!effective(row.payload, at)) { row.state = 'expired'; continue; }
+    // A model can copy arbitrary quoted text into a private fact, including
+    // purported dates. Keep the original for review without treating the
+    // model's choice of kind (or a pin) as owner confirmation.
+    if (pendingModelFact(row)) {
+      row.state = 'proposed';
+      continue;
+    }
     const key = factKey(row);
     if (!key) {
       if (row.version.scope === 'shared' && row.version.trust === 'candidate') row.state = 'proposed';

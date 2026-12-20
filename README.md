@@ -10,7 +10,7 @@
 
 **下载与安装：** [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub 发布](https://github.com/MJ-CJM/DSH-Bot/releases) · [安装指南](#安装与兼容性)
 
-**版本：0.8.0（npm 包名 `dsh-botgroup`）。** 功能与验收范围见 [0.8.0 发布说明](docs/releases/v0.8.0.md)。[更新记录](CHANGELOG.md)。公开发布状态和下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 与 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准。
+**0.8.0 本地候选版尚未发布（npm 包名 `dsh-botgroup`）。** 功能与验收范围见 [0.8.0 发布说明](docs/releases/v0.8.0.md)。[更新记录](CHANGELOG.md)。公开发布状态和下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 与 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准。
 
 > **升级前先完整备份。** 尤其是准备使用 ACP 的用户，请先阅读下方的回退说明。
 
@@ -78,7 +78,9 @@
 
 **启用外部引擎**　默认关闭。请先备份 DSH 数据和自定义存储目录。进入 **Bots → 高级设置 → 执行引擎 → 开启外部执行引擎**。开关保存在当前 DSH 配置方案中，所有 Bot 共用。仅切换开关时会立即生效。关闭前请先结束运行中的外部任务，关闭后保留配置和历史。
 
-在「配置指引」中查看支持的 CLI 版本。安装或登录后点「重新检测」，也可在引擎详情中核对登录。程序检测不会发起模型请求。每个 Bot 都需要在单聊中单独选择引擎和授权。本机直连支持 Apple 芯片 Mac 和 DSH 子代理组件 0.3.0-rc.2、0.3.0-rc.3。程序、登录方式、模型和权限均通过检查后才能使用。外部服务可能收费。单聊只交接选定的历史和获准的资料。群聊另开线程，按授权附带工作指令，不自动读取私聊或私人记忆。
+在「配置指引」中查看支持的 CLI 版本。安装或登录后点「重新检测」，也可在引擎详情中核对登录。程序检测不会发起模型请求。每个 Bot 都需要在单聊中单独选择引擎和授权。本机直连限 Apple 芯片 Mac，支持的 DSH 子代理组件版本为 0.3.0-rc.2、0.3.0-rc.3 和 0.3.0-rc.4。程序、登录方式、模型和权限均通过检查后才能使用。外部服务可能收费。单聊只交接选定的历史和获准的资料。群聊另开线程，按授权附带工作指令，不自动读取私聊或私人记忆。
+
+**Antigravity** 仅接受文件权限符合要求、SHA-256 与收录值匹配的 `agy` 1.6.0 或 1.6.1。可在终端用 `agy login --status` 检查已有 Google 登录，未登录时运行 `agy login`。在引擎详情点「检测登录和模型」，CLI 会联网核验登录并读取可选模型和推理等级，不发送聊天内容。换号后请重新检测。已配置的 `GEMINI_API_KEY` 或 `DSH_BOT_ANTIGRAVITY_API_KEY` 优先于 Google 登录，请勿把密钥粘贴到聊天中。检测通过仍需另行确认推理权限和额度。该引擎用于单聊和普通群，不支持单次派工。
 
 **回退前请注意**　首次选用 ACP 会写入新版存储标记 `acp-fence`。旧版本可能无法打开新版数据。请先保留升级后的副本，再一起恢复升级前的插件、配置、会话和数据。不要删除标记或只覆盖插件。
 
@@ -96,6 +98,19 @@
 | 管理职责、所在群聊与记忆 | Bots → 我的 Bots → 单击对应 Bot 进入详情（行右点「对话」直达主聊）；在概览查看所在群聊与岗位并一键跳转，在设置与记忆页管理职责和记忆。 |
 | 管理群与协作分工 | Bots → 群聊 → 单击群行（或群会话顶部「管理群聊」／右侧「材料与详情」）。通过统一的「成员与分工 / 协作规则 / 活动 / 设置」原位编辑成员与本群岗位、管理群内直发权限、单次保存路由与协作章程，或使用团队配方／存入我的小镇。 |
 | 配置可选服务 | Bots 中的高级设置；日常任务继续在 Bot／群对话中处理。 |
+
+### 确认模型保存的事实
+
+模型保存的私有事实（`kind=fact`）即使置顶也会先进入待确认列表。在 Bot 的记忆设置里打开「私有候选与历史」，切换到候选页，选择「预览私有确认」。待确认项不随工作区导出，也不会复制到记忆图谱。核对正文、标签和置顶状态后，选择「仅为当前 Bot 确认」即可让它在回答时使用。跨 Bot 共享需要单独确认。
+
+### 删除 Bot 或普通群
+
+先停止执行或等任务结束，备份需要保留的数据。
+
+- 删除 Bot 时默认勾选「同时删除对应的 DSH 原生主会话」。只处理与当前 Bot 身份唯一绑定的主会话，不按名称匹配。取消勾选可保留会话。记忆和私有文件可以分别选择。
+- 「删除群聊」会一并移除该普通群的原生主会话，保留成员 Bot、私聊、私有记忆和工作子会话。想保留整个群时请选择「归档群聊」。
+
+会话通常会立即从列表移除。若 DSH 仍在占用，插件会在占用解除后或下次启动时复核。仅支持 macOS 和 Linux 上能核实归属的本地 JSONL v4 会话。无法核实时会保留数据。请在重启后复查群聊和原生会话列表。移出的会话保存在 DSH 数据目录下的 `dsh-bot-session-recovery`，其中可能含敏感内容。插件不会自动清空该目录，也不提供一键恢复。恢复副本仅包含主会话，无法还原整个 Bot 或群。
 
 ### 自动协作，结果回到原对话
 
@@ -159,9 +174,9 @@ Leader 可在阶段结束、成员失败或长时间无新活动时检查执行�
 
 | 范围 | 当前说明 |
 | --- | --- |
-| 本版本 | `0.8.0`；公开状态与可下载附件以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm](https://www.npmjs.com/package/dsh-botgroup) 为准。 |
-| 插件安装包 | `dsh-botgroup-0.8.0.tgz`；同一 Release 内的固定名 `dsh-bot.tgz` 为同字节别名。 |
-| 适配目标 | **DSH 0.3.0-rc.2**、官方 web-app 和一个 dsh-botgroup 产品包。实测组合见发布说明。 |
+| 本版本 | `0.8.0` 本地候选版，尚未发布。公开状态与可下载附件以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm](https://www.npmjs.com/package/dsh-botgroup) 为准。 |
+| 候选安装包 | `dsh-botgroup-0.8.0.tgz`。同版本的本机构建请按 SHA-256 区分。 |
+| 宿主组合 | 使用官方 web-app 和一份 dsh-botgroup。DSH 0.3.0-rc.2 开发版验证和 Desktop 0.3.0-rc.4 实测覆盖的功能不同，详见发布说明。 |
 | 宿主范围 | 清单声明 `>=0.2.1-rc.2 <0.3.0`，开发基线为 `0.2.1-rc.2`。安装器可能另行筛选预发布版，尚未声明支持 0.3.0 正式版及更高版本。 |
 
 新原生方案不要求替换官方 web-app、安装三项 Client 适配或选择 Bot 模式。此前精确绑定 rc.3 的 `dsh-bot-web-app` 属于旧交付：已启用旧适配的安装须先在副本中迁移为官方组合，保留最新设置和数据。不能同时选择官方与替代 web-app，也不能直接给旧适配添加新版豁免。
@@ -170,7 +185,7 @@ Leader 可在阶段结束、成员失败或长时间无新活动时检查执行�
 
 打开 [DSH 插件社区中的 DSH-Bot](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/)，查看插件介绍、下载入口与 npm 安装信息。安装前核对页面所示版本，并阅读对应 GitHub Release 的兼容说明。
 
-公开 npm 包名为 **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**；产品品牌、插件 ID 与数据目录仍为 DSH-Bot／`dsh-bot`。本版本对应的版本包为 `dsh-botgroup-0.8.0.tgz`。固定下载名 `dsh-bot.tgz` 指向实际 latest 发布的原包，下载后请核对版本。
+公开 npm 包名为 **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**；产品品牌、插件 ID 与数据目录仍为 DSH-Bot／`dsh-bot`。本地候选包名为 `dsh-botgroup-0.8.0.tgz`。固定下载名 `dsh-bot.tgz` 指向实际 latest 发布的原包，下载后请核对版本。
 
 打开对应 [Release](https://github.com/MJ-CJM/DSH-Bot/releases)，阅读它自己的兼容说明，下载插件 tgz 和同一 Release 的校验文件。macOS 校验示例：
 
@@ -192,7 +207,9 @@ shasum -a 256 -c dsh-bot.tgz.sha256
 
 安装包校验方法和升级验证范围以 [0.8.0 发布说明](docs/releases/v0.8.0.md) 为准。
 
-真实付费模型的专业质量、外部账号认证、外部 IM 收发及未来宿主自动适配未由这些检查证明。任务依赖本地 Host 运行；当前不提供云端常驻、系统退出后的持续执行或系统／手机推送。不确定的执行结果不会自动重放。
+在 Apple 芯片 Mac 的 DSH Desktop 0.3.0-rc.4 上，已分别删除同名测试 Bot 的空白主会话和普通测试群的原生主会话，重启后核对了恢复副本。同名原 Bot 保留。另一次本机构建核验了 `agy` 1.6.1 的 Google 登录、模型列表和推理等级，未发送消息。
+
+这些检查未验证本候选包的真实推理、额度、付费模型质量、外部 IM 收发、Windows 或其他未测宿主组合。任务依赖本地 Host 运行；当前不提供云端常驻、系统退出后的持续执行或系统／手机推送。不确定的执行结果不会自动重放。
 
 ## 更新与反馈
 

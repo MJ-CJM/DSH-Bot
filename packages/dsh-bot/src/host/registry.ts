@@ -30,7 +30,7 @@ import {
 } from '../shared/schema.js';
 import { DshBotError, parseInput } from './errors.js';
 import { HomeCleanupRecovery, HomeRemovalReview, isManagedWorkspacePath, isManagedWorkspacePathSync, resolveUserCwd } from './home.js';
-import { capturePrivateWorkspace, finalizePrivateHomeRemoval } from './registry/private-workspace.js';
+import { capturePrivateWorkspace, cleanupDeletedPrivateWorkspace, finalizePrivateHomeRemoval } from './registry/private-workspace.js';
 import { BotMemoryService } from './memory/service.js';
 import type { ActivityListResult, ActivitySession } from '../shared/activity.js';
 import { activitySessionIdSchema } from '../shared/activity.js';
@@ -747,9 +747,12 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   @Remote('delete')
   async remove(id: string, options?: BotRemoveOptions): Promise<void> {
     const owner = this.ctx.invocation?.peer.principal.kind === 'owner';
-    return this.enqueue(async () => {
+    const fields = parseInput(botRemoveOptionsSchema, options ?? {});
+    const mains = fields.deleteSession ? this.mainSessions : undefined;
+    if (fields.deleteSession && (!owner || !mains))
+      throw new DshBotError('bot/session-removal-blocked', 'A ready owner session is required');
+    const remove = () => this.enqueue(async () => {
       const key = parseInput(botIdSchema, id);
-      const fields = parseInput(botRemoveOptionsSchema, options ?? {});
       if (fields.reviewedHome && !owner) throw new Error('Owner access required');
       const removedBot = this.stores.bots.get(key);
       if ((fields.expectedCreatedAt !== undefined && fields.expectedCreatedAt !== removedBot.createdAt)
@@ -768,11 +771,15 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
         throw new DshBotError('bot/home-removal-blocked',
           'Cannot verify the private directory for removal. Keep the directory to delete the Bot.', { cause });
       }) : undefined;
-      const privateHomePath = removeHome?.path;
+      const mainId = mains?.boundSessionId(key, removedBot.createdAt);
+      const privateHomePath = removeHome?.path ?? (mainId ? await this.homes.existingDirectory(key).catch(() => undefined) : undefined);
       const privateWorkspace = await capturePrivateWorkspace(this.ctx.get('workspaceRegistry'), privateHomePath);
-      if (fields.deleteMemories) await this.stores.memories.removeByBot(key);
-      if (this.memoryKernel) await retireShard(this.memoryKernel, { botId: key, botCreatedAt: removedBot.createdAt });
-      await this.transition(key, undefined, () => this.stores.bots.remove(key, fields));
+      const commit = async () => {
+        if (fields.deleteMemories) await this.stores.memories.removeByBot(key);
+        if (this.memoryKernel) await retireShard(this.memoryKernel, { botId: key, botCreatedAt: removedBot.createdAt });
+        await this.transition(key, undefined, () => this.stores.bots.remove(key, fields));
+      };
+      const failed = mains ? await mains.removals.run(removedBot, commit) : await commit();
       this.unsavedRoles.delete(key);
       this.changed(key, 'remove');
       try {
@@ -783,14 +790,20 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
           privateHomePath,
           privateWorkspace,
         });
+        if (!failed && !removeHome && mainId && privateWorkspace)
+          await cleanupDeletedPrivateWorkspace(this.ctx.get('workspaceRegistry'), privateHomePath, privateWorkspace);
       } catch (error) {
         throw new RemoteError(
           'bot/home-cleanup-failed',
           'Bot was deleted, but its private home cleanup failed; its remaining private files may need manual cleanup',
-          owner && error instanceof HomeCleanupRecovery ? { recoveryPath: error.path } : {},
+          { ...(owner && error instanceof HomeCleanupRecovery && { recoveryPath: error.path }),
+            ...(failed && { sessionCleanupFailed: true }) },
           { cause: error },
         );
       }
+      if (failed) throw new DshBotError('bot/session-cleanup-failed', 'Bot removed but session cleanup is incomplete');
     }, true);
+    // MainSessions.open/find already take the main queue before the registry queue.
+    return mains ? mains.serializeRemoval(remove) : remove();
   }
 }

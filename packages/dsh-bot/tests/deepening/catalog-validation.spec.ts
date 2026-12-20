@@ -16,8 +16,9 @@ describe('M1 failure catalog validates frozen coverage, schema and OPEN inventor
     expect(summary.inventory.candidates).toBe(310);
     expect(summary.historyCases).toBeGreaterThanOrEqual(12);
     expect(summary.fixedHistoryRegressions).toBe(7);
-    expect(summary.sharedReproductions).toBe(6);
-    expect(summary.expectedFailures).toBe(3);
+    expect(summary.sharedReproductions).toBe(8);
+    expect(summary.expectedFailures).toBe(0);
+    expect(summary.openContracts).toEqual([]);
     expect(summary.runtimeReceiptsChecked).toBe(false);
   });
 
@@ -66,12 +67,12 @@ describe('M1 failure catalog validates frozen coverage, schema and OPEN inventor
     await expect(validateBundle(bundle)).rejects.toThrow('Invalid exclusion');
   });
 
-  it('rejects stale hashes and hiding an OPEN requirement', async () => {
+  it('rejects stale hashes and inconsistent OPEN inventories', async () => {
     const bundle = await loadBundle();
     bundle.manifest.inputSha256 = '0'.repeat(64);
     await expect(validateBundle(bundle)).rejects.toThrow('digest');
     const other = await loadBundle();
-    other.manifest.openContracts.pop();
+    other.manifest.openContracts.push('S07');
     await expect(validateBundle(other)).rejects.toThrow('OPEN contract');
   });
 

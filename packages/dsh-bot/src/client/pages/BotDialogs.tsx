@@ -44,6 +44,8 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
     toast,
     sessions,
     setCountAttempt,
+    deleteSession,
+    setDeleteSession,
     deleteMemories,
     setDeleteMemories,
     deleteHome,
@@ -66,7 +68,11 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
   function confirmDelete(removeHome: boolean, reviewedHome?: string) {
     if (!deleting || deleteDisabled) return;
     void perform(
-      () => onDelete(deleting.id, deleteMemories, removeHome, { createdAt: deleting.createdAt, updatedAt: deleting.updatedAt }, reviewedHome),
+      () => onDelete(deleting.id, {
+        deleteSession, deleteMemories, deleteHome: removeHome,
+        expectedCreatedAt: deleting.createdAt, expectedUpdatedAt: deleting.updatedAt,
+        ...(reviewedHome && { reviewedHome }),
+      }),
       'errors.delete',
       deleteMemories ? 'delete.success' : 'delete.keptSuccess',
     ).catch(() => {});
@@ -119,8 +125,13 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             {deletingRunning && <p role="alert" className={styles.warning}>{deletionText('delete.running')}</p>}
             {model.pageRestart.bots && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
             <p>{deletionText('delete.tasks')}</p>
-            <p className={styles.warning}>{t('delete.history')}</p>
             <p className={styles.warning}>{t('manage.deleteImpact')}</p>
+            <Checkbox checked={deleteSession} disabled={busy} onChange={checked => {
+              setDeleteSession(checked);
+              if (dialog.sessionBlocked) setDialog({ ...dialog, sessionBlocked: false });
+            }} label={t('delete.session')} />
+            {dialog.sessionBlocked && <p role="alert" className={styles.error}>{t('delete.sessionRemovalBlocked')}</p>}
+            <p className={styles.warning}>{t(deleteSession ? 'delete.sessionWarning' : 'delete.history')}</p>
             {memoryCount.count !== undefined ? (
               <p>{t('delete.memoryCount', { count: memoryCount.count })}</p>
             ) : memoryCount.failed ? (

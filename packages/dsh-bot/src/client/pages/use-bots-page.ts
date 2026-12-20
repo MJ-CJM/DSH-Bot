@@ -94,6 +94,7 @@ export function useBotsPage({
   const ready = !snapshot.error && !snapshot.loading && selected?.status?.preset.state === 'ok';
   const [memoryCount, setMemoryCount] = useState<{ count?: number; failed?: boolean; code?: string }>({});
   const [countAttempt, setCountAttempt] = useState(0);
+  const [deleteSession, setDeleteSession] = useState(true);
   const [deleteMemories, setDeleteMemories] = useState(true);
   const [deleteHome, setDeleteHome] = useState(false);
   const [dialog, setDialog] = useState<Dialog | undefined>(() => {
@@ -287,16 +288,25 @@ export function useBotsPage({
         const deleteCode = errorKey === 'errors.delete' && typeof error === 'object' && error !== null && 'code' in error
           ? error.code : undefined;
         const details = deleteCode && error && typeof error === 'object' && 'details' in error ? error.details : undefined;
-        if (deleteCode === 'bot/home-cleanup-failed') {
+        if (deleteCode === 'bot/session-cleanup-failed') {
+          setShowDetail(false);
+          setDialog(undefined);
+          setToast({ text: t('delete.sessionCleanupFailed'), error: true });
+        } else if (dialog?.kind === 'delete' && deleteCode === 'bot/session-removal-blocked') {
+          setDialog(current => current === dialog ? { ...dialog, sessionBlocked: true } : current);
+        } else if (deleteCode === 'bot/home-cleanup-failed') {
           const recovery = absoluteDirectorySchema.safeParse(details && typeof details === 'object' && 'recoveryPath' in details ? details.recoveryPath : undefined);
           setDialog(undefined);
-          setToast({ text: t('delete.homeCleanupFailed'), error: true, recoveryPath: recovery.success ? recovery.data : undefined });
+          const both = details && typeof details === 'object' && 'sessionCleanupFailed' in details && details.sessionCleanupFailed === true;
+          const text = [t('delete.homeCleanupFailed'), ...(both ? [t('delete.sessionCleanupFailed')] : [])].join(' ');
+          setToast({ text, error: true, recoveryPath: recovery.success ? recovery.data : undefined });
         } else if (dialog?.kind === 'delete' && (deleteCode === 'bot/home-removal-blocked' || deleteCode === 'bot/home-removal-review')) {
           const review = homeRemovalReviewSchema.safeParse(deleteCode === 'bot/home-removal-review' ? details : undefined);
           const homeReview = review.success ? review.data : 'blocked';
-          setDialog(current => current === dialog ? { ...dialog, homeReview } : current);
+          setDialog(current => current === dialog ? { ...dialog, sessionBlocked: false, homeReview } : current);
         } else {
-          if (dialog?.kind === 'delete' && dialog.homeReview) setDialog(current => current === dialog ? { ...dialog, homeReview: undefined } : current);
+          if (dialog?.kind === 'delete' && (dialog.homeReview || dialog.sessionBlocked))
+            setDialog(current => current === dialog ? { kind: 'delete', bot: dialog.bot } : current);
           setToast({ text: `${t(errorKey)} ${detail(error)}`.trim(), error: true });
         }
       }
@@ -351,6 +361,7 @@ export function useBotsPage({
     setDialog(next);
     setToast(undefined);
     if (next.kind === 'delete') {
+      setDeleteSession(true);
       setDeleteMemories(true);
       setDeleteHome(false);
     }
@@ -411,6 +422,8 @@ export function useBotsPage({
     ready,
     memoryCount,
     setCountAttempt,
+    deleteSession,
+    setDeleteSession,
     deleteMemories,
     setDeleteMemories,
     deleteHome,

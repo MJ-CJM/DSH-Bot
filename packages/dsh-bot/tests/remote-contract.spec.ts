@@ -73,6 +73,8 @@ describe('single-source Remote contract', () => {
     new RemoteError('bot/home-removal-review', 'Review the private directory before deleting it.',
       { path: '/profile/dsh-bot/bots/test-bot/home', token: 'a'.repeat(64) }),
     new RemoteError('bot/home-cleanup-failed', 'Cleanup incomplete', { recoveryPath: '/profile/retained-files' }),
+    new DshBotError('bot/session-removal-blocked', 'Cannot remove the native main session.'),
+    new DshBotError('bot/session-cleanup-failed', 'Bot deleted, session cleanup incomplete.'),
   ])('preserves $code details through the published Connection JSON response parser', async error => {
     const ctx = new Context();
     let omitDetails = false;
@@ -310,12 +312,12 @@ describe('single-source Remote contract', () => {
       .toEqual({ id: 'test-bot', newId: 'clone-bot' });
     expect(input('delete', { id: 'test-bot' })).toEqual({ id: 'test-bot' });
     expect(input('delete', { id: 'test-bot', options: {} }))
-      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: false } });
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: false, deleteSession: false } });
     expect(input('delete', { id: 'test-bot', options: { deleteHome: true } }))
-      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: true } });
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: true, deleteSession: false } });
     const reviewed = { reviewedHome: 'a'.repeat(64), deleteHome: true, expectedCreatedAt: 123, expectedUpdatedAt: 456 };
     expect(input('delete', { id: 'test-bot', options: reviewed }))
-      .toEqual({ id: 'test-bot', options: { deleteMemories: true, ...reviewed } });
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteSession: false, ...reviewed } });
     for (const override of [{ deleteHome: false }, { expectedCreatedAt: undefined }, { expectedUpdatedAt: undefined }, { reviewedHome: 'typo' }]) {
       expect(() => input('delete', { id: 'test-bot', options: { ...reviewed, ...override } })).toThrow();
     }
@@ -325,6 +327,25 @@ describe('single-source Remote contract', () => {
     expect(() => input('update', { id: 'test-bot', patch: { id: 'other' } })).toThrow();
     expect(() => input('duplicate', { id: 'test-bot' })).toThrow();
     expect(() => input('delete', { id: 'test-bot', options: { deleteMemories: 'yes' } })).toThrow();
+  });
+  it('requires both reviewed Bot timestamps for native main session removal on Client and Host', () => {
+    const id = 'test-bot';
+    const client = TYPERT_REMOTE.methods['dshBot/delete']?.input({ strict: true }).create();
+    const codec = TYPERT.invocations.find(entry => entry.namespace === 'dshBot' && entry.method === 'delete')?.parameters[1]?.codec;
+    if (!client || codec?.mode !== 'strict') throw new Error('Missing Bot deletion codec');
+    const host = codec.create();
+    const options = { deleteSession: true, deleteMemories: false, expectedCreatedAt: 123, expectedUpdatedAt: 456 };
+    const parsed = client.parse({ id, options });
+    expect(parsed).toEqual({ id, options: { ...options, deleteHome: false } });
+    expect(host.parse(JSON.parse(JSON.stringify(parsed)).options)).toEqual({ ...options, deleteHome: false });
+    expect(host.parse({ deleteSession: false })).toEqual({ deleteSession: false, deleteMemories: true, deleteHome: false });
+    for (const invalid of [
+      { deleteSession: true }, { ...options, expectedCreatedAt: undefined }, { ...options, expectedUpdatedAt: undefined },
+      { ...options, deleteSession: 'true' }, { ...options, sessionId: 'unrelated' },
+    ]) {
+      expect(() => client.parse({ id, options: invalid })).toThrow();
+      expect(() => host.parse(invalid)).toThrow();
+    }
   });
   it('preserves explicit optional-field clears through strict Client codec, JSON and Host codec', () => {
     const descriptor = TYPERT_REMOTE.methods['dshBot/update'];

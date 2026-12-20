@@ -233,7 +233,7 @@ describe('bot_manage through published ToolRuntime, approval audit and JSON-back
     registry, create, execute, disk, presets }) => {
     const owner = create();
     ctx.on('approval/request', async () => 'allowed-once');
-    await registry.create({ id: 'alpha', name: 'Alpha' });
+    const alpha = await registry.create({ id: 'alpha', name: 'Alpha' });
     const before = await disk();
     const calls = [...presets.calls];
     const invalid: unknown[] = [
@@ -246,6 +246,8 @@ describe('bot_manage through published ToolRuntime, approval audit and JSON-back
       { action: 'update', id: 'alpha', input: { id: 'beta' } }, { action: 'update', id: 'alpha', input: { memory: { enabled: 'yes' } } },
       { action: 'delete' }, { action: 'delete', id: 'alpha', input: { deleteMemories: 'false' } },
       { action: 'delete', id: 'alpha', input: { deleteHome: true } },
+      { action: 'delete', id: 'alpha', input: { deleteSession: true, expectedCreatedAt: alpha.createdAt, expectedUpdatedAt: alpha.updatedAt } },
+      { action: 'delete', id: 'alpha', input: { deleteSession: false } },
       { action: 'delete', id: 'alpha', input: { reviewedHome: 'a'.repeat(64), expectedCreatedAt: 1, expectedUpdatedAt: 1 } },
       { action: 'delete', id: 'alpha', input: { name: 'Wrong action input' } },
     ];

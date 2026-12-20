@@ -6,9 +6,7 @@ import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/cli
 import { capabilityRequest } from '../../src/shared/capabilities-contract.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
-import additions from '../../../../docs/implementation/workspace-delete-locales.json';
 import { bot, button, click, field, mountClient } from './helpers.js';
-Object.assign(en.ui, additions.en); Object.assign(zh.ui, additions.zh);
 const mounted: Awaited<ReturnType<typeof mountClient>>[] = [];
 async function mount(...args: Parameters<typeof mountClient>) { const app = await mountClient(...args); mounted.push(app); return app; }
 afterEach(async () => { for (const app of mounted.splice(0)) await app.dispose(); });
@@ -27,7 +25,11 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(detail, `${t['card.more']} Alpha Bot`));
     await click(button(detail, t['actions.delete']));
     let dialog = app.container.querySelector('dialog') as HTMLDialogElement;
-    expect(dialog.textContent).toContain(additions[language]['delete.workspaceRetained']);
+    expect(dialog.textContent).toContain(t['delete.workspaceRetained']);
+    expect(dialog.textContent).toContain(t['manage.deleteImpact']);
+    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(true);
+    expect(dialog.textContent).toContain(t['delete.sessionWarning']);
+    expect(dialog.textContent).not.toContain(t['delete.history']);
     expect(app.remote.methods.delete).not.toHaveBeenCalled();
     await click(button(dialog, t['actions.cancel']));
     expect(app.container.querySelector('dialog')).toBeNull();
@@ -37,7 +39,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(detail, `${t['card.more']} Alpha Bot`)); await click(button(detail, t['actions.delete'])); dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     await click(field(dialog, t['delete.memories'])); await click(field(dialog, t['delete.home']));
     await click(button(dialog, t['actions.delete']));
-    expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', { deleteMemories: false, deleteHome: true, expectedCreatedAt: 13, expectedUpdatedAt: 29 });
+    expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', { deleteSession: true, deleteMemories: false, deleteHome: true, expectedCreatedAt: 13, expectedUpdatedAt: 29 });
     expect(app.container.querySelector('li > [data-bot-id="beta-bot"]')).not.toBeNull();
     expect(app.createSession).not.toHaveBeenCalled();
   });
@@ -69,6 +71,54 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(dialog, t['actions.cancel']));
     expect(app.remote.methods.delete).not.toHaveBeenCalled();
   });
+  it.each(['en', 'zh'] as const)('allows keeping a blocked main session without changing memory or file choices (%s)', async language => {
+    const t = language === 'en' ? en.ui : zh.ui;
+    const record = { ...bot(), createdAt: 13, updatedAt: 29 };
+    const app = await mount([record], language);
+    await click(button(app.container, `${t['card.more']} Alpha Bot`));
+    await click(button(app.container, t['actions.delete']));
+    const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    await click(field(dialog, t['delete.memories']));
+    await click(field(dialog, t['delete.home']));
+    app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error: new RemoteError('bot/session-removal-blocked', 'Raw refusal', {}) });
+    await click(button(dialog, t['actions.delete']));
+    const expected = { deleteMemories: false, deleteHome: true, expectedCreatedAt: 13, expectedUpdatedAt: 29 };
+    expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith(record.id, { ...expected, deleteSession: true });
+    expect(dialog.isConnected).toBe(true);
+    expect(dialog.querySelector('[role=alert]')?.textContent).toBe(t['delete.sessionRemovalBlocked']);
+    expect(Array.from(app.container.querySelectorAll('[role=alert]')).filter(el => el.textContent?.includes(t['delete.sessionRemovalBlocked']))).toHaveLength(1);
+    expect(app.container.textContent).not.toContain('Raw refusal');
+    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(true);
+    await click(field(dialog, t['delete.session']));
+    expect(dialog.textContent).not.toContain(t['delete.sessionRemovalBlocked']);
+    expect(dialog.textContent).not.toContain(t['delete.sessionWarning']);
+    expect(dialog.textContent).toContain(t['delete.history']);
+    await click(button(dialog, t['actions.delete']));
+    expect(app.remote.methods.delete).toHaveBeenCalledTimes(2);
+    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(record.id, { ...expected, deleteSession: false });
+    expect(app.container.querySelector('dialog')).toBeNull();
+    expect(app.container.textContent).toContain(t['delete.keptSuccess']);
+  });
+  it.each(['en', 'zh'] as const)('refreshes the catalog and reports incomplete native cleanup after the Bot is gone (%s)', async language => {
+    const t = language === 'en' ? en.ui : zh.ui;
+    const app = await mount([bot()], language);
+    await click(button(app.container, `${t['card.more']} Alpha Bot`));
+    await click(button(app.container, t['actions.delete']));
+    const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    app.remote.methods.delete.mockImplementationOnce(async id => {
+      app.remote.data.records = app.remote.data.records.filter(record => record.id !== id);
+      return { ok: false, error: new RemoteError('bot/session-cleanup-failed', 'Raw cleanup failure', {}) };
+    });
+    await click(button(dialog, t['actions.delete']));
+    expect(app.remote.methods.delete).toHaveBeenCalledOnce();
+    expect(app.remote.methods.list).toHaveBeenCalledTimes(2);
+    expect(app.container.querySelector('dialog')).toBeNull();
+    expect(app.container.querySelector('[data-directory-id="alpha-bot"]')).toBeNull();
+    expect(app.container.querySelector('[role=alert]')?.textContent).toContain(t['delete.sessionCleanupFailed']);
+    expect(app.container.textContent).not.toContain('Raw cleanup failure');
+    expect(app.container.textContent).not.toContain(t['delete.success']);
+    expect(app.container.textContent).not.toContain(t['errors.delete']);
+  });
   it('retains confirmation and chosen options on a Host conflict, displays the failure inside the dialog, and retries', async () => {
     const app = await mount([bot()]); await click(button(app.container, `${en.ui['card.more']} Alpha Bot`)); await click(button(app.container, en.ui['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
@@ -95,7 +145,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(field(dialog, t['delete.home']));
     app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error });
     await click(button(dialog, t['actions.delete']));
-    const expected = { deleteMemories, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
+    const expected = { deleteSession: true, deleteMemories, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith(record.id, { ...expected, deleteHome: true });
     expect(dialog.querySelector('[role=alert]')?.textContent).toBe(t['delete.homeRemovalBlocked']);
     expect(dialog.textContent).not.toContain(t['delete.confirmHomeAndDelete']);
@@ -117,7 +167,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(field(dialog, t['delete.memories']));
     await click(field(dialog, t['delete.home']));
     await click(button(dialog, t['actions.delete']));
-    const expected = { deleteMemories: false, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
+    const expected = { deleteSession: true, deleteMemories: false, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith(record.id, { ...expected, deleteHome: true });
     const notice = dialog.querySelector('[role=alert]');
     expect(notice?.textContent).toContain(t['delete.reviewHome']);
@@ -149,7 +199,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(field(dialog, t['delete.home']));
     expect(dialog.textContent).not.toContain(t['delete.confirmHomeAndDelete']);
     await click(button(dialog, t['actions.delete']));
-    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(beta.id, { deleteHome: true, deleteMemories: true,
+    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(beta.id, { deleteSession: true, deleteHome: true, deleteMemories: true,
       expectedCreatedAt: beta.createdAt, expectedUpdatedAt: beta.updatedAt });
   });
   it.each([
@@ -162,12 +212,14 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(field(dialog, t['delete.home']));
     app.remote.methods.delete.mockImplementationOnce(async id => {
       app.remote.data.records = app.remote.data.records.filter(record => record.id !== id);
-      return { ok: false, error: new RemoteError('bot/home-cleanup-failed', 'Synthetic owned-home failure', { recoveryPath }) };
+      return { ok: false, error: new RemoteError('bot/home-cleanup-failed', 'Synthetic owned-home failure',
+        { recoveryPath, ...(locale === 'zh' && { sessionCleanupFailed: true }) }) };
     });
     await click(button(dialog, t['actions.delete']));
     expect(app.container.querySelector('dialog')).toBeNull(); expect(app.container.querySelector('[data-bot-detail]')).toBeNull();
     const alert = app.container.querySelector('[role="alert"]');
     expect(alert?.textContent).toContain(t['delete.homeCleanupFailed']);
+    expect(alert?.textContent?.includes(t['delete.sessionCleanupFailed'])).toEqual(locale === 'zh');
     expect(app.container.textContent).not.toContain(t['errors.delete']);
     if (recoveryPath?.startsWith('/')) {
       expect(alert?.textContent).toContain(t['delete.homeRecoveryPath']);
@@ -183,17 +235,21 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await refreshBots(app);
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     expect(button(dialog, en.ui['actions.delete']).disabled).toBe(true);
-    expect(dialog.textContent).toContain(additions.en['delete.changed']); expect(app.remote.methods.delete).not.toHaveBeenCalled();
+    expect(dialog.textContent).toContain(en.ui['delete.changed']); expect(app.remote.methods.delete).not.toHaveBeenCalled();
   });
-  it('blocks deletion of a known running main until it stops and retains the existing conversation', async () => {
+  it('blocks deletion of a known running main until it stops and honors an explicit choice to keep the session', async () => {
     const running = summary(true);
     const app = await mount([bot()], 'en', remote => { remote.data.sessionRows = [running]; }, {}, undefined, false, { ids: [running.id], byId: { [running.id]: running } });
     await click(button(app.container, `${en.ui['card.more']} Alpha Bot`)); await click(button(app.container, en.ui['actions.delete'])); let dialog = app.container.querySelector('dialog') as HTMLDialogElement;
-    expect(button(dialog, en.ui['actions.delete']).disabled).toBe(true); expect(dialog.textContent).toContain(additions.en['delete.running']);
+    await click(field(dialog, en.ui['delete.session']));
+    expect(button(dialog, en.ui['actions.delete']).disabled).toBe(true); expect(dialog.textContent).toContain(en.ui['delete.running']);
     await app.setSessions({ ids: [running.id], byId: { [running.id]: summary(false) } });
     dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     expect(button(dialog, en.ui['actions.delete']).disabled).toBe(false);
     await click(button(dialog, en.ui['actions.delete']));
-    expect(app.remote.methods.delete).toHaveBeenCalledOnce(); expect(app.openSession).not.toHaveBeenCalled();
+    expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', {
+      deleteSession: false, deleteHome: false, deleteMemories: true, expectedCreatedAt: 1, expectedUpdatedAt: 1,
+    });
+    expect(app.openSession).not.toHaveBeenCalled();
   });
 });

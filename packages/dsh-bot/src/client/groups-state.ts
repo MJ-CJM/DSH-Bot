@@ -62,7 +62,7 @@ export interface GroupActions {
   memberEdits?: Map<string, MemberEditPending>;
   readMemberProfile?(bot: BotRecord): Promise<BotRecord>;
   canAddBot?(bot: BotRecord): boolean;
-  /** Keep the originating directory visible if archiving its native session closed the panel. */
+  /** Keep the originating directory visible if removing its native session closed the panel. */
   returnAfterDeletion?(group: GroupKey, rootSessionId: string, section: 'groups' | 'recent'): void;
   followUp?: import('./proactive/follow-up-state.js').FollowUpSource;
   reply(sessionId: string, message: GroupView['messages'][number]): void;

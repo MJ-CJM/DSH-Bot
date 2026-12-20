@@ -20,6 +20,7 @@ import { OperationError } from './common/operations.js';
 import { DshBotError } from './errors.js';
 import { blankBotPreparation, getBotBinding } from './bot-context.js';
 import { assertBotRoute } from './common/model-routes.js';
+import { NativeSessionRemoval } from './registry/native-session-removal.js';
 
 const bindingSchema = z.strictObject({ botId: z.string(), botCreatedAt: z.number(), sessionId: z.string(),
   writableDirectory: z.object({ path: z.string(), sessionCreatedAt: z.number(), directorySeq: z.number() }).optional(),
@@ -34,8 +35,10 @@ export interface MainSession {
 }
 const keyOf = (bot: BotRecord) => JSON.stringify([bot.id, bot.createdAt]);
 
-/** Select a main by identity metadata. Never copy, delete or replay a conversation. */
+/** Normal resolution only selects by identity. Destructive actions require
+ * the separate, owner-authorized registry removal path. */
 export class MainSessions {
+  readonly removals: NativeSessionRemoval;
   private domain!: Domain<typeof mainSessionDomain>;
   private tail: Promise<unknown> = Promise.resolve();
   private stopped = false;
@@ -293,12 +296,30 @@ export class MainSessions {
   constructor(
     private readonly ctx: Context,
     private readonly bots: DshBotRegistry,
-  ) {}
+  ) {
+    this.removals = new NativeSessionRemoval(ctx, bots, owner => {
+      const table = this.domain.table('bindings');
+      const key = JSON.stringify([owner.botId, owner.botCreatedAt]);
+      const row = table.get(key);
+      if (!row) return;
+      if (!sameBot(row, owner) || [...table.entries()].some(([k, r]) => k !== key && r.sessionId === row.sessionId))
+        throw new Error('Ambiguous Bot session binding');
+      return row.sessionId;
+    }, (id, bot) => this.eligible(id, bot, true));
+  }
+  serializeRemoval<T>(work: () => Promise<T>) { return this.serialize(work); }
   async start() {
     await this.ctx.effect(async () => {
       this.domain = await this.ctx.storageDomain.open(mainSessionDomain);
+      try { await this.removals.start(); }
+      catch (error) { await this.domain.close(); throw error; }
       return () => this.close();
     }, 'dsh-bot: main session store');
+    this.ctx.effect(() => this.ctx.on('session/disposed', session => {
+      if (this.stopped) return;
+      void this.serialize(() => this.removals.retryReleased(session.id))
+        .catch(() => this.ctx.logger.warn('[dsh-bot] deferred session removal requires a restart or review'));
+    }, { global: true }), 'dsh-bot: retry committed native session removal after release');
     this.off = this.ctx.effect(
       () =>
         this.ctx.on('session/event', (session, event) => {
@@ -351,6 +372,7 @@ export class MainSessions {
       return;
     const session = this.ctx.sessions.get(id as SessionId);
     let selected: unknown;
+    let coldTitle: unknown;
     if (session) selected = this.ctx.get('sessionProjections')?.snapshot(session).values.agentPreset;
     else {
       if (typeof this.ctx.sessionController.projections !== 'function')
@@ -359,10 +381,11 @@ export class MainSessions {
       if (projection?.kind !== 'sequenced')
         throw new DshBotError('bot/unavailable', 'Current session identity is unconfirmed');
       selected = projection.values.agentPreset;
+      coldTitle = projection.values.title;
     }
-    return { meta, preset: selected ?? meta.agentPreset };
+    return { meta, preset: selected ?? meta.agentPreset, coldTitle };
   }
-  private async eligible(id: string, bot: BotRecord, persisted = false): Promise<boolean> {
+  private async eligible(id: string, bot: BotRecord, persisted = false, observeTitle = false): Promise<boolean> {
     const identity = await this.identity(id, bot);
     if (identity?.preset !== `${this.bots.config.presetIdPrefix}${bot.id}`) return false;
     const live = this.ctx.agents.get(id as SessionId);
@@ -377,6 +400,10 @@ export class MainSessions {
       if (!persisted) return false;
       return true;
     }
+    // A native rename resumes the Agent and takes a writer lease, even if
+    // the title is already correct. A directory refresh must not do this.
+    if (observeTitle && identity.coldTitle === bot.name)
+      this.pinned.set(id, { botId: bot.id, name: bot.name, title: bot.name });
     return true;
   }
   private async restoreBlankDefault(id: string, bot: BotRecord, afterRestore?: () => Promise<void>): Promise<boolean> {
@@ -482,7 +509,7 @@ export class MainSessions {
     const table = this.domain.table('bindings');
     const saved = table.get(key);
     let binding = saved;
-    if (binding && !(await this.eligible(binding.sessionId, bot, true)) &&
+    if (binding && !(await this.eligible(binding.sessionId, bot, true, !create)) &&
       !(create && expectedBotCreatedAt !== undefined && await this.restoreBlankDefault(binding.sessionId, bot))) {
       // Keep the durable pointer for explicit recovery and narrow native UI
       // guards. Opening it must not silently mint a different conversation.
@@ -692,6 +719,8 @@ export class MainSessions {
       this.naming.clear();
       this.repairs.clear();
       this.joinChecked.clear();
+      try { await this.removals.close(); }
+      catch (error) { errors.push(error); }
       try {
         await this.domain?.close();
       } catch (error) {

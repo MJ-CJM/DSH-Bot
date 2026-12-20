@@ -11,6 +11,7 @@ import { memoryVersionSchema } from '../../src/shared/memory-v2.js';
 import { Config } from '../../src/host/registry-config.js';
 import { command, v2Fixture } from './v2-fixtures.js';
 import type { Commit } from '../../src/host/memory/op-log.js';
+import { clearReceipts, fixed } from './contract-fixtures.js';
 
 function automatic(f: Awaited<ReturnType<typeof v2Fixture>>, botId = 'alpha', birth = 1) {
   const input = command(f), base = input.versions[0]; if (!base) throw new Error('Missing version');
@@ -22,6 +23,67 @@ function automatic(f: Awaited<ReturnType<typeof v2Fixture>>, botId = 'alpha', bi
   return { ...input, kind: 'accept' as const, versions: [version] };
 }
 describe('I38 atomic persistent double quota (synthetic accounting, no automatic authority)', () => {
+  it('S07 rejects uncharged replay under a different operation when the quota is zero', async () => {
+    await clearReceipts(['S07']);
+    const f = await v2Fixture();
+    try {
+      const owner = { botId: 'alpha', botCreatedAt: 1 };
+      const quota = new AutoShareQuota(f.kernel);
+      await quota.configure({ enabled: false, botDaily: 0, domainDaily: 0, timeZone: 'UTC' });
+      const privateOp = command(f);
+      await f.kernel.commit(privateOp);
+      const proposed = automatic(f);
+      const seq = f.kernel.seq;
+      const policyOp = [...f.kernel.domain.table('ops').entries()].find(([, op]) => op.kind === 'policy');
+      if (!policyOp) throw new Error('Missing policy operation');
+      for (const id of [policyOp[0], privateOp.opId]) {
+        await expect(quota.commit(id, owner, f.kernel.policyRevision, () => proposed)).rejects.toThrow('reused');
+      }
+      expect(f.kernel.seq).toBe(seq);
+      expect(f.kernel.domain.table('ops').get(proposed.opId)).toBeUndefined();
+      expect(f.kernel.snapshot.quota.size).toBe(0);
+      expect([...f.kernel.snapshot.versions.values()].every(row => row.scope === 'private')).toBe(true);
+      const count = () => [...f.kernel.snapshot.versions.values()].filter(row => row.scope === 'shared').length;
+      const after = count();
+      // Reconstruct the old replay branch on this isolated kernel after verifying
+      // the fixed path. It copied a missing charge onto an unrelated acceptance.
+      const old = f.kernel.domain.table('ops').get(privateOp.opId);
+      if (!old || old.quotaCharge) throw new Error('Missing uncharged operation');
+      await f.kernel.transact(() => ({ ...proposed, owner, quotaCharge: old.quotaCharge }));
+      expect(f.kernel.snapshot.quota.size).toBe(0);
+      await fixed('S07', count(), after, 0);
+    } finally { await f.close(); }
+  });
+  it('binds a prior charge to one operation and owner, allowing only exact retries after a cold policy change', async () => {
+    const f = await v2Fixture();
+    try {
+      const owner = { botId: 'alpha', botCreatedAt: 1 };
+      const quota = new AutoShareQuota(f.kernel);
+      await quota.configure({ enabled: true, botDaily: 5, domainDaily: 20, timeZone: 'UTC' });
+      const revision = f.kernel.policyRevision;
+      const original = automatic(f);
+      const receipt = await quota.commit(original.opId, owner, revision, () => original);
+      const unrelated = automatic(f);
+      const before = f.kernel.seq;
+      await expect(quota.commit(original.opId, owner, revision, () => unrelated)).rejects.toThrow('reused');
+      await expect(quota.commit(original.opId, { ...owner, botCreatedAt: 99 }, revision, () => original)).rejects.toThrow('reused');
+      await expect(quota.commit(original.opId, owner, revision, () => ({ ...original, owner: { ...owner, botCreatedAt: 99 } })))
+        .rejects.toThrow('reused');
+      await expect(quota.commit(original.opId, owner, revision, () => ({ ...original, kind: 'propose' })))
+        .rejects.toThrow('one shared accept');
+      expect(f.kernel.domain.table('ops').get(unrelated.opId)).toBeUndefined();
+      expect(f.kernel.seq).toBe(before);
+      expect(f.kernel.snapshot.quota.size).toBe(1);
+      await quota.configure({ ...quota.policy, enabled: false });
+      await f.reopen();
+      const cold = new AutoShareQuota(f.kernel);
+      const seq = f.kernel.seq;
+      expect(cold.policy.enabled).toBe(false);
+      await expect(cold.commit(original.opId, owner, revision, () => structuredClone(original))).resolves.toEqual(receipt);
+      expect(f.kernel.seq).toBe(seq);
+      expect(f.kernel.snapshot.quota.size).toBe(1);
+    } finally { await f.close(); }
+  });
   it('admits 5/100 concurrent attempts, counts across cold recovery and Bot birthday changes, and deduplicates opId', async () => {
     const f = await v2Fixture();
     try {

@@ -165,6 +165,14 @@ export class MemoryForgetting {
           isManagedProjection(kernel, id, receipt.versionIds, nativeVersions)) continue;
       known.add(id);
     }
+    // Retain lineage and receipts above. Only skip a proven removed main
+    // that is still absent from both the native inventory and live agents.
+    const removed = this.registry.mainSessions?.removals;
+    if (query && removed) for (const id of mainIds) {
+      if (!corpus.some(row => row.header.id === id) && !agents.some(a => a.session.id === id) &&
+          !this.ctx.get('agents')?.get(SessionId(id)) && !this.ctx.get('sessions')?.get(SessionId(id)) && removed.isRemoved(id))
+        known.delete(id);
+    }
     const sessionIds = [...known].sort();
     const roots = await this.roots(), graph = this.ctx.get('dshBotReferenceMemory');
     const copies = graph ? await graph.forgetInventory() : undefined;

@@ -10,7 +10,7 @@ English · [中文](README.md)
 
 **Download and install:** [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [Installation guide](#installation-and-compatibility)
 
-**Version: 0.8.0 (npm package: `dsh-botgroup`).** See the [0.8.0 release notes](docs/releases/v0.8.0.md) for features and verification scope. [Changelog](CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
+**0.8.0 is an unpublished local candidate (npm package `dsh-botgroup`).** See the [0.8.0 release notes](docs/releases/v0.8.0.md) for features and verification scope. [Changelog](CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
 
 > **Back up the full profile before upgrading.** Read the rollback guidance below before using ACP.
 
@@ -61,7 +61,9 @@ In 0.8.0 you can choose an engine per Bot and continue, stop or review usage in 
 
 **Enable external engines** (off by default). Back up DSH data and custom storage locations. Go to **Bots → Advanced settings → Execution engine → Enable external engines**. DSH saves the switch in your active profile for all Bots. Switching alone takes effect immediately. Finish active external tasks before disabling. Settings and history are retained.
 
-Open **Setup guide** for verified CLI versions. After installation or sign-in, choose **Detect again**. You can check login from the engine details. Detection makes no model requests. Select and authorize the engine separately in each Bot chat. Direct local integration supports Apple silicon Macs with DSH subagent 0.3.0-rc.2 or 0.3.0-rc.3. Availability depends on the verified program, login method, model and permissions. Providers may charge for usage. Private chats pass the history and materials you approve. Groups use separate threads with optional work instructions and do not automatically receive private conversations or memories.
+Open **Setup guide** for verified CLI versions. After installation or sign-in, choose **Detect again**. You can check login from the engine details. Detection makes no model requests. Select and authorize the engine separately in each Bot chat. Direct local integration requires an Apple silicon Mac with DSH subagent 0.3.0-rc.2, 0.3.0-rc.3 or 0.3.0-rc.4. Availability depends on the verified program, login method, model and permissions. Providers may charge for usage. Private chats pass the history and materials you approve. Groups use separate threads with optional work instructions and do not automatically receive private conversations or memories.
+
+**Antigravity** accepts only `agy` 1.6.0 or 1.6.1 binaries that pass file permission checks and match a recorded SHA-256 digest. Run `agy login --status` in a terminal to check your existing Google sign-in. If signed out, run `agy login`. In the engine details, choose **Check sign-in and models**. The CLI goes online to verify sign-in and list models and reasoning levels without sending chat content. Check again after switching accounts. A configured `GEMINI_API_KEY` or `DSH_BOT_ANTIGRAVITY_API_KEY` takes precedence over Google sign-in. Keep keys out of chat. This check does not verify inference access or quota. Antigravity supports private and ordinary group chats. One-off dispatch is unavailable.
 
 **Before rolling back**, keep a copy of the upgraded data. First use of an ACP engine writes an `acp-fence` marker that older builds may reject. Restore the previous plugin, settings, sessions and data together from the same backup. Never delete the marker or replace only the plugin.
 
@@ -79,6 +81,19 @@ Open **Setup guide** for verified CLI versions. After installation or sign-in, c
 | Manage roles, groups and memory | Bots → My Bots → select a Bot for its details (or select Chat on the row to open its chat), inspect Groups & roles in Overview, and manage its persona and saved memories. |
 | Manage groups and collaboration | Bots → Groups → select a group row (or Manage group / right-side Materials and details in chat). Use the unified Members & roles, Collaboration rules, Activity and Settings tabs to edit members and per-group roles inline, manage direct reply permissions, save routing and playbooks in one step, or use Team recipes and Save Team to My Town. |
 | Configure optional services | Advanced settings in Bots. Continue everyday tasks in the Bot/group conversation. |
+
+### Review a fact saved by a model
+
+When the model saves a private memory with `kind=fact`, it stays under review, even when pinned. Open **Private candidates & history** in the Bot’s memory settings and switch to the candidates tab. Choose **Review privately** to check the text, tags and pin status before confirming for this Bot only. Workspace exports and memory graph copies omit these facts until confirmation. Sharing with other Bots requires a separate decision.
+
+### Delete a Bot or an ordinary group
+
+Stop active work or wait for it to finish. Back up any data you want to keep.
+
+- **Also delete this Bot’s native DSH main session** is selected by default. Only the session uniquely bound to that Bot’s identity is eligible. Names are never used to find a match. Clear the checkbox to keep the session. Memory and private files have separate controls.
+- **Delete group** also removes the ordinary group’s native main session. Member Bots, private chats, private memories and work subsessions remain. Choose **Archive group** to keep the entire group.
+
+The session normally disappears from the list immediately. If DSH still holds it open, the plugin checks again on release or at the next startup. Removal requires a local JSONL v4 session with verifiable ownership on macOS or Linux. Unverified data stays in place. Recheck the group and native session lists after restarting. The plugin moves the session to `dsh-bot-session-recovery` under the DSH data directory. Protect this potentially sensitive copy. There is no automatic purge or one-click restore. The copy contains only the main session and cannot restore the entire Bot or group.
 
 ### Automatic collaboration, results in the original chat
 
@@ -142,9 +157,9 @@ The leader can review completed stages, failures and inactivity, then dispatch m
 
 | Scope | Current status |
 | --- | --- |
-| This version | `0.8.0`; check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm](https://www.npmjs.com/package/dsh-botgroup) for publication status and available assets. |
-| Plugin archive | `dsh-botgroup-0.8.0.tgz`; `dsh-bot.tgz` within the same Release is a byte-identical alias. |
-| Target host | **DSH 0.3.0-rc.2** with the official web-app and one copy of dsh-botgroup. See the release notes for the combinations tested. |
+| This version | `0.8.0` is an unpublished local candidate. Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm](https://www.npmjs.com/package/dsh-botgroup) for publication status and available assets. |
+| Candidate archive | `dsh-botgroup-0.8.0.tgz`. Use SHA-256 to tell local builds of the same version apart. |
+| Host setup | Use the official web-app with one copy of dsh-botgroup. The DSH 0.3.0-rc.2 development checks and Desktop 0.3.0-rc.4 checks covered different features. See the release notes for details. |
 | Host range | Manifest: `>=0.2.1-rc.2 <0.3.0`. Development baseline: `0.2.1-rc.2`. A prerelease may be filtered by the installer. No claim of support for 0.3.0 stable or later. |
 
 The native design needs no replacement web-app, three-Client adapter package or Bot-mode switch. The previous rc.3-specific `dsh-bot-web-app` belongs to the older delivery. Active legacy installations must be migrated to the official composition in a staged copy, retaining current settings and data. Never select both web-app bundles or exempt the old adapter for an unreviewed host version.
@@ -153,7 +168,7 @@ The native design needs no replacement web-app, three-Client adapter package or 
 
 Open [DSH-Bot in the DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) for the plugin listing, download entry and npm installation information. Check the version shown there against the matching GitHub Release before installing.
 
-The public npm package is **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**. The DSH-Bot product brand, plugin ID and data directory remain DSH-Bot/`dsh-bot`. The archive for this version is `dsh-botgroup-0.8.0.tgz`. The fixed download name `dsh-bot.tgz` points to the actual latest release archive; check the version after downloading.
+The public npm package is **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**. The DSH-Bot product brand, plugin ID and data directory remain DSH-Bot/`dsh-bot`. The local candidate archive is `dsh-botgroup-0.8.0.tgz`. The fixed download name `dsh-bot.tgz` points to the actual latest release archive; check the version after downloading.
 
 Open the relevant [Release](https://github.com/MJ-CJM/DSH-Bot/releases), read its compatibility notes, and download the plugin tgz and checksum file from that same release. On macOS, for example:
 
@@ -175,7 +190,9 @@ Before upgrading, back up the original profile and complete data and keep the st
 
 See the [0.8.0 release notes](docs/releases/v0.8.0.md) for archive verification instructions and upgrade coverage.
 
-These checks do not establish real paid-model quality, external account authentication, external IM messaging or automatic compatibility with future hosts. Tasks need a running local Host. Cloud hosting, execution after system exit, and system/mobile push are not provided. Uncertain execution outcomes are not automatically replayed.
+On an Apple silicon Mac running DSH Desktop 0.3.0-rc.4, separate checks removed the empty main session of a duplicate test Bot and the native main session of an ordinary test group. Both recovery copies were verified after restart. The original Bot with the same name remained. A separate local build verified Google sign-in, the model list and reasoning levels with `agy` 1.6.1 without sending a message.
+
+These checks do not verify live inference or quota for this candidate, paid-model quality, external IM messaging, Windows compatibility or other untested host combinations. Tasks need a running local Host. Cloud hosting, execution after system exit, and system/mobile push are not provided. Uncertain execution outcomes are not automatically replayed.
 
 ## Updates and feedback
 

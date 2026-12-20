@@ -172,15 +172,17 @@ export class BotMemoryService {
     return this.run(() => this.store.countByBot(this.botId), signal);
   }
 
-  /** Read all pins plus the latest unpinned records in a single queue slot.
+  /** Read copyable pins plus the latest copyable unpinned records in a single queue slot.
+   * Import conflict detection needs the entire inventory, including pending items.
    * Synchronous cursor reads keep every page in the same point-in-time snapshot.
    */
-  async snapshot(injectLimit: number): Promise<MemoryRecord[]> {
-    return this.withSnapshot(injectLimit, async (rows) => rows);
+  async snapshot(injectLimit: number, purpose: 'inventory' | 'copy' = 'copy'): Promise<MemoryRecord[]> {
+    return this.withSnapshot(injectLimit, async (rows) => rows, purpose);
   }
 
   /** Hold the existing registry write queue while verifying and committing a copy receipt. */
-  async withSnapshot<T>(injectLimit: number, consume: (rows: MemoryRecord[]) => Promise<T>): Promise<T> {
+  async withSnapshot<T>(injectLimit: number, consume: (rows: MemoryRecord[]) => Promise<T>,
+    purpose: 'inventory' | 'copy' = 'copy'): Promise<T> {
     const limit = parseInput(injectLimitSchema, injectLimit);
     return this.run(() => {
       const collect = (pinned: boolean, count: number): MemoryRecord[] => {
@@ -188,7 +190,7 @@ export class BotMemoryService {
         let before: MemoryCursor | undefined;
         while (records.length < count) {
           const pageSize = Math.min(MEMORY_LIST_MAX_LIMIT, count - records.length);
-          const page = this.store.listByBot(this.botId, { pinned, limit: pageSize, before });
+          const page = this.store.listByBot(this.botId, { pinned, limit: pageSize, before }, purpose);
           records.push(...page);
           const last = page.at(-1);
           if (page.length < pageSize || !last) break;

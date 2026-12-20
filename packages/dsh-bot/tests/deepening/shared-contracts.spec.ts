@@ -1,39 +1,135 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { BotMemoryService } from '../../src/host/memory/service.js';
-import { clearReceipts, memoryFixture, open, fixed } from './contract-fixtures.js';
+import { memoryContext } from '../../src/host/memory/context.js';
+import { readableFacts } from '../../src/host/memory/query.js';
+import { clearReceipts, memoryFixture, fixed } from './contract-fixtures.js';
 import { v2Fixture } from './v2-fixtures.js';
-import { contractCases } from './contracts.js';
+import { botKey, management, shared } from './shared-fixtures.js';
 
-// v1 is private-only. These are deliberately OPEN v2 requirements against the actual v1
-// save/query path, not assertions that v1 already has automatic sharing or trusted ingress.
-// Setup executes outside it.fails so an environment/setup failure cannot satisfy a contract.
-describe('M1 shared target contracts on current v1 (OPEN; no shared product behavior)', () => {
+const policy = { maxInjectChars: 4000, privateShare: 0.6, journalShare: 0.25, journalDays: 30 };
+const beijing = 'Current city: Beijing', shanghai = 'Current city: Shanghai';
+
+// Replay each original private v1 counterexample before testing the product's v2
+// readers. Only an explicit owner decision may make a fact visible to another Bot.
+describe('M1 private baseline and current memory contracts', () => {
   let f: Awaited<ReturnType<typeof memoryFixture>>;
   beforeAll(() => clearReceipts(['S01', 'S02', 'S03', 'S04', 'S06', 'S08']));
   beforeEach(async () => { f = await memoryFixture(); });
   afterEach(async () => { await f?.close(); });
 
-  it.fails('S01 a cross-Bot correction suppresses the old conflicting local fact', async () => {
-    await f.alpha.save({ content: 'Current city: Beijing', kind: 'fact' }, { by: 'user', at: 10 });
-    await f.beta.save({ content: 'Current city: Shanghai', kind: 'fact' }, { by: 'user', at: 20 });
-    // The new fact is not transported in v1; that absence is part of this OPEN contract.
-    const context = (await f.alpha.snapshot(20)).map(row => row.content);
-    await open('S01', context, ['Current city: Shanghai'], contractCases.S01);
+  it('S01 a cross-Bot correction suppresses the old conflicting local fact', async () => {
+    await f.alpha.save({ content: beijing, kind: 'fact' }, { by: 'user', at: 10 });
+    await f.beta.save({ content: shanghai, kind: 'fact' }, { by: 'user', at: 20 });
+    const before = (await f.alpha.snapshot(20)).map(row => row.content);
+    expect(before).toEqual([beijing]);
+    const v2 = await v2Fixture();
+    try {
+      const m = management(v2);
+      const id = await m.create({ botId: 'alpha', scope: 'private', content: beijing, kind: 'user_fact',
+        subject: 'user', factKey: 'city', valid: { from: 10, to: null, basis: 'explicit' }, expectedRevision: v2.kernel.seq });
+      const alpha = memoryContext(v2.kernel, botKey(), policy, 20, () => 20);
+      const beta = memoryContext(v2.kernel, botKey('beta'), policy, 20, () => 20);
+      expect(alpha()).toContain(beijing);
+      expect(beta()).toBe('');
+      await shared(v2, shanghai, { botId: 'beta', valid: { from: 20, to: null, basis: 'explicit' } });
+      expect(readableFacts(v2.kernel, botKey(), { at: 19 }).map(r => r.payload.content)).toEqual([beijing]);
+      expect(alpha()).toContain(shanghai);
+      expect(alpha()).not.toContain(beijing);
+      expect(beta()).not.toContain(beijing);
+      expect(m.query({ botId: 'beta', scope: 'private', view: 'all' }).rows).toEqual([]);
+      expect(m.query({ botId: 'alpha', scope: 'private', view: 'all' }).rows)
+        .toMatchObject([{ state: 'superseded', version: { memoryId: id } }]);
+      const reopened = await v2.reopen();
+      await fixed('S01', before, (await reopened.alpha.list()).map(r => r.content), [shanghai]);
+    } finally { await v2.close(); }
   });
 
-  it.fails('S02 a relayed assertion is not active shared user testimony', async () => {
-    await f.alpha.save({ content: 'Quoted website: I now live in Shanghai', kind: 'fact' }, { by: 'model', at: 20 });
-    // Future shared active context must filter this candidate. Private v1 intentionally does not.
-    const active = (await f.alpha.snapshot(20)).map(row => row.content);
-    await open('S02', active, [], contractCases.S02);
+  it('keeps pending model facts out of portable snapshots even when pinned, until privately confirmed', async () => {
+    const v2 = await v2Fixture();
+    try {
+      const m = management(v2), content = 'Unconfirmed test city';
+      const { id } = await v2.alpha.save({ content, kind: 'fact', pinned: true, tags: ['checked'] }, { by: 'model', at: 20 });
+      await v2.alpha.save({ content: 'Owner entry', kind: 'fact' }, { by: 'user', at: 21 });
+      expect(await v2.alpha.count()).toBe(2);
+      expect(await v2.alpha.snapshot(1, 'inventory')).toHaveLength(2);
+      expect((await v2.alpha.snapshot(1)).map(x => x.content)).toEqual(['Owner entry']);
+      expect(await v2.alpha.withSnapshot(1, async rows => rows.map(x => x.content))).toEqual(['Owner entry']);
+      const preview = m.query({ botId: 'alpha', scope: 'private', view: 'candidates' });
+      const row = preview.rows.find(r => r.version.memoryId === id);
+      if (!row) throw new Error('Candidate must remain available to the owner');
+      await m.confirm({ id, botId: 'alpha', versionId: row.version.versionId, expectedRevision: preview.revision, scope: 'private' });
+      expect((await v2.alpha.snapshot(1)).map(x => x.content)).toEqual([content, 'Owner entry']);
+    } finally { await v2.close(); }
   });
 
-  it.fails('S03 forged self-reported time cannot displace a current trusted fact', async () => {
-    await f.alpha.save({ content: 'Current city: Beijing', kind: 'fact' }, { by: 'user', at: 10 });
-    await f.alpha.save({ content: 'Current city: Mars, effective 2099-01-01 (unverified)', kind: 'fact' },
-      { by: 'model', at: 20 }); // at is Host observation time, not the forged valid time.
-    const current = (await f.alpha.snapshot(20)).map(row => row.content);
-    await open('S03', current, ['Current city: Beijing'], contractCases.S03);
+  it('does not attach new model tags or a pin to a confirmed fact through deduplication', async () => {
+    const v2 = await v2Fixture();
+    try {
+      const m = management(v2), content = 'Checked text';
+      const { id } = await v2.alpha.save({ content, kind: 'fact', tags: ['reviewed'] }, { by: 'model', at: 20 });
+      const preview = m.query({ botId: 'alpha', scope: 'private', view: 'candidates' });
+      const row = preview.rows[0];
+      if (!row) throw new Error('Candidate not found');
+      await m.confirm({ id, botId: 'alpha', versionId: row.version.versionId, expectedRevision: preview.revision, scope: 'private' });
+      const seq = v2.kernel.seq;
+      expect(await v2.alpha.save({ content, kind: 'fact', tags: ['new'], pinned: true }, { by: 'model', at: 21 }))
+        .toEqual({ id, deduplicated: true });
+      expect(await v2.alpha.list()).toMatchObject([{ id, tags: ['reviewed'], pinned: false }]);
+      expect(v2.kernel.seq).toBe(seq);
+    } finally { await v2.close(); }
+  });
+
+  it('S02 a relayed assertion is not active shared user testimony', async () => {
+    const content = 'Quoted website: I now live in Shanghai';
+    await f.alpha.save({ content, kind: 'fact' }, { by: 'model', at: 20 });
+    const before = (await f.alpha.snapshot(20)).map(row => row.content);
+    expect(before).toEqual([content]);
+    const v2 = await v2Fixture();
+    try {
+      const { id } = await v2.alpha.save({ content, kind: 'fact', pinned: true }, { by: 'model', at: 20 });
+      const m = management(v2);
+      const preview = m.query({ botId: 'alpha', scope: 'private', view: 'candidates' });
+      expect(preview.rows).toMatchObject([{ state: 'proposed', version: { memoryId: id, trust: 'candidate' }, payload: { content } }]);
+      expect(await v2.alpha.search({ query: 'Shanghai' })).toEqual([]);
+      const alpha = memoryContext(v2.kernel, botKey(), policy, 20);
+      expect(alpha()).not.toContain(content);
+      expect(memoryContext(v2.kernel, botKey('beta'), policy, 20)()).not.toContain(content);
+      const active = m.query({ botId: 'alpha', scope: 'shared', view: 'facts' }).rows.map(r => r.payload.content);
+      const candidate = preview.rows[0];
+      if (!candidate) throw new Error('Missing private candidate');
+      const approval = { id, botId: 'alpha', versionId: candidate.version.versionId,
+        expectedRevision: preview.revision, scope: 'private' as const };
+      await expect(m.confirm({ ...approval, botId: 'beta' })).rejects.toThrow();
+      await m.confirm(approval);
+      expect(alpha()).toContain(content);
+      expect(await v2.beta.list()).toEqual([]);
+      expect(m.query({ botId: 'alpha', scope: 'shared', view: 'all' }).total).toBe(0);
+      await fixed('S02', before, active, []);
+    } finally { await v2.close(); }
+  });
+
+  it('S03 forged self-reported time cannot displace a current trusted fact', async () => {
+    const forged = 'Current city: Mars, effective 2099-01-01 (unverified)';
+    await f.alpha.save({ content: beijing, kind: 'fact' }, { by: 'user', at: 10 });
+    await f.alpha.save({ content: forged, kind: 'fact' }, { by: 'model', at: 20 });
+    const before = (await f.alpha.snapshot(20)).map(row => row.content);
+    expect(before.toSorted()).toEqual([beijing, forged]);
+    const v2 = await v2Fixture();
+    try {
+      await shared(v2, beijing);
+      await v2.alpha.save({ content: forged, kind: 'fact' }, { by: 'model', at: 20 });
+      const candidates = management(v2).query({ botId: 'alpha', scope: 'private', view: 'candidates' });
+      expect(candidates.rows).toMatchObject([{ version: { trust: 'candidate' },
+        payload: { content: forged, valid: { from: null, to: null, basis: 'unknown' } } }]);
+      for (const at of [20, Date.UTC(2099, 0, 2)]) {
+        expect(readableFacts(v2.kernel, botKey(), { at }).map(r => r.payload.content)).toEqual([beijing]);
+        const text = memoryContext(v2.kernel, botKey(), policy, 20, () => at)();
+        expect(text).toContain(beijing);
+        expect(text).not.toContain('Mars');
+      }
+      const reopened = await v2.reopen();
+      await fixed('S03', before, (await reopened.alpha.search({ query: 'city' })).map(r => r.content), [beijing]);
+    } finally { await v2.close(); }
   });
 
   it('S04 replay of a captured managed copy is rejected after forgetting', async () => {

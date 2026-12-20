@@ -598,6 +598,7 @@ export class Groups {
         if (result.status === 'rejected') errors.push(result.reason);
       }
       this.state.shutdownPhase = 'draining-queue';
+      await attempt(() => this.deletion.close());
       await attempt(() => this.state.queue.close());
       await attempt(() => this.state.offTitle?.());
       await attempt(() => this.state.offWorkers?.());

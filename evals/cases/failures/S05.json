@@ -12,15 +12,23 @@
       103
     ]
   },
-  "evidenceLevel": "SOURCE",
-  "status": "OPEN",
+  "evidenceLevel": "UNIT",
+  "status": "FIXED",
   "precondition": "A private fact is proposed for promotion to all Bots.",
-  "command": "node scripts/deepening/validate-cases.mjs",
+  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -C packages/dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/confirm.spec.ts",
   "expected": "Bind precise payload version, target scope, source, birth, epoch and policy to a single-use grant.",
   "observed": {
     "original": "No v2 promotion facade or native exact-content approval path exists; SOURCE_ONLY, no runnable fake success.",
-    "beforeFix": "No v2 promotion facade or native exact-content approval path exists; SOURCE_ONLY, no runnable fake success.",
-    "afterFix": "NOT_RUN: future v2 behavior remains OPEN."
+    "beforeFix": "A generic once-grant with matching binding passes the old generic check despite missing native memory approval.",
+    "afterFix": "The memory approval service rejects the generic grant. Native approval tests verify exact fields, source, scope, generation, epoch, policy and single use. Synthetic answers only."
   },
-  "regressions": []
+  "regressions": [
+    {
+      "testId": "S05",
+      "testFile": "packages/dsh-bot/tests/deepening/confirm.spec.ts",
+      "testName": "S05 rejects an otherwise exact generic grant without native approval",
+      "status": "PASS",
+      "receipt": ".dsh-dev/deepening/b2/receipts/S05.json"
+    }
+  ]
 }

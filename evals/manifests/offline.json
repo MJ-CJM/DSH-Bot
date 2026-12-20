@@ -22,7 +22,7 @@
   },
   "catalog": {
     "path": "evals/manifests/failures.json",
-    "sha256": "f434875a0ef671b2eeba01bbb7de438bba14a8e905c2f071c3e45caa53cad842"
+    "sha256": "b238f100ee32541bca38ee69327b82ac53f319cb35eb0ff375dfccac7873976e"
   },
   "caseIds": [
     "memory-00",

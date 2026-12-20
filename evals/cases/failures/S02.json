@@ -13,21 +13,21 @@
     ]
   },
   "evidenceLevel": "UNIT",
-  "status": "OPEN",
+  "status": "FIXED",
   "precondition": "Model saves a quoted website assertion.",
-  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -F dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/shared-contracts.spec.ts -t \"S02 \"",
+  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -C packages/dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/shared-contracts.spec.ts -t \"S02 \"",
   "expected": "Candidate remains outside active shared context until precise confirmation.",
   "observed": {
     "original": "v1 private snapshot includes the assertion; it has no shared trust projection.",
     "beforeFix": "v1 private snapshot includes the assertion; it has no shared trust projection.",
-    "afterFix": "NOT_RUN: future v2 behavior remains OPEN."
+    "afterFix": "Even a pinned model fact stays proposed outside active recall. Exact private confirmation enables only the owner Bot and does not publish a shared record."
   },
   "regressions": [
     {
       "testId": "S02",
       "testFile": "packages/dsh-bot/tests/deepening/shared-contracts.spec.ts",
       "testName": "S02 a relayed assertion is not active shared user testimony",
-      "status": "OPEN",
+      "status": "PASS",
       "receipt": ".dsh-dev/deepening/b2/receipts/S02.json"
     }
   ]

@@ -53,7 +53,8 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
     defineTool({
       name: 'bot_memory_save',
       description:
-        'Save explicit user preferences or durable facts for this Bot. Do not save one-off information, secrets, or API keys.',
+        'Save explicit user preferences or durable facts for this Bot. Facts (kind=fact) await owner confirmation before recall. ' +
+        'Do not save one-off information, secrets, or API keys.',
       parameters: {
         content: {
           type: 'string',

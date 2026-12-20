@@ -228,11 +228,12 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   };
   const mutate = async (operation: () => Promise<RemoteResult<unknown>>) => {
     const result = await operation();
-    if (!result.ok && result.error.code === 'bot/home-cleanup-failed') {
+    if (!result.ok && (result.error.code === 'bot/home-cleanup-failed' || result.error.code === 'bot/session-cleanup-failed')) {
       // The Host deletion has committed even though cleanup failed. Reflect
       // the authoritative catalog, then report the incomplete cleanup clearly.
       await Promise.all([catalog.refresh(), activity.refresh()]);
-      throw Object.assign(new Error(t('delete.homeCleanupFailed')), { code: result.error.code, details: result.error.details });
+      const message = t(result.error.code === 'bot/session-cleanup-failed' ? 'delete.sessionCleanupFailed' : 'delete.homeCleanupFailed');
+      throw Object.assign(new Error(message), { code: result.error.code, details: result.error.details });
     }
     unwrap(result);
     // A successful commit must not reuse a read begun before that commit.
@@ -498,8 +499,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     onUpdate: (id, patch) => mutate(() => remote().update(id, patch)),
     onDuplicate: (id, newId) => mutate(() => remote().duplicate(id, newId)),
     onReadFileLocations: owner => readBotFileLocations(ctx, owner),
-    onDelete: (id, deleteMemories, deleteHome, expected, reviewedHome) => mutate(() => remote().delete(id, { deleteMemories, deleteHome,
-      expectedCreatedAt: expected.createdAt, expectedUpdatedAt: expected.updatedAt, ...(reviewedHome && { reviewedHome }) })),
+    onDelete: (id, options) => mutate(() => remote().delete(id, options)),
     onEnsureHome: async (id) => unwrap(await remote().ensureHome(id)).path,
     onEnsureBotsWorkspace: async () => unwrap(await remote().ensureBotsWorkspace()).path,
     onPickDirectory:

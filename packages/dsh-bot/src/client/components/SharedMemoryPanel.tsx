@@ -24,7 +24,10 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
   const { catalog } = binding, snapshot = useSyncExternalStore(catalog.subscribe, catalog.getSnapshot, catalog.getSnapshot);
   const uid = useId();
   const drafts = useRef(memoryDrafts()), [draft, setDraft] = useState<ManagedDraft>(), [query, setQuery] = useState('');
-  const [busy, setBusy] = useState(false), [error, setError] = useState(false), [preview, setPreview] = useState<{ row: ManagedMemoryRow; revision: number; scope: MemoryQuery['scope']; botId: string }>();
+  const [busy, setBusy] = useState(false), [error, setError] = useState(false);
+  const [preview, setPreview] = useState<{ row: ManagedMemoryRow; revision: number; scope: MemoryQuery['scope'];
+    target: 'private' | 'shared'; botId: string }>();
+  const actionLabel = scope === 'quarantine' ? 'shared.assign' : preview?.target === 'private' ? 'shared.acceptPrivate' : 'shared.confirm';
   const confirming = preview?.botId === botId && preview.scope === scope && preview.revision === snapshot.revision &&
     !snapshot.error && snapshot.loaded ? preview.row : undefined;
   const [forget, setForget] = useState<{ row: ManagedMemoryRow; contribution: boolean }>();
@@ -130,21 +133,32 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
         {t('shared.adoptRevision')}</button>
     </fieldset>}
     {preview && !confirming && <p role="status">{t('shared.previewChanged')}</p>}
-    {confirming && preview && <fieldset aria-label={t('shared.confirm')} disabled={busy}>
-      <legend>{t(scope === 'quarantine' ? 'shared.assign' : 'shared.confirm')}</legend>
+    {confirming && preview && <fieldset aria-label={t(actionLabel)} disabled={busy}>
+      <legend>{t(actionLabel)}</legend>
       <dl className={memoryStyles.confirmSummary} data-shared-confirm-summary="">
         <div>
           <dt>{t('shared.confirmAction')}</dt>
-          <dd>{t(scope === 'quarantine' ? 'shared.assign' : 'shared.confirm')}</dd>
+          <dd>{t(actionLabel)}</dd>
         </div>
         <div>
           <dt>{t('shared.confirmTarget')}</dt>
-          <dd>{t(scope === 'quarantine' ? 'shared.scope.legacy' : 'shared.scope.shared')}</dd>
+          <dd>{t(preview.target === 'private' ? 'shared.scope.legacy' : 'shared.scope.shared')}</dd>
         </div>
         <div>
           <dt>{t('shared.content')}</dt>
           <dd className={memoryStyles.content}>{confirming.payload.content}</dd>
         </div>
+        {preview.target === 'private' && confirming.payload.legacy && (
+          <div>
+            <dt>{t('memory.tags')}</dt>
+            <dd>
+              <ul className={memoryStyles.tags}>
+                {confirming.payload.legacy.tags.map(tag => <li key={tag}>{tag}</li>)}
+              </ul>
+              {confirming.payload.legacy.pinned && <strong>{t('memory.pinned')}</strong>}
+            </dd>
+          </div>
+        )}
         {confirming.payload.subject && (
           <div>
             <dt>{t('shared.subject')}</dt>
@@ -184,12 +198,12 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
           </dd>
         </div>
       </dl>
-      <p>{t(scope === 'quarantine' ? 'shared.assignNotice' : 'shared.confirmNotice')}</p>
+      <p>{t(scope === 'quarantine' ? 'shared.assignNotice' : preview.target === 'private' ? 'shared.privateNotice' : 'shared.confirmNotice')}</p>
       <button type="button" className={styles.primaryButton} onClick={() => { void perform(async () => {
         const result = await binding.remote().confirm({ id: confirming.version.memoryId, versionId: confirming.version.versionId, expectedRevision: preview.revision,
-          scope: preview.scope === 'quarantine' ? 'private' : 'shared', botId: preview.botId });
+          scope: preview.target, botId: preview.botId });
         if (!result.ok) throw result.error;
-      }, () => setPreview(undefined)); }}>{t(scope === 'quarantine' ? 'shared.assign' : 'shared.confirm')}</button>
+      }, () => setPreview(undefined)); }}>{t(actionLabel)}</button>
       <button type="button" className={styles.button} onClick={() => setPreview(undefined)}>{t('actions.cancel')}</button>
     </fieldset>}
     {snapshot.input.view === 'conflicts' && <MemoryConflicts rows={snapshot.rows} revision={snapshot.revision}
@@ -198,7 +212,9 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
       actions={forgetting} contribution={forget.contribution} close={() => setForget(undefined)} t={t} />}
     <MemoryCleanupStatus statuses={cleanups} retry={id => perform(() => forgetting.retry(id))} t={t} />
     <SharedMemoryList rows={snapshot.rows} busy={busy} edit={row => change(memoryDraft(snapshot.revision, row))}
-      confirm={row => setPreview({ row, revision: snapshot.revision, scope, botId })} forget={row => setForget({ row, contribution: false })}
+      confirm={row => setPreview({ row, revision: snapshot.revision, scope, botId, target: scope === 'quarantine' ? 'private' : 'shared' })}
+      confirmPrivate={scope === 'private' ? row => setPreview({ row, revision: snapshot.revision, scope, botId, target: 'private' }) : undefined}
+      forget={row => setForget({ row, contribution: false })}
       contribution={row => setForget({ row, contribution: true })} t={t} />
     {(snapshot.input.cursor || snapshot.next) && <div className={styles.actions}>
       <button type="button" className={styles.button} onClick={() => catalog.select({ cursor: undefined, revision: undefined })}>

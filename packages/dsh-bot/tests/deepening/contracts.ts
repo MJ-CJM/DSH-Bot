@@ -1,6 +1,5 @@
-/** Target v2 semantics, deliberately exercised against v1 in shared-contracts.
- * This is a test contract, not a shared-memory implementation or publishing adapter.
- * v1 saves are private. No test grants v1 model writes shared authority.
+/** Contract inventory. Executable cases compare the private v1 counterexample
+ * with the current v2 read path. A private save grants no shared authority.
  */
 export const contractCases = {
   S01: 'A later trusted correction at another Bot supersedes a stale private user fact without exposing private content',

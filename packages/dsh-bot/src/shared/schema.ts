@@ -193,11 +193,16 @@ export const homeRemovalReviewSchema = z.object({
   token: z.string().regex(/^[a-f0-9]{64}$/),
 });
 export const botRemoveOptionsSchema = botManageRemoveOptionsSchema.extend({
+  deleteSession: z.boolean().default(false),
   deleteHome: z.boolean().default(false),
   reviewedHome: homeRemovalReviewSchema.shape.token.optional(),
-}).refine(options => options.reviewedHome === undefined ||
-  (options.deleteHome && options.expectedCreatedAt !== undefined && options.expectedUpdatedAt !== undefined),
-  'A reviewed private home requires deleteHome and the reviewed Bot timestamps');
+})
+  .refine(options => !options.deleteSession ||
+    (options.expectedCreatedAt !== undefined && options.expectedUpdatedAt !== undefined),
+    'Removing a native main session requires the reviewed Bot timestamps')
+  .refine(options => options.reviewedHome === undefined ||
+    (options.deleteHome && options.expectedCreatedAt !== undefined && options.expectedUpdatedAt !== undefined),
+    'A reviewed private home requires deleteHome and the reviewed Bot timestamps');
 export type BotRemoveOptions = z.input<typeof botRemoveOptionsSchema>;
 
 export const memoryFields = z.strictObject({

@@ -227,6 +227,19 @@ describe('single main mapping with real JSON store and native title service', ()
     expect(f.rename.mock.calls.length).toBe(before + 1);
     await f.mains.find('alpha'); expect(f.rename.mock.calls.length).toBe(before + 1);
   }));
+  it('does not resume an already named cold main just to refresh a directory', async () => fixture(async f => {
+    const cold = f.add('cold', 50);
+    await f.table.put(JSON.stringify(['alpha', 10]), { botId: 'alpha', botCreatedAt: 10, sessionId: cold.id });
+    f.ctx.provide('sessionPersistence', { stat: async () => ({ header: cold.header }) } as unknown as Context['sessionPersistence']);
+    vi.spyOn(f.ctx.sessions, 'get').mockReturnValue(undefined);
+    Object.assign(f.ctx.sessionController, { projections: async () => ({
+      kind: 'sequenced', asOfSeq: 1, values: { agentPreset: 'bot-alpha', title: 'Alpha' },
+    }) });
+    expect(await f.mains.find('alpha')).toEqual({ sessionId: 'cold' });
+    expect(f.rename).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
+    expect(f.ctx.sessionController.inspect).not.toHaveBeenCalled();
+  }));
   it('uses stat headers for cold migration without requesting session content', async () => fixture(async f => {
     const cold = f.add('cold', 50);
     const stat = vi.fn(async () => ({ header: cold.header }));

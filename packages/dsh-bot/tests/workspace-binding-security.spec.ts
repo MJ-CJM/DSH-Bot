@@ -903,12 +903,15 @@ describe('Workspace binding security, canonicalization, resilience, and lifecycl
         const setTitleManaged = vi.fn(async () => {});
         const setTitleUser = vi.fn(async () => {});
         const deleteWs = vi.fn(async () => true);
-        const managedWs = { id: 'ws-grp-a', path: groupADir, title: 'Old Title', sessionIds: [SessionId('group-root-a')], setTitle: setTitleManaged };
-        const userWs = { id: 'ws-user', path: userDir, title: 'User Repo', sessionIds: [SessionId('group-root-u')], setTitle: setTitleUser };
+        const managedRoot = 'group-root-aaaaaaaa-1111-4444-9999-111111111111';
+        const userRoot = 'group-root-bbbbbbbb-2222-4444-9999-222222222222';
+        const detach = vi.fn(async (_id: SessionId) => {});
+        const managedWs = { id: 'ws-grp-a', path: groupADir, title: 'Old Title', sessionIds: [SessionId(managedRoot)], detachSession: detach, setTitle: setTitleManaged };
+        const userWs = { id: 'ws-user', path: userDir, title: 'User Repo', sessionIds: [SessionId(userRoot)], detachSession: detach, setTitle: setTitleUser };
         const archivedIds: SessionId[] = [];
         grpCtx.provide('workspaceRegistry', {
           resolveByPath: async (p: string) => (p === groupADir ? managedWs : p === userDir ? userWs : undefined),
-          delete: deleteWs,
+          delete: deleteWs, list: () => [managedWs, userWs], pinnedSessionIds: [],
           get archivedSessionIds() { return archivedIds; },
           archiveSession: async (id: SessionId) => { archivedIds.push(id); },
         } as unknown as Context['workspaceRegistry']);
@@ -931,21 +934,40 @@ describe('Workspace binding security, canonicalization, resilience, and lifecycl
           cwd, mode: 'natural', membershipRevision: 1, revision: 1, archived: false, state: 'ready',
           createdAt: 100, updatedAt: 100, schemaVersion: 1,
         });
-        const gManaged = mkGroup(`group:${'1'.repeat(64)}`, 'group-root-a', groupADir, 'Renamed Managed Group');
-        const gUser = mkGroup(`group:${'9'.repeat(64)}`, 'group-root-u', userDir, 'Renamed User Group');
+        const gManaged = mkGroup(`group:${'1'.repeat(64)}`, managedRoot, groupADir, 'Renamed Managed Group');
+        const gUser = mkGroup(`group:${'9'.repeat(64)}`, userRoot, userDir, 'Renamed User Group');
         await domain.table('groups').put(gManaged.id, gManaged);
         await domain.table('groups').put(gUser.id, gUser);
 
-        const sA = Session.create(SessionId('group-root-a'), undefined, { version: 4, id: SessionId('group-root-a'), createdAt: 100, cwd: groupADir, agentPreset: GROUP_ROOT_PRESET, isSeeded: false });
-        const sU = Session.create(SessionId('group-root-u'), undefined, { version: 4, id: SessionId('group-root-u'), createdAt: 100, cwd: userDir, agentPreset: GROUP_ROOT_PRESET, isSeeded: false });
+        const sA = Session.create(SessionId(managedRoot), undefined, { version: 4, id: SessionId(managedRoot), createdAt: 100, cwd: groupADir, agentPreset: GROUP_ROOT_PRESET, isSeeded: false });
+        const sU = Session.create(SessionId(userRoot), undefined, { version: 4, id: SessionId(userRoot), createdAt: 100, cwd: userDir, agentPreset: GROUP_ROOT_PRESET, isSeeded: false });
         const appendRaw = (session: Session, type: string, data: unknown) =>
           (session as unknown as { append(eventType: string, payload: unknown): void }).append(type, data);
         appendRaw(sA, 'agent/inbox/spliced', { inserted: [{ source: { kind: 'dsh-bot-group-setup', group: groupKey(gManaged), operation: 'create', operationId: gManaged.operationId } }] });
         appendRaw(sU, 'agent/inbox/spliced', { inserted: [{ source: { kind: 'dsh-bot-group-setup', group: groupKey(gUser), operation: 'create', operationId: gUser.operationId } }] });
-        const aA = { id: SessionId('group-root-a'), session: sA, ctx: grpCtx } as unknown as Agent;
-        const aU = { id: SessionId('group-root-u'), session: sU, ctx: grpCtx } as unknown as Agent;
-        liveGrpAgents.set(SessionId('group-root-a'), aA);
-        liveGrpAgents.set(SessionId('group-root-u'), aU);
+        const logs = new Map<SessionId, string>();
+        for (const session of [sA, sU]) {
+          const directory = join(dshHome, 'sessions', '--group-test--', session.id);
+          await mkdir(directory, { recursive: true, mode: 0o700 });
+          const file = join(directory, 'session.v4.jsonl');
+          await writeFile(file, JSON.stringify({ ...session.header, type: 'session', version: 4 }) + '\n', { mode: 0o600 });
+          await writeFile(join(directory, 'session.lock'), '', { mode: 0o600 });
+          logs.set(session.id, file);
+        }
+        grpCtx.provide('sessionPersistence', {
+          stat: async (id: SessionId) => {
+            const session = [sA, sU].find(s => s.id === id), path = logs.get(id);
+            const st = path && await stat(path).catch(() => undefined);
+            return st && session && { header: session.header, revision: 1, sizeBytes: st.size, location: { kind: 'jsonl', path } };
+          },
+          open: async () => ({ close: async () => {} }),
+        } as unknown as Context['sessionPersistence']);
+        const ready = { status: 'idle', inbox: { nextTurn: [], nextStep: [] },
+          runMaintenance: (fn: (signal: AbortSignal) => Promise<void>) => fn(new AbortController().signal) };
+        const aA = { ...ready, id: SessionId(managedRoot), session: sA, ctx: grpCtx } as unknown as Agent;
+        const aU = { ...ready, id: SessionId(userRoot), session: sU, ctx: grpCtx } as unknown as Agent;
+        liveGrpAgents.set(SessionId(managedRoot), aA);
+        liveGrpAgents.set(SessionId(userRoot), aU);
         state.roots.set(gManaged.id, { ownership: 'borrowed', agent: aA });
         state.roots.set(gUser.id, { ownership: 'borrowed', agent: aU });
 
@@ -964,12 +986,22 @@ describe('Workspace binding security, canonicalization, resilience, and lifecycl
         await expect(roots.setWorkingDirectory(groupKey(gManaged), groupADir, userDir)).rejects.toMatchObject({ code: 'dsh-bot/busy' });
         await domain.table('turns').delete('turn-active');
 
-        // Delete managed group -> archives root & deletes managed workspace registration while leaving files on disk intact;
-        // Delete user-project group -> archives root, NEVER deletes user workspace registration!
+        // A borrowed root is released by its owner. The durable delete must
+        // then detach that ID only and never delete a user workspace or files.
         await writeFile(join(groupADir, 'keep-group-file.txt'), 'stays-on-disk', 'utf8');
         await deletion.remove(groupKey(gManaged), gManaged.revision);
         await deletion.remove(groupKey(gUser), gUser.revision);
-        expect(archivedIds).toEqual([SessionId('group-root-a'), SessionId('group-root-u')]);
+        expect(archivedIds).toEqual([]);
+        expect(domain.table('deletions').get(gManaged.id)?.native?.state).toBe('pending');
+        expect(liveGrpAgents.size).toBe(2);
+        liveGrpAgents.clear();
+        await deletion.recover();
+        deletion.close();
+        for (const g of [gManaged, gUser]) {
+          expect(domain.table('deletions').get(g.id)).toMatchObject({ complete: true, native: { state: 'removed' } });
+          expect(detach).toHaveBeenCalledWith(g.rootSessionId);
+        }
+        expect(archivedIds).toEqual([]);
         expect(deleteWs).toHaveBeenCalledExactlyOnceWith('ws-grp-a');
         expect(await readFile(join(groupADir, 'keep-group-file.txt'), 'utf8')).toBe('stays-on-disk');
         await domain.close();

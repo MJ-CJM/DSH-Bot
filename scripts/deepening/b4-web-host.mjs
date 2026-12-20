@@ -100,7 +100,9 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
     }
     const patch = [
       '- id: storage-json', '  config:', `    root: ${JSON.stringify(resolve(dir, 'storage'))}`,
-      '- id: session-persistence-jsonl', '  config:', `    root: ${JSON.stringify(resolve(dir, 'sessions'))}`,
+      // The deletion fixture must use the native home boundary. Other suites
+      // keep their existing, separately inspected sessions directory.
+      '- id: session-persistence-jsonl', '  config:', `    root: ${JSON.stringify(resolve(suite === 'group-delete' ? env.DSH_HOME : dir, 'sessions'))}`,
       '- id: credentials-local', '  config:', `    path: ${JSON.stringify(resolve(dir, 'synthetic-credentials.yml'))}`, '    watch: false',
       '- id: dsh-bot', '  config:', '    seedExamples: false', `    dataDir: ${JSON.stringify(resolve(dir, 'bots'))}`,
       ...(mockModel ? ['- id: agent-default-model', '  config:', '    provider: dp-loopback', '    model: fixture'] : []),

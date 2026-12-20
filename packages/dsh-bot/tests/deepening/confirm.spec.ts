@@ -5,9 +5,11 @@ import { SessionId } from '@deepseek-ai/dsh-session';
 import { MemoryConfirmation } from '../../src/host/memory/confirmation.js';
 import { AutoShareQuota } from '../../src/host/memory/quota.js';
 import { bindings } from '../../src/host/data-flow/agent-binding.js';
-import { v2Fixture } from './v2-fixtures.js';
+import { command, v2Fixture } from './v2-fixtures.js';
+import { shared } from './shared-fixtures.js';
 import { CaptureAdapter, input } from './fixtures.js';
 import type { OnceGrant } from '../../src/host/data-flow/grants.js';
+import { clearReceipts, fixed } from './contract-fixtures.js';
 const owner = { botId: 'alpha', botCreatedAt: 1 };
 async function fixture(policy: 'ask' | 'never' = 'ask') {
   const f = await v2Fixture();
@@ -30,6 +32,85 @@ async function fixture(policy: 'ask' | 'never' = 'ask') {
     } };
 }
 describe('I39 real npm rc.2 approval service in a native open Agent turn', () => {
+  it('withholds unreadable, proposed, derived, private-only and already shared sources from native prompts', async () => {
+    const f = await fixture();
+    try {
+      let asks = 0;
+      f.ctx.effect(() => f.ctx.on('approval/request', async () => { asks++; return 'allowed-once'; }));
+      const ids: string[] = [await shared(f, 'ALREADY_SHARED')];
+      for (const reason of ['no-readers', 'proposed', 'derived', 'role'] as const) {
+        const op = command(f, 'PRIVATE_PROMPT_CANARY');
+        const [v] = op.versions; if (!v) throw new Error('Missing version');
+        if (reason === 'no-readers') v.labels.readers = [];
+        if (reason === 'proposed') v.status = 'proposed';
+        if (reason === 'derived') v.consolidation = { runId: op.opId, sourceIds: [f.id], edited: false, expiresAt: Date.now() + 60000 };
+        if (reason === 'role') v.kind = 'bot_role';
+        await f.kernel.commit(op); ids.push(v.memoryId);
+      }
+      const seq = f.kernel.seq;
+      expect(await f.run(async () => {
+        for (const id of ids) {
+          await expect(f.confirmation.request(f.agent, id, owner, f.invocation, f.controller.signal))
+            .rejects.toThrow('Confirmation source unavailable');
+        }
+      })).toBeUndefined();
+      expect(asks).toBe(0); expect(f.kernel.seq).toBe(seq); expect(f.kernel.snapshot.grantUses.size).toBe(0);
+    } finally { await f.close(); }
+  });
+  it('requires a bound call and keeps a native approval exclusive to that call, source and Bot generation', async () => {
+    const f = await fixture();
+    try {
+      let asks = 0;
+      f.ctx.effect(() => f.ctx.on('approval/request', async () => { asks++; return 'allowed-once'; }));
+      const { signal } = f.controller, other = await f.alpha.save({ content: 'OTHER_PRIVATE_CANARY' });
+      expect(await f.run(async () => {
+        const session = f.agent.session.id;
+        for (const invocation of [session, `${session}/`, `${session}/ `, 'wrong-session/call']) {
+          await expect(f.confirmation.request(f.agent, f.id, owner, invocation, signal)).rejects.toThrow('invocation');
+        }
+        expect(asks).toBe(0);
+        const grant = await f.confirmation.request(f.agent, f.id, owner, f.invocation, signal);
+        await expect(f.confirmation.commit(f.id, owner, `${f.invocation}-other`, grant, signal)).rejects.toThrow('Grant');
+        await expect(f.confirmation.commit(other.id, owner, f.invocation, grant, signal)).rejects.toThrow('Grant');
+        await expect(f.confirmation.commit(f.id, { ...owner, botCreatedAt: 2 }, f.invocation, grant, signal))
+          .rejects.toThrow('Confirmation source unavailable');
+        expect(f.kernel.snapshot.grantUses.size).toBe(0);
+        await f.confirmation.commit(f.id, owner, f.invocation, grant, signal);
+      })).toBeUndefined();
+      expect(asks).toBe(1); expect(f.kernel.snapshot.grantUses.size).toBe(1);
+      expect([...f.kernel.snapshot.versions.values()].filter(v => v.scope === 'shared')).toHaveLength(1);
+    } finally { await f.close(); }
+  });
+  it('S05 rejects an otherwise exact generic grant without native approval', async () => {
+    await clearReceipts(['S05']);
+    const f = await fixture();
+    try {
+      const binding = f.confirmation.binding(f.id, owner, f.invocation);
+      const content = JSON.stringify({ content: 'I live in Shanghai.', valid: { from: null, to: null, basis: 'unknown' } });
+      const grant = f.confirmation.grants.issue(binding, content);
+      // Previous admission checked the generic binding alone. It accepts this
+      // exact grant despite the absence of a native confirmation.
+      const [before, after] = await Promise.allSettled([
+        Promise.resolve().then(() => f.confirmation.grants.check(grant, binding, content)),
+        f.confirmation.commit(f.id, owner, f.invocation, grant, f.controller.signal),
+      ]);
+      expect(before.status).toBe('fulfilled');
+      expect(after).toMatchObject({ status: 'rejected', reason: new Error('Grant not issued by native memory confirmation') });
+      expect(f.kernel.snapshot.grantUses.size).toBe(0);
+      expect([...f.kernel.snapshot.versions.values()].filter(v => v.scope === 'shared')).toHaveLength(0);
+      await fixed('S05', before.status, after.status, 'rejected');
+    } finally { await f.close(); }
+  });
+  it('rejects a pending approval if the agent changes Bot generation before the answer', async () => {
+    const f = await fixture();
+    try {
+      f.ctx.effect(() => f.ctx.on('approval/request', async () => {
+        bindings.set(f.agent, { ...owner, botCreatedAt: 2 }); return 'allowed-once';
+      }));
+      const error = await f.run(() => f.confirmation.request(f.agent, f.id, owner, f.invocation, f.controller.signal));
+      expect(String(error)).toContain('Approval source changed'); expect(f.kernel.snapshot.grantUses.size).toBe(0);
+    } finally { await f.close(); }
+  });
   it('answers the exact confirmation before a waiting Web bridge and delegates unrelated asks', async () => {
     const f = await fixture();
     const supportPath = './b6a-support.mjs';

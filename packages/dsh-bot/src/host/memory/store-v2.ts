@@ -13,6 +13,7 @@ import type { BotStore } from '../stores/bots.js';
 import type { MemoryKernel } from './op-log.js';
 import { readableFacts, rankFacts } from './query.js';
 import { privateVersion } from './version.js';
+import { pendingModelFact } from './conflicts.js';
 
 const compare = (a: { id: string; pinned: boolean; updatedAt: number }, b: typeof a) =>
   Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt || compareId(a.id, b.id);
@@ -41,20 +42,23 @@ export class V2MemoryStore {
     return compare({ ...a, id: sourceId(a.id) }, { ...b, id: sourceId(b.id) });
   };
   /** Read-only legacy DTO. Host version/provenance fields never enter the old Remote/tool contract. */
-  records(botId: string): MemoryRecord[] {
+  records(botId: string, purpose: 'inventory' | 'copy' = 'inventory'): MemoryRecord[] {
     const owner = this.owner(botId), rows: MemoryRecord[] = [];
     for (const v of this.kernel.snapshot.versions.values()) {
       if (!consolidationReadable(this.kernel, v) || v.scope !== 'private' || !sameBot(v.ownerBotKey, owner) || v.status !== 'active') continue;
       if (v.labels.readers === 'shared' || !v.labels.readers.some(reader => sameBot(reader, owner)) ||
         v.labels.restrictions.some(r => r === 'revoked' || r === 'pending-cleanup')) continue;
       const payload = this.kernel.domain.table('payloads').get(v.contentRef);
+      // Copies lose provenance in the legacy format. Filter before sorting/paging
+      // and keep the original available for review, conflict checks and erasure.
+      if (purpose === 'copy' && payload && pendingModelFact({ version: v, payload })) continue;
       if (payload?.legacy) rows.push(memorySchema.parse({ ...payload.legacy, id: v.memoryId, content: payload.content }));
     }
     return rows.sort(this.compare);
   }
-  listByBot(botId: string, options: MemoryListOptions): MemoryRecord[] {
+  listByBot(botId: string, options: MemoryListOptions, purpose?: 'inventory' | 'copy'): MemoryRecord[] {
     const f = parseInput(memoryListOptionsSchema, options);
-    return this.records(botId).filter(r => (f.pinned === undefined || r.pinned === f.pinned) &&
+    return this.records(botId, purpose).filter(r => (f.pinned === undefined || r.pinned === f.pinned) &&
       (f.tag === undefined || r.tags.includes(f.tag)) && (!f.query || lexicalMemorySearch.matches(r, f.query)) &&
       (!f.before || this.compare(r, f.before) > 0)).slice(0, f.limit);
   }
@@ -87,8 +91,9 @@ export class V2MemoryStore {
       const previous = deduplicate ? this.records(fields.botId).filter(r =>
         normalizeMemoryContent(r.content) === normalizeMemoryContent(fields.content))
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0] : undefined;
-      if (previous && typeof origin === 'object') {
-        // A repeated review must not overwrite the existing record's original source or trust.
+      if (previous && (typeof origin === 'object' || (fields.source?.by === 'model' &&
+          this.kernel.snapshot.versions.get(previous.id)?.trust === 'user_confirmed'))) {
+        // A repeated review or model save must not attach unreviewed metadata to an owner's confirmation.
         return { record: previous, deduplicated: true };
       }
       const record = memorySchema.parse(previous ? { ...previous, tags: [...new Set([...previous.tags, ...fields.tags])],
