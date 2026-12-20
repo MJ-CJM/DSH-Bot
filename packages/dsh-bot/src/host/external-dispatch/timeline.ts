@@ -38,7 +38,7 @@ export async function projectMainChatTurn(ctx: Context, agent: Agent, operationI
   projections.set(signal, projection);
   try {
     const result = await commands.execute(agent, '/' + mainChatCommand + ' ' + operationId, [], signal);
-    if (!result || result.result.kind !== 'success' || result.commandId !== projection.commandId) {
+    if (result?.result.kind !== 'success' || result.commandId !== projection.commandId) {
       throw new OperationError('conflict');
     }
     if (!await ctx.sessions.flush(agent.session)) throw new OperationError('unavailable');

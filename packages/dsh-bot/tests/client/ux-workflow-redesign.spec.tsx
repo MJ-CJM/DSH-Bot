@@ -109,7 +109,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     expect(hasFieldLabel(t('manage.provider'))).toBe(false);
     expect(hasFieldLabel(t('manage.modelId'))).toBe(false);
 
-    await click(customToggle!);
+    await click(required(customToggle));
     expect(customToggle?.checked).toBe(true);
     expect(field(app.container, t('manage.provider'))).toBeTruthy();
     expect(field(app.container, t('manage.modelId'))).toBeTruthy();
@@ -374,7 +374,7 @@ describe('Direct running-member Supplement affordance', () => {
     expect(document.activeElement).toBe(app.container.querySelector('textarea'));
 
     // Expanding shows the direct action on the running execution row and hides the collapsed bar
-    await click(app.container.querySelector<HTMLButtonElement>('[data-group-turn] > button[aria-expanded]')!);
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-group-turn] > button[aria-expanded]')));
     expect(app.container.querySelector('[data-group-running-supplement]')).toBeNull();
     const rowButton = required(app.container.querySelector<HTMLButtonElement>('[data-group-execution-card="del-1"] [data-group-supplement-action="del-1"]'));
     expect(rowButton.textContent).toBe(t('groups.supplementShort'));
@@ -496,7 +496,7 @@ describe('RosterManagement SearchField & Move down', () => {
     const app = await mountNode(<RosterManagement initial={data} actions={actions} bots={records} onClose={() => {}} t={t} />);
     const search = app.container.querySelector<HTMLInputElement>('input[type="search"]');
     expect(search).toBeTruthy();
-    await fill(search!, 'Delta');
+    await fill(required(search), 'Delta');
     expect(app.container.textContent).toContain('Delta');
     await click(button(app.container, en.ui['detail.clearSearch']));
     expect(required(search).value).toBe('');

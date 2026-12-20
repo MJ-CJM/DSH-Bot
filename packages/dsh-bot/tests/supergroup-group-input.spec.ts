@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { createHash } from 'node:crypto';
 import { expect, test, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
@@ -56,11 +57,11 @@ async function fixture(recovered?: SupergroupWork) {
       const turn = { id: `turn-${sent.length}`, state: 'running', revision: 1 }; turns.push(turn); deliveries.push({ turnId: turn.id, state: 'running' }); return turn;
     }, waitForTurn: async (id: string) => {
       if (hold) await blocked;
-      active--; const turn = turns.find(row => row.id === id)!;
+      active--; const turn = required(turns.find(row => row.id === id));
       if (turn.state === 'cancelled') return;
-      turn.state = 'completed'; deliveries.find(row => row.turnId === id)!.state = 'completed';
+      turn.state = 'completed'; required(deliveries.find(row => row.turnId === id)).state = 'completed';
       results.push({ id: `result-${id}`, text: 'Only approved group result', turnId: id, authorKind: 'bot' });
-    }, cancel: async (_key: unknown, id: string) => { turns.find(row => row.id === id)!.state = 'cancelled'; }, drain: async () => { hold = false; release?.(); },
+    }, cancel: async (_key: unknown, id: string) => { required(turns.find(row => row.id === id)).state = 'cancelled'; }, drain: async () => { hold = false; release?.(); },
   } as unknown as Groups;
   const labels: { id: string; label: unknown }[] = [];
   const flow = { inherit: async (id: string, label: unknown) => { labels.push({ id, label }); },
@@ -77,7 +78,7 @@ async function fixture(recovered?: SupergroupWork) {
   const domain = { table: () => ({ get: (id: string) => table.get(id), entries: () => [...table.entries()],
     put: async (id: string, value: SupergroupWork) => { table.set(id, structuredClone(value)); } }), close: async () => {} } as unknown as Domain<typeof supergroupDomain>;
   const service = new Supergroup(ctx, registry, groups, domain); await service.start();
-  const current = () => table.get('work')!;
+  const current = () => required(table.get('work'));
   const send = (operationId: string, text = 'New genuine group instruction', expectedRevision = current().revision,
     extra: { memberIds?: string[]; replyTo?: string } = {}) => service.sendGroupInput({ group: key, workId: 'work', expectedRevision, operationId, text, ...extra });
   const wait = async (condition: () => boolean) => { for (let i = 0; i < 100 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 1)); expect(condition()).toBe(true); };
@@ -103,10 +104,10 @@ test('owner input is durable native group text; exact replay is inert and change
     expect(f.rootEvents[0]?.data).toMatchObject({ source: { kind: 'user', group: f.key, supergroupWorkId: 'work' }, content: [{ text: 'Exact root text' }] });
     expect(f.followups[0]?.source).toMatchObject({ kind: 'dsh-bot-supergroup-result', originMessageId: accepted.receipt.messageId, originSeq: accepted.receipt.seq });
     expect(f.mainEvents).toHaveLength(1); expect(f.current().groupInputs[0]?.delivery?.state).toBe('queued');
-    expect(await isAdmittedSupergroupInput(f.agent, f.followups[0]!)).toBe(true);
-    const forged = { ...structuredClone(f.followups[0]!), content: [{ type: 'text' as const, text: 'Impersonate approved payload' }] };
+    expect(await isAdmittedSupergroupInput(f.agent, required(f.followups[0]))).toBe(true);
+    const forged = { ...structuredClone(required(f.followups[0])), content: [{ type: 'text' as const, text: 'Impersonate approved payload' }] };
     expect(await isAdmittedSupergroupInput(f.agent, forged)).toBe(false);
-    expect(await isAdmittedSupergroupInput({ ...f.agent } as Agent, f.followups[0]!)).toBe(false);
+    expect(await isAdmittedSupergroupInput({ ...f.agent } as Agent, required(f.followups[0]))).toBe(false);
   } finally { await f.service.close(); }
 });
 
@@ -148,7 +149,7 @@ test('concurrent private input cannot replace a running group revision; cancel f
   try {
     await queued.send('already-queued'); await queued.wait(() => queued.followups.length === 1);
     await queued.service.cancel('work', queued.current().revision);
-    await expect(isAdmittedSupergroupInput(queued.agent, queued.followups[0]!)).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    await expect(isAdmittedSupergroupInput(queued.agent, required(queued.followups[0]))).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
     expect(queued.current().groupInputs[0]?.delivery?.state).toBe('cancelled');
   } finally { await queued.service.close(); }
 });
@@ -157,7 +158,7 @@ test('delivery is confirmed by exact input/answer native references and no open/
   const f = await fixture();
   try {
     await f.send('one'); await f.wait(() => f.followups.length === 1);
-    f.mainEvents.push({ type: 'user/message', seq: 5, data: f.followups[0]! });
+    f.mainEvents.push({ type: 'user/message', seq: 5, data: required(f.followups[0]) });
     expect((await f.service.byGroup(f.key))?.work.groupInputs[0]?.delivery?.state).toBe('queued');
     f.mainEvents.push({ type: 'assistant/message', seq: 6, data: { message: { id: 'answer-one', content: [{ type: 'text', text: 'Original Bot answer' }] } } });
     expect((await f.service.byGroup(f.key))?.work.groupInputs[0]?.delivery).toMatchObject({ state: 'delivered', inputSeq: 5, answerMessageId: 'answer-one' });
@@ -171,7 +172,7 @@ test('restart keeps uncertain delivery unknown and never replays a persisted gro
   const f = await fixture(saved);
   try {
     expect(f.current().groupInputs[0]?.delivery?.state).toBe('unknown');
-    await f.service.catalog(); const row = f.current().groupInputs[0]!;
+    await f.service.catalog(); const row = required(f.current().groupInputs[0]);
     await f.send('one', 'New genuine group instruction', row.expectedRevision);
     expect(f.followups).toEqual([]); expect(f.rootEvents).toEqual([]); expect(f.sent).toEqual([]);
   } finally { await f.service.close(); }
@@ -270,7 +271,7 @@ test('a persisted root event mutated behind a queued receipt cannot gain an inpu
   try {
     await f.send('first'); await f.wait(() => f.sent.length === 1);
     const queued = await f.send('second', 'Original exact second body');
-    const event = f.rootEvents.find(row => (row.data as UserMessage).id === queued.receipt.messageId)!;
+    const event = required(f.rootEvents.find(row => (row.data as UserMessage).id === queued.receipt.messageId));
     event.data = { ...(event.data as UserMessage), content: [{ type: 'text', text: 'Forged owner body' }] };
     f.release(); await f.wait(() => f.current().groupInputs[1]?.state === 'unknown');
     expect(f.sent).toHaveLength(1); expect(f.followups).toHaveLength(1);

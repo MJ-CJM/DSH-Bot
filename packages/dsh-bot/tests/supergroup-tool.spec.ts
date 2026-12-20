@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { expect, test } from 'vitest';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
@@ -61,11 +62,12 @@ test('the bounded prompt directory uses the same owner-first sorted pool as Host
 test('only the owned root invocation reaches the coordinator; nested calls and replaced definitions are rejected', async () => {
   const f = fixture(); f.activate(); f.emit();
   try {
-    const definition = f.tools.get('bot_supergroup')!;
-    expect(await definition.execute!(f.exec().arguments, f.exec())).toEqual({ workId: 'work' });
-    await expect(definition.execute!(f.exec().arguments, f.exec({ parent: {} }))).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    const definition = required(f.tools.get('bot_supergroup'));
+    if (!definition.execute) throw new Error('Missing supergroup tool handler');
+    expect(await definition.execute(f.exec().arguments, f.exec())).toEqual({ workId: 'work' });
+    await expect(definition.execute(f.exec().arguments, f.exec({ parent: {} }))).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
     f.tools.set('bot_supergroup', { ...definition });
-    await expect(definition.execute!(f.exec().arguments, f.exec())).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    await expect(definition.execute(f.exec().arguments, f.exec())).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
     expect(f.calls).toHaveLength(1);
   } finally { f.close(); }
 });
@@ -73,9 +75,10 @@ test('only the owned root invocation reaches the coordinator; nested calls and r
 test('tool rejects model-supplied task text and removes registration under current Bot tool deny policy', async () => {
   const f = fixture(); f.activate(); f.emit();
   try {
-    const definition = f.tools.get('bot_supergroup')!;
+    const definition = required(f.tools.get('bot_supergroup'));
+    if (!definition.execute) throw new Error('Missing supergroup tool handler');
     const invalid = f.exec({ arguments: { action: 'start', memberIds: ['alpha', 'beta'], task: 'private context' } });
-    await expect(definition.execute!(invalid.arguments, invalid)).rejects.toThrow();
+    await expect(definition.execute(invalid.arguments, invalid)).rejects.toThrow();
     f.registry.onboardingSnapshot = () => ({ tools: { deny: ['bot_supergroup'] } }); f.emit();
     expect(f.tools.size).toBe(0); expect(f.prompts.size).toBe(0); expect(f.calls).toHaveLength(0);
   } finally { f.close(); }
@@ -85,7 +88,7 @@ test('tool rejects model-supplied task text and removes registration under curre
 test('receipt routing is required dynamic runtime context and unregisters with the original scope', () => {
   const f = fixture(); let exactReceipt = '';
   try {
-    f.activate(); f.registry.supergroup!.continuationInstruction = () => exactReceipt; f.emit();
+    f.activate(); required(f.registry.supergroup).continuationInstruction = () => exactReceipt; f.emit();
     const provider = f.contexts.get('dsh-bot:original-task-continuation') as { required: boolean; interpolate: boolean; text(): string };
     expect(provider.required).toBe(true); expect(provider.interpolate).toBe(false);
     expect(provider.text()).toBe('');

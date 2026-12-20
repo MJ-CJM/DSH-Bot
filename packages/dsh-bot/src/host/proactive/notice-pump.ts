@@ -83,7 +83,7 @@ export class DeferredNoticePump {
 			if (!settlement) {
 				const read = await this.port.read({ kind: "notice-batch", id }).catch(() => undefined);
 				if (read?.kind !== "notice-batch") continue;
-				if (!read.batch || read.batch.state !== "claimed") { this.#claims.delete(id); continue; }
+				if (read.batch?.state !== "claimed") { this.#claims.delete(id); continue; }
 				try {
 					const result = await recordDeferredNoticeBatch(this.ctx, read.batch, item => this.resolve(item), this.#stop.signal);
 					settlement = { batchId: id, ...result };

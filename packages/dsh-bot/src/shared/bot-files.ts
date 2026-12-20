@@ -16,7 +16,8 @@ export function formatMemoryReference(id: string): string {
 export function parseMemoryReference(content: string | undefined): string | undefined {
   if (!content?.startsWith('dsh-memory:')) return undefined;
   const text = content.replaceAll('\r\n', '\n').replace(/\n$/u, '');
-  const header = text.split('\n', 1)[0]!;
+  const [header] = text.split('\n', 1);
+  if (!header) return undefined;
   const id = header.slice('dsh-memory:'.length);
   if (!z.uuid().safeParse(id).success) return undefined;
   return text === header || text === `${header}\n\n${referenceExplanation}` ? id : undefined;

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
@@ -18,7 +19,7 @@ test.each(['en', 'zh'] as const)('%s disabled consolidation remains manual and r
   const host = document.createElement('main'); document.body.append(host); const root = createRoot(host);
   try {
     await act(async () => root.render(<MemoryConsolidation binding={binding} botId="a" t={t} />));
-    await act(async () => { const details = host.querySelector('details')!; details.open = true; details.dispatchEvent(new Event('toggle', { bubbles: true })); });
+    await act(async () => { const details = required(host.querySelector('details')); details.open = true; details.dispatchEvent(new Event('toggle', { bubbles: true })); });
     expect(host.textContent).toContain(t('memory.consolidation.disabled'));
     expect(host.querySelector('fieldset')).toBeNull(); expect(consolidate).not.toHaveBeenCalled();
     expect(status).toHaveBeenCalled();
@@ -91,21 +92,21 @@ test.each(['conflict', 'limit', 'lost'] as const)('recovers correctly when conso
   const button = (key: keyof typeof en.ui) => [...host.querySelectorAll('button')].find(b => b.textContent === t(key));
   try {
     await act(async () => root.render(<MemoryConsolidation binding={binding} botId="alpha" t={t} defaultRoute={{ provider: 'fixture', model: 'fixture' }} />));
-    await act(async () => { const details = host.querySelector('details')!; details.open = true; details.dispatchEvent(new Event('toggle', { bubbles: true })); });
-    await act(async () => host.querySelector<HTMLInputElement>('fieldset input[type=checkbox]')!.click());
-    await act(async () => button('memory.consolidation.generate')!.click());
+    await act(async () => { const details = required(host.querySelector('details')); details.open = true; details.dispatchEvent(new Event('toggle', { bubbles: true })); });
+    await act(async () => required(host.querySelector<HTMLInputElement>('fieldset input[type=checkbox]')).click());
+    await act(async () => required(button('memory.consolidation.generate')).click());
     expect(consolidate).toHaveBeenCalledTimes(1);
-    const original = consolidate.mock.calls[0]![0];
+    const original = required(consolidate.mock.calls[0])[0];
     if (outcome !== 'lost') {
       expect(host.querySelector('[role=alert]')?.textContent).toBe(t(outcome === 'limit' ? 'memory.consolidation.limit' : 'memory.consolidation.changed'));
       expect(button('memory.consolidation.reconcile')).toBeUndefined();
-      await act(async () => button('memory.consolidation.generate')!.click());
-      const next = consolidate.mock.calls[1]![0];
+      await act(async () => required(button('memory.consolidation.generate')).click());
+      const next = required(consolidate.mock.calls[1])[0];
       expect(next.expectedRevision).toBe(5);
       expect(next.operationId).not.toBe(original.operationId);
     } else {
       expect(host.querySelector('fieldset')?.disabled).toBe(true);
-      await act(async () => button('memory.consolidation.reconcile')!.click());
+      await act(async () => required(button('memory.consolidation.reconcile')).click());
       expect(consolidate.mock.calls[1]?.[0]).toEqual(original);
     }
     expect(consolidate).toHaveBeenCalledTimes(2);

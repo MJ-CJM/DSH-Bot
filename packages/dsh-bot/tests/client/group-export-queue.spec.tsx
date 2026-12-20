@@ -100,7 +100,7 @@ it.each(['en', 'zh'] as const)('%s opens the latest round with one click and sen
 it('freezes the displayed list and reading position while additional replies arrive in the same round', async () => {
   const f = await mount();
   try {
-    await click(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:2"]')!);
+    await click(required(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:2"]')));
     const reading = required(f.row(4).querySelector('pre')), list = required(f.element.querySelector<HTMLElement>('[id]'));
     reading.focus(); list.scrollTop = 80;
     f.data.deliveries = [{ ...required(f.data.deliveries[5]), id: 'delivery:6', exportFlowId: crypto.randomUUID() }, ...f.data.deliveries];
@@ -110,7 +110,7 @@ it('freezes the displayed list and reading position while additional replies arr
     expect(list.scrollTop).toBe(80);
     expect([...f.element.querySelectorAll('input:checked')]).toHaveLength(3);
     expect(f.reviewExport).toHaveBeenCalledTimes(3);
-    await click(f.element.querySelector<HTMLButtonElement>('[data-other-replies]')!);
+    await click(required(f.element.querySelector<HTMLButtonElement>('[data-other-replies]')));
     expect(f.row(6).querySelector('pre')).toBeNull();
     expect(f.row(6).querySelector('input')).toBeNull();
     expect(f.decideExport).not.toHaveBeenCalled();
@@ -132,7 +132,7 @@ it('keeps changed and mismatched-audience replies outside the confirmed selectio
       }
       return response;
     });
-    await click(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:2"]')!);
+    await click(required(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:2"]')));
     for (const index of [4, 5]) {
       expect(f.row(index).querySelector('pre')).toBeNull();
       expect(f.row(index).textContent).toContain(f.t('groups.export.receipt.changed'));
@@ -535,10 +535,10 @@ it('separates a private outside answer for the requesting member from that membe
     const via = { name: 'Alpha', bot: member.bot, memberId: member.memberId, botRevision: 1, presetId: member.presetId };
     turn.guestQuestion = { name: 'Jarvis', bot: outside.bot, via };
     await f.render();
-    await click(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:1"]')!);
+    await click(required(f.element.querySelector<HTMLButtonElement>('[data-review-round="turn:1"]')));
     expect(f.reviewExport.mock.calls.map(call => call[1])).toEqual(['delivery:1', 'delivery:2']);
     expect(f.row(0)).toBeNull();
-    await click(f.element.querySelector<HTMLButtonElement>('[data-other-replies]')!);
+    await click(required(f.element.querySelector<HTMLButtonElement>('[data-other-replies]')));
     const review = () => click(button(f.row(0), f.t('groups.relay.reviewHandoff', { sender: via.name })));
     await review();
     expect(f.row(0).querySelector('pre')).toBeNull();

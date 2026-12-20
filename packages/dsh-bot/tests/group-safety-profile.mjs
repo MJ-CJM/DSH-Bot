@@ -38,7 +38,7 @@ export function apply(ctx, config) { ctx.effect(() => {
     assert.ok(first.deliveries.every(d=>d.reasonCode==='export-approval-required'));
     const approved=first.deliveries[0],preview=await invoke('reviewExport',{group:key,deliveryId:approved.id});await invoke('decideExport',{group:key,deliveryId:approved.id,token:preview.token,allow:true});
     const recall=await invoke('recallForBot',{bot:approved.bot,input:{group:key,turnId:first.turn.id}});assert.equal(recall.items.length,1);assert.ok(recall.items[0].sources.some(s=>s.text==='OLD_APPROVED_PRIVATE'));
-    let current=(await groups.view(key)).group;
+    const current=(await groups.view(key)).group;
     assert.equal(ctx.dshBots.memoryKernel.domain.table('flow_sessions').get(current.rootSessionId),undefined);
     await groups.edit(key,{expectedRevision:current.revision,expectedMembershipRevision:current.membershipRevision,name:current.name,mode:current.mode,members:bots.slice(0,3),historyConfirmed:true});
     phase='fresh';const fresh=await send(key,'NEW_QUESTION_FOR_NEW_MEMBER');assert.equal(fresh.deliveries.length,3);assert.ok(fresh.deliveries.every(d=>d.state==='completed'),JSON.stringify(fresh.deliveries));assert.ok(calls.filter(c=>c.phase==='fresh').every(c=>!c.oldPrivate));

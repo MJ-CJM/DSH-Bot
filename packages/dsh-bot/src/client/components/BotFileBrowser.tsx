@@ -183,6 +183,7 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
   const originalText = workInstructions ?? (doc?.path === 'MEMORY.md' ? indexNotes(doc.content) : doc?.content);
   const instructionDrift = workInstructions !== undefined && doc?.canonical !== undefined;
   const instructionsTooLong = workInstructions !== undefined && !!draft && utf8Bytes(draft.text) > WORK_INSTRUCTIONS_MAX_BYTES;
+  const unsavedRole = entry.status?.unsavedRole;
   const conflict = doc && draft && (draft.base.hash !== doc.hash ||
     ((doc.path === 'SOUL.md' || workInstructions !== undefined) && draft.base.revision !== doc.revision));
   const editable = doc && (workInstructions !== undefined || (!doc.generated && !reference));
@@ -329,7 +330,7 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
       {(doc.canonical !== undefined || conflict) && <div className={styles.form}>
         <strong>{t(instructionDrift ? 'files.instructionsDiskChanged' : 'files.changed')}</strong>
         <pre>{instructionDrift ? doc.content : (workInstructions ?? doc.canonical ?? doc.content)}</pre>
-        {conflict && !instructionDrift && button(t('files.rebase'), () => { const next = { ...draft!, base: doc }; edits.set(key(doc.path), next); setDraft(next); })}
+        {draft && conflict && !instructionDrift && button(t('files.rebase'), () => { const next = { ...draft, base: doc }; edits.set(key(doc.path), next); setDraft(next); })}
         {doc.canonical !== undefined && button(t('files.restore'), () => { void load({ op: 'restore', path: doc.path, hash: doc.hash, revision: doc.revision }); }, !!draft && !instructionDrift)}
       </div>}
       {workInstructions !== undefined ? <>
@@ -347,11 +348,11 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
       </>}
       <div className={styles.tools}>
         {editable && button(t('files.save'), () => { void save(); }, saveDisabled)}
-        {doc.path === 'SOUL.md' && entry.status?.unsavedRole && button(t('botPanel.roleUnsavedEdit'), () => edit(entry.status!.unsavedRole!.prefix, entry.status!.unsavedRole!.at))}
+        {doc.path === 'SOUL.md' && unsavedRole && button(t('botPanel.roleUnsavedEdit'), () => edit(unsavedRole.prefix, unsavedRole.at))}
         {doc.path === 'CLAUDE.md' && button('AGENTS.md', () => openFile('AGENTS.md'))}
         {doc.path === 'bot.json' && onSettings && button(t('botPanel.settings'), onSettings)}
         {topic && <>
-          {button(t('files.rename'), () => ask('rename', doc.path.split('/').at(-1)!.slice(0, -3)), !!draft)}
+          {button(t('files.rename'), () => ask('rename', doc.path.slice(doc.path.lastIndexOf('/') + 1, -3)), !!draft)}
           {button(t(archived ? 'files.unarchive' : 'files.archive'), () => { void load({ op: 'move', path: doc.path,
             to: (archived ? topicFolders.notes : topicFolders.archive) + '/' + doc.path.split('/').at(-1), hash: doc.hash, revision: doc.revision }, { replace: doc.path }); }, !!draft)}
           {button(t('files.delete'), () => ask('delete'), !!draft)}

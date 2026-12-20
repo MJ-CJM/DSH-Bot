@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { describe, expect, it } from 'vitest';
 import { resolveGroupMentions } from '../src/client/group-mentions.js';
 const targets = [
@@ -68,7 +69,7 @@ it('matches both languages after a rename and rejects alias collisions and stale
     { id: 'three', name: '账房', builtinRole: 'tally' as const, botId: 'books' },
   ];
   for (const [index, aliases] of [['总管 Bot', '总管', 'ＣＨＩＥＦ'], ['杂活哥', 'Sidekick'], ['额度管家', 'Tally']].entries()) {
-    for (const alias of aliases) expect(resolveGroupMentions('＠' + alias + ' hello', roster)).toEqual({ memberIds: [roster[index]!.id], issues: [] });
+    for (const alias of aliases) expect(resolveGroupMentions('＠' + alias + ' hello', roster)).toEqual({ memberIds: [required(roster[index]).id], issues: [] });
   }
   const conflict = [...roster, { id: 'four', name: 'Chief', botId: 'custom' }];
   expect(resolveGroupMentions('@Chief hello', conflict).issues[0]?.reason).toEqual('ambiguous');

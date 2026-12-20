@@ -40,7 +40,9 @@ function count(events: readonly SessionEvent[]) {
 export async function childUsage(ctx: Context, id: string | undefined, parent: string) {
   if (!id || id === parent) return;
   try {
-    const reader = await ctx.get('sessionPersistence')!.open(SessionId(id), 'read');
+    const storage = ctx.get('sessionPersistence');
+    if (!storage) return;
+    const reader = await storage.open(SessionId(id), 'read');
     try {
       if (reader.header.parentSession !== parent) return;
       const { events } = await reader.read(Number(reader.inheritedEventCount));
@@ -55,7 +57,8 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
   const strings = (language === 'zh' ? zh : en).ui;
   const messaging = ctx.get('dshBotMessaging');
   if (!messaging || !registry.config.messagingEnabled) return strings['teamUsage.unavailable'];
-  const rows = messaging.store.rows();
+  const { store } = messaging;
+  const rows = store.rows();
   function eligible(row: MessageRecord) {
     const { envelope: e, execution } = row;
     return execution?.phase === 'request' && !groupRelayWork(execution.workId) && execution.workId.startsWith('peer:') &&
@@ -96,15 +99,16 @@ export async function teamUsage(ctx: Context, registry: DshBotRegistry, language
     }
     const {events, visible} = snapshot;
     if (!events.some(ev => visible.has(ev.seq) && ev.type === 'user/message' && ev.data.source.kind === 'user' && ev.data.id === e.origin.userMessageId)) return;
-    const result = peerResultFromRows(messaging!.store.peerRows(e.from, e.to, e.id), e.from, e.to, e.fromSessionId, e.toSessionId,
+    const result = peerResultFromRows(store.peerRows(e.from, e.to, e.id), e.from, e.to, e.fromSessionId, e.toSessionId,
       events.filter(ev => visible.has(ev.seq)), outlets(registry), e.id, true, registry.supergroup?.peerReplyStatus.bind(registry.supergroup));
     if (result.status === 'completed') return events;
   }
   for (const row of candidates) if (await verify(row)) available.push(row);
-  if (!available.length) return candidates.length || requestId ? strings['teamUsage.unavailable'] : strings['teamUsage.empty'];
+  const [ask] = available;
+  if (!ask) return candidates.length || requestId ? strings['teamUsage.unavailable'] : strings['teamUsage.empty'];
   if (available.length > 1) return [strings['teamUsage.choose'], ...available.map(({ envelope: e }) =>
     usageTime(e.ts, language) + '  ' + e.id)].join('\n');
-  const ask = available[0]!, e = ask.envelope;
+  const e = ask.envelope;
   const reply = rows.find(row => row.envelope.replyTo === e.id && row.execution?.phase === 'reply' &&
     row.execution.operationId === ask.execution?.operationId);
   const external = reply?.nativeInput?.source.peerEngine;

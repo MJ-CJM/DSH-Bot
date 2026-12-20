@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { MemoryConsolidation } from '../src/host/memory/consolidation.js';
 import { Config as ConsolidationConfig } from '../src/host/memory/consolidation-config.js';
 import { randomUUID } from 'node:crypto';
@@ -111,8 +112,8 @@ describe('memory Remote methods over the T06 registry queue and actual JSON doma
     const run = (op: import('../src/shared/bot-files.js').FileOperation) => registry.botFiles(owner, op);
     const empty = await run({ op: 'read', path: 'MEMORY.md' });
     const content = 'Recover this memory exactly once';
-    const saved = await run({ op: 'remember', content, expectedRevision: empty.memoryRevision! });
-    const id = saved.facts![0]!.id;
+    const saved = await run({ op: 'remember', content, expectedRevision: required(empty.memoryRevision) });
+    const id = required(saved.facts?.[0]).id;
     const from = 'memory/旧主题.md', to = 'memory/notes/旧主题.md';
     await unlink(join(saved.root, '.notes-layout'));
     await writeFile(join(saved.root, from), content);
@@ -129,17 +130,17 @@ describe('memory Remote methods over the T06 registry queue and actual JSON doma
   it.each(['current', 'legacy'])('resolves, revises and forgets a %s topic reference through native private memory', async format => withFacility(async ({ registry, remote, ctx }) => {
     const bot = await registry.get('alpha'), owner = { botId: bot.id, botCreatedAt: bot.createdAt };
     const run = (op: import('../src/shared/bot-files.js').FileOperation) => registry.botFiles(owner, op);
-    const note = (await run({ op: 'create', path: 'memory/notes/Review.md' })).file!;
-    const long = (await run({ op: 'create', path: 'memory/notes/Long.md' })).file!;
+    const note = required((await run({ op: 'create', path: 'memory/notes/Review.md' })).file);
+    const long = required((await run({ op: 'create', path: 'memory/notes/Long.md' })).file);
     const longText = '长'.repeat(683);
-    const longNote = (await run({ op: 'write', path: long.path, content: longText, hash: long.hash, revision: long.revision })).file!;
+    const longNote = required((await run({ op: 'write', path: long.path, content: longText, hash: long.hash, revision: long.revision })).file);
     await expect(run({ op: 'promote', path: long.path, hash: longNote.hash, revision: longNote.revision })).rejects.toThrow();
     expect((await run({ op: 'read', path: long.path })).file?.content).toBe(longText);
     const text = 'Fixture private detail';
-    const saved = (await run({ op: 'write', path: note.path, hash: note.hash, revision: note.revision, content: text })).file!;
+    const saved = required((await run({ op: 'write', path: note.path, hash: note.hash, revision: note.revision, content: text })).file);
     expect((await remote.query({ botId: 'alpha', scope: 'private', view: 'facts' })).rows).toEqual([]);
     const promoted = await run({ op: 'promote', path: saved.path, hash: saved.hash, revision: saved.revision });
-    const fact = promoted.facts![0]!;
+    const fact = required(promoted.facts?.[0]);
     expect(fact.content).toBe(text);
     const topicFile = join(promoted.root, note.path), indexFile = join(promoted.root, 'MEMORY.md');
     const disk = await readFile(topicFile, 'utf8');
@@ -149,13 +150,14 @@ describe('memory Remote methods over the T06 registry queue and actual JSON doma
     if (format === 'legacy') await writeFile(topicFile, `dsh-memory:${fact.id}\n`);
     const opened = await run({ op: 'read', path: note.path });
     expect(opened.facts?.[0]?.id).toBe(fact.id);
-    await expect(run({ op: 'promote', path: note.path, hash: opened.file!.hash, revision: opened.file!.revision })).rejects.toThrow();
+    const { hash, revision } = required(opened.file);
+    await expect(run({ op: 'promote', path: note.path, hash, revision })).rejects.toThrow();
     const markerExample = `dsh-memory:${fact.id}\nExample for a colleague\n`;
     await writeFile(join(promoted.root, 'memory/notes/Example.md'), markerExample);
     expect((await run({ op: 'read', path: 'memory/notes/Example.md' })).facts).toBeUndefined();
     const manual = 'Personal notes  \n\n';
     await writeFile(indexFile, manual + (await readFile(indexFile, 'utf8')) + 'My own footer\n');
-    const index = (await run({ op: 'read', path: 'MEMORY.md' })).file!;
+    const index = required((await run({ op: 'read', path: 'MEMORY.md' })).file);
     expect(index.content).toContain('文件 → 管理记忆');
     expect(index.content).toContain(fact.id);
     expect(indexNotes(index.content)).toBe(manual + 'My own footer\n');
@@ -164,7 +166,7 @@ describe('memory Remote methods over the T06 registry queue and actual JSON doma
     expect(indexOnly.facts?.map(row => row.id)).toEqual([fact.id]);
     expect(indexOnly.file?.content).not.toContain(chat.id);
     expect((await remote.query({ botId: 'beta', scope: 'private', view: 'facts' })).rows).toEqual([]);
-    const edited = await run({ op: 'revise', id: fact.id, expectedRevision: indexOnly.memoryRevision!, content: 'Updated detail' });
+    const edited = await run({ op: 'revise', id: fact.id, expectedRevision: required(indexOnly.memoryRevision), content: 'Updated detail' });
     expect(edited.facts?.[0]?.version).not.toBe(fact.version);
     expect((await run({ op: 'read', path: note.path })).facts?.[0]?.content).toBe('Updated detail');
     registry.memoryForget = new MemoryForgetting(ctx, registry);
@@ -364,7 +366,7 @@ describe('memory Remote methods over the T06 registry queue and actual JSON doma
     vi.spyOn(registry, 'memoryConsolidation').mockResolvedValue(consolidation);
     ctx.effect(() => () => consolidation.close(), 'fixture consolidation');
     let managedId = '', publishedId = '';
-    const runId = randomUUID(), consolidationSourceId = memoryKernel.snapshot.versions.get(target.id)!.versionId;
+    const runId = randomUUID(), consolidationSourceId = required(memoryKernel.snapshot.versions.get(target.id)).versionId;
     let saved: MemoryRecord | undefined;
     for (const descriptor of TYPERT.invocations.filter(({ namespace }) => namespace === 'dshBot.memory')) {
       if (descriptor.result.mode !== 'strict') throw new Error('Expected strict result');

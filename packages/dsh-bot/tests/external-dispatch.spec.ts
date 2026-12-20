@@ -33,7 +33,9 @@ async function fixture() {
   const activation = { childId: 'fixture-child', result, dispose: vi.fn(async () => settle({ output: [], stopReason: 'aborted' })) };
   const routes = new Map<string, SubagentProvider>();
   const start = vi.fn(async (spec: Parameters<SubagentRuntime['startActivation']>[0]) => {
-    await required(routes.get(spec.provider)).start!({ ...spec.request, cwd: required(spec.request.cwd), signal: spec.signal });
+    const route = required(routes.get(spec.provider));
+    if (!route.start) throw new Error('Missing provider start handler');
+    await route.start({ ...spec.request, cwd: required(spec.request.cwd), signal: spec.signal });
     return activation;
   });
   const native = { registerProvider(p: SubagentProvider) { routes.set(p.name,p); return () => routes.delete(p.name); },
@@ -158,7 +160,7 @@ describe('owner single-task dispatch', () => {
       const row = required(draft.rows.find(r => r.id === draft.preview?.id));
       expect(row.messageId).toBe(request.messageId);
       await f.ledger.f.kernel.domain.table('external_dispatches').put(row.id, { ...row, access: 'read-only' });
-      await expect(f.confirm(draft.preview!)).rejects.toThrow();
+      await expect(f.confirm(required(draft.preview))).rejects.toThrow();
       expect(f.product).not.toHaveBeenCalled();
     } finally { await f.close(); }
   });

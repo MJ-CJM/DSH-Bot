@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { link, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,7 +43,7 @@ it('reads Finder names and lists unsupported items without following links or se
     expect(list.unavailable?.map(i => i.name)).not.toContain('desktop.ini');
     const index = (await run({ op: 'read', path: 'MEMORY.md' })).file?.content;
     expect(index).toContain('- [Weekly \\[QA\\] (a)#1%](memory/notes/Weekly%20%5BQA%5D%20%28a%29%231%25.md)');
-    const note = (await run({ op: 'read', path: path[0]! })).file!;
+    const note = required((await run({ op: 'read', path: required(path[0]) })).file);
     await run({ op: 'write', path: note.path, hash: note.hash, revision: note.revision, content: 'updated content' });
     expect((await run({ op: 'search', query: 'updated content' })).paths).toEqual([note.path]);
     const search = await run({ op: 'search', query: 'skipme' });

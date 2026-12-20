@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { mkdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SessionId } from '@deepseek-ai/dsh-session';
@@ -17,7 +18,7 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     const other = await registry.create({ id: 'beta', name: 'Beta' });
     const key = { botId: original.id, botCreatedAt: original.createdAt };
     const path = 'AGENTS.md';
-    const initial = (await registry.botFiles(key, { op: 'read', path })).file!;
+    const initial = required((await registry.botFiles(key, { op: 'read', path })).file);
     const write = { op: 'write', path, section: 'workInstructions', hash: initial.hash, revision: initial.revision } as const;
     await expect(registry.botFiles(key, { ...write, content: '界'.repeat(5500) })).rejects.toThrow();
     expect((await registry.get('alpha')).workInstructions).toBeUndefined();
@@ -28,16 +29,16 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     expect(renamed.workInstructions).toBe(text);
     await stop();
     const restarted = (await start()).registry;
-    const doc = (await restarted.botFiles(key, { op: 'read', path })).file!;
+    const doc = required((await restarted.botFiles(key, { op: 'read', path })).file);
     expect(doc).toMatchObject({ workInstructions: text, revision: renamed.updatedAt });
     expect(doc.content).toContain('New name');
-    const beta = (await restarted.botFiles({ botId: other.id, botCreatedAt: other.createdAt }, { op: 'read', path })).file!;
+    const beta = required((await restarted.botFiles({ botId: other.id, botCreatedAt: other.createdAt }, { op: 'read', path })).file);
     expect(beta.workInstructions).toBe('');
     expect(beta.content).not.toContain(text);
     await expect(restarted.botFiles({ ...key, botCreatedAt: key.botCreatedAt - 1 }, { ...write, content: 'Wrong generation' })).rejects.toThrow();
     await restarted.botFiles(key, { ...write, hash: doc.hash, revision: doc.revision, content: '' });
     expect(await restarted.get('alpha')).not.toHaveProperty('workInstructions');
-    const cleared = (await restarted.botFiles(key, { op: 'read', path })).file!;
+    const cleared = required((await restarted.botFiles(key, { op: 'read', path })).file);
     expect(cleared.workInstructions).toBe('');
     expect(cleared.content).not.toContain(text);
   }));

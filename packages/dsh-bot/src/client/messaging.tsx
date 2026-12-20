@@ -70,7 +70,8 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
   const bodyId = useId();
   const { source: s, text, time } = node.data;
   const content = messageText(text, s);
-  const internalThread = s.threadId.startsWith('scoped:') || Boolean(s.replyTo?.startsWith('scoped:'));
+  const { replyTo } = s;
+  const internalThread = s.threadId.startsWith('scoped:') || Boolean(replyTo?.startsWith('scoped:'));
   const labels = useMemo<MarkdownLabels>(() => ({ code: { copyLabel: t('groups.markdownCopy'), copiedLabel: t('groups.markdownCopied') },
     footnotes: t('groups.markdownFootnotes') }), [t]);
   const sent = s.kind === 'dsh-bot-message-sent', peer = sent ? s.to : s.from;
@@ -98,10 +99,10 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
         <IconChevronDownOutlineRegular size={14} className={open ? styles.chevronOpen : undefined} />
       </button>}
     </div>
-    {usage && !sent && s.mode === 'reply' && !s.groupRelayReceipt && s.replyTo?.startsWith('scoped:') && sessionId === s.toSessionId &&
+    {usage && !sent && s.mode === 'reply' && !s.groupRelayReceipt && replyTo?.startsWith('scoped:') && sessionId === s.toSessionId &&
       <button type="button" className={styles.link} onClick={() => {
         const id = s.messageId;
-        void usage(s.replyTo!, s.toSessionId, t('activity.locale').startsWith('zh') ? 'zh' : 'en')
+        void usage(replyTo, s.toSessionId, t('activity.locale').startsWith('zh') ? 'zh' : 'en')
           .then(text => setReport({ id, text }), () => setReport({ id, text: t('teamUsage.unavailable') }));
       }}>{t('teamUsage.action')}</button>}
     {report && report.id === s.messageId && <pre aria-live="polite">{report.text}</pre>}

@@ -101,10 +101,13 @@ export class TaskSupport {
     if (!service || !feed?.github) return [];
     const checkpoint = await service.ciCheckpoint(feed.scope);
     if (!checkpoint || checkpoint.revoked || checkpoint.generation !== feed.scope.generation) return [];
-    return (await service.suggestions(undefined, true)).filter(row => row.context && row.sourceId === ciSourceId(feed.scope) && row.sourceGeneration === feed.scope.generation
-      && row.context.repository.toLowerCase() === feed.scope.repository.toLowerCase() && row.context.branch === feed.scope.branch)
-      .map(row => ({ id: row.id, name: row.title, version: hash([row.sourceId, row.sourceGeneration, row.revision, row.context, row.attempt]),
-        citation: row.context!.url, text: JSON.stringify({ title: row.title, context: row.context, job: row.job, attempt: row.attempt }), sourceId: row.sourceId }));
+    return (await service.suggestions(undefined, true)).flatMap(row => {
+      const { context } = row;
+      if (!context || row.sourceId !== ciSourceId(feed.scope) || row.sourceGeneration !== feed.scope.generation ||
+        context.repository.toLowerCase() !== feed.scope.repository.toLowerCase() || context.branch !== feed.scope.branch) return [];
+      return [{ id: row.id, name: row.title, version: hash([row.sourceId, row.sourceGeneration, row.revision, context, row.attempt]),
+        citation: context.url, text: JSON.stringify({ title: row.title, context, job: row.job, attempt: row.attempt }), sourceId: row.sourceId }];
+    });
   }
   async view(id: string) {
     let { work, agent } = await this.current(id);

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
@@ -229,7 +230,7 @@ describe('Bot & Group Town Client UI', () => {
     const saveBotBtn = app.container.querySelector('[data-bot-save-town]') as HTMLButtonElement | null;
     expect(saveBotBtn).not.toBeNull();
     expect(saveBotBtn?.textContent).toBe(en.ui['town.saveBotToTown']);
-    await click(saveBotBtn!);
+    await click(required(saveBotBtn));
     await vi.waitFor(() => {
       expect(app.remote.town.captureBot).toHaveBeenCalledTimes(2);
     });

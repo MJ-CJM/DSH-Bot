@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -148,7 +149,7 @@ describe('TownService & group playbook boundary', () => {
       });
       expect(m01.builtinRole).toBe('chief');
       expect(m01.townCardId).toBe('M01');
-      expect(m01.avatarColor).toBe(findBuiltInTownBot('M01')!.avatarColor);
+      expect(m01.avatarColor).toBe(required(findBuiltInTownBot('M01')).avatarColor);
       expect(m01.avatarVariant).toBe('classic');
       expect(m01.starterPrompt).toBeTruthy();
 
@@ -223,8 +224,8 @@ describe('TownService & group playbook boundary', () => {
         params: { 你的名字: 'Alex' },
         slots: preview.slots.map((slot) =>
           slot.mode === 'reuse'
-            ? { roleId: slot.roleId, mode: 'reuse' as const, bot: slot.bot! }
-            : { roleId: slot.roleId, mode: 'create' as const, newBotId: slot.newBotId!, newBotName: slot.newBotName },
+            ? { roleId: slot.roleId, mode: 'reuse' as const, bot: required(slot.bot) }
+            : { roleId: slot.roleId, mode: 'create' as const, newBotId: required(slot.newBotId), newBotName: slot.newBotName },
         ),
       });
 
@@ -252,8 +253,8 @@ describe('TownService & group playbook boundary', () => {
         params: {},
         slots: preview6.slots.map((slot) =>
           slot.mode === 'reuse'
-            ? { roleId: slot.roleId, mode: 'reuse' as const, bot: slot.bot! }
-            : { roleId: slot.roleId, mode: 'create' as const, newBotId: slot.newBotId!, newBotName: slot.newBotName },
+            ? { roleId: slot.roleId, mode: 'reuse' as const, bot: required(slot.bot) }
+            : { roleId: slot.roleId, mode: 'create' as const, newBotId: required(slot.newBotId), newBotName: slot.newBotName },
         ),
       });
       expect(assembled6.group.mode).toBe('natural');
@@ -359,11 +360,11 @@ describe('TownService & group playbook boundary', () => {
       const exported = await service.exportBundle({ ids: ['M01', custom.id] });
       expect(exported.bots.map((card) => card.id)).toEqual([custom.id]);
       // Older exports included built-in cards; they are skipped instead of failing the whole import.
-      const legacy = { ...exported, bots: [findBuiltInTownBot('M01')!, ...exported.bots] };
+      const legacy = { ...exported, bots: [required(findBuiltInTownBot('M01')), ...exported.bots] };
       await service.removeCustom(custom.id);
       const catalog = await service.importBundle(legacy);
       expect(catalog.bots.map((card) => card.id)).toEqual([custom.id]);
-      const onlyBuiltIn = await service.importBundle({ format: 'dsh-bot-town', version: 1, bots: [findBuiltInTownBot('M01')!] });
+      const onlyBuiltIn = await service.importBundle({ format: 'dsh-bot-town', version: 1, bots: [required(findBuiltInTownBot('M01'))] });
       expect(onlyBuiltIn.bots).toHaveLength(1);
     });
   });

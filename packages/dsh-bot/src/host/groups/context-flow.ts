@@ -103,7 +103,8 @@ export async function groupContextSession(state: GroupState, g: GroupRecord, roo
     for (const message of messages) byId.set(message.id, [...byId.get(message.id) ?? [], message]);
     const copies = [...new Set(selected)].map(id => {
       const matches = byId.get(id) ?? [];
-      const copy = matches.length === 1 && (!messageDigests || messageDigests.get(id) === digest(matches[0])) && publishedGroupCopy(state.registry, g, matches[0]!, target, index).id;
+      const match = matches.length === 1 ? matches[0] : undefined;
+      const copy = match && (!messageDigests || messageDigests.get(id) === digest(match)) && publishedGroupCopy(state.registry, g, match, target, index).id;
       if (!copy) throw new Error('Unverified or unreadable selected group message');
       return copy;
     });

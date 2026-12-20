@@ -380,7 +380,7 @@ export class Groups {
       const group = this.state.record(turn.group);
       if (group.archived || group.rootSessionId !== binding.rootId) return;
       const member = this.state.table('members').get(delivery.memberId);
-      if (!member || !member.enabled || member.removedAt !== undefined ||
+      if (!member?.enabled || member.removedAt !== undefined ||
           member.group.groupId !== group.id || member.group.groupCreatedAt !== group.createdAt ||
           member.bot.botId !== delivery.bot.botId || member.bot.botCreatedAt !== delivery.bot.botCreatedAt) return;
       const bot = await this.state.bot(member.bot).catch(() => undefined);
@@ -511,7 +511,7 @@ export class Groups {
     const flow = outlets(this.state.registry);
     const matches = [...flow?.kernel.domain.table('flows').entries() ?? []].flatMap(([id, row]) => {
       const e = row.envelope;
-      if (!e || e.outlet !== 'group-input' || e.binding.invocation.split('/').at(-1) !== call) return [];
+      if (e?.outlet !== 'group-input' || e.binding.invocation.split('/').at(-1) !== call) return [];
       const session = e.binding.invocation.split('/')[0];
       if (session === group.rootSessionId) return [{ flowId: id, sessionId: session, outlet: 'group-input' as const }];
       // Old projected records predate stored flow IDs. Reconstruct the exact context identity and bind the original input.
@@ -532,7 +532,7 @@ export class Groups {
       } catch { return []; }
     });
     // Multiple or unverified projected records remain blocked by exact invocation checks in the outlet.
-    return matches.length === 1 ? matches[0]! : { sessionId: group.rootSessionId, outlet: 'group-input' };
+    return matches.length === 1 && matches[0] ? matches[0] : { sessionId: group.rootSessionId, outlet: 'group-input' };
   }
   proactiveRequestAllowance(turnId: string) {
     const deliveries = this.state.deliveries(turnId);

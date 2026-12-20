@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import type {} from '@deepseek-ai/dsh-jobs';
 import { readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -181,11 +182,11 @@ describe('built bundle contract', () => {
     // Brand artwork uses the approved repository asset's fixed colors. UI
     // styles still use theme tokens; no other source may introduce literals.
     const asset = readFileSync(fileURLToPath(new URL('../assets/logo.svg', import.meta.url)), 'utf8');
-    const palette = new Set([...asset.matchAll(/fill="(#[\da-f]{6})"/gi)].map(match => match[1]!.toLowerCase()));
+    const palette = new Set([...asset.matchAll(/fill="(#[\da-f]{6})"/gi)].map(match => required(match[1]).toLowerCase()));
     const map = new SourceMap(payload);
     for (const match of source.matchAll(/#[\da-f]{6}\b/gi)) {
       const prefix = source.slice(0, match.index), lines = prefix.split('\n');
-      const entry = map.findEntry(lines.length - 1, lines.at(-1)!.length);
+      const entry = map.findEntry(lines.length - 1, required(lines.at(-1)).length);
       expect('originalSource' in entry && entry.originalSource).toMatch(/src\/client\/components\/BrandMark\.tsx$/);
       expect(palette.has(match[0].toLowerCase())).toBe(true);
     }

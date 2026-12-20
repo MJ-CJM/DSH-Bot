@@ -205,7 +205,7 @@ export function apply(ctx, config) {
       await wait(() => adapter.stopGates.length > 0);
       const stopInput = main.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
       const inflight = await service.forSession({ sessionId: main.id, messageId: stopInput.data.id });
-      assert.ok(inflight?.group && inflight.group.deliveries.some(row => row.state === 'running'), 'a real group worker is in flight before stop');
+      assert.ok(inflight?.group?.deliveries.some(row => row.state === 'running'), 'a real group worker is in flight before stop');
       try { await service.cancel(inflight.work.id, inflight.work.revision); }
       catch (error) {
         if (error?.code !== 'dsh-bot/conflict') throw error;

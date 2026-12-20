@@ -10,7 +10,8 @@ import type { GroupRoot, GroupState } from './state.js';
 
 /** Recover receipts only. Never append a group message, repeat an approval or start a worker at startup. */
 export async function recoverRelayDecisions(state: GroupState, group: GroupRecord, turn: GroupTurn, root: GroupRoot) {
-  const via = turn.guestQuestion?.via;
+  const question = turn.guestQuestion;
+  const via = question?.via;
   if (!via || group.archived || turn.membershipRevision !== group.membershipRevision || turn.state === 'cancelled') return;
   const flow = outlets(state.registry);
   if (!flow) return;
@@ -19,7 +20,7 @@ export async function recoverRelayDecisions(state: GroupState, group: GroupRecor
   let changed = false;
   for (const d of affected) {
     const guest = d.ordinal === 0;
-    if (d.id !== turn.id + ':' + d.ordinal || (guest ? !sameBot(d.bot, turn.guestQuestion!.bot) :
+    if (d.id !== turn.id + ':' + d.ordinal || (guest ? !sameBot(d.bot, question.bot) :
       d.ordinal !== 1 || !sameBot(d.bot, via.bot) || d.memberId !== via.memberId)) continue;
     const held = d.exportFlowId && flow.kernel.domain.table('flows').get(d.exportFlowId);
     if (held && held.state === 'awaiting-approval') continue;
@@ -46,11 +47,12 @@ export async function recoverRelayDecisions(state: GroupState, group: GroupRecor
     } else if (row?.state === 'delivered' && row.envelope && !guest) {
       try {
         flow.checker.checkGroupCopies([row.id], target);
+        const { content } = row.envelope;
         const visible = root.agent.session.surface?.nodes;
         const native = root.agent.session.snapshotEvents().filter(event => event.type === 'user/message' &&
           (!visible || visible.includes(event.seq)) && event.data.source.kind === 'dsh-bot-group' &&
           event.data.source.relayReply && event.data.source.turnId === turn.id && event.data.source.memberId === via.memberId &&
-          sameBot(event.data.source.speaker.bot, via.bot) && JSON.stringify(event.data) === row.envelope!.content);
+          sameBot(event.data.source.speaker.bot, via.bot) && JSON.stringify(event.data) === content);
         const event = native.length === 1 ? native[0] : undefined;
         if (event?.type === 'user/message') recovered = { state: 'completed', outputMessageId: event.data.id, outputSeq: Number(event.seq),
           stopReason: 'completed', reasonCode: undefined, exportFlowId: undefined };

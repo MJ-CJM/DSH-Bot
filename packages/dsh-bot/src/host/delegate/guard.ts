@@ -4,7 +4,7 @@ import { HarnessError } from '@deepseek-ai/dsh-llm';
 import { getBotBinding } from '../bot-context.js';
 import type { RunService } from '../automation/store.js';
 import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
-import { getScopedCollaborationBinding, isLiveScopedCollaboration } from '../supergroup/collaboration.js';
+import { getScopedCollaborationBinding } from '../supergroup/collaboration.js';
 
 /** Use durable Host provenance, never model arguments or prompt text. */
 export function assertInteractiveOrigin(agent: Agent, _runs: RunService): void {
@@ -54,7 +54,8 @@ export function registerAutomationGuard(ctx: Context, runs: RunService): void {
           }
           if (exec.name === 'bot_delegate') {
             if (!exec.agent) throw new HarnessError('Automation tools require an owning agent', 'automation/invalid');
-            if (isLiveScopedCollaboration(exec.agent)) await getScopedCollaborationBinding(exec.agent)!.scope.check();
+            const binding = getScopedCollaborationBinding(exec.agent);
+            if (binding?.agent === exec.agent) await binding.scope.check();
             else assertInteractiveOrigin(exec.agent, runs);
           }
           return next();

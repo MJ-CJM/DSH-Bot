@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
@@ -50,12 +51,12 @@ async function fixture(language: 'en' | 'zh' = 'en', onEdit?: (view: GroupView) 
 it('uses all 16 roster places and hides roster edits on archived or automatic groups', async () => {
   const onEdit = vi.fn(), f = await fixture('zh', onEdit);
   try {
-    const data = f.data(), owner = data.members[0]!;
+    const data = f.data(), owner = required(data.members[0]);
     for (let n = 2; n < 16; n++) data.members.push({ ...owner, id: `member-${n}`, bot: { ...owner.bot, botId: `bot-${n}` }, order: n, enabled: false });
     await f.render();
     const entry = () => f.element.querySelector<HTMLButtonElement>('[data-group-edit-members]');
     expect(entry()?.textContent).toBe(f.t('groups.roster.editInline'));
-    await click(entry()!);
+    await click(required(entry()));
     expect(onEdit).toHaveBeenCalledExactlyOnceWith(data);
     data.group.archived = true;
     await f.refresh();
@@ -90,8 +91,10 @@ it.each(['en', 'zh'] as const)('%s compact members preserve real roles, state an
     expect(f.element.querySelector('[data-group-member="member:beta"]')?.textContent).toContain(f.t('groups.modelSourceDsh'));
     const navigate = row?.querySelector('button');
     if (!navigate) throw new Error('Missing existing Bot navigation');
-    expect(navigate.getAttribute('aria-label')).toBe(`${f.bots()[0]!.name} · ${f.bots()[0]!.id} · ${f.t('chat.profile')}`);
-    expect(navigate.title).toBe(`${f.bots()[0]!.name} · ${f.bots()[0]!.id} · ${f.t('chat.profile')}`);
+    const { name, id } = required(f.bots()[0]);
+    const label = `${name} · ${id} · ${f.t('chat.profile')}`;
+    expect(navigate.getAttribute('aria-label')).toBe(label);
+    expect(navigate.title).toBe(label);
     await click(navigate);
     expect(f.onOpenBot).toHaveBeenCalledExactlyOnceWith(f.bots()[0]);
     expect(f.followup.summary).not.toHaveBeenCalled(); expect(f.followup.page).not.toHaveBeenCalled();

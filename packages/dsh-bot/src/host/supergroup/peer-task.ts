@@ -29,7 +29,9 @@ export function addressedPeerMaterial(raw: string, targetId: string, directory: 
       const escaped = alias.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&');
       return new RegExp(`(?<![a-z0-9_-])${escaped}(?![a-z0-9_-])`, 'iu').test(question);
     }));
-    if (identities.length === 1 && identities[0]?.id === targetId && !hasCredential(question)) return { text: question, quoted: false };
+    // Follow-up aliases can add several directory rows for the same recipient.
+    if (identities.length > 0 && identities.every(bot => bot.id === targetId) && !hasCredential(question))
+      return { text: question, quoted: false };
   }
   // Only an affirmative instruction at the start can introduce this form.
   // Never search arbitrary prose for a command or forward its surrounding text.

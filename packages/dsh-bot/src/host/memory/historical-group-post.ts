@@ -11,7 +11,7 @@ import type { MemoryKernel } from './op-log.js';
 export function historicalGroupPost(ctx: Context, kernel: MemoryKernel, owner: BotKey, sessions: ReadonlySet<string>,
   post: FlowRecord, versions: ReadonlyMap<string, MemoryVersion>, independent: (id: string) => boolean): boolean {
   const e = post.envelope, groups = ctx.get('dshBotGroups');
-  if (!e || e.outlet !== 'group-result' || e.binding.target.kind !== 'group' || !e.label.groupCopies?.length ||
+  if (e?.outlet !== 'group-result' || e.binding.target.kind !== 'group' || !e.label.groupCopies?.length ||
       !groups || !e.binding.sourceVersions.length) return false;
   const id = groups.workerGroupHandoff?.(post);
   const answer = id && kernel.domain.table('flows').get(id);

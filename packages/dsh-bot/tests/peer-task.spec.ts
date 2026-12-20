@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { describe, expect, it } from 'vitest';
 import { addressedPeerMaterial, addressedPeerTask } from '../src/host/supergroup/peer-task.js';
 
@@ -68,7 +69,7 @@ describe('user-directed peer text', () => {
     ['请问一位合适的 Bot：什么是游标？', 'bot-b', '什么是游标？'],
     ['我的私人备注。你知道研究员擅长做什么吗？你问下他。', 'bot-b', '你知道研究员擅长做什么吗？'],
   ])('selects only the addressed question in %s', (input, id, text) => {
-    expect(addressedPeerTask(input!, id!, bots)).toBe(text);
+    expect(addressedPeerTask(required(input), required(id), bots)).toBe(text);
   });
   it.each([
     ['请问 Jarvis：「查一下 X」。这是我和 craft 的私聊', 'bot-b'],
@@ -88,11 +89,21 @@ describe('user-directed peer text', () => {
     ['请问 Jarvis：「未结束的引号', 'bot-c'],
     ['请问 Jarvis：ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'bot-c'],
   ])('does not grant the target access to %s', (input, id) => {
-    expect(addressedPeerTask(input!, id!, bots)).toBeUndefined();
+    expect(addressedPeerTask(required(input), required(id), bots)).toBeUndefined();
   });
   it('requires an unambiguous live directory identity', () => {
     expect(addressedPeerTask('请问 Jarvis：任务是什么？', 'bot-c', [...bots, { id: 'other', name: 'Jarvis' }])).toBeUndefined();
     expect(addressedPeerTask('What is planning?你问下他。', 'ann', [{ id: 'ann', name: 'Ann' }])).toBeUndefined();
+  });
+  it('counts a returning peer once across aliases but rejects a second matching identity', () => {
+    const aliases = [...bots, ...['他', '她', '对方', 'them'].map(name => ({ id: 'bot-b', name }))];
+    const question = '你知道 bot-b 擅长做什么吗？';
+    const input = `仅给你的备注。${question}你问下他。`;
+    expect(addressedPeerTask(input, 'bot-b', aliases)).toBe(question);
+    expect(addressedPeerTask(input, 'bot-a', aliases)).toBeUndefined();
+    const ambiguous = [...aliases, { id: 'other', name: 'bot-b' }];
+    for (const id of ['bot-b', 'other']) expect(addressedPeerTask(input, id, ambiguous)).toBeUndefined();
+    expect(addressedPeerTask('你知道 bot-b 擅长做什么吗？你问下他，必要时让他请专家协助。', 'bot-b', aliases)).toBeUndefined();
   });
 });
 

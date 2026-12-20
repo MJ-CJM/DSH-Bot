@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { engines } from '../src/host/groups/engines.js';
 import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
 import { ForgetRunner } from '../src/host/memory/forget-runner.js';
@@ -378,7 +379,7 @@ it('moves only the confirmed cold root, preserving independent Bots and sibling 
     const other = await s.createGroup('other');
     const key = groupKey(g);
     const view = await s.groups.view(key);
-    const turn = await s.groups.send(key, { operationId: 'reply', text: 'reply', expectedMembershipRevision: 1, memberIds: [view.members[0]!.id] });
+    const turn = await s.groups.send(key, { operationId: 'reply', text: 'reply', expectedMembershipRevision: 1, memberIds: [required(view.members[0]).id] });
     await s.groups.waitForTurn(turn.id);
     const current = (await s.groups.view(key)).group;
     const originalBots = structuredClone([...f.bots.values()]);
@@ -586,7 +587,7 @@ it('refuses active work, protected work and a root belonging to another group be
     await expect(s.groups.deleteGroup(key, g.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
     await table.put(g.id, g);
     s.setBehavior('hold');
-    const member = (await s.groups.view(key)).members[0]!;
+    const member = required((await s.groups.view(key)).members[0]);
     await s.groups.send(key, { operationId: 'active', text: 'hello', expectedMembershipRevision: 1, memberIds: [member.id] });
     await vi.waitFor(() => expect(s.start).toHaveBeenCalled());
     const current = (await s.groups.view(key)).group;

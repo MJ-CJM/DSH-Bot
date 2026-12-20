@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { expect, test, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -58,7 +59,8 @@ async function fixture(options: { expert?: boolean; expertBot?: string; held?: b
     waitForTurn: async (id: string) => {
       if (options.held && !released) await held;
       if (options.expert && sent.length === 1) {
-        const request = { workId: [...table.values()][0]!.id, group: { groupId: group.id, groupCreatedAt: group.createdAt },
+        const handleExpert = required(handler);
+        const request = { workId: required([...table.values()][0]).id, group: { groupId: group.id, groupCreatedAt: group.createdAt },
           botId: options.expertBot ?? 'gamma', question: 'Need specialist review', callId: 'expert-1', agent: { id: 'worker-alpha' }, binding: { turnId: id } } as SupergroupExpertRequest;
         if (options.observeDuringExpert) {
           blockedView = new Promise(resolve => { unblockView = resolve; });
@@ -67,23 +69,23 @@ async function fixture(options: { expert?: boolean; expertBot?: string; held?: b
           await reached;
           let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            await Promise.race([handler!(request), new Promise((_, reject) => {
+            await Promise.race([handleExpert(request), new Promise((_, reject) => {
               timer = setTimeout(() => reject(new Error('Observer held the work queue while waiting for the Groups queue')), 500);
             })]);
           } finally { clearTimeout(timer); unblockView?.(); blockedView = undefined; }
           await observation;
         }
-        experts.push(...await Promise.all([handler!(request), handler!({ ...request, callId: 'expert-2', question: 'Another specialist question' })]));
-        await expect(handler!({ ...request, question: 'Changed replay body' })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+        experts.push(...await Promise.all([handleExpert(request), handleExpert({ ...request, callId: 'expert-2', question: 'Another specialist question' })]));
+        await expect(handleExpert({ ...request, question: 'Changed replay body' })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
       }
-      const turn = turns.find(row => row.id === id)!; turn.state = 'idle'; turn.revision++;
+      const turn = required(turns.find(row => row.id === id)); turn.state = 'idle'; turn.revision++;
       for (const delivery of deliveries.filter(row => row.turnId === id)) if (delivery.state === 'running') delivery.state = 'completed';
       groupMessages.push({ authorKind: 'bot', turnId: id, text: sent.length === 1 ? 'Initial contribution' : 'Expert contribution' });
     },
     editSupergroup: async (_key: unknown, value: { members: typeof members[number]['bot'][] }, authority: { check(): Promise<void> }) => {
       await authority.check(); editCalls++; members = value.members.map((bot, index) => ({ bot, id: `member-${index}`, enabled: true })); group.revision++; group.membershipRevision++;
     },
-    cancel: async (_key: unknown, id: string) => { const turn = turns.find(row => row.id === id)!; turn.state = 'cancelled'; },
+    cancel: async (_key: unknown, id: string) => { const turn = required(turns.find(row => row.id === id)); turn.state = 'cancelled'; },
     drain: async () => { drains++; released = true; unblock?.(); },
   } as unknown as Groups;
   const registry = { config, invalidate() {}, get: async (id: string) => { const bot = bots.find(row => row.id === id); if (!bot) throw new Error('missing'); return bot; },
@@ -473,7 +475,7 @@ test('one exact human input builds two Bots then admits one deduplicated expert 
     expect(output).toMatchObject({ state: 'completed', results: [{ text: 'Initial contribution' }, { text: 'Expert contribution' }] });
     expect(f.sent.map(row => row.text)).toEqual(['Exact human task', 'Exact human task']);
     expect(f.sent.map(row => row.memberIds.length)).toEqual([2, 1]);
-    const work = [...f.table.values()][0]!;
+    const work = required([...f.table.values()][0]);
     expect(work.experts).toHaveLength(2); expect(work.experts.every(row => row.botId === 'gamma' && row.state === 'invited')).toBe(true);
     expect(work.experts[0]).not.toHaveProperty('question');
     expect(f.experts).toHaveLength(2); expect(f.counts.createCalls).toBe(1);
@@ -503,10 +505,10 @@ test('a new human revision continues the same work/group and retains the exact i
   const f = await fixture();
   try {
     await f.service.invoke(f.agent, { action: 'start', memberIds: ['alpha', 'beta'] }, signal());
-    const original = [...f.table.values()][0]!;
+    const original = required([...f.table.values()][0]);
     f.human('human-two', 'Revise the second conclusion');
     await f.service.invoke(f.agent, { action: 'continue', workId: original.id }, signal());
-    const current = [...f.table.values()][0]!;
+    const current = required([...f.table.values()][0]);
     expect(current.id).toBe(original.id); expect(current.group).toEqual(original.group);
     expect(current.inputMessageId).toBe('human-one'); expect(current.inputMessageIds).toEqual(['human-one', 'human-two']);
     expect(f.sent.at(-1)?.text).toBe('Revise the second conclusion');
@@ -584,7 +586,7 @@ test.each(['createSupergroup', 'sendSupergroup'] as const)('a late %s receipt ca
 test('restart marks unfinished durable associations unknown without creating or re-running Groups', async () => {
   const original = await fixture();
   await original.service.invoke(original.agent, { action: 'start', memberIds: ['alpha', 'beta'] }, signal());
-  const work = { ...[...original.table.values()][0]!, state: 'running' as const };
+  const work = { ...required([...original.table.values()][0]), state: 'running' as const };
   await original.service.close();
   const f = await fixture({ recovered: [work] });
   try {
@@ -946,7 +948,7 @@ test('collaboration failure retains a specific budget diagnostic instead of repo
 test('cold recovery marks in-flight original-conversation continuation unknown once and never replays it', async () => {
   const seed = await fixture();
   await seed.service.invoke(seed.agent, { action: 'start', memberIds: ['alpha', 'beta'] }, signal());
-  const persisted = structuredClone([...seed.table.values()][0]!);
+  const persisted = structuredClone(required([...seed.table.values()][0]));
   await seed.service.close();
   persisted.resumes = [
     { operationId: 'lost-followup', digest: 'a'.repeat(64), messageId: 'not-confirmed', expectedRevision: persisted.revision, state: 'dispatching', blockerIds: [], createdAt: 1 },
@@ -954,7 +956,7 @@ test('cold recovery marks in-flight original-conversation continuation unknown o
   ];
   const recovered = await fixture({ recovered: [persisted] });
   try {
-    const current = recovered.table.get(persisted.id)!;
+    const current = required(recovered.table.get(persisted.id));
     expect(current.state).toBe('completed');
     expect(current.resumes?.map(row => row.state)).toEqual(['unknown', 'queued']);
     expect(current.revision).toBe(persisted.revision + 1);
@@ -1006,10 +1008,11 @@ test('first real human input with an unavailable connection gains a pending asso
     const view = await f.service.forSession({ sessionId: f.agent.id, messageId: 'human-one' });
     expect(view?.work).toMatchObject({ initialPending: true, state: 'partial', inputMessageId: 'human-one', originSessionId: f.agent.id });
     expect(view?.work.group).toBeUndefined(); expect(f.counts.createCalls).toBe(0); expect(f.sent).toEqual([]);
-    const pending = await f.service.taskSupport(view!.work.id);
+    const workId = required(view).work.id;
+    const pending = await f.service.taskSupport(workId);
     expect(pending.originalQuestion).toBe('Exact human task'); expect(pending.blockers[0]?.name).toBe('Read-only source');
-    await f.service.cancel(view!.work.id, pending.revision);
-    expect(f.table.get(view!.work.id)?.state).toBe('cancelled'); expect(f.sent).toEqual([]);
+    await f.service.cancel(workId, pending.revision);
+    expect(f.table.get(workId)?.state).toBe('cancelled'); expect(f.sent).toEqual([]);
   } finally { await f.service.close(); }
 });
 
@@ -1033,11 +1036,12 @@ test('natural continuation prompt uses the exact persistent receipt, not matchin
   const f = await fixture(), connection = missingConnector(f);
   try {
     const view = await f.service.forSession({ sessionId: f.agent.id, messageId: 'human-one' }); connection.ready();
-    const support = await f.service.taskSupport(view!.work.id);
+    const workId = required(view).work.id;
+    const support = await f.service.taskSupport(workId);
     Reflect.set(f.agent, 'status', 'idle');
     const followup = vi.fn(async (message: unknown) => f.events([...f.agent.session.snapshotEvents(), { type: 'user/message', seq: 50, data: message }]));
     Reflect.set(f.agent, 'followup', followup);
-    const result = await f.service.resumeWork({ workId: view!.work.id, expectedRevision: support.revision, operationId: 'natural', text: '继续原任务', blockerIds: support.blockers.map(row => row.id) });
+    const result = await f.service.resumeWork({ workId, expectedRevision: support.revision, operationId: 'natural', text: '继续原任务', blockerIds: support.blockers.map(row => row.id) });
     const message = followup.mock.calls[0]?.[0] as { id: string; content: unknown };
     expect(message.content).toEqual([{ type: 'text', text: '继续原任务' }]);
     expect(JSON.stringify(message.content)).not.toMatch(/bot_supergroup|workId=|supergroup:/);
@@ -1045,7 +1049,7 @@ test('natural continuation prompt uses the exact persistent receipt, not matchin
     expect(f.service.continuationInstruction(f.agent)).toContain('Exact human task');
     expect(f.service.continuationInstruction(f.agent)).not.toContain('action=continue');
     await expect(f.service.checkContinuation(f.agent)).resolves.toBeUndefined();
-    const work = f.table.get(view!.work.id)!; f.table.set(work.id, { ...work, expiresAt: 1 });
+    const work = required(f.table.get(workId)); f.table.set(work.id, { ...work, expiresAt: 1 });
     await expect(f.service.checkContinuation(f.agent)).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
     f.human('forged-same-text', '继续原任务');
     expect(f.service.continuationInstruction(f.agent)).toBe('');
@@ -1056,10 +1060,11 @@ test('claimed input before Session append projects only its exact owner receipt 
   const f = await fixture(), connection = missingConnector(f);
   try {
     const view = await f.service.forSession({ sessionId: f.agent.id, messageId: 'human-one' }); connection.ready();
-    const support = await f.service.taskSupport(view!.work.id);
+    const workId = required(view).work.id;
+    const support = await f.service.taskSupport(workId);
     Reflect.set(f.agent, 'status', 'idle');
     const followup = vi.fn(async (_message: unknown) => {}); Reflect.set(f.agent, 'followup', followup);
-    await f.service.resumeWork({ workId: view!.work.id, expectedRevision: support.revision, operationId: 'claimed-exact', text: '继续原任务', blockerIds: support.blockers.map(row => row.id) });
+    await f.service.resumeWork({ workId, expectedRevision: support.revision, operationId: 'claimed-exact', text: '继续原任务', blockerIds: support.blockers.map(row => row.id) });
     const message = followup.mock.calls[0]?.[0] as import('@deepseek-ai/dsh-llm').UserMessage;
     expect(f.agent.session.snapshotEvents().some(row => row.type === 'user/message' && row.data.id === message.id)).toBe(false);
     expect(f.service.continuationInstruction(f.agent)).toBe('');
@@ -1259,7 +1264,7 @@ async function realCollaborationFixture(options: { peerMessaging?: boolean } = {
     bindings.set(child, bot);
     protectScopedCollaboration(child, bot, 'startup');
     await (listeners.get('agent/request') as ((p: unknown, next: () => Promise<unknown>) => Promise<unknown>))?.({}, async () => ({}));
-    const protocol = JSON.parse(spec.request.prompt[0]!.text);
+    const protocol = JSON.parse(required(spec.request.prompt[0]).text);
     return {
       childId: spec.childId,
       result: Promise.resolve({

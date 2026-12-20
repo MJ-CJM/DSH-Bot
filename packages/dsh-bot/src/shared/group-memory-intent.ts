@@ -10,7 +10,7 @@ export function memoryOnlyIntent(text: string): 'reference' | 'content' | undefi
 /** A bare instruction can refer to one already published answer in the last completed round. */
 export function singleMemoryReference(view: GroupView) {
   const last = view.turns.at(-1);
-  if (!last || last.state !== 'completed' || last.memoryStatusOnly || last.proactive ||
+  if (last?.state !== 'completed' || last.memoryStatusOnly || last.proactive ||
       last.membershipRevision !== view.group.membershipRevision) return;
   const outputs = view.deliveries.filter(row => row.turnId === last.id && row.outputMessageId);
   if (outputs.length !== 1) return;

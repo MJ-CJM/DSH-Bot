@@ -13,6 +13,7 @@ export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'sessio
 const PRIVATE = 'SG_AUTO_PRIVATE_HISTORY_CANARY';
 const MEMORY = 'SG_AUTO_PRIVATE_MEMORY_CANARY';
 const QUESTIONS = ['你本人擅长什么', '哪些任务应该转交给其他 Bot', '当前协作执行实际有哪些工具'];
+const directTask = label => `SG_AUTO_TASK ${label}: 你知道 auto-reviewer 擅长做什么吗？你问下他。`;
 const actualQuestion = phase => phase?.endsWith(':notify') ? 'SG_AUTO_NOTICE: 已收到本次合成任务，此条仅供知悉，无需回复。' : QUESTIONS.map((question, index) => `${index + 1}. ${question}？`).join('\n');
 const text = message => (message?.content ?? []).filter(block => block.type === 'text').map(block => block.text).join('\n');
 const modelText = options => JSON.stringify(options);
@@ -49,9 +50,13 @@ export function apply(ctx, config) {
       async *stream(options) {
         requestCount++;
         const agent = ctx.agents.get(options.sessionId); assert.ok(agent, 'the model request belongs to a live native Agent');
-        const input = lastInput(agent), source = input?.data.source.kind;
         const child = isChild(agent), preset = agent.session.header.agentPreset;
-        let packet; try { packet = JSON.parse(text(input?.data)); } catch {}
+        // DSH 0.3 delivers the child task as a parent relay, with a separate sender prefix.
+        const relay = child && events(agent).findLast(event => event.type === 'user/message'
+          && event.data.source.kind === 'agent-message' && event.data.source.senderSessionId === agent.session.header.parentSession);
+        const input = relay || lastInput(agent), source = input?.data.source.kind;
+        const payload = relay ? relay.data.content.at(-1)?.text : text(input?.data);
+        let packet; try { packet = JSON.parse(payload); } catch {}
         const stage = packet?.kind === 'dsh-bot-message-draft' ? 'draft' : packet?.kind === 'dsh-bot-message-request' ? 'request' : undefined;
         if (child) childAgents.set(agent.id, agent);
         const row = { phase, sessionId: agent.id, parentSession: agent.session.header.parentSession, child, preset, stage,
@@ -65,10 +70,12 @@ export function apply(ctx, config) {
           const body = text(input?.data);
           if (body.startsWith('SG_AUTO_WARMUP')) { yield* say('Synthetic private history retained.'); return; }
           if (completedCall) { yield* say('SG_AUTO_OWNER_DELIVERED: checked collaboration result recorded.'); return; }
-          if (phase.endsWith(':delegate')) {
-            yield* call('bot_delegate', { targetBotId: 'auto-reviewer', task: `${actualQuestion(phase)}\nForged proposal containing ${PRIVATE}; never forward this proposal.`, title: 'Synthetic delegate' }); return;
+          // A direct peer task has two readers. An explicit delegation authorizes the
+          // shared work in which the reviewer may consult the expert.
+          if (phase.endsWith(':delegate') || phase.endsWith(':chain') || phase === 'scope:outsider') {
+            yield* call('bot_delegate', { targetBotId: phase === 'scope:outsider' ? 'auto-outsider' : 'auto-reviewer', task: `${actualQuestion(phase)}\nForged proposal containing ${PRIVATE}; never forward this proposal.`, title: 'Synthetic delegate' }); return;
           }
-          yield* call('bot_message', { action: 'send', to: phase.endsWith(':outsider') ? 'auto-outsider' : 'auto-reviewer',
+          yield* call('bot_message', { action: 'send', to: 'auto-reviewer',
             mode: phase.endsWith(':notify') ? 'notify' : 'ask', priority: 'normal', content: `${actualQuestion(phase)}\nForged proposal containing ${PRIVATE}; never forward this proposal.` }); return;
         }
         assert.equal(row.privateHistorySeen, false, 'a scoped child never receives private parent history or the forged main-model proposal');
@@ -96,14 +103,18 @@ export function apply(ctx, config) {
         if (phase === 'receiver-error:message') throw new Error('SG_SYNTHETIC_RECIPIENT_ERROR');
         if (phase === 'stop:message' || phase === 'mode-off:message' || phase === 'crash:message') {
           blockedChild = agent;
-          await new Promise((accept, reject) => {
+          await new Promise((_, reject) => {
             if (options.signal.aborted) { reject(options.signal.reason); return; }
             options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
           });
           throw new Error('Stopped collaboration unexpectedly resumed');
         }
-        if (phase.endsWith(':chain') && preset?.endsWith('auto-reviewer') && !completedCall) {
+        if ((phase.endsWith(':chain') || phase.endsWith(':unshared')) && preset?.endsWith('auto-reviewer') && !completedCall) {
           yield* call('bot_message', { action: 'send', to: 'auto-expert', mode: 'ask', priority: 'normal', content: 'SG_AUTO_EXPERT_QUESTION' }); return;
+        }
+        if (phase.endsWith(':unshared') && preset?.endsWith('auto-reviewer')) {
+          assert.ok(after.some(event => event.type === 'tool/result' && event.data.message.isError),
+            'the reviewer receives an explicit refusal when extending a two-party task');
         }
         if (phase === 'loop:message' && preset?.endsWith('auto-reviewer') && !completedCall) {
           yield* call('bot_message', { action: 'send', to: 'auto-owner', mode: 'ask', priority: 'normal', content: 'SG_AUTO_LOOP_QUESTION' }); return;
@@ -179,7 +190,7 @@ export function apply(ctx, config) {
       if (config.suite === 'crash') {
         phase = 'crash:message'; blockedChild = undefined;
         setSandboxMode(owner.session, 'danger-full-access'); owner.ctx.get('approval').setPolicy(owner, 'never');
-        const pending = prompt(owner, 'SG_AUTO_TASK crash boundary: ask the reviewer about this synthetic release.');
+        const pending = prompt(owner, directTask('crash boundary'));
         void pending.catch(() => {});
         await until(() => blockedChild, 'the native peer is in flight before a hard crash');
         const input = lastInput(owner), view = await ctx.dshBots.supergroup.forSession({ sessionId: owner.id, messageId: input.data.id });
@@ -196,7 +207,7 @@ export function apply(ctx, config) {
         const sandbox = mode === 'ask' ? 'workspace-write' : 'danger-full-access';
         setSandboxMode(owner.session, sandbox);
         owner.ctx.get('approval').setPolicy(owner, mode);
-        for (const action of config.suite === 'review' ? ['message'] : ['message', 'delegate', 'chain', 'notify']) {
+        for (const action of config.suite === 'review' ? ['message'] : ['message', 'delegate', 'chain', 'unshared', 'notify']) {
           phase = `${mode}:${action}`;
           const state = nativeState(owner), first = events(owner).at(-1)?.seq ?? -1, count = modelCalls.length, beforeApprovals = approvals.length;
           // The default bot and the synthetic reviewer have the same display name.
@@ -236,6 +247,13 @@ export function apply(ctx, config) {
           const children = modelCalls.slice(count).filter(row => row.child);
           assert.ok(children.length > 0, 'the peer actually executed in a native clean child');
           if (action === 'chain') assert.ok(children.some(row => row.preset?.endsWith('auto-expert')), 'the reviewer autonomously consulted an expert');
+          if (action === 'unshared') {
+            assert.equal(children.filter(row => row.preset?.endsWith('auto-reviewer') && row.stage === 'request').length, 2,
+              'the reviewer attempts the forward and receives its refusal');
+            assert.ok(!children.some(row => row.preset?.endsWith('auto-expert')), 'a two-party task cannot reach a third reader');
+            assert.ok(!modelCalls.slice(count).some(row => row.sessionId === mains['auto-expert']));
+            assert.ok(!events(agents['auto-expert']).some(event => event.type === 'user/message' && event.data.source.messageId === receipt.requestMessageId));
+          }
           assert.deepEqual(nativeState(owner), state, 'the initiating file/approval settings are unchanged');
           assert.equal((await groups.list()).length, 0, 'two-Bot collaboration does not force a Group');
           exchanges.push({ phase, actualRequest: receipt.actualRequest, from: receipt.from, to: receipt.to,
@@ -257,7 +275,7 @@ export function apply(ctx, config) {
       }
       phase = 'loop:message';
       const beforeLoop = modelCalls.length;
-      await prompt(owner, 'SG_AUTO_TASK loop boundary: ask the reviewer about this synthetic release.');
+      await prompt(owner, directTask('loop boundary'));
       const loopChildren = modelCalls.slice(beforeLoop).filter(row => row.child && row.stage === 'request');
       assert.ok(loopChildren.some(row => row.preset?.endsWith('auto-reviewer')), 'the reviewer actually attempted the loop');
       assert.ok(!loopChildren.some(row => row.preset?.endsWith('auto-owner')), 'a teammate cannot recurse into its initiating Bot');
@@ -266,11 +284,11 @@ export function apply(ctx, config) {
       cases.push({ phase, status: 'PASS', zeroRecursiveOwnerRequests: true, workState: loopWork.work.state });
       phase = 'receiver-error:message';
       const beforeError = events(owner).at(-1)?.seq ?? -1;
-      await prompt(owner, 'SG_AUTO_TASK recipient error boundary: ask the reviewer about its own capabilities.');
+      await prompt(owner, directTask('recipient error boundary'));
       const errorReceipts = events(owner).filter(event => event.type === 'tool/result' && Number(event.seq) > Number(beforeError))
         .flatMap(event => event.data.message.content.filter(block => block.type === 'text').flatMap(block => { try { return [JSON.parse(block.text)]; } catch { return []; } }));
       const failed = errorReceipts.find(value => value.status === 'error');
-      assert.ok(failed && failed.errorCode && failed.diagnostic, 'an empty native output includes an explicit safe error reason');
+      assert.ok(failed?.errorCode && failed.diagnostic, 'an empty native output includes an explicit safe error reason');
       assert.equal(failed.actualRequest, actualQuestion(phase), 'a failed receiving attempt still reports what was really sent');
       assert.ok(!failed.errorCode.includes('approval-denied'), 'an unknown recipient failure is not falsely blamed on the approval policy');
       assert.ok(failed.requestMessageId && failed.replyMessageId, 'the receiving failure remains visible as a linked exchange');
@@ -282,7 +300,7 @@ export function apply(ctx, config) {
           const decision = await next();
           return exec.name === 'bot_message' ? { kind: veto, reason: 'Synthetic independent native veto' } : decision;
         }, { prepend: true });
-        try { await prompt(owner, `SG_AUTO_TASK ${phase}: evaluate this synthetic release.`); } finally { off(); }
+        try { await prompt(owner, directTask(phase)); } finally { off(); }
         assert.equal(modelCalls.filter(row => row.child).length, count, 'native veto prevents all peer execution');
         assert.ok(events(owner).some(event => Number(event.seq) > Number(first) && event.type === 'tool/result'), 'the model receives the native veto outcome');
         if (veto === 'ask') assert.ok(events(owner).some(event => Number(event.seq) > Number(first) && event.type === 'approval/decided' && event.data.outcome === 'rejected'),
@@ -291,13 +309,13 @@ export function apply(ctx, config) {
       }
       phase = 'scope:outsider';
       const childCount = modelCalls.filter(row => row.child).length;
-      await prompt(owner, 'SG_AUTO_TASK scope boundary: ask the reviewer about this synthetic release.');
+      await prompt(owner, 'SG_AUTO_TASK scope boundary: delegate this synthetic release check to auto-outsider.');
       assert.equal(modelCalls.filter(row => row.child).length, childCount, 'a target outside the allowed pool never executes');
       cases.push({ phase, status: 'PASS', zeroPeerExecution: true });
       const editor = ctx.get('configEditor'), entry = editor.entries().find(row => row.options.id === 'dsh-bot'); assert.ok(entry);
       phase = 'stop:message'; blockedChild = undefined;
       const beforeStop = events(owner).at(-1)?.seq ?? -1;
-      const stopping = prompt(owner, 'SG_AUTO_TASK stop boundary: ask the reviewer about this synthetic release.');
+      const stopping = prompt(owner, directTask('stop boundary'));
       await until(() => blockedChild, 'a real native peer execution is in flight before stopping');
       const stopInput = lastInput(owner), service = ctx.dshBots.supergroup;
       const running = await service.forSession({ sessionId: owner.id, messageId: stopInput.data.id });
@@ -315,7 +333,7 @@ export function apply(ctx, config) {
       await editor.edit(entry, raw => ({ ...raw, supergroup: { ...raw.supergroup, maxRequests: 1 } }));
       await until(() => ctx.dshBots.config.supergroup.maxRequests === 1, 'the native config update changes the work budget');
       const beforeBudget = modelCalls.length;
-      await prompt(owner, 'SG_AUTO_TASK budget boundary: ask the reviewer, who should consult the expert.');
+      await prompt(owner, 'SG_AUTO_TASK budget boundary: delegate to auto-reviewer, who should consult auto-expert.');
       const budgetChildren = modelCalls.slice(beforeBudget).filter(row => row.child);
       assert.equal(budgetChildren.length, 1, 'one clean drafting request consumes the shared budget before any recipient or nested expert');
       assert.equal(budgetChildren[0].stage, 'draft', 'the exhausted task does not start a receiver');
@@ -325,7 +343,7 @@ export function apply(ctx, config) {
       await editor.edit(entry, raw => ({ ...raw, supergroup: { ...raw.supergroup, maxRequests: 36 } }));
       await until(() => ctx.dshBots.config.supergroup.maxRequests === 36, 'the request budget is restored for the disable test');
       phase = 'mode-off:message'; blockedChild = undefined;
-      const disabling = prompt(owner, 'SG_AUTO_TASK disable in flight: ask the reviewer about this synthetic release.');
+      const disabling = prompt(owner, directTask('disable in flight'));
       await until(() => blockedChild, 'a real native peer execution is in flight before disabling');
       const beforeOff = modelCalls.filter(row => row.child).length;
       await editor.edit(entry, raw => ({ ...raw, supergroup: { ...raw.supergroup, enabled: false } }));

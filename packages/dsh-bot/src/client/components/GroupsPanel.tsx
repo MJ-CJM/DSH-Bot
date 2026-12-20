@@ -1231,17 +1231,17 @@ export function GroupConversation({
       replyTo: base.replyTo,
       fileReceiptIds: base.fileReceiptIds,
     });
-    const isPendingRetry = operation.current?.signature === signature;
+    const previous = operation.current;
+    const isPendingRetry = previous?.signature === signature;
     if (followupEnded && !isPendingRetry) {
       actions.patchDraft(rootId, value => ({ ...value, error: true, errorCode: 'followup-ended', errorDiagnostic: undefined }));
       return;
     }
-    if (!isPendingRetry)
-      operation.current = {
-        signature,
-        request: { ...base, operationId: `send:${crypto.randomUUID()}` },
-      };
-    const pending = operation.current!;
+    const pending = isPendingRetry ? previous : {
+      signature,
+      request: { ...base, operationId: `send:${crypto.randomUUID()}` },
+    };
+    if (!isPendingRetry) operation.current = pending;
     const selectedAtSend = [...mentions];
     actions.patchDraft(rootId, value => ({ ...value, sending: true }));
     void perform(async () => {

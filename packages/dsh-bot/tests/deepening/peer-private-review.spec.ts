@@ -1,3 +1,4 @@
+import { required } from '../fixtures/required.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ApprovalRequest } from '@deepseek-ai/dsh-user-approval';
 import { expect, it, vi } from 'vitest';
@@ -21,7 +22,7 @@ it('previews the exact private body once, localizes both identities and binds th
     await expect(x.flow.admit(draft)).rejects.toThrow('authorization');
     const grant = await x.flow.request(agent, draft, signal);
     expect(approve).toHaveBeenCalledTimes(2);
-    const question = approve.mock.calls[0]![0];
+    const question = required(approve.mock.calls[0])[0];
     expect(question.reason).toBe(`Share this private message from "Craft (alpha)" with "Jarvis (beta)"?\n\n${content}`);
     expect(question.displayReason?.zh).toBe(`允许 "Craft (alpha)" 向 "Jarvis (beta)" 分享以下私有内容吗？\n\n${content}`);
     await expect(x.flow.admit({ ...draft, content: bytes + ' ' }, grant)).rejects.toThrow('Grant invalid');

@@ -117,7 +117,7 @@ it('reveals and focuses the editor once, without stealing focus on a same-group 
     await render();
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
     expect(document.activeElement).toBe(element.querySelector('fieldset input:not(:disabled)'));
-    const checkbox = element.querySelectorAll<HTMLInputElement>('fieldset input')[1]!;
+    const checkbox = requireValue(element.querySelectorAll<HTMLInputElement>('fieldset input')[1]);
     checkbox.focus(); await render();
     expect(document.activeElement).toBe(checkbox);
     expect(scroll).toHaveBeenCalledTimes(1);

@@ -26,11 +26,12 @@ function receiptScope(state: GroupState, request: Extract<RelayDetailsRequest, {
       ref?.messageId !== request.nativeId || ref.sessionId !== request.sessionId || (incoming ? e.toSessionId : e.fromSessionId) !== request.sessionId ||
       state.registry.mainSessions?.boundSessionId(viewer.botId, viewer.botCreatedAt) !== request.sessionId) return unavailable();
   const groups = Array.from(state.table('groups').entries(), ([, g]) => g).filter(g => g.rootSessionId === e.origin.sessionId);
-  if (groups.length !== 1) return unavailable();
-  const group = state.record(groupKey(groups[0]!));
+  if (groups.length !== 1 || !groups[0]) return unavailable();
+  const group = state.record(groupKey(groups[0]));
   const matches = state.turns(group).filter(t => t.inputMessageId === e.origin.userMessageId && t.operationId === ex.operationId && relayWorkId(t) === ex.workId);
-  if (matches.length !== 1) return unavailable();
-  const turn = matches[0]!, guest = turn.guestQuestion, via = guest?.via;
+  const [turn] = matches;
+  if (!turn || matches.length !== 1) return unavailable();
+  const guest = turn.guestQuestion, via = guest?.via;
   if (!guest || !via || !sameBot(e.origin.bot, via.bot) ||
       !sameBot(e.from, ex.phase === 'request' ? via.bot : guest.bot) ||
       !sameBot(e.to, ex.phase === 'request' ? guest.bot : via.bot)) return unavailable();

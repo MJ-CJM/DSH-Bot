@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -73,8 +74,8 @@ it.each([6, 16])('rejects recipe imports exceeding the %i-member limit locally a
 it('reviews actual recipe additions and removals before a single explicit audience confirmation', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const data = view();
-  const guest = { ...bots[1]!, id: 'guest', name: 'Jarvis', createdAt: 33 };
-  const keys = [data.members[0]!.bot, { botId: guest.id, botCreatedAt: guest.createdAt }];
+  const guest = { ...required(bots[1]), id: 'guest', name: 'Jarvis', createdAt: 33 };
+  const keys = [required(data.members[0]).bot, { botId: guest.id, botCreatedAt: guest.createdAt }];
   const recipe: TeamRecipe = { format: 'dsh-bot-team', version: 1, name: 'Replacement', mode: 'natural', onDemand: true,
     roles: keys.map((key, index) => ({ id: `role-${index}`, role: key.botId, preferredBotId: key.botId, template: 'standard' })) };
   const preview = { recipe, roles: keys.map((key, index) => ({ roleId: `role-${index}`, bot: key,

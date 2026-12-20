@@ -135,7 +135,7 @@ export class GroupTurns {
         if (repair.phase === 'plan') { if (repair.predecessorTurnId) throw new OperationError('invalid'); }
         else {
           const parent = this.state.turns(g).find(turn => turn.id === repair.predecessorTurnId);
-          if (!parent || parent.state !== 'completed' || parent.proactive?.assignmentId !== proactive.review.assignmentId ||
+          if (parent?.state !== 'completed' || parent.proactive?.assignmentId !== proactive.review.assignmentId ||
             parent.proactive.ticketId !== proactive.review.ticketId || parent.proactive.repair?.phase !== (repair.phase === 'implement' ? 'plan' : 'implement')) throw new OperationError('conflict');
         }
       }
@@ -162,7 +162,8 @@ export class GroupTurns {
       if (mentions?.issues.length) throw new OperationError('guest-ambiguous');
       if (mentions?.memberIds.length && input.memberIds.length && (mentions.memberIds.length !== input.memberIds.length ||
         input.memberIds.some(id => !mentions.memberIds.includes(id)))) throw new OperationError('conflict');
-      const repliedBot = replied?.speaker && candidates.find(bot => sameBot(replied.speaker!.bot, { botId: bot.id, botCreatedAt: bot.createdAt }));
+      const speaker = replied?.speaker;
+      const repliedBot = speaker && candidates.find(bot => sameBot(speaker.bot, { botId: bot.id, botCreatedAt: bot.createdAt }));
       const address = matchGroupAddress(input.text, candidates, replyMember ? repliedBot : undefined, roster.map(row => row.bot));
       if (address?.kind === 'nonmember-mention' && (addressable || checkMentions)) throw new OperationError('mention-not-member');
       // An explicit memberId identifies the intermediary only. Never downgrade a failed relay to a member task.

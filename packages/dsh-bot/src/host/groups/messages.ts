@@ -13,7 +13,7 @@ import {
   type GroupView,
   type GroupSummary,
 } from '../../shared/groups.js';
-import { OperationError, parse } from '../common/operations.js';
+import { need, OperationError, parse } from '../common/operations.js';
 
 import { sameBot, textOf, terminal } from './model.js';
 import type { GroupState } from './state.js';
@@ -87,7 +87,7 @@ export class GroupMessages {
     };
     if (latestOnly) {
       for (let index = events.length - 1; index >= 0; index--) {
-        const row = project(events[index]!);
+        const row = project(need(events[index]));
         if (row.length) return row;
       }
       return [];
@@ -177,7 +177,8 @@ export class GroupMessages {
       await this.roots.restore(g).catch(() => {});
       const turns = this.state.turns(g);
       const messages = this.messages(g, turns);
-      const rows = p.beforeSeq === undefined ? messages : messages.filter(m => m.seq < p.beforeSeq!);
+      const { beforeSeq } = p;
+      const rows = beforeSeq === undefined ? messages : messages.filter(m => m.seq < beforeSeq);
       const closed = this.state.closedExportReviews(groupKey(g));
       return {
         ...(await this.summary(g, turns, messages)),

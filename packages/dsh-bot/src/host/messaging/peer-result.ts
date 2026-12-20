@@ -26,10 +26,10 @@ export function peerResultFromRows(
   const asks = rows.filter(({ envelope: e, execution }) => e.mode === 'ask' && !(execution && groupRelayWork(execution.workId)) && sameBot(e.from, owner) && sameBot(e.to, peer) &&
     e.fromSessionId === ownSession && e.toSessionId === peerSession && (!scopedOnly || execution?.phase === 'request') &&
     (!requestId || e.id === requestId));
-  if (!asks.length) return { status: 'missing' };
+  const [ask] = asks;
+  if (!ask) return { status: 'missing' };
   if (asks.length > 1) return { status: 'ambiguous', candidates: asks.sort((a, b) => b.envelope.ts - a.envelope.ts)
     .map(({ envelope }) => ({ requestId: envelope.id, ts: envelope.ts })) };
-  const ask = asks[0]!;
   const id = ask.envelope.id;
   const replies = rows.filter(({ envelope: e }) => e.mode === 'reply' && e.replyTo === id && e.parentMessageId === id &&
     e.threadId === ask.envelope.threadId && e.correlationId === ask.envelope.correlationId &&
@@ -38,7 +38,7 @@ export function peerResultFromRows(
   // Scoped display IDs are host-issued. Missing legacy metadata cannot turn a diagnostic into a native answer.
   if (ask.execution || reply?.execution || id.startsWith('scoped:') || reply?.envelope.id.startsWith('scoped:')) {
     const run = ask.execution;
-    if (!run || run.phase !== 'request' || (reply && (reply.execution?.phase !== 'reply' ||
+    if (run?.phase !== 'request' || (reply && (reply.execution?.phase !== 'reply' ||
       reply.execution.workId !== run.workId || reply.execution.operationId !== run.operationId)))
       return { status: 'unknown', requestId: id };
     const status = settlement?.(run.workId, run.operationId, ask.envelope.to, ask.envelope.origin, reply?.envelope.contentDigest) ?? 'unknown';

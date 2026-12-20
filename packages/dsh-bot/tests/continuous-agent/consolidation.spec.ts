@@ -1,3 +1,4 @@
+import { required } from '../fixtures/required.js';
 import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 import { v2Fixture } from '../deepening/v2-fixtures.js';
@@ -11,7 +12,7 @@ async function fixture(generate?: Generator) {
   const f = await v2Fixture(); let now = Date.now();
   const id = await management(f).create({ botId: 'alpha', scope: 'private', kind: 'user_fact', content: 'SOURCE location North',
     valid: { from: 0, to: null, basis: 'explicit' }, expectedRevision: f.kernel.seq });
-  const sourceId = f.kernel.snapshot.versions.get(id)!.versionId;
+  const sourceId = required(f.kernel.snapshot.versions.get(id)).versionId;
   const model = vi.fn(generate ?? (async () => ({ text: JSON.stringify({ content: 'CANDIDATE location North', sourceIds: [sourceId] }), inputTokens: 20, outputTokens: 10 })));
   const service = new MemoryConsolidation(f.kernel, Config({ enabled: true }), key => key.botId === 'alpha' && key.botCreatedAt === 1, model, () => now);
   const request = () => ({ operationId: randomUUID(), botId: 'alpha', expectedRevision: f.kernel.seq, sourceIds: [sourceId], provider: 'fixture', model: 'fixture' });
@@ -24,7 +25,7 @@ it('hides proposed, adopts once, preserves candidate trust and rejects bypass or
     expect(await x.f.alpha.query({ query: 'CANDIDATE' })).toEqual([]);
     const context = memoryContext(x.f.kernel, botKey(), { maxInjectChars: 4000, privateShare: .6, journalShare: .3, journalDays: 30 }, 20);
     expect(context()).not.toContain('CANDIDATE');
-    await expect(management(x.f).confirm({ id: row.candidateId, versionId: x.f.kernel.snapshot.versions.get(row.candidateId)!.versionId, botId: 'alpha', scope: 'shared', expectedRevision: x.f.kernel.seq })).rejects.toThrow();
+    await expect(management(x.f).confirm({ id: row.candidateId, versionId: required(x.f.kernel.snapshot.versions.get(row.candidateId)).versionId, botId: 'alpha', scope: 'shared', expectedRevision: x.f.kernel.seq })).rejects.toThrow();
     await expect(management(x.f).resolve({ ids: [row.candidateId], choice: 'select', selected: row.candidateId, expectedRevision: x.f.kernel.seq })).rejects.toThrow('source-bound');
     const decision = { operationId: randomUUID(), runId: row.id, botId: 'alpha', expectedRevision: x.f.kernel.seq, action: 'accept' as const };
     await x.service.decide(decision, botKey()); const seq = x.f.kernel.seq; await x.service.decide(decision, botKey()); expect(x.f.kernel.seq).toBe(seq);
@@ -141,7 +142,7 @@ it('distinguishes expired sources, concurrent owner decisions and pre-dispatch q
   try {
     const m = management(x.f), expiring = await m.create({ botId: 'alpha', scope: 'private', kind: 'user_fact', content: 'Short event',
       expectedRevision: x.f.kernel.seq, valid: { from: 0, to: 100, basis: 'explicit' } });
-    const sourceId = x.f.kernel.snapshot.versions.get(expiring)!.versionId;
+    const sourceId = required(x.f.kernel.snapshot.versions.get(expiring)).versionId;
     await expect(x.service.start({ ...x.request(), sourceIds: [sourceId] }, botKey())).rejects.toMatchObject({ code: 'bot/conflict' });
     expect(x.model).not.toHaveBeenCalled();
     const row = await x.service.start(x.request(), botKey());

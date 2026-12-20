@@ -1,3 +1,4 @@
+import { required } from '../fixtures/required.js';
 import type { WorkspaceMethods, ReferenceMemoryMethods } from "../../src/shared/workspace-contract.js";
 import type { GroupMethods } from "../../src/shared/groups-contract.js";
 import type { GroupView, GroupSummary } from "../../src/shared/groups.js";
@@ -395,7 +396,7 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			return { ok: true, value: created };
 		}),
 		previewGroup: vi.fn<TownRemoteMethods["previewGroup"]>(async (input) => {
-			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? findBuiltInTownGroup(input.cardId)!;
+			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? required(findBuiltInTownGroup(input.cardId));
 			return {
 				ok: true,
 				value: {
@@ -444,7 +445,7 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			};
 		}),
 		assembleGroup: vi.fn<TownRemoteMethods["assembleGroup"]>(async (input) => {
-			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? findBuiltInTownGroup(input.cardId)!;
+			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? required(findBuiltInTownGroup(input.cardId));
 			const createdAt = Date.now();
 			const group = {
 				id: `group-${input.cardId.toLowerCase()}`,

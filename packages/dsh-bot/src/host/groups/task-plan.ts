@@ -259,7 +259,7 @@ export function scopedProgress(plan:Plan,memberId:string,leader:boolean) {
 
 function requireReview(p:Plan,t:GroupTurn,d:GroupDelivery) {
   const step=[...p.latest.values()].find(x=>x.verification?.delivery===d.id);
-  if (!step || step.state!=='review' || step.turnId!==t.id || step.reviewer!==d.memberId ||
+  if (step?.state!=='review' || step.turnId!==t.id || step.reviewer!==d.memberId ||
       reviewDigest(step)!==d.requestDigest || reviewId(step)!==d.id || step.verification?.version!==step.version ||
       step.request!==d.triggerMessageId || !boundInputs(step,p.latest)) throw new OperationError('conflict');
   return step;

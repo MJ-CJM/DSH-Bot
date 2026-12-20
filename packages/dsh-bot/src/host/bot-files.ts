@@ -8,7 +8,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { endMarker, fileOperation, legacyTopicPath, recoveryTopicPath, rootFiles, topicFolders, topicMarker, topicPath, type FileOperation, type FilePage } from '../shared/bot-files.js';
 import type { BotRecord } from '../shared/schema.js';
-import { digest, OperationError, parse } from './common/operations.js';
+import { digest, need, OperationError, parse } from './common/operations.js';
 import { safeDirectory } from './reference-memory/files.js';
 import type { MemoryManagement } from './memory/facade.js';
 import { formatMemoryReference, generatedIndexSection, indexNotes, parseMemoryReference } from '../shared/bot-files.js';
@@ -281,7 +281,7 @@ export class BotFiles {
   }
 
   async initialize(bot: BotRecord, memory?: MemoryManagement) {
-    const root = (await this.directory(bot, true))!;
+    const root = need(await this.directory(bot, true));
     await chmod(root, 0o700);
     const marker = join(root, '.notes-layout');
     const version = await read(marker);
@@ -425,7 +425,7 @@ export class BotFiles {
       } else {
         if (op.op === 'restore' ? !(name in canonical) : generated || (topicPath.safeParse(name).success && parseMemoryReference(disk)))
           throw new OperationError('invalid');
-        let next = op.op === 'restore' ? canonical[name]! : op.content;
+        let next = op.op === 'restore' ? need(canonical[name]) : op.content;
         if (name === index && op.op === 'write') {
           const manual = indexNotes(next);
           if (Buffer.byteLength(manual) > maxBytes) throw new OperationError('invalid');
@@ -436,7 +436,7 @@ export class BotFiles {
           if (name === agents && disk !== canonical[agents]) throw new OperationError('conflict');
           bot = await saveBotField(next, name);
           canonical = sources(bot);
-          next = canonical[name]!;
+          next = need(canonical[name]);
         }
         await write(path, next, disk, documentLimit(name)); disk = next;
       }
@@ -456,9 +456,10 @@ export class BotFiles {
       if (name === index) disk = await read(path, 1, maxIndexBytes);
       if (referenceId && page.facts) page.facts = page.facts.filter(row => row.id === referenceId);
     }
+    if (disk === undefined) throw new OperationError('not-found');
     // Older clients know only the full-document read-only flag. Only an editor that
     // understands workInstructions should offer a save for this generated document.
-    return { ...page, file: { path: name, content: disk!, hash: digest(disk), revision: bot.updatedAt, generated: generated || name === agents,
+    return { ...page, file: { path: name, content: disk, hash: digest(disk), revision: bot.updatedAt, generated: generated || name === agents,
       ...(name === agents ? { instructionsOverview: instructionsOverview(bot), workInstructions: bot.workInstructions ?? '' } : {}),
       ...(name in canonical && canonical[name] !== disk ? { canonical: canonical[name] } : {}) } };
   }

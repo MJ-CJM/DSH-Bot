@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { Context } from '@deepseek-ai/cordis';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -246,10 +247,10 @@ it.each(['work', 'owner-generation', 'group-generation', 'origin', 'input', 'vie
     const wrong = workView();
     if (field === 'work') wrong.work.id = 'another-work';
     if (field === 'owner-generation') wrong.work.owner.botCreatedAt++;
-    if (field === 'group-generation') wrong.work.group!.groupCreatedAt++;
+    if (field === 'group-generation') required(wrong.work.group).groupCreatedAt++;
     if (field === 'origin') wrong.work.originSessionId = 'another-origin';
     if (field === 'input') wrong.work.inputMessageId = 'another-input';
-    if (field === 'view-group') wrong.group!.group.createdAt++;
+    if (field === 'view-group') required(wrong.group).group.createdAt++;
     f.remote.forSession.mockResolvedValue({ ok: true, value: wrong });
     await expect(f.bridge.cancel(workView().work)).rejects.toThrow('identity mismatch');
     expect(f.remote.cancel).not.toHaveBeenCalled();

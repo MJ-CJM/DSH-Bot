@@ -124,7 +124,7 @@ export class Supergroup {
     for (const [, work] of this.domain.table('works').entries()) {
       if (!['completed', 'partial'].includes(work.state)) continue;
       const value = await this.support.view(work.id).catch(() => undefined);
-      if (value && value.blockers.some(row => ['waiting', 'ready'].includes(row.state))) result.push(value);
+      if (value?.blockers.some(row => ['waiting', 'ready'].includes(row.state))) result.push(value);
     }
     return result;
   }
@@ -138,7 +138,7 @@ export class Supergroup {
       const resumes = work.resumes?.map(row => row.state === 'dispatching' ? { ...row, state: 'unknown' as const } : row);
       const operations = work.collaboration?.operations.map(row => row.state === 'prepared' ? { ...row, state: 'unknown' as const } : row);
       if (!terminal(work.state) || hash(inputs) !== hash(work.groupInputs ?? []) || hash(operations ?? []) !== hash(work.collaboration?.operations ?? []) || hash(resumes ?? []) !== hash(work.resumes ?? []))
-        await this.put({ ...work, groupInputs: inputs, ...(resumes ? { resumes } : {}), ...(operations ? { collaboration: { ...work.collaboration!, operations } } : {}), ...(!terminal(work.state) ? { state: 'unknown' as const, reason: 'restart-execution-unconfirmed' } : {}) });
+        await this.put({ ...work, groupInputs: inputs, ...(resumes ? { resumes } : {}), ...(operations && work.collaboration ? { collaboration: { ...work.collaboration, operations } } : {}), ...(!terminal(work.state) ? { state: 'unknown' as const, reason: 'restart-execution-unconfirmed' } : {}) });
     }
     this.offExpert = this.groups.setExpertHandler(request => this.expert(request));
     this.collaboration = new ScopedCollaboration(this.ctx, this.registry, {
@@ -304,8 +304,9 @@ export class Supergroup {
         // The forwarded range still needs the person's confirmation. With approvals off it can only be rejected:
         // say that, and how to quote the exact text, instead of a bare approval rejection (review on #92).
         if (confirmationsOff(agent)) throw new OperationError('dispatch-scope');
+        const model = need(bot.model);
         const preview = (dict: typeof en) => dict.ui['builtin.reviewDispatch'].replace('{target}', () => bot.name + ' (' + bot.id + ')')
-          .replace('{route}', () => bot.model!.provider + '/' + bot.model!.model).replace('{text}', () => material);
+          .replace('{route}', () => model.provider + '/' + model.model).replace('{text}', () => material);
         const displayReason = { en: preview(en), zh: preview(zh) };
         const outcome = await agent.ctx.get('approval')?.request({ agent, signal, toolName: 'dsh_bot_review_dispatch',
           reason: displayReason.en, displayReason });
@@ -386,7 +387,7 @@ export class Supergroup {
         throw new OperationError('approval-denied');
       if (existingWork && (['cancelled', 'unknown'].includes(existingWork.state) || existingWork.configDigest !== this.configDigest() ||
         Date.now() >= existingWork.expiresAt)) throw new OperationError(peer ? 'exchange-closed' : 'approval-denied');
-      if (existingWork && existingWork.readers.some(key => !pool.some(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt)))
+      if (existingWork?.readers.some(key => !pool.some(bot => bot.id === key.botId && bot.createdAt === key.botCreatedAt)))
         throw new OperationError('approval-denied');
       const collaboration = existingWork?.collaboration ?? { requests: 0, operations: [] };
       const prior = collaboration.operations.find(row => row.id === operationId);
@@ -509,7 +510,7 @@ export class Supergroup {
       && !this.ctx.get?.('dshBotMessaging')?.isDisplayMessage(agent, row.data));
     const message = incoming ?? (event?.type === 'user/message' ? event.data : undefined);
     this.proposedContinuations.delete(agent);
-    if (!message || message.source.kind !== 'user') return;
+    if (message?.source.kind !== 'user') return;
     for (const [, work] of this.domain.table('works').entries()) {
       const resumed = work.originSessionId === agent.id && this.support.continuation(work, agent, message.id, incoming);
       if (!resumed) continue;
@@ -526,7 +527,7 @@ export class Supergroup {
     for (const [, work] of this.domain.table('works').entries()) {
       if (!work.initialPending || work.group || work.originSessionId !== agent.id) continue;
       const receipt = work.resumes?.at(-1), input = receipt && events.find(row => row.type === 'user/message' && row.data.id === receipt.messageId);
-      if (!receipt || receipt.state !== 'queued' || input?.type !== 'user/message' || !this.support.continuation(work, agent, input.data.id)) continue;
+      if (receipt?.state !== 'queued' || input?.type !== 'user/message' || !this.support.continuation(work, agent, input.data.id)) continue;
       const tail = events.filter(row => Number(row.seq) > Number(input.seq)), end = tail.findLast(row => row.type === 'turn/end');
       if (end?.type !== 'turn/end') continue;
       const answer = tail.findLast(row => row.type === 'assistant/message' && row.data.turn === end.data.turn);
@@ -820,8 +821,8 @@ export class Supergroup {
       if (group && (await this.groups.view(group)).members.filter(member => member.removedAt === undefined).length > this.groupMemberLimit())
         throw new OperationError('member-limit');
     }
-    let runtime: Runtime | undefined, work!: SupergroupWork, memberIds: string[] | undefined;
-    await this.serial.run(async () => {
+    const result = await this.serial.run(async () => {
+      let runtime: Runtime, work: SupergroupWork, memberIds: string[] | undefined;
       if (input.action === 'start' || input.action === 'dispatch') {
         const dispatchId = input.action === 'dispatch' ? input.botId : undefined;
         if (dispatchId && resumed) throw new OperationError('conflict');
@@ -831,8 +832,8 @@ export class Supergroup {
           .find(row => row.originSessionId === agent.id && row.inputMessageIds.includes(human.messageId));
         if (prior?.leaderTeam) throw new OperationError('conflict');
         if (prior && prior.dispatchTarget?.botId !== dispatchId) throw new OperationError('conflict');
-        if (dispatchId && prior) { work = prior; runtime = this.active.get(prior.id); return; }
-        if (prior?.group || prior && ['cancelled', 'unknown'].includes(prior.state)) { work = prior; runtime = this.active.get(prior.id); return; }
+        if (prior && (dispatchId || prior.group || ['cancelled', 'unknown'].includes(prior.state)))
+          return { work: prior, runtime: this.active.get(prior.id) };
         if (prior?.collaboration?.operations.some(row => row.state === 'prepared')) throw new OperationError('conflict');
         const config = this.config(), configDigest = hash(config), pool = await this.pool(human.owner, dispatchId ? [dispatchId] : undefined);
         if (memberIds.length > this.groupMemberLimit()) throw new OperationError('member-limit');
@@ -861,7 +862,7 @@ export class Supergroup {
           undefined, dispatchTarget ? hash(human.text) : undefined, directedText);
       } else {
         work = this.chosen(agent, input.workId);
-        if (work.inputMessageIds.includes(human.messageId)) { runtime = this.active.get(work.id); return; }
+        if (work.inputMessageIds.includes(human.messageId)) return { work, runtime: this.active.get(work.id) };
         if (work.groupInputs.some(row => ['queued', 'running'].includes(row.state)) || !['completed', 'partial'].includes(work.state) || !work.group || work.configDigest !== this.configDigest())
           throw new OperationError('conflict');
         const pool = await this.pool(human.owner, work.dispatchTarget ? [work.dispatchTarget.botId] : undefined);
@@ -878,16 +879,16 @@ export class Supergroup {
           undefined, directedText === undefined ? undefined : hash(human.text), directedText);
       }
       const { id, expiresAt } = work;
-      const run = runtime;
-      this.active.set(id, run);
-      run.timer = setTimeout(() => { void this.cancelCurrent(id, 'deadline').catch(() => {}); }, Math.max(1, expiresAt - Date.now()));
-      run.task = this.execute(work, run, memberIds)
-        .finally(() => this.finishGroupRun(id, run));
-      void run.task.catch(() => {});
+      this.active.set(id, runtime);
+      runtime.timer = setTimeout(() => { void this.cancelCurrent(id, 'deadline').catch(() => {}); }, Math.max(1, expiresAt - Date.now()));
+      runtime.task = this.execute(work, runtime, memberIds)
+        .finally(() => this.finishGroupRun(id, runtime));
+      void runtime.task.catch(() => {});
+      return { work, runtime };
     });
-    if (runtime?.task) return runtime.task;
+    if (result.runtime?.task) return result.runtime.task;
     // A persisted/unknown operation is never automatically replayed or re-published.
-    return { workId: work!.id, state: work!.state, resumed: false };
+    return { workId: result.work.id, state: result.work.state, resumed: false };
   }
   private finishGroupRun(id: string, runtime: Runtime) {
     return this.serial.run(async () => {
@@ -932,10 +933,10 @@ export class Supergroup {
         }
         const group = await this.groups.createSupergroup({ operationId: work.id, name: runtime.text.trim().slice(0, 64),
           ...(inheritedCwd ? { cwd: inheritedCwd } : {}),
-          members: memberIds!.map(id => work.readers.find(key => key.botId === id)!), mode: 'natural', historyConfirmed: true }, runtime.authority);
+          members: need(memberIds).map(id => need(work.readers.find(key => key.botId === id))), mode: 'natural', historyConfirmed: true }, runtime.authority);
         work = await recordReceipt({ group: groupKey(group) });
       } else await this.groups.refreshSupergroupAuthority(work.group, runtime.authority);
-      const key = work.group!;
+      const key = need(work.group);
       let view = await this.groups.view(key);
       runtime.roster = view.members.filter(member => member.removedAt === undefined).map(member => member.bot);
       if (runtime.roster.length > this.groupMemberLimit()) throw new OperationError('member-limit');
@@ -982,7 +983,8 @@ export class Supergroup {
       });
       runtime.priorGroupState = settled ? 'completed' : 'partial';
       const result = await this.result(work, runtime, view);
-      if (runtime.inputOperationId) await this.serial.run(() => this.updateInput(work.id, runtime.inputOperationId!, row => ({ ...row, state: 'completed' })));
+      const { inputOperationId } = runtime;
+      if (inputOperationId) await this.serial.run(() => this.updateInput(work.id, inputOperationId, row => ({ ...row, state: 'completed' })));
       return result;
     } catch (error) {
       runtime.controller.abort('execution-or-delivery-unconfirmed');
@@ -1047,18 +1049,22 @@ export class Supergroup {
     });
   }
   private async ownerAgent(work: SupergroupWork, expected?: Agent, snapshot = false) {
+    const boundToOwner = (agent: Agent) => {
+      const binding = getBotBinding(agent);
+      return binding && same(binding, work.owner);
+    };
     if (snapshot) {
       const bot = await committedBot(this.registry, work.owner);
       const agent = this.ctx.agents.get(SessionId(work.originSessionId));
       if (this.stopped || !bot || !agent || !(await isCommittedLiveMain(this.registry, work.owner, agent)) ||
-        (expected && agent !== expected) || !getBotBinding(agent) || !same(getBotBinding(agent)!, work.owner) ||
+        (expected && agent !== expected) || !boundToOwner(agent) ||
         agent.session.header.parentSession || agent.session.header.origin === 'subagent') throw new OperationError('unavailable');
       return agent;
     }
     const bot = await this.registry.get(work.owner.botId), main = await this.registry.mainSessions?.find(work.owner.botId);
     const agent = main && this.ctx.agents.get(SessionId(main.sessionId));
     if (this.stopped || bot.createdAt !== work.owner.botCreatedAt || main?.sessionId !== work.originSessionId ||
-      !agent || expected && agent !== expected || !getBotBinding(agent) || !same(getBotBinding(agent)!, work.owner) ||
+      !agent || expected && agent !== expected || !boundToOwner(agent) ||
       agent.session.header.parentSession || agent.session.header.origin === 'subagent') throw new OperationError('unavailable');
     return agent;
   }
@@ -1196,7 +1202,7 @@ export class Supergroup {
       await this.serial.run(async () => {
         work = this.read(id);
         const row = work.groupInputs.find(input => input.operationId === operationId);
-        if (!row || row.state !== 'queued') return;
+        if (row?.state !== 'queued') return;
         if (this.stopped || !this.config().enabled || !['completed', 'partial', 'running'].includes(work.state) || !work.group) {
           await this.updateInput(id, operationId, input => ({ ...input, state: work.state === 'cancelled' ? 'cancelled' : 'unknown', reason: 'work-not-resumable' })); return;
         }
@@ -1220,7 +1226,7 @@ export class Supergroup {
           persistedRunning = true;
           selected = this.runtime(work, agent, text, row.messageId,
             new Map(pool.map(bot => [bot.id, bot.updatedAt])), new AbortController().signal,
-            { root, group: work.group!, messageId: row.messageId, seq: row.seq!, digest: hash(event.data.content), originMainMessageId: work.inputMessageId });
+            { root, group: need(work.group), messageId: row.messageId, seq: row.seq, digest: hash(event.data.content), originMainMessageId: work.inputMessageId });
           selected.inputOperationId = operationId; selected.memberIds = row.memberIds; selected.replyTo = row.replyTo;
           this.active.set(id, selected);
           const activeRuntime = selected;
@@ -1265,12 +1271,13 @@ export class Supergroup {
     void task.finally(() => { if (this.groupInputTails.get(id) === task) this.groupInputTails.delete(id); }).catch(() => {});
   }
   private async deliverGroupResult(work: SupergroupWork, runtime: Runtime, payload: unknown, flowId: string) {
-    const operationId = runtime.inputOperationId!, row = this.read(work.id).groupInputs.find(input => input.operationId === operationId)!;
+    const operationId = need(runtime.inputOperationId);
+    const row = need(this.read(work.id).groupInputs.find(input => input.operationId === operationId));
     if (row.delivery) return { workId: work.id, state: work.state, delivery: row.delivery, duplicate: true };
     const version = `${work.id}:${row.messageId}`, id = `supergroup-delivery:${hash([version, work.owner, work.originSessionId])}`;
     const message = createUserMessage({ source: { kind: 'dsh-bot-supergroup-result', deliveryId: id,
-      workId: work.id, group: work.group!, originSessionId: runtime.authority.groupInput!.root.id,
-      originMessageId: row.messageId, originSeq: row.seq!, resultVersion: version },
+      workId: work.id, group: need(work.group), originSessionId: need(runtime.authority.groupInput).root.id,
+      originMessageId: row.messageId, originSeq: need(row.seq), resultVersion: version },
       content: [{ type: 'text', text: JSON.stringify(payload) }] });
     await this.serial.run(() => this.updateInput(work.id, operationId, input => ({ ...input, delivery: {
       id, messageId: message.id, digest: hash(message), targetSessionId: work.originSessionId, resultVersion: version, state: 'prepared' } })));
@@ -1283,15 +1290,15 @@ export class Supergroup {
           receipt?.delivery?.messageId !== message.id || ['cancelled', 'unknown', 'undeliverable'].includes(receipt.delivery.state)) throw new OperationError('approval-denied');
       };
       this.capabilities.add(admitSupergroupInput(agent, message, check));
-      await outlets(this.registry)!.dispatch(flowId, async () => {
+      await need(outlets(this.registry)).dispatch(flowId, async () => {
         // Durable dispatch intent precedes the non-transactional native inbox call.
-        await this.serial.run(() => this.updateInput(work.id, operationId, input => ({ ...input, delivery: { ...input.delivery!, state: 'dispatching' } })));
+        await this.serial.run(() => this.updateInput(work.id, operationId, input => ({ ...input, delivery: { ...need(input.delivery), state: 'dispatching' } })));
         await check(); runtime.controller.signal.throwIfAborted(); agent.followup(message);
-        await this.serial.run(() => this.updateInput(work.id, operationId, input => ({ ...input, delivery: { ...input.delivery!, state: 'queued' } })));
+        await this.serial.run(() => this.updateInput(work.id, operationId, input => ({ ...input, delivery: { ...need(input.delivery), state: 'queued' } })));
       }, runtime.controller.signal, runtime.authority.check);
       return { workId: work.id, state: work.state, deliveryId: id, queued: true };
     } catch {
-      await this.serial.run(() => this.updateInput(work.id, operationId, input => ({ ...input, delivery: { ...input.delivery!,
+      await this.serial.run(() => this.updateInput(work.id, operationId, input => ({ ...input, delivery: { ...need(input.delivery),
         state: this.read(work.id).state === 'cancelled' ? 'cancelled' : input.delivery?.state === 'prepared' ? 'undeliverable' : 'unknown', reason: 'native-delivery-unconfirmed' } })));
       return { workId: work.id, state: work.state, deliveryId: id, queued: false };
     }

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -56,9 +57,9 @@ async function show(page = initial, historical = false, copies = 1) {
 }
 it('counts code points in the single-task editor and restores read-only access on directory changes', async () => {
   const f = await show({ ...initial, maxTaskChars: 2, rows: [], connections: [{ executor: 'codex', status: 'verified' }] });
-  const write = f.el.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
-  const directory = f.el.querySelector<HTMLInputElement>('input[id$="-directory"]')!;
-  const editor = f.el.querySelector('textarea')!;
+  const write = required(f.el.querySelector<HTMLInputElement>('input[type="checkbox"]'));
+  const directory = required(f.el.querySelector<HTMLInputElement>('input[id$="-directory"]'));
+  const editor = required(f.el.querySelector('textarea'));
   const preview = button(f.el, 'dispatch.preview');
   async function type(field: HTMLInputElement | HTMLTextAreaElement, value: string) {
     await act(async () => {

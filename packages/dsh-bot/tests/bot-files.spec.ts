@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, rm, rmdir, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -26,7 +27,7 @@ describe('generation-owned Bot files', () => {
     bot.model = { provider: 'dsh-provider', model: 'native-model' };
     bot.channels = [{ kind: 'desktop', target: 'not-exported@example.invalid', credentialRef: 'PRIVATE_CREDENTIAL',
       policy: { dailyLimit: 0, cooldownSec: 0 } }];
-    const read = async (path: string) => (await files.run(bot, { op: 'read', path }, async () => bot)).file!.content;
+    const read = async (path: string) => required((await files.run(bot, { op: 'read', path }, async () => bot)).file).content;
     const config = await read('bot.json');
     expect(JSON.parse(config)).toMatchObject({ schemaVersion: 2, defaultEngine: 'DSH', dshDefaultModel: bot.model,
       allowedExecutors: ['codex'], skills: { extraDirectoryCount: 1 } });
@@ -44,13 +45,13 @@ describe('generation-owned Bot files', () => {
     };
     const read = { op: 'read', path: 'AGENTS.md' } as const;
     const { root, file } = await files.run(bot, read, commit);
-    const legacy = file!.instructionsOverview!;
+    const legacy = required(file?.instructionsOverview);
     const path = join(root, 'AGENTS.md');
     const metaPath = join(root, '.generated.json');
     const hashes = JSON.parse(await readFile(metaPath, 'utf8'));
     await writeFile(path, legacy);
     await writeFile(metaPath, JSON.stringify({ ...hashes, 'AGENTS.md': digest(legacy) }));
-    const upgraded = (await new BotFiles(home).run(bot, read, commit)).file!;
+    const upgraded = required((await new BotFiles(home).run(bot, read, commit)).file);
     expect(upgraded.generated).toBe(true);
     expect(upgraded.workInstructions).toBe('');
     expect(upgraded.canonical).toBeUndefined();
@@ -60,16 +61,16 @@ describe('generation-owned Bot files', () => {
       .rejects.toThrow();
 
     await writeFile(path, 'External draft from Finder');
-    const drift = (await files.run(bot, read, commit)).file!;
+    const drift = required((await files.run(bot, read, commit)).file);
     expect(drift.content).toBe('External draft from Finder');
     expect(drift.canonical).toBe(upgraded.content);
     await expect(files.run(bot, { ...read, op: 'write', section: 'workInstructions', hash: drift.hash, revision: drift.revision, content: 'Replace' }, commit))
       .rejects.toThrow();
     expect(bot.workInstructions).toBeUndefined();
     expect(await readFile(path, 'utf8')).toBe(drift.content);
-    const reset = (await files.run(bot, { ...read, op: 'restore', hash: drift.hash, revision: drift.revision }, commit)).file!;
+    const reset = required((await files.run(bot, { ...read, op: 'restore', hash: drift.hash, revision: drift.revision }, commit)).file);
     expect(reset.content).toBe(upgraded.content);
-    const saved = (await files.run(bot, { ...read, op: 'write', section: 'workInstructions', hash: reset.hash, revision: reset.revision, content: 'Committed working instructions' }, commit)).file!;
+    const saved = required((await files.run(bot, { ...read, op: 'write', section: 'workInstructions', hash: reset.hash, revision: reset.revision, content: 'Committed working instructions' }, commit)).file);
     expect(saved.workInstructions).toBe(bot.workInstructions);
     expect(saved.content).toContain('Committed working instructions');
     expect(saved.instructionsOverview).not.toContain('Committed working instructions');
@@ -81,7 +82,7 @@ describe('generation-owned Bot files', () => {
     const { root, paths } = await run({ op: 'list' });
     expect(paths).toEqual(rootFiles); expect(root).not.toContain('/bots/');
     expect((await lstat(root)).mode & 0o777).toBe(0o700);
-    const read = async (path: string) => (await run({ op: 'read', path })).file!;
+    const read = async (path: string) => required((await run({ op: 'read', path })).file);
     expect((await read('CLAUDE.md')).content).toBe('@AGENTS.md\n');
     const initial = await read('SOUL.md');
     await run({ op: 'write', path: initial.path, revision: initial.revision, hash: initial.hash, content: 'Updated' });
@@ -111,11 +112,11 @@ describe('generation-owned Bot files', () => {
     const run = (op: FileOperation) => files.run(bot, op, async () => bot);
     const page = await run({ op: 'create', path: 'memory/notes/周报.md' });
     expect(page.root).not.toBe(occupied);
-    const f = page.file!;
-    const note = (await run({ op: 'write', path: f.path, hash: f.hash, revision: f.revision, content: 'needle' })).file!;
+    const f = required(page.file);
+    const note = required((await run({ op: 'write', path: f.path, hash: f.hash, revision: f.revision, content: 'needle' })).file);
     expect((await run({ op: 'search', query: 'needle' })).paths).toEqual([f.path]);
-    const archived = (await run({ op: 'move', path: note.path, hash: note.hash, revision: note.revision, to: 'memory/archive/New.md' })).file!;
-    const index = (await run({ op: 'read', path: 'MEMORY.md' })).file!;
+    const archived = required((await run({ op: 'move', path: note.path, hash: note.hash, revision: note.revision, to: 'memory/archive/New.md' })).file);
+    const index = required((await run({ op: 'read', path: 'MEMORY.md' })).file);
     expect(index.content).toContain(archived.path); expect(index.content).not.toContain(note.path);
     await run({ op: 'write', path: index.path, hash: index.hash, revision: index.revision, content: 'Personal index\n' + index.content });
     await run({ op: 'delete', path: archived.path, hash: archived.hash, revision: archived.revision });
@@ -239,7 +240,7 @@ describe('generation-owned Bot files', () => {
     await writeFile(join(root, 'MEMORY.md'), manual);
 
     expect((await run({ op: 'list' })).paths).toEqual(expect.arrayContaining(paths));
-    const document = (await run({ op: 'read', path: 'MEMORY.md' })).file!;
+    const document = required((await run({ op: 'read', path: 'MEMORY.md' })).file);
     expect(indexNotes(document.content)).toBe(manual);
     expect(Buffer.byteLength(document.content)).toBeLessThanOrEqual(2 * 65536);
     expect(document.content).toContain('其余笔记请到文件树查看');
@@ -247,11 +248,11 @@ describe('generation-owned Bot files', () => {
     expect(links.length).toBeGreaterThan(0);
     expect(links.length).toBeLessThan(paths.length);
     expect(links.every(line => line.endsWith('.md)'))).toBe(true);
-    expect((await run({ op: 'read', path: paths.at(-1)! })).file?.content).toBe('note');
+    expect((await run({ op: 'read', path: required(paths.at(-1)) })).file?.content).toBe('note');
     const revised = 'y'.repeat(65536);
     await run({ op: 'write', path: document.path, revision: document.revision, hash: document.hash, content: revised });
     const cold = await new BotFiles(home).run(bot, { op: 'read', path: 'MEMORY.md' }, async () => bot);
-    expect(indexNotes(cold.file!.content)).toBe(revised);
+    expect(indexNotes(required(cold.file).content)).toBe(revised);
     expect((await run({ op: 'search', query: 'yyyy' })).paths).toEqual(['MEMORY.md']);
   }));
 

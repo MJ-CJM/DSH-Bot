@@ -398,7 +398,7 @@ export function openWork(
       next = reopened.assignments.at(-1);
       continuation = { ...audit, kind: 'retry' };
     }
-    if (!next || next.state !== 'pending' || next.id === current.assignmentId) throw new Rejection('conflict');
+    if (next?.state !== 'pending' || next.id === current.assignmentId) throw new Rejection('conflict');
     mutate(current, { state: 'superseded', supersededBy: next.id });
     beginAttempt(current, next.id, { continuation, admission: 'manual' });
     return 1;

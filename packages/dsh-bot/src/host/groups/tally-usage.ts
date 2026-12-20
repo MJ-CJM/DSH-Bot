@@ -54,7 +54,8 @@ export function registerGroupUsage(state: GroupState, agent: Agent, binding: Wor
       if (row.childSessionId && !seen) sessions.set(row.childSessionId, row);
     }
     if (!readable(input) || !readable(referenced) || !rows.length ||
-      rows.some((row, i) => row.state !== 'completed' || !row.childSessionId || !outputs[i] || !readable(outputs[i]!))) return ui['teamUsage.unavailable'];
+      rows.some(row => row.state !== 'completed' || !row.childSessionId) ||
+      outputs.some(e => !e || !readable(e))) return ui['teamUsage.unavailable'];
     const unique = [...sessions.values()];
     const parts = await Promise.all(unique.map(row => row.codex
       ? { tokens: row.codexUsage?.totalTokens ?? 0, measured: row.codexUsage ? 1 : 0, unknown: row.codexUsage ? 0 : 1 }

@@ -114,7 +114,7 @@ export class V2MemoryStore {
     let applySource = true;
     if (previous) {
       const stored = this.kernel.domain.table('payloads').get(previous.contentRef);
-      if (!stored || !stored.legacy) throw missingMemory();
+      if (!stored?.legacy) throw missingMemory();
       // The legacy view edits only the fields it exposes. Keep the structured
       // fact, including its effective interval and classification, in the same revision.
       payload = { ...stored, content: record.content, legacy: { ...stored.legacy, ...next.payload.legacy, id: stored.legacy.id } };

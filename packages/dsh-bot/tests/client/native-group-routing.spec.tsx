@@ -24,11 +24,12 @@ describe('automatic group composer bridge', () => {
     const key = required(current.work.group); const root = required(current.group).group.rootSessionId;
     actions.patchDraft(root, value => ({ ...value, text: '@Alpha inspect cost', mentions: ['member:alpha'] }));
     try {
-      await expect(actions.send!(key, { operationId: 'op', expectedMembershipRevision: 1, text: '@Alpha inspect cost', memberIds: ['member:alpha'], replyTo: 'historic-beta' })).rejects.toThrow('not queued');
+      if (!actions.send) throw new Error('Missing group send action');
+      await expect(actions.send(key, { operationId: 'op', expectedMembershipRevision: 1, text: '@Alpha inspect cost', memberIds: ['member:alpha'], replyTo: 'historic-beta' })).rejects.toThrow('not queued');
       expect(sendGroupInput).toHaveBeenCalledExactlyOnceWith({ group: key, workId: 'work', expectedRevision: 5, operationId: 'op', text: '@Alpha inspect cost', memberIds: ['member:alpha'], replyTo: 'historic-beta' });
       expect(send).not.toHaveBeenCalled(); expect(actions.draft(root).text).toBe('@Alpha inspect cost');
       expect(actions.draft(root).errorCode).toBe('supergroup-conflict');
-      await expect(actions.send!(key, { operationId: 'op2', expectedMembershipRevision: 1, text: 'file', fileReceiptIds: ['file'] })).rejects.toThrow('unsupported');
+      await expect(actions.send(key, { operationId: 'op2', expectedMembershipRevision: 1, text: 'file', fileReceiptIds: ['file'] })).rejects.toThrow('unsupported');
       expect(sendGroupInput).toHaveBeenCalledTimes(1);
     } finally { await releaseSuper(); await release(); await ctx.fiber.dispose(); }
   });

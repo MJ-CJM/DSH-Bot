@@ -312,6 +312,18 @@
   line-height: 1.5;
   color: var(--dsw-alias-label-secondary);
 }
+.exportReview { margin: 8px 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; }
+.exportReview button { margin-inline-end: 8px; }
+.exportBody { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; font: inherit; }
+
+.memoryStatusTag { display: flex; align-items: center; align-self: flex-start; gap: 6px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; }
+.memoryStatusTag > svg { flex: none; }
+.memoryStatusTag > span { min-width: 0; overflow-wrap: anywhere; }
+.memoryStatusTag > button { flex: none; width: 28px; height: 28px; padding: 0; }
+
+.teamRecipes label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.exportQueueHeader label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
+
 .picker label,
 .editor fieldset label,
 .editor > label:has(input[type="checkbox"]) {
@@ -691,6 +703,10 @@
 /* Five equal columns always fit; a long label wraps instead of hiding later tabs. */
 .overviewTabs > div { min-width: 0; }
 .overviewTabs [role="tab"] { height: auto; min-height: 34px; min-width: 0; padding: 4px 6px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+/* Equal columns always fit the panel: a long label wraps instead of pushing later tabs out of view. */
+.groupDetailsTabs > div {
+  min-width: 0;
+}
 .memberOverview,
 .activityOverview {
   display: grid;
@@ -952,6 +968,7 @@
   color: var(--dsw-alias-label-tertiary);
   resize: none;
 }
+.teamRecipes textarea { box-sizing: border-box; width: 100%; min-height: 160px; resize: vertical; }
 .workspace .composer textarea {
   min-height: 36px;
   max-height: var(--dsh-composer-text-max-height, 336px);
@@ -1280,6 +1297,15 @@
 [data-group-delivery-tone="warning"] .deliveryState {
   color: var(--dsw-alias-state-warn-label);
 }
+.roundReplyTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.panel .roundReplyTools button, .panel .replyFoldFooter {
+  min-height: 32px;
+  padding: 3px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 13px;
+}
 .memberExecution {
   min-width: 0;
   margin-block: 6px;
@@ -1532,15 +1558,6 @@
 .replyFoldPreview { flex: 1; min-width: 0; overflow: hidden; color: var(--dsw-alias-label-secondary); text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
 .replyFoldArrow { display: inline-flex; flex: none; color: var(--dsw-alias-label-secondary); }
 .replyFoldToggle[aria-expanded="false"] .replyFoldArrow { transform: rotate(-90deg); }
-.roundReplyTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
-.panel .roundReplyTools button, .panel .replyFoldFooter {
-  min-height: 32px;
-  padding: 3px 6px;
-  border: 0;
-  background: transparent;
-  color: var(--dsw-alias-state-business-primary);
-  font-size: 13px;
-}
 .messageHeader time { flex: none; color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; }
 .panel .messageHeader .replyAction { margin-inline-start: 0; flex: none; min-height: 26px; padding: 2px 5px; border: 0; background: transparent; color: var(--dsw-alias-label-tertiary); font-size: 12px; }
 @media (hover: hover) and (pointer: fine) and (not (any-pointer: coarse)) {
@@ -1599,9 +1616,21 @@
 .compactMembers .compactMemberRetry { padding: 4px 0; border: 0; border-radius: 3px; color: var(--dsw-alias-state-business-primary); background: transparent; font: inherit; font-size: 12px; cursor: pointer; }
 .compactMembers :is(.compactMemberLink, .compactMemberRetry):focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 3px; }
 @media (pointer: coarse) { .compactMembers :is(.compactMemberLink, .compactMemberRetry) { min-height: 44px; } }
+
+.createMore {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+.createMore > summary {
+  cursor: pointer;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
 .teamRecipes { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 16px; border: 1px solid var(--dsw-alias-border-l3); border-radius: 8px; }
-.teamRecipes label { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.teamRecipes textarea { box-sizing: border-box; width: 100%; min-height: 160px; resize: vertical; }
 .teamRecipes :is(input, select) { box-sizing: border-box; max-width: 100%; }
 .teamRecipes ul { padding-inline-start: 20px; }
 .teamRecipes [data-team-preview] { display: flex; flex-direction: column; gap: 10px; }
@@ -1612,10 +1641,9 @@
 .teamRecipes h3 { font-size: 14px; }
 .teamRecipes details > summary { cursor: pointer; color: var(--dsw-alias-label-secondary); }
 
-.exportReview { margin: 8px 0; padding: 12px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 8px; }
-.exportReview button { margin-inline-end: 8px; }
-.exportBody { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 50vh; overflow: auto; font: inherit; }
-
+.createMore[open] > summary {
+  margin-bottom: 8px;
+}
 /* The owner review queue stays in the composer seat, outside the scrolling chat. */
 .exportQueue {
   position: relative;
@@ -1629,7 +1657,6 @@
 }
 .exportQueue p { margin: 0; line-height: 1.5; }
 .exportQueueHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
-.exportQueueHeader label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dsw-alias-label-secondary); cursor: pointer; }
 .exportQueueHeader input[type="checkbox"] {
   appearance: none;
   -webkit-appearance: none;
@@ -1669,7 +1696,6 @@
 .exportQueueItem { display: grid; gap: 8px; min-width: 0; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); }
 .exportQueueItem .exportBody { margin: 0; padding: 8px 10px; max-height: 22vh; border: 1px solid var(--dsw-alias-border-l2); border-radius: 6px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-size: 12.5px; line-height: 1.55; }
 .exportQueueActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
-.exportQueueActions > .exportPolicyConfirm { flex-basis: 100%; }
 .exportQueueActions > [data-review-relay-always] { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
 .exportQueueLaterBtn { justify-self: start; }
 .panel .composer .exportQueue button { white-space: normal; text-align: start; height: auto; min-height: 28px; padding: 5px 10px; border-radius: 6px; font-size: 12px; line-height: 18px; }
@@ -1758,10 +1784,6 @@
   .panel .composer .exportQueue button { min-height: 38px; }
   .panel .composer .exportQueue .exportQueueActions > button { flex: 1 1 130px; }
 }
-.memoryStatusTag { display: flex; align-items: center; align-self: flex-start; gap: 6px; max-width: 100%; padding: 2px 4px 2px 8px; border-radius: 6px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); font-size: 12px; }
-.memoryStatusTag > svg { flex: none; }
-.memoryStatusTag > span { min-width: 0; overflow-wrap: anywhere; }
-.memoryStatusTag > button { flex: none; width: 28px; height: 28px; padding: 0; }
 .failureRequestId { user-select: all; overflow-wrap: anywhere; }
 .exportPolicyHeader { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .exportPolicySettings { display: grid; gap: 8px; min-width: 0; padding-block: 10px; border-bottom: 1px solid var(--dsw-alias-border-l1); }
@@ -1774,6 +1796,7 @@
 .exportPolicyMember small { color: var(--dsw-alias-label-secondary); }
 .exportPolicyConfirm { display: flex; flex-wrap: wrap; gap: 8px; min-width: 0; margin: 0; padding: 8px; border: 1px solid var(--dsw-alias-border-l1); border-radius: 6px; }
 .exportPolicyConfirm p { flex-basis: 100%; overflow-wrap: anywhere; }
+.exportQueueActions > .exportPolicyConfirm { flex-basis: 100%; }
 
 
 .groupDetails {
@@ -1797,10 +1820,6 @@
   min-width: 0;
   min-height: max-content;
   padding-block: 2px;
-}
-/* Equal columns always fit the panel: a long label wraps instead of pushing later tabs out of view. */
-.groupDetailsTabs > div {
-  min-width: 0;
 }
 .groupDetailsTabs [role="tab"] {
   height: auto;
@@ -1931,22 +1950,6 @@
   margin: 0;
   font-size: 12px;
   color: var(--dsw-alias-label-secondary);
-}
-.createMore {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 12px;
-  border: 1px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-}
-.createMore > summary {
-  cursor: pointer;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 13px;
-}
-.createMore[open] > summary {
-  margin-bottom: 8px;
 }
 .emptyState {
   display: flex;

@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { readFileSync } from 'node:fs';
 import { StrictMode, act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -242,9 +243,9 @@ describe('Issue #60: UI & visual bug fixes', () => {
     const delivery = {
       id: 'delivery-1',
       turnId: 'turn-1',
-      memberId: data.members[0]!.id,
+      memberId: required(data.members[0]).id,
       ordinal: 0,
-      bot: data.members[0]!.bot,
+      bot: required(data.members[0]).bot,
       botRevision: 1,
       presetId: 'bot-alpha',
       contextOutputMessageIds: [],
@@ -262,7 +263,7 @@ describe('Issue #60: UI & visual bug fixes', () => {
       revision: 1,
       schemaVersion: 1 as const,
       membershipRevision: 1,
-      orderedMemberIds: [data.members[0]!.id],
+      orderedMemberIds: [required(data.members[0]).id],
       mode: 'natural' as const,
       contextThroughSeq: 0,
       state: 'running' as const,
@@ -310,7 +311,7 @@ describe('Issue #60: UI & visual bug fixes', () => {
     const menuWrapper = menuTrigger?.closest('[data-menu-portal]');
     expect(menuWrapper).not.toBeNull();
     expect(menuWrapper?.hasAttribute('data-menu-autofocus')).toBe(true);
-    await click(menuTrigger!);
+    await click(required(menuTrigger));
     const stopItem = element.querySelector<HTMLButtonElement>('[role="menuitem"]');
     expect(stopItem?.textContent).toBe(en.ui['execution.stopMember']);
     expect(stopItem?.hasAttribute('data-menu-danger')).toBe(true);
@@ -545,20 +546,20 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     expect(teamRemove).not.toHaveBeenCalled();
     const dialogs = [...element.querySelectorAll('dialog')];
     expect(dialogs).toHaveLength(2);
-    const confirmDialog = dialogs[1]!;
+    const confirmDialog = required(dialogs[1]);
     expect(confirmDialog.textContent).toContain(t('teams.removeConfirm', { name: 'Portable Team' }));
     await click(button(confirmDialog, en.ui['actions.cancel']));
     expect(teamRemove).not.toHaveBeenCalled();
 
     // Confirm remove executes teamRemove
     await click(button(element, en.ui['teams.remove']));
-    const confirmDialog2 = [...element.querySelectorAll('dialog')][1]!;
+    const confirmDialog2 = required([...element.querySelectorAll('dialog')][1]);
     await click(button(confirmDialog2, en.ui['teams.remove']));
     expect(teamRemove).toHaveBeenCalledExactlyOnceWith('saved-1');
 
     // Escape closes the TeamRecipes Modal
     await act(async () => {
-      mainDialog!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      required(mainDialog).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     });
     expect(onClose).toHaveBeenCalledOnce();
   });
@@ -594,8 +595,8 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
       );
     });
     await vi.waitFor(() => expect(element.querySelector('textarea')).not.toBeNull());
-    const textarea = element.querySelector<HTMLTextAreaElement>('textarea')!;
-    const launcher = element.querySelector<HTMLButtonElement>('[data-group-command-launcher]')!;
+    const textarea = required(element.querySelector<HTMLTextAreaElement>('textarea'));
+    const launcher = required(element.querySelector<HTMLButtonElement>('[data-group-command-launcher]'));
     expect(textarea.getAttribute('role')).toBe('combobox');
     expect(textarea.getAttribute('aria-expanded')).toBe('false');
     expect(launcher.getAttribute('aria-expanded')).toBe('false');
@@ -608,7 +609,7 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     expect(textarea.getAttribute('aria-controls')).toBe(element.querySelector('[role="listbox"]')?.id);
 
     // Blur to an outside element dismisses the popup (React 18 onBlur listens to focusout).
-    const outside = element.querySelector<HTMLButtonElement>('[data-outside]')!;
+    const outside = required(element.querySelector<HTMLButtonElement>('[data-outside]'));
     await act(async () => {
       textarea.focus();
       outside.focus();
@@ -649,8 +650,8 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     await click(button(element, en.ui['background.supplement']));
     const radios = [...element.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
     expect(radios).toHaveLength(2);
-    expect(radios[0]!.name).toBeTruthy();
-    expect(radios[0]!.name).toBe(radios[1]!.name);
+    expect(required(radios[0]).name).toBeTruthy();
+    expect(required(radios[0]).name).toBe(required(radios[1]).name);
 
     // Stop all uses Modal instead of window.confirm
     await click(button(element, en.ui['background.stopAll']));
@@ -658,11 +659,11 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     expect(stopAll).not.toHaveBeenCalled();
     const dialog = element.querySelector('dialog');
     expect(dialog?.textContent).toContain(en.ui['background.stopConfirm']);
-    await click(button(dialog!, en.ui['actions.cancel']));
+    await click(button(required(dialog), en.ui['actions.cancel']));
     expect(stopAll).not.toHaveBeenCalled();
 
     await click(button(element, en.ui['background.stopAll']));
-    const dialog2 = element.querySelector('dialog')!;
+    const dialog2 = required(element.querySelector('dialog'));
     await click(button(dialog2, en.ui['background.stopAll']));
     expect(stopAll).toHaveBeenCalledOnce();
     expect(confirmSpy).not.toHaveBeenCalled();
@@ -700,13 +701,13 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     await click(button(element, en.ui['capabilities.remove']));
     expect(confirmSpy).not.toHaveBeenCalled();
     expect(removeSkill).not.toHaveBeenCalled();
-    const dialog = element.querySelector('dialog')!;
+    const dialog = required(element.querySelector('dialog'));
     expect(dialog.textContent).toContain(en.ui['capabilities.removeConfirm']);
     await click(button(dialog, en.ui['actions.cancel']));
     expect(removeSkill).not.toHaveBeenCalled();
 
     await click(button(element, en.ui['capabilities.remove']));
-    await click(element.querySelector<HTMLButtonElement>('dialog [data-capability-confirm="remove-skill"]')!);
+    await click(required(element.querySelector<HTMLButtonElement>('dialog [data-capability-confirm="remove-skill"]')));
     expect(removeSkill).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: 'alpha-bot' }), 'review', 'h1');
   });
 
@@ -728,12 +729,12 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     });
     const editorTabs = [...element.querySelectorAll<HTMLButtonElement>('[role="tablist"] [role="tab"]')];
     expect(editorTabs).toHaveLength(2);
-    const settingsPanelId = editorTabs[0]!.getAttribute('aria-controls');
+    const settingsPanelId = required(editorTabs[0]).getAttribute('aria-controls');
     expect(settingsPanelId).toContain('-settings-panel');
-    expect(document.getElementById(settingsPanelId!)?.getAttribute('role')).toBe('tabpanel');
-    await click(editorTabs[1]!);
-    const memoryEditorPanelId = editorTabs[1]!.getAttribute('aria-controls');
-    expect(document.getElementById(memoryEditorPanelId!)?.getAttribute('role')).toBe('tabpanel');
+    expect(document.getElementById(required(settingsPanelId))?.getAttribute('role')).toBe('tabpanel');
+    await click(required(editorTabs[1]));
+    const memoryEditorPanelId = required(editorTabs[1]).getAttribute('aria-controls');
+    expect(document.getElementById(required(memoryEditorPanelId))?.getAttribute('role')).toBe('tabpanel');
     expect(element.querySelector('[data-memory-content]')).not.toBeNull();
 
     const select = vi.fn();
@@ -768,13 +769,14 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
       const panelId = tab.getAttribute('aria-controls');
       expect(tab.id).toBeTruthy();
       expect(panelId).toBeTruthy();
-      const panel = document.getElementById(panelId!);
+      const panel = document.getElementById(required(panelId));
       expect(panel).not.toBeNull();
       expect(panel?.getAttribute('role')).toBe('tabpanel');
     }
-    const activePanel = document.getElementById(memoryTabs[0]!.getAttribute('aria-controls')!);
-    expect(activePanel?.getAttribute('aria-labelledby')).toBe(memoryTabs[0]!.id);
-    await click(memoryTabs[1]!);
+    const activeTab = required(memoryTabs[0]);
+    const activePanel = document.getElementById(required(activeTab.getAttribute('aria-controls')));
+    expect(activePanel?.getAttribute('aria-labelledby')).toBe(activeTab.id);
+    await click(required(memoryTabs[1]));
     expect(select).toHaveBeenCalledWith({ view: 'journal', cursor: undefined, revision: undefined });
   });
 
@@ -837,11 +839,11 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
     await vi.waitFor(() => expect(button(element, en.ui['groups.archive'])).toBeTruthy());
     await click(button(element, en.ui['groups.archive']));
     expect(archive).not.toHaveBeenCalled();
-    const convDialog = element.querySelector('dialog')!;
+    const convDialog = required(element.querySelector('dialog'));
     await click(button(convDialog, en.ui['actions.cancel']));
     expect(archive).not.toHaveBeenCalled();
     await click(button(element, en.ui['groups.archive']));
-    await click(button(element.querySelector('dialog')!, en.ui['groups.archive']));
+    await click(button(required(element.querySelector('dialog')), en.ui['groups.archive']));
     expect(archive).toHaveBeenCalledOnce();
 
     // RoutinePanel delete modal has a Cancel button
@@ -883,7 +885,7 @@ describe('Issue #60: accessibility and destructive confirmation modals', () => {
       root.render(<RoutinePanel actions={routineActions} bots={[bot()]} botId="alpha-bot" onOpenSession={async () => {}} t={t} />);
     });
     await click(button(element, en.ui['actions.delete']));
-    const routineDialog = element.querySelector('dialog')!;
+    const routineDialog = required(element.querySelector('dialog'));
     await click(button(routineDialog, en.ui['actions.cancel']));
     expect(element.querySelector('dialog')).toBeNull();
     expect(removeRoutine).not.toHaveBeenCalled();
@@ -968,7 +970,7 @@ describe('Issue #60: i18n formatting, enums, and copy parity', () => {
     await click(button(element, zh.ui['notifications.policies']));
     expect(element.textContent).toContain(zh.ui['notifications.channel.in-app']);
     await click(button(element, zh.ui['notifications.newPolicy']));
-    const channelSelect = [...element.querySelectorAll('select')].find((select) => [...select.options].some((o) => o.value === 'in-app'))!;
+    const channelSelect = required([...element.querySelectorAll('select')].find((select) => [...select.options].some((o) => o.value === 'in-app')));
     expect([...channelSelect.options].map((o) => [o.value, o.textContent])).toEqual([
       ['in-app', zh.ui['notifications.channel.in-app']],
       ['im', zh.ui['notifications.channel.im']],
@@ -986,7 +988,7 @@ describe('Issue #60: i18n formatting, enums, and copy parity', () => {
         />,
       );
     });
-    const transportSelect = [...element.querySelectorAll('select')][1]!;
+    const transportSelect = required([...element.querySelectorAll('select')][1]);
     expect([...transportSelect.options].map((o) => [o.value, o.textContent])).toEqual([
       ['streamable-http', zh.ui['connectors.transport.streamable-http']],
       ['stdio', zh.ui['connectors.transport.stdio']],

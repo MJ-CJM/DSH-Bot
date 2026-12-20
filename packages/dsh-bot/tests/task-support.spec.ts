@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { expect, test, vi } from 'vitest';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -47,11 +48,11 @@ function fixture() {
     } });
   return { support, agent, events, check, inherit, applyIdle, ci, warn,
     work: () => structuredClone(work), mutate: (patch: Partial<SupergroupWork>) => { work = { ...work, ...patch }; },
-    ready: () => { runtime = [{ ...runtime[0]!, state: 'ready', appliedRevision: generation, desiredRevision: generation }]; },
-    generation: (value: number) => { generation = value; runtime = [{ ...runtime[0]!, desiredRevision: value }]; },
+    ready: () => { runtime = [{ ...required(runtime[0]), state: 'ready', appliedRevision: generation, desiredRevision: generation }]; },
+    generation: (value: number) => { generation = value; runtime = [{ ...required(runtime[0]), desiredRevision: value }]; },
     pauseCi: (gate: Promise<void>) => { ciGate = gate; }, ciReads: () => ciReads,
     missingRuntime: () => { runtime = []; },
-    disconnect: () => { runtime = [{ ...runtime[0]!, state: 'unavailable', reasonCode: 'missing-credential' }]; },
+    disconnect: () => { runtime = [{ ...required(runtime[0]), state: 'unavailable', reasonCode: 'missing-credential' }]; },
     revoke: () => { ciRevoked = true; }, replaceBot: () => { botCreatedAt++; }, disable: () => { enabled = false; },
     failNextChangeAfter: (after: number, error: Error) => { changeCalls = 0; failChangeAt = after + 1; changeError = error; },
     failRegistryGetAfter: (after: number, error: Error) => { getCalls = 0; failGetAt = after + 1; getError = error; } };
@@ -82,11 +83,11 @@ test('selected file keeps question, exact bytes, digest and fixed readers; idemp
 test('only exact real original text and current configured CI observations can be admitted', async () => {
   const f = fixture(), before = await f.support.view('work');
   await expect(f.support.add({ workId: 'work', expectedRevision: before.revision, operationId: 'forged', question: 'Review', source: { kind: 'input-text', messageId: 'missing', version: 'a'.repeat(64) } })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
-  const source = before.inputs[0]!;
+  const source = required(before.inputs[0]);
   await f.support.add({ workId: 'work', expectedRevision: before.revision, operationId: 'real-input', question: 'Review', source: { kind: 'input-text', messageId: source.messageId, version: source.version } });
-  f.events[0]!.data.content[0]!.text = 'Changed transcript';
+  required(f.events[0]?.data.content[0]).text = 'Changed transcript';
   await expect(f.support.text(f.work(), 'Review')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
-  const ci = fixture(), view = await ci.support.view('work'), selected = view.ci[0]!;
+  const ci = fixture(), view = await ci.support.view('work'), selected = required(view.ci[0]);
   expect(view.ci[0]?.citation).toMatch(/^https:\/\/github.com\//);
   await ci.support.add({ workId: 'work', expectedRevision: view.revision, operationId: 'ci-op', question: 'Why did this fail?', source: { kind: 'github-ci', id: selected.id, version: selected.version } });
   ci.revoke(); await expect(ci.support.text(ci.work(), 'Review')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
@@ -118,7 +119,8 @@ test('lost native response persists unknown and never retries; changed input and
   const result = await f.support.resume(input); expect(result.resumes[0]?.state).toBe('unknown');
   await f.support.resume(input); expect(f.agent.followup).toHaveBeenCalledTimes(1);
   const changed = fixture(); changed.ready(); const view = await changed.support.view('work');
-  changed.events.push({ ...changed.events[0]!, data: { ...changed.events[0]!.data, id: 'new-unrelated-input' } });
+  const originalEvent = required(changed.events[0]);
+  changed.events.push({ ...originalEvent, data: { ...originalEvent.data, id: 'new-unrelated-input' } });
   await expect(changed.support.resume({ ...input, expectedRevision: view.revision })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
   changed.replaceBot(); await expect(changed.support.view('work')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
   f.disable(); await expect(f.support.view('work')).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
@@ -176,7 +178,7 @@ test('unknown continuation only reconciles exact native user-message evidence an
   f.agent.followup.mockImplementationOnce(() => { throw new Error('unknown after dispatch'); });
   const input = { workId: 'work', expectedRevision: before.revision, operationId: 'reconcile-op', text: 'Continue with the exact evidence', blockerIds: before.blockers.filter(r => r.state === 'ready').map(r => r.id) };
   await f.support.resume(input);
-  const receipt = f.work().resumes![0]!;
+  const receipt = required(f.work().resumes?.[0]);
   expect(receipt.state).toBe('unknown');
   expect((await f.support.view('work')).resumes[0]?.state).toBe('unknown');
   f.events.push({ type: 'user/message', data: { id: receipt.messageId, source: { kind: 'user' }, content: [{ type: 'text', text: input.text }] } });

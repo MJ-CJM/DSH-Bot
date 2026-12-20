@@ -18,7 +18,7 @@ import { getBotBinding } from '../data-flow/agent-binding.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { reserveDelegate } from '../delegate/continuation.js';
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
-import { digest, OperationError, redactedErrorMetadata } from '../common/operations.js';
+import { digest, need, OperationError, redactedErrorMetadata } from '../common/operations.js';
 import { assertBotRoute, botAgentOptions, isModelCatalog } from '../common/model-routes.js';
 import { compatibleActivationSpec, nativeRelayContent, supportsContinuableSpawn } from '../common/subagent-activation.js';
 import { isNativeAmbientMessage } from '../common/native-ambient-source.js';
@@ -130,7 +130,7 @@ function safeErrorCode(error: unknown): string | undefined {
 /** Available before Bot preset initialization, but only for the reserved parent and preset. */
 export function getScopedCollaborationBinding(agent: Agent): ScopedCollaborationBinding | undefined {
   const binding = reservations.get(agent.session.id);
-  return binding && binding.active() && agent.session.header.parentSession === binding.parent.session.id &&
+  return binding?.active() && agent.session.header.parentSession === binding.parent.session.id &&
     agent.session.header.agentPreset === binding.presetId && (!binding.agent || binding.agent === agent) ? binding : undefined;
 }
 export function isLiveScopedCollaboration(agent: Agent): boolean {
@@ -519,11 +519,12 @@ export class ScopedCollaboration {
       const kernel = this.registry.memoryKernel;
       if (kernel?.blocked) {
         if (flow.kernel !== kernel) throw new Error(EXCHANGE_FAILED);
+        const releases = need(this.sources.get(prepared));
         const release = reserveExchangeSource(childId, kernel, {
           workId: scope.workId, operationId: scope.operationId, from, to: prepared.target, phase,
         }, () =>
           !signal.aborted && this.registry.memoryAdmission?.canServeExchange(agent, prepared.target) === true);
-        this.sources.get(prepared)!.push(release);
+        releases.push(release);
       }
       if (!sourceSessionId) await flow.inherit(childId, { readers: [...scope.readers], originTrust: 'candidate',
         sourceVersions: [], restrictions: [], grants: [] });

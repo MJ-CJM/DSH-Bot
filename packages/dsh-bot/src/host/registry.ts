@@ -37,7 +37,7 @@ import { activitySessionIdSchema } from '../shared/activity.js';
 import type { ActivityStore } from './store.js';
 import { RegistryMutations } from './registry/mutations.js';
 import { messageOf } from './registry/identity.js';
-import { redactedErrorMetadata } from './common/operations.js';
+import { need, redactedErrorMetadata } from './common/operations.js';
 import type { BotChanged } from './registry/types.js';
 export type { BotChanged } from './registry/types.js';
 export { Config } from './registry-config.js';
@@ -565,7 +565,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     const { role, id, existing, language } = parseInput(installBuiltinSchema, input);
     return this.enqueue(async () => {
       if (this.stores.bots.list().some(bot => bot.builtinRole === role)) throw new DshBotError('bot/conflict', 'Role already installed');
-      const { builtinRole, ...card } = builtinTeam(language).find(entry => entry.builtinRole === role)!;
+      const { builtinRole, ...card } = need(builtinTeam(language).find(entry => entry.builtinRole === role));
       if (!existing) return this.createRecord({ ...card, id }, 'create', undefined, builtinRole);
       const previous = this.stores.bots.get(id);
       if (previous.builtinRole || previous.createdAt !== existing.createdAt || previous.updatedAt !== existing.updatedAt)

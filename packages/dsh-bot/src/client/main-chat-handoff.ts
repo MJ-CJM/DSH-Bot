@@ -5,7 +5,7 @@ import type { BotRecord } from '../shared/schema.js';
 import { draftKey, readDraft } from './main-chat-draft.js';
 
 type Selection = { id: string; excerpt: string };
-type Receive = (target: string, value: Selection) => boolean | void;
+type Receive = (target: string, value: Selection) => boolean;
 const receivers = new Map<string, Set<Receive>>();
 
 /** Quotations never travel through a cross-window channel or a persisted application store. */

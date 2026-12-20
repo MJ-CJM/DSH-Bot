@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { randomUUID } from 'node:crypto';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Context } from '@deepseek-ai/cordis';
@@ -97,7 +98,7 @@ describe('group recall through native tool dispatch and a durable memory domain'
   it('tracks only the verified publications of an unlabelled ordinary group and rechecks their exact reader', () => withSetup(async f => {
     const root = vi.fn(() => { throw new Error('Unknown session lineage'); });
     const checkGroupCopies = vi.fn();
-    Object.assign(f.registry.memoryOutlets!, { label: root, checker: { checkGroupCopies } });
+    Object.assign(required(f.registry.memoryOutlets), { label: root, checker: { checkGroupCopies } });
     f.validateRecall.mockImplementation(async (_bot, items, _signal, copies) => {
       for (const it of items) for (const source of it.sources) copies?.set(recallSourceKey(source), 'copy-' + source.messageId);
       return true;
