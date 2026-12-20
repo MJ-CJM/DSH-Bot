@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
 import { describe, expect, it, vi } from 'vitest';
 import { createGroupActions } from '../../src/client/groups-state.js';
+import type { GroupPermissionSnapshot, GroupPermissionState } from '../../src/client/group-permission-state.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import { GroupConversation } from '../../src/client/components/GroupsPanel.js';
 import { GroupMessageCard, GroupTimeline } from '../../src/client/components/GroupTimeline.js';
@@ -15,7 +16,7 @@ import { bot, mountClient, button, click, fill, field } from './helpers.js';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
-async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog = bots) {
+async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog = bots, permissionState?: GroupPermissionState) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const ctx = new Context(); const data = view(); data.group.mode = 'natural';
   const send = vi.fn<GroupMethods['send']>(async () => { throw new Error('uncertain'); });
@@ -33,7 +34,7 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
   const actions = createGroupActions(ctx, {}), element = document.createElement('div'); document.body.append(element);
   let root = createRoot(element); const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
     (language === 'en' ? en : zh).ui[key].replace(/\{(\w+)\}/g, (_match, k) => String(params?.[k] ?? k))) as PropsLocale<'dsh-bot'>['t'];
-  const render = async () => { await act(async () => root.render(<GroupConversation workspace={workspace} summary={summary()} actions={actions} bots={catalog}
+  const render = async () => { await act(async () => root.render(<GroupConversation workspace={workspace} permissionState={permissionState} summary={summary()} actions={actions} bots={catalog}
     expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
     await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy()); };
   await render();
@@ -150,6 +151,113 @@ describe('workspace group composer and management', () => {
       await click(button(f.element, f.t('groups.send')));
       expect(f.inspectEngine).not.toHaveBeenCalled();
       expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: draft.value, memberIds: [], expectedReplyMode: { kind: 'mentions' } });
+    } finally { await f.close(); }
+  });
+  it.each(['projection', 'command'] as const)('refreshes the Antigravity scope before the first inspection after a permission %s change', async change => {
+    const listeners = new Set<() => void>();
+    let snapshot: GroupPermissionSnapshot = { catalog: null, currentValue: 'workspace-write', loading: false,
+      saving: false, loadError: false, saveError: false, catalogVersion: 1 };
+    const publish = (patch: Partial<GroupPermissionSnapshot>) => {
+      snapshot = { ...snapshot, ...patch };
+      for (const listener of listeners) listener();
+    };
+    const f = await composer('zh', true, bots, {
+      rootSessionId: summary().group.rootSessionId,
+      store: { getSnapshot: () => snapshot, subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; } },
+      select: vi.fn(), refresh: vi.fn(), dispose: vi.fn(),
+    });
+    try {
+      const route = { memberId: 'member:beta', engine: 'antigravity' as const, inherited: true, directory: '/project', writable: false };
+      f.data.group.replyMode = { kind: 'member', memberId: route.memberId };
+      f.data.engines = [{ ...route, scope: 'a'.repeat(64) }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, '第一次核对');
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64) }];
+      // Permission commands can finish before their native projection arrives.
+      await act(async () => {
+        if (change === 'command') { publish({ saving: true }); publish({ saving: false }); }
+        else publish({ currentValue: 'read-only' });
+      });
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(call => call[1])).toEqual(['b'.repeat(64)]);
+      if (change === 'command') await act(async () => publish({ currentValue: 'read-only' }));
+      expect(f.send).not.toHaveBeenCalled();
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      expect(document.querySelector('[data-group-engine-consent]')?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(f.send.mock.calls[0]?.[1].engines).toEqual([{ memberId: route.memberId, engine: 'antigravity',
+        scope: 'f'.repeat(64), write: false, instructions: false }]);
+    } finally { await f.close(); }
+    expect(listeners.size).toBe(0);
+  });
+  it('joins only the in-flight check on cancel and reopen, without resuming a dismissed review', async () => {
+    const f = await composer();
+    try {
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/project', writable: false }));
+      let finish!: (value: Awaited<ReturnType<GroupMethods['inspectEngine']>>) => void;
+      f.inspectEngine.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Hello everyone');
+      const open = () => click(button(f.element, f.t('groups.send')));
+      await open();
+      await click(button(document, f.t('actions.cancel')));
+      await open();
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      await act(async () => finish({ ok: true, value: { proof: 'a'.repeat(64), source: 'local', model: 'model', account: 'fixture', version: '1' } }));
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      await click(button(document, f.t('actions.cancel')));
+      await open();
+      expect(f.inspectEngine).toHaveBeenCalledTimes(4);
+      expect(draft.value).toBe('Hello everyone');
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it.each(['zh', 'en'] as const)('%s distinguishes scope changes and only rechecks the new route on demand', async language => {
+    const f = await composer(language);
+    try {
+      const route = { memberId: 'member:alpha', inherited: true, directory: '/project', writable: false };
+      f.data.engines = [{ ...route, scope: 'a'.repeat(64) }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Only review');
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64) }];
+      f.inspectEngine.mockRejectedValueOnce({ code: 'dsh-bot/dispatch-scope' });
+      await click(button(f.element, f.t('groups.send')));
+      const notice = document.querySelector('[data-group-engine-consent] [role="alert"]');
+      expect(notice?.textContent).toContain(f.t('groupCode.scopeChanged'));
+      expect(notice?.textContent).not.toContain(f.t('engine.changed'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      await click(button(document, f.t('actions.cancel')));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(call => call[1])).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      expect(draft.value).toBe('Only review');
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('revokes a visible review if the engine becomes unavailable while the dialog is open', async () => {
+    const f = await composer();
+    try {
+      const route = { memberId: 'member:alpha', inherited: true, engine: 'antigravity' as const, directory: '/project', writable: false };
+      f.data.engines = [{ ...route, scope: 'a'.repeat(64) }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Keep this');
+      await click(button(f.element, f.t('groups.send')));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      f.data.engines = [{ ...route, scope: '' }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(document.querySelector('[data-group-engine-consent] [role="alert"]')?.textContent).toContain(f.t('groupCode.scopeChanged'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      expect(draft.value).toBe('Keep this');
+      expect(f.send).not.toHaveBeenCalled();
     } finally { await f.close(); }
   });
   it('keeps sending disabled when one of several recipients fails inspection', async () => {

@@ -16,7 +16,7 @@ export type InspectedEngine = {
 export type GroupEngineReview = {
   team?: boolean; key: string; round: boolean; once: boolean; directory: string; canWrite: boolean; write: boolean; instructions: boolean;
   recipients: { route: Route; name: string; avatar: BotAvatarProps['bot'] }[];
-  checks?: InspectedEngine[]; failure?: string;
+  checks?: InspectedEngine[]; failure?: string; stale?: boolean;
 };
 
 export function GroupEngineConsent({ review, canSend, onChange, onClose, onSend, t }: PropsLocale<'dsh-bot'> & {
@@ -47,7 +47,7 @@ export function GroupEngineConsent({ review, canSend, onChange, onClose, onSend,
           </div>;
         })}
       </div>
-      {review.failure ? <div role="alert">{review.failure} · {t('engine.changed')}</div>
+      {review.failure ? <div role="alert">{review.failure} · {t(review.stale ? 'groupCode.scopeChanged' : 'engine.changed')}</div>
         : !ready && <p role="status">{t('engine.product.checking')}</p>}
       <div className={styles.consentDirectory}>
         <div><IconFolderOpenOutlineRegular size={16} />{t('dispatch.directory')}

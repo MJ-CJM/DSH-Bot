@@ -28,7 +28,7 @@ import { RosterManagement, rosterMemberName } from './RosterManagement.js';
 import { memoryOnlyIntent, singleMemoryReference } from '../../shared/group-memory-intent.js';
 import { isGroupDelegation, matchAddressedBot, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
 import { resolveGroupMentions } from '../group-mentions.js';
-import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { PageRestartContext, loadErrorKey, requiresRestart } from '../restart-required.js';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import {
@@ -821,7 +821,8 @@ export function GroupConversation({
   const [localBusy, setBusy] = useState(false), [modelBusy, setModelBusy] = useState(false);
   const permissionSaving = useSyncExternalStore(permissionState?.store.subscribe ?? subscribeNoPermission,
     () => Boolean(permissionState?.rootSessionId === rootId && permissionState?.store.getSnapshot().saving));
-  const busy = localBusy || sharedDraft.sending || modelBusy || permissionSaving, error = sharedDraft.error;
+  const [syncingScope, setSyncingScope] = useState(false);
+  const busy = localBusy || sharedDraft.sending || modelBusy || permissionSaving || syncingScope, error = sharedDraft.error;
   const setError = fieldSetter('error');
   const [older, setOlder] = useState<GroupView['messages']>([]);
   const [hasOlder, setHasOlder] = useState<boolean>();
@@ -831,10 +832,14 @@ export function GroupConversation({
 
   const alive = useRef(true);
   const lock = useRef(false);
+  const scopeRequest = useRef(0);
+  const inspecting = useRef<GroupEngineReview>();
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
+      ++scopeRequest.current;
+      inspecting.current = undefined;
       actions.patchDraft(rootId, current => ({ ...current, uploads: current.uploads.map(upload => upload.state === 'uploading' ? { ...upload, state: 'uploadFailed' } : upload) }));
       for (const controller of uploadControllers.current.values()) controller.abort();
       uploadControllers.current.clear();
@@ -993,6 +998,42 @@ export function GroupConversation({
   }));
   const [review, setReview] = useState<GroupEngineReview>();
   const [approved, setApproved] = useState<{ scope: string; proof:string; instructions: boolean }[]>([]);
+  const refreshScope = useCallback(() => {
+    if (!catalog) return;
+    const request = ++scopeRequest.current;
+    setSyncingScope(true);
+    void catalog.refresh().then(() => {
+      if (request !== scopeRequest.current) return;
+      setSyncingScope(false);
+      if (catalog.getSnapshot().error) setApproved([]);
+    });
+  }, [catalog]);
+  useEffect(() => {
+    setSyncingScope(false);
+    if (!catalog || !permissionState || permissionState.rootSessionId !== rootId) return;
+    // The native permission command and projection may arrive in either order.
+    // Even a read-only engine's scope includes the root's writable policy.
+    const store = permissionState.store;
+    let previous = store.getSnapshot();
+    const stop = store.subscribe(() => {
+      const next = store.getSnapshot();
+      const changed = previous.currentValue !== next.currentValue || (previous.saving && !next.saving && !next.saveError);
+      previous = next;
+      if (changed && catalog.getSnapshot().view?.engines?.length) refreshScope();
+    });
+    return stop;
+  }, [catalog, permissionState, rootId, refreshScope]);
+  // A late projection for the same command must not dismiss a fresh review.
+  useEffect(() => {
+    const current = (scope: string) => view?.engines?.some(route => route.scope === scope);
+    setApproved(old => old.every(item => current(item.scope)) ? old : old.filter(item => current(item.scope)));
+    if (!review || review.failure) return;
+    const invalid = review.recipients.find(({ route }) => !current(route.scope));
+    if (invalid) {
+      inspecting.current = undefined;
+      setReview({ ...review, checks: undefined, failure: invalid.name, stale: true });
+    }
+  }, [review, view?.engines]);
   const [replyNotice, setReplyNotice] = useState<'changed' | 'failed' | 'refresh'>();
   const chooseReplyMode = async (replyMode: GroupReplyMode | null) => {
     if (!view || automaticGroup || lock.current || busy || !usable) return;
@@ -1100,6 +1141,7 @@ export function GroupConversation({
         if (audience) return audience.includes(route.memberId);
         return view.group.mode !== 'mention';
       });
+    if (routes.length && snapshot.error) { setReview(undefined); refreshScope(); return; }
     if (routes.some(route => route.engine === 'antigravity' && !route.scope)) {
       setGuestIssue('engine.antigravityGroupUnavailable');
       return;
@@ -1128,18 +1170,26 @@ export function GroupConversation({
         key: consentKey, team, round, once, canWrite, write: false, recipients, directory: routes[0].directory,
         instructions: !team && !once && routes.every(r => approved.some(a => a.scope === r.scope && a.instructions)),
       };
+      inspecting.current = next;
       setReview(next);
       void (async () => {
         const checks: InspectedEngine[] = [];
         for (const { route, name } of recipients) {
+          if (inspecting.current !== next) return;
           try {
-            const actual = unwrapGroup(await actions.remote().inspectEngine(groupKey(view.group), route.scope));
+            const actual = unwrapGroup(await actions.inspectEngine(groupKey(view.group), route.scope));
             checks.push({ scope: route.scope, ...actual });
-          } catch {
-            setReview(old => old === next ? { ...next, failure: name } : old);
+          } catch (cause) {
+            if (inspecting.current !== next) return;
+            inspecting.current = undefined;
+            const stale = hasOperationCode(cause, 'dispatch-scope');
+            if (stale) { setApproved([]); refreshScope(); }
+            setReview(old => old === next ? { ...next, failure: name, stale } : old);
             return;
           }
         }
+        if (inspecting.current !== next) return;
+        inspecting.current = undefined;
         setReview(old => old === next ? { ...next, checks } : old);
       })();
       return;
@@ -1437,8 +1487,8 @@ export function GroupConversation({
         t={t}
       />
       </>}
-      {review && <GroupEngineConsent review={review} canSend={canSend} t={t} onChange={setReview}
-        onClose={() => setReview(undefined)} onSend={() => submit(review.round, review)} />}
+      {review && <GroupEngineConsent review={review} canSend={canSend && !snapshot.error} t={t} onChange={setReview}
+        onClose={() => { inspecting.current = undefined; setReview(undefined); }} onSend={() => submit(review.round, review)} />}
       <form
         className={styles.composer}
         onSubmit={(e) => {

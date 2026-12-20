@@ -57,6 +57,7 @@ export interface MemberEditPending {
   memberRoles?: Array<{ bot: import('../shared/identity.js').BotKey; role: string }>;
 }
 export interface GroupActions {
+  inspectEngine: GroupMethods['inspectEngine'];
   dispatch?: import('./components/ExternalDispatch.js').DispatchActions;
   /** Outstanding member writes survive modal navigation; released with the plugin session. */
   memberEdits?: Map<string, MemberEditPending>;
@@ -102,6 +103,9 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     if (!service) throw new Error('Groups unavailable');
     return service;
   };
+  // Only join an outstanding read. A later review must check the account again.
+  const inspections = new Map<string, ReturnType<GroupMethods['inspectEngine']>>();
+  ctx.effect(() => () => inspections.clear(), 'dsh-bot: pending group engine inspections');
   const supergroupOperations = new Map<string, { workId: string; revision: number }>();
   ctx.effect(() => () => supergroupOperations.clear(), 'dsh-bot: group input operation receipts');
   const memberEdits = new Map<string, MemberEditPending>();
@@ -136,6 +140,14 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     ctx.uiWorkspace.openSession(receipt.sessionId as SessionId);
   };
   const result: GroupActions = {
+    inspectEngine(group, scope) {
+      const id = JSON.stringify([group.groupId, group.groupCreatedAt, scope]);
+      const existing = inspections.get(id);
+      if (existing) return existing;
+      const check = remote().inspectEngine(group, scope).finally(() => inspections.delete(id));
+      inspections.set(id, check);
+      return check;
+    },
     drafts, draft, patchDraft, memberEdits,
     draftUpdates: { subscribe(listener) { draftListeners.add(listener); return () => { draftListeners.delete(listener); }; }, getSnapshot: () => draftRevision },
     consumeReply(sessionId) { if (reply?.sessionId === sessionId) { reply = undefined; for (const listener of replyListeners) listener(); } },

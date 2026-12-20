@@ -71,6 +71,24 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
   return {engine,group,options,opened,closed,bot,deny,wait,opening,selection,codex};
 }
 
+it('rejects stale Antigravity permission scopes before opening a thread, even for a read-only route', async () => {
+  const {engine, options, opened} = runtime(undefined, 'antigravity');
+  try {
+    const {state, g, route} = options('a');
+    expect(route?.writable).toBe(false);
+    const agent = state.roots.get('a')?.agent;
+    if (!agent || !route?.scope) throw new Error('missing test route');
+    vi.spyOn(agent.ctx, 'get').mockImplementation(name => name === 'sandboxPolicy'
+      ? {resolve: () => ({mode: 'read-only', workspaceRoot: process.cwd()})} : {get: () => process.cwd()});
+    const current = engine.options(state as never, g as never)[0];
+    expect(current?.writable).toBe(false);
+    expect(current?.scope).toBeTruthy();
+    expect(current?.scope).not.toBe(route.scope);
+    await expect(engine.inspect(state as never, g as never, route.scope)).rejects.toMatchObject({code:'dsh-bot/dispatch-scope'});
+    expect(opened).toHaveLength(0);
+  } finally {await engine.close();}
+});
+
 it('requires fresh read-only group consent for the same local Codex after a Host upgrade',async()=>{
   const {engine,group,options,opened,selection,codex}=runtime();
   try {

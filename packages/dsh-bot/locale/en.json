@@ -301,6 +301,7 @@
     "groupCode.title": "Past tasks",
     "groupCode.follow": "Ordinary groups follow this Bot with separate permissions. Group or member model overrides use DSH.",
     "groupCode.consentTitle": "Confirm group access",
+    "groupCode.scopeChanged": "Group access or engine settings changed. Nothing was sent. Close this dialog and review the draft again.",
     "groupCode.taskTitle": "Confirm one-time task",
     "groupCode.readOnly": "Read-only",
     "groupCode.writable": "Can edit this turn",

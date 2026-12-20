@@ -59,7 +59,8 @@ export class GroupEngines {
   private checking = new Set<string>();
   approved(scope:string, proof:string) { return !!scope && this.checks.get(proof)===scope; }
   async inspect(state:GroupState, g:GroupRecord, scope:string, signal?:AbortSignal) {
-    const route=need(this.options(state,g).find(r=>r.scope && r.scope===scope));
+    const route=this.options(state,g).find(r=>r.scope && r.scope===scope);
+    if (!route) throw new OperationError('dispatch-scope');
     const member=need(state.members(g).find(m=>m.id===route.memberId));
     const p=route.inherited ? need(this.preference(member.bot)) : undefined;
     const runtime=need(resolveEngine(this.providers,p?.engine,p?.source,p?.runtimeFingerprint));
@@ -84,8 +85,9 @@ export class GroupEngines {
       if(!exited)throw new OperationError('recovery-needed');
       combined.throwIfAborted();
       const account=digest([runtime.acp?.live ? runtime.generation : thread.email,thread.model]);
-      if((expected && account!==expected) || !this.options(state,state.record({groupId:g.id,groupCreatedAt:g.createdAt})).some(r=>r.scope===scope))
-        throw new OperationError('conflict');
+      if (expected && account!==expected) throw new OperationError('conflict');
+      if (!this.options(state,state.record({groupId:g.id,groupCreatedAt:g.createdAt})).some(r=>r.scope===scope))
+        throw new OperationError('dispatch-scope');
       const files=runtime.project?.directory===directory ? thread.instructionSources : [];
       const proof=digest([this.nonce,scope,account,...files]);
       if(this.checks.size>=256)this.checks.delete(need(this.checks.keys().next().value));

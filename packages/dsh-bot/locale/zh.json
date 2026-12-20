@@ -301,6 +301,7 @@
     "groupCode.title": "历史派工",
     "groupCode.follow": "普通群默认跟随此 Bot 的执行引擎。各群独立授权，指定群模型或成员模型后使用 DSH。",
     "groupCode.consentTitle": "确认群聊授权",
+    "groupCode.scopeChanged": "群权限或引擎设置已变化，消息尚未发送。请关闭弹窗，重新核对草稿和授权。",
     "groupCode.taskTitle": "确认单次派工",
     "groupCode.readOnly": "只读",
     "groupCode.writable": "本轮可修改",
