@@ -4,6 +4,31 @@ import { addressedPeerMaterial, addressedPeerTask } from '../src/host/supergroup
 
 const bots = [{ id: 'bot-a', name: 'craft' }, { id: 'bot-b', name: '研究员' }, { id: 'bot-c', name: 'Jarvis' }];
 describe('user-directed peer text', () => {
+  it('separates a quoted recipient from the quoted question and the sender’s private instructions', () => {
+    const directory = [...bots, { id: 'review', name: '研究员 B' }];
+    for (const name of ['「研究员 B」', '“研究员 B”', '"研究员 B"']) {
+      const input = `请通过 bot_message 向${name}提问：“请验算 13×7，只回复结果。” 原文发送，不要转发历史。`;
+      for (const full of [false, true]) {
+        expect(addressedPeerMaterial(input, 'review', directory, full))
+          .toEqual({ text: '请验算 13×7，只回复结果。', quoted: true });
+        expect(addressedPeerTask(input, 'bot-b', directory, full)).toBeUndefined();
+      }
+    }
+  });
+  it('refuses ambiguity even if the second identity literally includes the quotes', () => {
+    for (const name of ['研究员', '「研究员」']) {
+      const directory = [...bots, { id: 'other', name }];
+      for (const id of ['bot-b', 'other'])
+        expect(addressedPeerTask('向「研究员」提问：“核对一下”', id, directory)).toBeUndefined();
+    }
+  });
+  it('does not treat a quoted name as authority to forward other text', () => {
+    for (const input of ['不要向「研究员」提问：“备注”', '向「研究员”提问：“备注”', '向「研究员」提问：备注',
+      '向「研究员」提问：“未闭合', '向「研究员」提问：“ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ”',
+      '向「研究员」或 craft 提问：“备注”', '向「研究员」提问：“” 备注'])
+      for (const full of [false, true]) expect(addressedPeerTask(input, 'bot-b', bots, full)).toBeUndefined();
+  });
+
   it('routes a contiguous quota question only to an unambiguous tally bot', () => {
     const directory = [{ id: 'bill', name: '额度管家', builtinRole: 'tally' as const },
       { id: 'chief', name: '总管 Bot', builtinRole: 'chief' as const }];

@@ -39,7 +39,18 @@ export function addressedPeerMaterial(raw: string, targetId: string, directory: 
   const prefix = directed ?? /^(?:[@＠]|(?:请|麻烦)?(?:你)?(?:再|直接)?(?:帮我)?(?:转?问(?:问|一下|下)?|让|请|告诉|通知|转告|追问|交给|转给|派给|交由)\s*[@＠]?|(?:please\s+)?(?:ask|tell|notify|message|hand\s+(?:(?:this|it)\s+)?(?:off\s+)?to)\s+[@＠]?)/iu.exec(input);
   if (!prefix) return;
   const rest = input.slice(prefix[0].length);
-  const matches = directory.flatMap(bot => [...new Set([bot.name, bot.id, ...roleAliases(bot.builtinRole)])].filter(alias => {
+  // Keep the entire recipient span in the tie check. A literal name such as
+  // 「Desk」 must not win over an equally valid quoted reference to Desk.
+  const quotedName = directed && /^(?:「[^」\r\n]+」|“[^”\r\n]+”|"[^"\r\n]+")(?=\s*(?:提问|询问)\s*[:：]?\s*[「“"])/u.exec(rest)?.[0];
+  const aliases = (bot: Directory[number]) => {
+    const names = new Set([bot.name, bot.id, ...roleAliases(bot.builtinRole)]);
+    if (quotedName) {
+      const inner = quotedName.slice(1, -1).normalize('NFKC').toLowerCase();
+      if ([...names].some(name => name && name.normalize('NFKC').toLowerCase() === inner)) names.add(quotedName);
+    }
+    return [...names];
+  };
+  const matches = directory.flatMap(bot => aliases(bot).filter(alias => {
     if (!alias || rest.slice(0, alias.length).normalize('NFKC').toLowerCase() !== alias.normalize('NFKC').toLowerCase()) return false;
     const after = rest.slice(alias.length);
     if (directed) return /^\s*(?:提问|询问)\s*[:：]?\s*[「“"]/u.test(after) ||

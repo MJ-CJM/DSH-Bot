@@ -13,6 +13,7 @@ interface WorkSnapshot {
   rows: PendingWorkRow[];
   native: NativeReference[];
   unavailable: Problem[];
+  waitingForSource?: boolean;
   more: boolean;
   extraPending: number;
 }
@@ -215,15 +216,16 @@ export function createPendingWorkSource(ctx: Context, bots: BotCatalog, followUp
         users.set(key(user.owner), user);
         if (status?.mainSessionId) result.native.push({ ...user, id: status.mainSessionId });
       }
+      if (!snapshot.loaded && !users.size) return { ...result, waitingForSource: true };
       if (owner && !users.size) throw new Error('Bot unavailable');
-      if (!snapshot.loaded && !users.size) return result;
       const receipts = externalRows(io, owner, users, depth, signal).catch(() => undefined);
       const first = shared?.getSnapshot();
       const status = first ? first.error ? 'unavailable' : first.status?.state ?? 'starting'
         : await io.status?.().catch(() => 'unavailable');
       // Read each independently: disabling follow-up must not hide an existing
       // work ticket. The coordinator itself can also be completely disabled.
-      if (status === 'unavailable' || status === 'starting') result.unavailable.push({ source: 'work' });
+      if (status === 'starting') result.waitingForSource = true;
+      if (status === 'unavailable') result.unavailable.push({ source: 'work' });
       for (const user of users.values()) {
         signal.throwIfAborted();
         const ready = status === undefined || status === 'ready';

@@ -124,6 +124,60 @@ async function withFixture(run: (value: Awaited<ReturnType<typeof fixture>>) => 
 }
 
 describe('Bot preset context using the published scope and tool services', () => {
+  it('gives literal format guidance only for a human request in the live main conversation', () => withFixture(async f => {
+    const preset = await f.preset('alpha'), main = f.agent(preset.key);
+    let live = true;
+    Object.assign(f.ctx.dshBots, { mainSessions: { isBoundLiveMain: () => live } });
+    const agent = main.subject;
+    const claim = (kind: string, text: string) => {
+      const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
+      f.ctx.emit(scopeTarget(agent, agent), 'agent/inbox/claimed', {
+        agent, turn: 1, message: { ...message, source: { kind } as typeof message.source },
+      });
+    };
+    await main.announce();
+    const guidance = async () => (await main.scope.ctx.systemPrompt.assemble({ scope: main.subject, agent: main.subject }))
+      .contexts.find(context => context.name === 'dsh-bot:reply-format')?.text ?? '';
+    expect(await guidance()).toBe('');
+    claim('user', '回答格式为 Ref-X，后面另写答案。');
+    expect(agent.session.snapshotEvents()).toEqual([]);
+    const hint = await guidance();
+    expect(hint).toContain('literal prefix');
+    expect(hint).toContain('placeholder');
+    expect(hint).not.toContain('Ref-X');
+    claim('user', '回答格式为 Ref-X 加结果。');
+    const appended = await guidance();
+    expect(appended).toContain(hint);
+    expect(appended).toContain('标签共 5 个字符');
+    expect(appended).toContain('最后一个字符是「X」');
+    expect(appended).not.toContain('Ref-X');
+    claim('user', '前缀是「m.2-aB」加上答案。');
+    expect(await guidance()).toContain('标签共 6 个字符，最后一个字符是「B」');
+    claim('user', '格式为 Ref-X 加结果，X 是需要替换的占位符');
+    expect(await guidance()).toBe(hint);
+    claim('user', '格式为 {{unsafe}} 加结果');
+    expect(await guidance()).toBe(hint);
+    claim('time-context', 'time');
+    expect(await guidance()).toBe(hint);
+    live = false;
+    expect(await guidance()).toBe('');
+    live = true;
+    claim('internal', 'format');
+    expect(await guidance()).toBe('');
+    claim('user', 'Use the prefix id-R');
+    expect(await guidance()).toBe(hint);
+    claim('user', 'hello');
+    expect(await guidance()).toBe('');
+    claim('user', '前缀 XY');
+    expect(await guidance()).toBe(hint);
+    f.ctx.emit(scopeTarget(agent, agent), 'agent/status', { agent, status: 'idle' });
+    expect(await guidance()).toBe('');
+    claim('user', '格式 A');
+    expect(await guidance()).toBe(hint);
+    await preset.plugin.dispose();
+    expect(await guidance()).toBe('');
+  }));
+
   it('shadows native parent-report instructions only on reserved group callers and releases the override on unload', () => withFixture(async f => {
     const { ctx } = f;
     const native = 'When you finish, use send_message to send a self-contained result.';

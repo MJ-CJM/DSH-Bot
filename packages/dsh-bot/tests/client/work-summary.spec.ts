@@ -64,6 +64,41 @@ function fixture() {
     read: async () => { await source.catalog.refresh(); return source.catalog.getSnapshot(); } };
 }
 
+it('distinguishes startup from an unavailable coordinator while keeping independent failures', async () => {
+  const f = fixture();
+  f.status.mockResolvedValueOnce('starting').mockResolvedValueOnce('unavailable');
+  f.summary.mockRejectedValueOnce(new Error('offline'));
+  const starting = await f.read();
+  expect(starting.waitingForSource).toBe(true);
+  expect(starting.unavailable).toEqual([expect.objectContaining({ source: 'follow', owner })]);
+  const offline = await f.read();
+  expect(offline.waitingForSource).toBeFalsy();
+  expect(offline.unavailable).toEqual([{ source: 'work' }]);
+  expect(f.activity).not.toHaveBeenCalled();
+  expect((await f.read()).unavailable).toEqual([]);
+  expect(f.activity).toHaveBeenCalledOnce();
+});
+
+it('discards a late failure for a retired owner when the directory refresh wins the race', async () => {
+  const f = fixture();
+  const off = f.source.catalog.subscribe(() => {});
+  try {
+    await f.read();
+    let reject!: (error: Error) => void;
+    const late = new Promise<never>((_, fail) => { reject = fail; });
+    f.summary.mockReturnValueOnce(late);
+    const refresh = f.read();
+    await vi.waitFor(() => expect(f.summary.mock.results.at(-1)?.value).toBe(late));
+    f.bots.reset({ entries: [] });
+    await refresh;
+    await vi.waitFor(() => expect(f.source.catalog.getSnapshot().waitingForSource).toBe(true));
+    reject(new Error('retired'));
+    await f.bots.refresh();
+    await vi.waitFor(() => expect(f.source.catalog.getSnapshot()).toMatchObject({ loaded: true, unavailable: [] }));
+    expect(f.source.catalog.getSnapshot().waitingForSource).toBeFalsy();
+  } finally { off(); }
+});
+
 it('keeps existing work and receipt reads independent of disabled follow-up and isolated source errors', async () => {
   const f = fixture();
   f.activity.mockResolvedValue({ collection: 'work', rows: [work] });

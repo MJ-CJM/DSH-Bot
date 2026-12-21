@@ -4,7 +4,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { absoluteDirectorySchema, homeRemovalReviewSchema, type BotCreateInput, type BotPatch } from '../../shared/schema.js';
 import { botSessionRows, sortBotEntries } from '../activity-view.js';
 import type { BotDetailRequest } from '../detail-state.js';
-import { requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
+import { RESTART_REQUIRED_CODE, requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
+import { hasOperationCode } from '../../shared/operation-errors.js';
 
 import type { Dialog, BotsPageProps } from './bots-page-types.js';
 import type { GroupActions } from '../groups-state.js';
@@ -63,6 +64,22 @@ export function useBotsPage({
   }, [pageState]);
   const section = tab === 'management' ? pageState.section : tab;
   const groupList = useSyncExternalStore(groups?.catalog.subscribe ?? noSubscribe, groups?.catalog.getSnapshot ?? noGroups);
+  // The two Remotes register independently. After the Bot directory connects,
+  // give a cold group list one read-only recovery, never replaying a command.
+  const retriedInitialGroups = useRef(false);
+  useLayoutEffect(() => {
+    if (!groups || retriedInitialGroups.current || !snapshot.loaded || snapshot.error ||
+        groupList.loaded || !groupList.error || groupList.groups.length || groups.catalog.isRefreshing?.() ||
+        groups.catalog.getSnapshot() !== groupList || requiresRestart(groupList.error)) return;
+    const { code } = groupList.error;
+    if (code && code !== RESTART_REQUIRED_CODE && !hasOperationCode(groupList.error, 'unavailable') &&
+        !['gateway/service-unavailable', 'gateway/context-unavailable', 'gateway/invocation-unavailable',
+          'gateway/lookup-unavailable', 'gateway/method-unavailable'].includes(code)) return;
+    retriedInitialGroups.current = true;
+    // Keep the gateway's consecutive withdrawal count for the restart hint.
+    if (code !== RESTART_REQUIRED_CODE) groups.catalog.reset({ groups: [] });
+    void groups.catalog.refresh();
+  }, [groups, groupList, snapshot.loaded, snapshot.error]);
   const groupRequest = useSyncExternalStore(groups?.selection.subscribe ?? noSubscribe, groups?.selection.getSnapshot ?? noRequest);
   const [selectedId, setSelectedId] = useState<string>();
   const [selectedCreatedAt, setSelectedCreatedAt] = useState<number>();

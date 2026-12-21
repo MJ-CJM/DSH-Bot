@@ -10,6 +10,8 @@ import type { SessionSeq } from '@deepseek-ai/dsh-session';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { UiConversation } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { GroupMethods } from '../shared/groups-contract.js';
+import type { AutomationRemoteMethods } from '../shared/automation-contract.js';
+import { DEFAULT_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS } from './polling-scheduler.js';
 import {
   groupViewSchema,
   groupSummarySchema,
@@ -97,7 +99,40 @@ export interface GroupActions {
   modelMetadata?: Map<string, Awaited<ReturnType<ModelActions['modelInfo']>>>;
   saveToTown?(group: GroupKey): Promise<void>;
 }
+// Host publishes its startup status before opening the group store. Only
+// "starting" warrants a wait. A missing or failed status must never gate
+// access to a working group service, even if another subsystem failed.
+function waitForGroupStartup(ctx: Context, signal: AbortSignal): Promise<void> | undefined {
+  const service = ctx.get('remote.dshBot.automation') as AutomationRemoteMethods<'dshBot.automation'> | undefined;
+  if (!service || signal.aborted) return;
+  return new Promise<void>(resolve => {
+    let done = false, timer: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      done = true;
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const deadline = setTimeout(finish, DEFAULT_POLL_INTERVAL_MS);
+    signal.addEventListener('abort', finish, { once: true });
+    const check = async () => {
+      try {
+        const result = await service.status();
+        if (done) return;
+        if (result.ok && result.value.state === 'starting') {
+          timer = setTimeout(check, MIN_POLL_INTERVAL_MS);
+          return;
+        }
+      } catch { /* The actual list read remains authoritative. */ }
+      finish();
+    };
+    void check();
+  });
+}
+
 export function createGroupActions(ctx: Context, options: BotCatalogOptions): GroupActions {
+  let cold = true;
   const remote = (): GroupMethods => {
     const service = ctx.get('remote.dshBot.groups');
     if (!service) throw new Error('Groups unavailable');
@@ -249,7 +284,17 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     catalog: createPollingCatalog(
       ctx,
       { groups: [] as GroupSummary[] },
-      async () => ({ groups: unwrapGroup(await remote().list()).map((g) => groupSummarySchema.parse(g)) }),
+      async signal => {
+        if (cold) {
+          // Without a status service, start the list synchronously so a
+          // concurrent roster refresh supersedes the intended request.
+          const pending = waitForGroupStartup(ctx, signal);
+          if (pending) await pending;
+          signal.throwIfAborted();
+          cold = false;
+        }
+        return { groups: unwrapGroup(await remote().list()).map((g) => groupSummarySchema.parse(g)) };
+      },
       options,
     ),
     async quotedMessage(key, id, signal) {

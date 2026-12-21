@@ -69,6 +69,17 @@ const RETIRED_ROUTINE_TOOL_NAMES: readonly string[] = [
 ];
 
 const externalTools = ['subagent_claude_code', 'subagent_codex'];
+
+function replyFormatHint(text: string): string {
+  if (!/(?:格式|前缀|后缀|\b(?:format|prefix|suffix)\b)/iu.test(text)) return '';
+  const general = 'When the user requests a literal prefix or suffix, copy it exactly, including case and punctuation. ' +
+    'Replace a placeholder only when the requested format calls for substitution. Respect the requested spacing and line count.';
+  // Describe the shape only. Never promote free-form user text into the system context.
+  const label = /(?:格式|前缀)\s*(?:为|是|[:：])?\s*[「“"]?([A-Za-z0-9][A-Za-z0-9_.-]{0,62}[A-Za-z])[」”"]?\s*加(?:上)?(?:计算)?(?:结果|答案)/u.exec(text)?.[1];
+  if (!label || /占位|替换|变量|代入|placeholder|replace/iu.test(text)) return general;
+  return `${general} 本轮要求把答案追加到完整标签之后。标签共 ${label.length} 个字符，最后一个字符是「${label.at(-1)}」，它也必须照抄，不能换成数字。先写完整标签，再写计算结果。` +
+    '例如要求「格式为 Code-X 加结果」且结果是 42 时，应答「Code-X 42」。';
+}
 function hideExternalTools(agent: Agent) {
   const masked = new Set<string>();
   const releaseMasks: Array<() => void> = [];
@@ -292,6 +303,21 @@ export function apply(ctx: Context, config: Config): void {
               }));
             } }));
           if (!groupChild && !child && !cleanTask) {
+            // DSH assembles context after claiming input but before logging it.
+            // Keep only the decision, never a second copy of the prompt.
+            let formatHint = '';
+            releases.push(agent.ctx.on('agent/inbox/claimed', ({ message }) => {
+              if (isNativeAmbientMessage(message)) return;
+              formatHint = message.source.kind === 'user' && message.content.length === 1 && message.content[0]?.type === 'text'
+                ? replyFormatHint(message.content[0].text) : '';
+            }));
+            releases.push(agent.ctx.on('agent/status', ({ status }) => {
+              if (status === 'idle') formatHint = '';
+            }));
+            releases.push(agent.ctx.systemPrompt.context({ name: 'dsh-bot:reply-format', order: memorySectionOrder,
+              interpolate: false, text: () => {
+                return formatHint && ctx.dshBots.mainSessions?.isBoundLiveMain(botId, bot.createdAt, agent) ? formatHint : '';
+              } }));
             releases.push(agent.ctx.systemPrompt.context({ name: 'dsh-bot:work-evidence', order: memorySectionOrder,
               interpolate: false, text: () => {
                 const last = agent.session.snapshotEvents().findLast(e => e.type === 'user/message' && !isNativeAmbientMessage(e.data));

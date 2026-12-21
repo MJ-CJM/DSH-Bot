@@ -137,14 +137,66 @@ async function mountReview(mode: 'global' | 'overview' | 'tasks', rows: PendingW
   const ui = (options.locale ?? zh).ui;
   const t = ((key: keyof typeof ui, params?: Record<string, unknown>) =>
     ui[key].replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name] ?? name))) as PropsLocale<'dsh-bot'>['t'];
-  await act(async () => root.render(<PendingWork source={source} mode={mode} t={t} groups={groups}
+  const render = (removing?: typeof user.owner) => act(async () => root.render(<PendingWork source={source} mode={mode} t={t} groups={groups}
+    removing={removing}
     onShowAll={mode === 'overview' ? onShowAll : undefined} />));
+  await render();
   expect(host.querySelector('[data-bot-work-list]')?.getAttribute('data-bot-work-list')).toBe(mode);
-  return { host, open, more, openGroup, remote, loadGroups, onShowAll, ui,
+  return { host, open, more, openGroup, remote, loadGroups, onShowAll, ui, render,
+    resetGroups: () => act(async () => requireValue(groups).catalog.reset({ groups: [] })),
     update: (patch: Partial<Payload>) => act(async () => { Object.assign(data, patch); await catalog.refresh(); }),
     answer: () => act(async () => { statuses = new Map(); for (const listener of listeners) listener(); }),
     refreshGroups: () => act(async () => { await requireValue(groups).catalog.refresh(); }) };
 }
+
+it('waits only for a retiring Bot generation and restores retry if removal fails', async () => {
+  const f = await mountReview('global', []);
+  const retiring = { ...user, source: 'follow' as const };
+  await f.render(user.owner);
+  await f.update({ unavailable: [retiring] });
+  expect(f.host.textContent).toContain(f.ui['workReview.quiet']);
+  expect(f.host.textContent).not.toContain(f.ui['actions.retry']);
+  expect(f.host.textContent).not.toContain(f.ui['workReview.empty']);
+  expect(getCount(f.host)).toBeUndefined();
+  await f.update({ unavailable: [retiring, { source: 'work', name: 'New owner', owner: { ...user.owner, botCreatedAt: 2 } }] });
+  expect(f.host.textContent).toContain('New owner');
+  expect(f.host.textContent).not.toContain(user.name);
+  expect(button(f.host, f.ui['actions.retry'])).toBeTruthy();
+  await f.update({ unavailable: [retiring] });
+  await f.render();
+  expect(f.host.textContent).toContain(user.name);
+  expect(button(f.host, f.ui['actions.retry'])).toBeTruthy();
+  await f.update({ unavailable: [] });
+  expect(getCount(f.host)).toBe('0');
+});
+
+it('waits for the initial group read without claiming zero and reports an actual failure', async () => {
+  const f = await mountReview('global', [], { groups: [] });
+  await f.resetGroups();
+  expect(f.host.textContent).toContain(f.ui['workReview.quiet']);
+  expect(f.host.textContent).not.toContain(f.ui['actions.retry']);
+  expect(f.host.textContent).not.toContain(f.ui['workReview.empty']);
+  expect(getCount(f.host)).toBeUndefined();
+  f.loadGroups.mockRejectedValueOnce(new Error('offline'));
+  await f.refreshGroups();
+  expect(f.host.textContent).toContain(f.ui['workReview.partial']);
+  await click(button(f.host, f.ui['actions.retry']));
+  expect(getCount(f.host)).toBe('0');
+});
+
+it('keeps known tasks visible during startup without losing independent retry actions', async () => {
+  const f = await mountReview('global', [unknown]);
+  await f.update({ waitingForSource: true });
+  expect(ids(f.host)).toEqual(['unknown']);
+  expect(getCount(f.host)).toBeUndefined();
+  expect(f.host.textContent).toContain(f.ui['workReview.quiet']);
+  expect(f.host.textContent).not.toContain(f.ui['actions.retry']);
+  await f.update({ unavailable: [{ source: 'dispatch' }] });
+  expect(button(f.host, f.ui['actions.retry'])).toBeTruthy();
+  await f.update({ waitingForSource: false, unavailable: [] });
+  expect(getCount(f.host)).toBe('1');
+  expect(f.host.textContent).not.toContain(f.ui['workReview.quiet']);
+});
 
 it('counts a group queue once in global work, keeps the Bot subtotal separate and hides an incomplete total', async () => {
   const queue = { ...summary(), exportPendingCount: 2 };
