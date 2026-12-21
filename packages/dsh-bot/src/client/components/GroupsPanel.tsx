@@ -60,6 +60,11 @@ import css from '../styles/groups.module.css?inline';
 const sendErrors = ['memory-text-required', 'mention-not-member', 'guest-ambiguous', 'leader-unavailable', 'guest-unavailable', 'guest-changed', 'relay-topic-required', 'member-limit', 'group-data-blocked', 'conflict'] as const;
 const definitiveRejectionCodes = ['memory-text-required', 'mention-not-member', 'guest-ambiguous', 'leader-unavailable', 'guest-unavailable', 'guest-changed', 'relay-topic-required', 'member-limit', 'group-data-blocked', 'invalid', 'unavailable', 'approval-denied', 'unsupported', 'not-found'] as const;
 const uncertainDraftErrors = new Set<NonNullable<GroupDraft['errorCode']>>(['send-failed', 'conflict', 'supergroup-conflict', 'route-unavailable']);
+function unavailableEngineIssue(routes: NonNullable<GroupView['engines']>) {
+  if (routes.some(route => !route.scope && route.engine === 'antigravity')) return 'engine.antigravityGroupUnavailable';
+  if (routes.some(route => !route.scope && route.engine === 'acp')) return 'acp.groupUnavailable';
+  return 'groupCode.unsupported';
+}
 const safeErrorCode = (error: unknown): string | undefined => {
   if (typeof error !== 'object' || error === null || !('code' in error) || typeof error.code !== 'string') return;
   return /^(?:dsh-bot|gateway)\/[a-z0-9-]+$/.test(error.code) ? error.code : undefined;
@@ -798,7 +803,7 @@ export function GroupConversation({
   }, [actions, catalog, groupId, groupCreatedAt, readSeq, readRevision, view?.unread]);
   const [mentionIssues, setMentionIssues] = useState<ReturnType<typeof resolveGroupMentions>['issues']>([]);
   const mentionAlerts = new Map(mentionIssues.map(issue => [`${issue.reason}:${issue.mention}`, issue]));
-  const [guestIssue, setGuestIssue] = useState<'engine.antigravityGroupUnavailable' | 'acp.groupUnavailable' | 'groupCode.unsupported' | 'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
+  const [guestIssue, setGuestIssue] = useState<'groupCode.revokeFailed' | 'engine.antigravityGroupUnavailable' | 'acp.groupUnavailable' | 'groupCode.unsupported' | 'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
   const rootId = summary.group.rootSessionId;
   const dispatchLifetime = useRef(new AbortController());
   useEffect(() => {
@@ -1076,8 +1081,34 @@ export function GroupConversation({
   const audience = explicitIds.length ? explicitIds : mode?.kind === 'member' ? [mode.memberId] :
     mode?.kind === 'mentions' ? [] : mode?.kind === 'all' ? mentionTargets.map(m => m.id) : undefined;
   const targetIds = ordinary ? audience ?? [] : [];
-  const selectedEngine = targetIds.length === 1 && view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited);
-  const submit = (round: boolean, consent?: GroupEngineReview, reopen = false) => {
+  const selectedEngine = targetIds.length === 1 ? view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited) : undefined;
+  const handoffPeers = targetIds.length === 1
+    ? (view?.engines ?? []).filter(route => route.inherited && route.memberId !== targetIds[0]) : [];
+  const canHandoff = ordinary && !explicit && !uploads.length && audience?.length === 1 &&
+    view?.group.mode !== 'round-robin' && !(leader && view?.group.supervision) && handoffPeers.length > 0;
+  const revokeAccess = async (scope: string) => {
+    if (!view || lock.current || busy) return;
+    lock.current = true;
+    setBusy(true);
+    setGuestIssue(undefined);
+    try {
+      unwrapGroup(await actions.remote().revokeEngineAccess(groupKey(view.group), scope));
+      setApproved(old => old.filter(a => a.scope !== scope));
+    } catch {
+      setGuestIssue('groupCode.revokeFailed');
+    } finally {
+      await catalog?.refresh();
+      lock.current = false;
+      if (alive.current) setBusy(false);
+    }
+  };
+  const submit = (round: boolean, consent?: GroupEngineReview, reopen = false, handoff = false) => {
+    // Keep unavailable peers discoverable without falling back to a primary-only send.
+    if (handoff && (!canHandoff || !handoffPeers.some(route => route.scope))) {
+      setReview(undefined);
+      setGuestIssue(canHandoff ? unavailableEngineIssue(handoffPeers) : 'groupCode.unsupported');
+      return;
+    }
     // A bare command typed as the whole draft runs as the command, never as a message, as in the
     // native composer. Like its Enter path, wait for the root's catalog rather than guess from the menu.
     const services = commandServices;
@@ -1132,42 +1163,46 @@ export function GroupConversation({
       return;
     }
     const reference = replyTo ?? suggestedQuote;
-    const team = !!(ordinary && !round && !explicit && !guest && leader && view.group.supervision &&
+    const team = handoff || !!(ordinary && !round && !explicit && !guest && leader && view.group.supervision &&
       audience?.length===1 && availableMembers.some(m=>m.id===audience[0] && m.bot.botId===leader.botId && m.bot.botCreatedAt===leader.botCreatedAt));
     const routes = !ordinary ? [] :
       (view.engines ?? []).filter(route => {
         if (!route.inherited && !explicit) return false;
+        if (handoff && !audience?.includes(route.memberId)) return !!route.scope;
         if (round || team) return true;
         if (audience) return audience.includes(route.memberId);
         return view.group.mode !== 'mention';
       });
     if (routes.length && snapshot.error) { setReview(undefined); refreshScope(); return; }
-    if (routes.some(route => route.engine === 'antigravity' && !route.scope)) {
-      setGuestIssue('engine.antigravityGroupUnavailable');
-      return;
-    }
-    if (routes.some(route => route.engine === 'acp' && !route.scope)) {
-      setGuestIssue('acp.groupUnavailable');
+    if (routes.some(route => !route.scope)) {
+      setGuestIssue(unavailableEngineIssue(routes));
       return;
     }
     const once = routes.some(r => !r.inherited);
-    if ((routes.length && (routes.some(r => !r.scope) || uploads.length)) ||
+    if ((routes.length && uploads.length) ||
         (explicit && !automaticGroup && (round || resolved.memberIds.length !== 1 || routes.length !== 1 || (routes[0]?.engine??'codex')!==explicit.executor || reference))) {
       setGuestIssue('groupCode.unsupported'); return;
     }
-    const consentKey = JSON.stringify([rootId, draft, round, team, routes, reference?.id, resolved.memberIds, view.group.replyMode]);
-    const canWrite = !team && !once && !round && resolved.memberIds.length === 1 && routes.length === 1 && !!routes[0]?.writable;
+    const consentKey = JSON.stringify([rootId, draft, round, team, handoff, routes, reference?.id, resolved.memberIds, view.group.replyMode]);
+    const route = routes[0];
+    const defaultTarget = mode?.kind === 'member' && mode.memberId === route?.memberId &&
+      !explicitIds.length && !resolved.memberIds.length && !!route?.rememberable;
+    const single = !team && !once && !round && routes.length === 1 && (defaultTarget ||
+      (resolved.memberIds.length === 1 && resolved.memberIds[0] === route?.memberId && !/[@＠]everyone\b/iu.test(draft)));
+    const canWrite = single && !!route?.writable;
+    const saved = single && !consent && !reopen ? route?.access : undefined;
     if (consent && consent.key !== consentKey) { setReview(undefined); setGuestIssue('groupCode.unsupported'); return; }
-    if (routes[0] && !consent && (team || reopen || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
+    if (routes[0] && !consent && !saved && (team || reopen || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
       const recipients = routes.map(route => {
         const target = mentionTargets.find(m => m.id === route.memberId);
         const bot = memberBots.find(b => b.id === target?.botId);
-        return { route, name: target?.name ?? route.memberId, avatar: {
+        return { route, optional: handoff && !audience?.includes(route.memberId), name: target?.name ?? route.memberId, avatar: {
           id: bot?.id ?? route.memberId, avatar: bot?.avatar, avatarColor: bot?.avatarColor, avatarVariant: bot?.avatarVariant,
         } };
       });
       const next: GroupEngineReview = {
-        key: consentKey, team, round, once, canWrite, write: false, recipients, directory: routes[0].directory,
+        key: consentKey, team, handoff, round, once, canWrite, write: false, canRemember: single && route?.rememberable,
+        recipients, directory: routes[0].directory,
         instructions: !team && !once && routes.every(r => approved.some(a => a.scope === r.scope && a.instructions)),
       };
       inspecting.current = next;
@@ -1194,16 +1229,25 @@ export function GroupConversation({
       })();
       return;
     }
-    const grants=consent?.checks ?? approved;
+    const grants = saved && route ? [{ scope: route.scope, proof: saved.proof }] : consent?.checks ?? approved;
     const proof=(scope:string)=>grants.find(r=>r.scope===scope)?.proof ?? '';
     if(routes.some(r=>!proof(r.scope)))return;
     if (consent) {
       setReview(undefined);
-      if (!team && !once) setApproved(routes.map(r => ({ scope: r.scope, proof:proof(r.scope), instructions: consent.instructions })));
+      if (!team && !once && !consent.remember) setApproved(old => [
+        ...old.filter(a => !routes.some(r => r.scope === a.scope)),
+        ...routes.map(r => ({ scope: r.scope, proof: proof(r.scope), instructions: consent.instructions })),
+      ]);
     }
     const base = {
-      ...(routes.length ? { engines: routes.map(r => ({...(team?{delegate:true as const}:{}),...(r.engine?{engine:r.engine}:{}),memberId: r.memberId, scope: proof(r.scope), write: canWrite && !!consent?.write,
-        instructions: consent?.instructions ?? approved.find(a => a.scope === r.scope)?.instructions ?? false })) } : {}),
+      ...(routes.length ? { engines: routes.filter(r => !handoff || audience?.includes(r.memberId) ||
+          !consent?.excluded?.includes(r.memberId)).map(r => ({
+        ...(team && !audience?.includes(r.memberId) ? { delegate: true as const } : {}), ...(r.engine ? { engine: r.engine } : {}),
+        ...(defaultTarget && (saved || consent?.remember || consent?.write) ? { defaultTarget: true as const } : {}),
+        ...(consent?.remember ? { remember: true as const } : {}),
+        memberId: r.memberId, scope: proof(r.scope), write: canWrite && !!(saved?.write ?? consent?.write),
+        instructions: saved?.instructions ?? consent?.instructions ?? approved.find(a => a.scope === r.scope)?.instructions ?? false,
+      })) } : {}),
       expectedMembershipRevision: view.group.membershipRevision,
       ...(!automaticGroup && !sharedDraft.followup && view.group.replyMode ? { expectedReplyMode: view.group.replyMode } : {}),
       ...(sharedDraft.followup ? { followup: sharedDraft.followup } : {}),
@@ -1217,9 +1261,9 @@ export function GroupConversation({
       ...(reference ? { replyTo: reference.id } : {}),
       fileReceiptIds: uploads.flatMap(row => row.receiptId ? [row.receiptId] : []),
     };
-    const signature = JSON.stringify({
+    const signatureFor = (engines: GroupSend['engines']) => JSON.stringify({
       expectedReplyMode: base.expectedReplyMode,
-      engines: base.engines,
+      engines,
       followup: base.followup,
       memoryStatusOnly: base.memoryStatusOnly,
       text: base.text,
@@ -1231,8 +1275,13 @@ export function GroupConversation({
       replyTo: base.replyTo,
       fileReceiptIds: base.fileReceiptIds,
     });
+    const signature = signatureFor(base.engines);
     const previous = operation.current;
-    const isPendingRetry = previous?.signature === signature;
+    // Saving access rotates the proof during admission. If the reply was lost,
+    // retry the recorded request verbatim so the Host returns its receipt.
+    const isPendingRetry = !!previous && (previous.signature === signature ||
+      (!!previous.request.engines?.length && previous.signature === signatureFor(previous.request.engines) &&
+        view.turns.some(turn => turn.operationId === previous.request.operationId)));
     if (followupEnded && !isPendingRetry) {
       actions.patchDraft(rootId, value => ({ ...value, error: true, errorCode: 'followup-ended', errorDiagnostic: undefined }));
       return;
@@ -1488,7 +1537,7 @@ export function GroupConversation({
       />
       </>}
       {review && <GroupEngineConsent review={review} canSend={canSend && !snapshot.error} t={t} onChange={setReview}
-        onClose={() => { inspecting.current = undefined; setReview(undefined); }} onSend={() => submit(review.round, review)} />}
+        onClose={() => { inspecting.current = undefined; setReview(undefined); }} onSend={() => submit(review.round, review, false, !!review.handoff)} />}
       <form
         className={styles.composer}
         onSubmit={(e) => {
@@ -1571,7 +1620,16 @@ export function GroupConversation({
             disabled={busy || !usable || restart || !!review} onChoose={next => void chooseReplyMode(next)} t={t} />}
           {permissionState && permissionState.rootSessionId === rootId && <GroupPermissionControl state={permissionState} cwd={view.group.cwd} disabled={busy || view.group.archived || view.group.state !== 'ready'} openRequest={permissionOpen || undefined} t={t} />}
           {directoryControl}
-          {selectedEngine && approved.some(a => a.scope === selectedEngine.scope) && <Button type="button" variant="ghost" size="sm" title={t('groupCode.review')} disabled={busy}
+          {canHandoff && <Button type="button" variant="ghost" size="sm" disabled={!canSend || !!review}
+            title={t('groupCode.handoffHint')} onClick={() => submit(false, undefined, false, true)}>
+            {t('groupCode.handoff')}
+          </Button>}
+          {selectedEngine?.access && <Button type="button" variant="ghost" size="sm"
+            title={t('groupCode.revokeHint')} disabled={busy || !!review}
+            onClick={() => void revokeAccess(selectedEngine.scope)}>
+            {t(selectedEngine.access.write ? 'groupCode.revokeWrite' : 'groupCode.revokeRead', { engine: engineName(selectedEngine) })}
+          </Button>}
+          {selectedEngine && !selectedEngine.access && approved.some(a => a.scope === selectedEngine.scope) && <Button type="button" variant="ghost" size="sm" title={t('groupCode.review')} disabled={busy}
             onClick={() => submit(false, undefined, true)}>{t('groupCode.read', { engine: engineName(selectedEngine) })}</Button>}
           {!directoryControl && <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>}
           {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}

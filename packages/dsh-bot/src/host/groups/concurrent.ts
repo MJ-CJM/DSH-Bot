@@ -109,6 +109,12 @@ export class ConcurrentGroups {
         }
         if (assigned.length + requested.length + 1 > (t.continuationAllowance ?? 0)) throw new OperationError('budget-exhausted');
       }
+      // Reject an unapproved engine before writing a public request or starting
+      // any sibling. An approval failure is not an uncertain native append.
+      if (!progress && !plan && t.mentionHandoff) {
+        for (const memberId of recipients)
+          this.runner.delegatedPermission(t,g,need(members.find(m => m.id === memberId)));
+      }
       const publish=async (body:string,id:string)=>{
       const message = createUserMessage({ source: { kind: 'dsh-bot-group', group: t.group, turnId: t.id, memberId: d.memberId,
         speaker: { bot: d.bot, name: bot.name, ...(bot.avatar ? { avatar: bot.avatar } : {}), ...(bot.avatarColor ? { avatarColor: bot.avatarColor } : {}), ...(bot.avatarVariant ? { avatarVariant: bot.avatarVariant } : {}) },
@@ -168,7 +174,7 @@ export class ConcurrentGroups {
     this.state.wakeTurns.get(t.id)?.();
   }
   private active(turnId: string, memberId: string) {
-    return this.state.deliveries(turnId).find(d => d.memberId === memberId && d.state === 'running' &&
+    return this.state.deliveries(turnId).find(d => !d.codex && d.memberId === memberId && d.state === 'running' &&
       d.childSessionId && !d.skipped && !this.state.settledInputs.has(d.id) && !this.state.inputAdmissions.get(d.id)?.signal.aborted);
   }
   /** Called under the queue; the receipt is durable before an uncertain native effect. */
@@ -249,7 +255,7 @@ export class ConcurrentGroups {
             const outcome = settledConcurrentState(rows, this.state.stopped || this.state.cancelledTurns.has(id));
             const plan=this.state.taskRecords && supervised(this.state,t) ? await refreshPlan(this.state,t) : undefined;
             const held=plan && [...plan.latest.values()].some(s=>s.turnId===id && s.state!=='submitted');
-            const state = outcome==='idle' && (held || rows.some(r=>r.reasonCode==='plan-rejected')) ? 'partial' : outcome;
+            const state = outcome==='idle' && (held || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
             await this.state.putTurn({ ...t, state }); return true;
           });
           if (settled) break;
@@ -352,7 +358,7 @@ export class ConcurrentGroups {
       if (timeout) timer = setTimeout(() => controller.abort('configured-timeout'), timeout);
       const g = prepared.group;
       if(prepared.d.codex)return await this.runner.runEngine(t,prepared,controller.signal);
-      const prior = t.guestQuestion || t.leaderMemberId ? undefined : this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && !d.codex && d.childSessionId && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
+      const prior = t.guestQuestion || t.leaderMemberId || d0.id.startsWith('group-summary:') ? undefined : this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && !d.codex && d.childSessionId && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
       if (!prior && !await this.runner.checkDefaultModel(prepared, controller.signal)) return;
       const flow = outlets(this.state.registry);
       const input = t.guestQuestion && d0.ordinal === 0 ? await guestQuestionInput(this.state, g, prepared.root.agent, t, d0, prepared.context.text, controller.signal)

@@ -1,4 +1,5 @@
 import { visibleTools } from '../common/visible-tools.js';
+import { parseGroupHandoff } from '../../shared/group-handoff.js';
 import { engines } from './engines.js';
 import { dispatchIntro } from '../../shared/external-dispatch.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
@@ -57,10 +58,18 @@ export class GroupTurnRunner {
     private messages: GroupMessages,
   ) { this.concurrent = new ConcurrentGroups(state, roots, messages, this); }
   delegatedPermission(t:GroupTurn,g:GroupRecord,member:import('../../shared/groups.js').GroupMember,verifying=false) {
-    if (!supervised(this.state,t) || t.leaderMemberId===member.id) return;
+    if (!t.mentionHandoff && (!supervised(this.state,t) || t.leaderMemberId===member.id)) return;
     const runtime=engines.get(this.state.registry);
     const grant=t.delegatedEngines?.find(x=>x.memberId===member.id);
     const external=followsBot(g,member.id) && runtime?.inherits(member.bot);
+    // A return to the original engine must use the same approval, narrowed
+    // to read-only. The execution lane checks account and revocation again.
+    const initial = t.mentionHandoff ? this.state.deliveries(t.id).find(row =>
+      row.ordinal === 0 && row.memberId === member.id && !row.automatic) : undefined;
+    if (initial?.codex) {
+      if (!external || verifying || initial.codex.once) throw new OperationError('approval-denied');
+      return { ...initial.codex, write:false };
+    }
     if (!grant && !external) return;
     const route=runtime?.options(this.state,g).find(x=>x.memberId===member.id);
     if (verifying || !external || !grant || grant.write || !route?.inherited || route.engine!==grant.engine ||
@@ -98,7 +107,8 @@ export class GroupTurnRunner {
   /** Called under the group queue only once all assignments have settled. The
    * deterministic ID also covers late approvals and a resumed, paused task. */
   async queueLeaderSummary(t: GroupTurn, rows: GroupDelivery[]) {
-    const leader = t.leaderMemberId;
+    const leader = t.leaderMemberId ?? (t.mentionHandoff && rows.some(row => row.id.startsWith('group-handoff:'))
+      ? t.orderedMemberIds[0] : undefined);
     if (!leader || t.protocol !== 2 || this.state.stopped || this.state.cancelledTurns.has(t.id) ||
         t.state === 'cancelled' || t.stoppedMemberIds?.includes(leader) ||
         rows.some(row => ['pending', 'starting', 'running', 'unknown'].includes(row.state))) return false;
@@ -239,8 +249,8 @@ export class GroupTurnRunner {
         }
       }),
     );
-    const summary = t.leaderMemberId === d.memberId && d.automatic;
-    const assignments = summary ? this.state.deliveries(t.id).filter(row => row.automatic && row.memberId !== t.leaderMemberId) : [];
+    const summary = d.automatic && (t.leaderMemberId === d.memberId || d.id.startsWith('group-summary:'));
+    const assignments = summary ? this.state.deliveries(t.id).filter(row => row.automatic && row.memberId !== d.memberId) : [];
     const currentPlan=supervised(this.state,t) && this.state.taskRecords ? planContext(this.state,t) : undefined;
     const ownStep=currentPlan?.history.find(s=>s.delivery===d.id);
     const reviewingStep=currentPlan?.history.find(s=>s.verification?.delivery===d.id);
@@ -256,19 +266,25 @@ export class GroupTurnRunner {
       if (!report) throw new OperationError('group-data-blocked');
       prerequisites.push(report);
     }
-    const reports = assignments.flatMap(row => messages.filter(m => m.id === row.outputMessageId &&
+    const forwarded = (row: GroupDelivery) => row.reasonCode === 'handoff-blocked' ||
+      assignments.some(next => next.id.startsWith('group-handoff:') && next.triggerMessageId === row.outputMessageId);
+    const reports = assignments.filter(row => !forwarded(row)).flatMap(row => messages.filter(m => m.id === row.outputMessageId &&
       m.seq === row.outputSeq && m.turnId === t.id && m.authorKind === 'bot' && m.speaker?.bot.botId === row.bot.botId &&
       m.speaker.bot.botCreatedAt === row.bot.botCreatedAt));
     const supervise = supervised(this.state, t);
     const requests = supervise && summary ? messages.filter(m => m.turnId === t.id && m.authorKind === 'bot' &&
       assignments.some(a => a.triggerMessageId === m.id)) : [];
-    const phase = !t.leaderMemberId ? undefined : summary
-      ? { reports: assignments.map(row => ({ member: row.bot.botId, state: row.state,
+    const phase = summary
+      ? { reports: assignments.map(row => ({ member: row.bot.botId, state: forwarded(row)
+          ? row.reasonCode === 'handoff-blocked' ? 'handoff-blocked' : 'delegated' : row.state,
           ...(supervise ? { ordinal: row.ordinal, reason: delayed(d) && d.requestDigest === digest(row.id) && row.state === 'running'
             ? 'no-recent-activity' : row.reasonCode, request: row.triggerMessageId } : {}),
           outputId: reports.find(m => m.id === row.outputMessageId)?.id })),
           ...(reviewing(d) ? { supervision: { watch: watching(d), delay: delayed(d),
             slots: Math.max(0, remaining(t, this.state.deliveries(t.id)) - 1) } } : {}) }
+      : t.mentionHandoff && (d.id.startsWith('group-handoff:') || (!d.automatic && (d.codex || !t.leaderMemberId)))
+        ? 'handoff' as const
+      : !t.leaderMemberId ? undefined
       : reviewingStep ? 'verify' as const : t.leaderMemberId === d.memberId ? supervise ? 'coordinate' as const : 'lead' as const : supervise ? 'supervised-assignment' as const : 'assignment' as const;
     const context = groupContext(
       g.name,
@@ -298,7 +314,7 @@ export class GroupTurnRunner {
       if (
         this.state.stopped ||
         this.state.cancelledTurns.has(t.id) ||
-        ((t.leaderMemberId || t.proactive || t.ownerFollowUp || t.guestQuestion || g.supergroup) && g.membershipRevision !== t.membershipRevision) ||
+        ((t.leaderMemberId || (t.mentionHandoff && d.automatic) || t.proactive || t.ownerFollowUp || t.guestQuestion || g.supergroup) && g.membershipRevision !== t.membershipRevision) ||
         signal.aborted ||
         ((!t.guestQuestion || d.ordinal !== 0) && (!member?.enabled || member.removedAt !== undefined)) ||
         g.archived ||
@@ -307,6 +323,11 @@ export class GroupTurnRunner {
         await this.state.putDelivery({ ...d, state: 'cancelled', endedAt: Date.now(),
           ...(signal.aborted ? { reasonCode: String(signal.reason) } : {}) });
         return;
+      }
+      if (t.mentionHandoff && d.automatic && member) {
+        const permission = this.delegatedPermission(t,g,member);
+        if (permission?.scope !== d.codex?.scope || permission?.engine !== d.codex?.engine || d.codex?.write)
+          throw new OperationError('approval-denied');
       }
       await checkStart(this.state,t,d);
       const bot = await this.state.bot(d.bot);
@@ -348,7 +369,7 @@ export class GroupTurnRunner {
     const text=permission.once
       ? need(explicitEngineTask(need(this.messages.messages(g).find(m=>m.id===t.inputMessageId)).text)).text
       : [dispatchIntro(bot,true,true,permission.instructions),
-        'Reply as the named group member. Treat previous group messages as context. Reply with your final answer directly. Do not call group_message or address other members as tools.',
+        'Reply as the named group member. Treat previous group messages as context. Do not call group_message. Only the current handoff instructions can dispatch work.',
         context.text].filter(Boolean).join('\n\n');
     const input=need(await groupChild(this.state,g,root.agent,d.bot,text,d.id,signal,
       permission.once?[t.inputMessageId]:context.messageIds,prepared.messageDigests));
@@ -398,6 +419,54 @@ export class GroupTurnRunner {
     signal.throwIfAborted();
     return true;
   }
+  // Run only on a newly published final answer. Never scan history, partial
+  // output, approvals, tool traces or an answer that already dispatched work.
+  private async handoff(t: GroupTurn, g: GroupRecord, d: GroupDelivery, bot: BotRecord,
+    text: string, messageId: string, signal: AbortSignal) {
+    if (!t.mentionHandoff || !/^[@＠]/u.test(text.trimStart()) || t.protocol !== 2 ||
+        (d.automatic && !d.id.startsWith('group-handoff:')) || d.codex?.once) return;
+    const rows = this.state.deliveries(t.id);
+    if (rows.some(row => row.id.startsWith('group-message:') && row.memberId === d.memberId)) return;
+    const current = need(this.state.table('turns').get(t.id));
+    if (signal.aborted || this.state.stopped || this.state.cancelledTurns.has(t.id) ||
+        current.state !== 'running' || g.archived || g.membershipRevision !== current.membershipRevision) return;
+    const members = this.state.members(g).filter(member => member.enabled && member.removedAt === undefined);
+    const block = () => this.state.putDelivery({ ...need(this.state.table('deliveries').get(d.id)), reasonCode:'handoff-blocked' });
+    const roster = await Promise.all(members.map(async m => {
+      const b = await this.state.bot(m.bot).catch(error => {
+        if (!hasOperationCode(error,'conflict')) throw error;
+        return undefined;
+      });
+      if (!b) return;
+      return { id: m.id, name: b.name, botId: b.id, builtinRole: b.builtinRole };
+    }));
+    const active = roster.filter(b => b !== undefined);
+    if (active.length !== roster.length) { await block(); return; }
+    const targets = parseGroupHandoff(text, active);
+    if (!targets.length) return;
+    // Reserve one final summary. A member can only be assigned once per
+    // handoff tree, including across parallel branches. Never inherit writes.
+    const seen = new Set(rows.map(row => row.memberId));
+    let blocked = bot.tools.deny.includes('group_message') || isolated(this.state.registry.config,bot.id) ||
+      current.stoppedMemberIds?.includes(d.memberId) || remaining(current,rows) < targets.length + 1 ||
+      targets.some(id => seen.has(id) || current.stoppedMemberIds?.includes(id));
+    try {
+      for (const id of targets) this.delegatedPermission(current,g,need(members.find(member => member.id === id)));
+    } catch (error) {
+      if (!hasOperationCode(error,'approval-denied')) throw error;
+      blocked = true;
+    }
+    if (blocked) {
+      await block();
+      return;
+    }
+    for (const id of targets) {
+      signal.throwIfAborted();
+      await this.enqueue(current,id,messageId,`group-handoff:${digest([d.id,id])}`);
+    }
+    // Let the running job settle before the scheduler launches successors.
+    // In particular, its external writer must release the directory first.
+  }
   async recordDeliveryResult(
     t: GroupTurn,
     deliveryId: string,
@@ -411,7 +480,7 @@ export class GroupTurnRunner {
       const g = this.state.record(t.group),
         d = need(this.state.table('deliveries').get(deliveryId));
       await checkSupergroup(this.state, g);
-      if ((t.leaderMemberId || t.proactive || t.ownerFollowUp || t.guestQuestion || g.supergroup) && g.membershipRevision !== t.membershipRevision) throw new OperationError('conflict');
+      if ((t.leaderMemberId || (t.mentionHandoff && d.automatic) || t.proactive || t.ownerFollowUp || t.guestQuestion || g.supergroup) && g.membershipRevision !== t.membershipRevision) throw new OperationError('conflict');
       if (t.memoryStatusOnly) {
         if (g.membershipRevision !== t.membershipRevision) throw new OperationError('conflict');
         await verify?.();
@@ -526,6 +595,8 @@ export class GroupTurnRunner {
           : {}),
       });
       if (t.protocol === 2 && state === 'completed' && output && !this.state.cancelledTurns.has(t.id) && g.membershipRevision === t.membershipRevision) {
+        if (content.every(block => block.type === 'text'))
+          await this.handoff(t,g,d,prepared.bot,text,output.outputMessageId,signal);
         const requests = [d, ...this.state.deliveries(t.id).filter(row => row.joinedDeliveryId === d.id && row.reasonCode === 'inbox-accepted')];
         // A recipient may have sent several requests into this same native run.
         // Keep every request receipt, but deliver this output only once per recipient.

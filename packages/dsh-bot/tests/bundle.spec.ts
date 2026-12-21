@@ -358,7 +358,7 @@ describe('built bundle contract', () => {
         'dshBot.collaboration/board', 'dshBot.collaboration/createTask', 'dshBot.collaboration/ensure', 'dshBot.collaboration/updateTask',
         'dshBot.connectors/applyIdle', 'dshBot.connectors/catalog', 'dshBot.connectors/importLegacy', 'dshBot.connectors/saveAssignment',
           'dshBot.connectors/saveDefinition',
-        'dshBot.groups/inspectEngine', 'dshBot.groups/setConcurrency', 'dshBot.groups/setReplyMode', 'dshBot.groups/setWorkingDirectory', 'dshBot.groups/taskDetails', 'dshBot.groups/adjustTask',
+        'dshBot.groups/inspectEngine', 'dshBot.groups/revokeEngineAccess', 'dshBot.groups/setConcurrency', 'dshBot.groups/setReplyMode', 'dshBot.groups/setWorkingDirectory', 'dshBot.groups/taskDetails', 'dshBot.groups/adjustTask',
         'dshBot.groups/getExportApprovalSettings', 'dshBot.groups/setExportApproval',
         'dshBot.groups/getRelayDetails', 'dshBot.groups/reviewExport', 'dshBot.groups/decideExport', 'dshBot.groups/discardExport', 'dshBot.groups/closeStaleExports', 'dshBot.groups/revokeExport', 'dshBot.groups/revokeRelayApproval', 'dshBot.groups/teamList', 'dshBot.groups/teamCapture', 'dshBot.groups/teamSave', 'dshBot.groups/teamRemove', 'dshBot.groups/teamPreview', 'dshBot.groups/teamApply', 'dshBot.groups/teamApplyMembers', 'dshBot.groups/editMembers', 'dshBot.groups/getMemberEditResult',
         'dshBot.groups/archive', 'dshBot.groups/cancel', 'dshBot.groups/continueTurn', 'dshBot.groups/create', 'dshBot.groups/deleteGroup', 'dshBot.groups/edit', 'dshBot.groups/list', 'dshBot.groups/markRead',

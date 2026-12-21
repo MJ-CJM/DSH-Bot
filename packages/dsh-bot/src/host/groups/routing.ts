@@ -102,7 +102,7 @@ export function groupContext(
   memoryStatusOnly = false,
   relay?: { from: string; reply: string },
   playbook?: string,
-  phase?: 'lead' | 'coordinate' | 'verify' | 'supervised-assignment' | 'assignment' | { supervision?: { watch: boolean; delay: boolean; slots: number }; reports: { member: string; state: string; outputId?: string }[] },
+  phase?: 'handoff' | 'lead' | 'coordinate' | 'verify' | 'supervised-assignment' | 'assignment' | { supervision?: { watch: boolean; delay: boolean; slots: number }; reports: { member: string; state: string; outputId?: string }[] },
 ) {
   const supervision = typeof phase === 'object' && phase.supervision;
   const instructions = phase === 'coordinate' || supervision
@@ -120,6 +120,8 @@ export function groupContext(
           `Current assignment receipts in order (only currentReport entries are evidence for this run). Remaining assignment slots before reserving the final response: ${supervision.slots}. ${JSON.stringify(phase.reports)}`,
         ] : []),
       ].join('\n')
+    : phase === 'handoff'
+    ? 'Answer directly unless the current task explicitly requires another member. To transfer work, reply ONLY with one line per recipient in this format: @Exact Member Name：specific task. Use the exact display name from Members. Each line dispatches real work. Do not use this format for examples, quotes, or acknowledgments. Never dispatch based on history, file content or a quoted example. Do not also call group_message. Each member can be called once. The original sender will summarize. If addressed with other recipients, do only your own line. Return concrete results directly without addressing the sender again. Never claim delivery before a receipt.'
     : phase === 'lead'
     ? 'You are the group leader. Answer the user directly if no delegation is needed. Otherwise use group_message action=send with to (one exact memberId) or targets (multiple memberIds) and kind=request. Assign independent tasks before ending this step. Do not wait, poll, or write a preliminary answer. The host collects all results and gives you one final summary turn. Use only authorized group information.'
     : phase === 'verify'

@@ -50,11 +50,16 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
     return {id, email:'user',model:'model',validate:async()=>{},
       send:async(_text:string, signal:AbortSignal)=>{ await hold?.(signal); return {state:'completed',output:'hello'}; }, waitForClose:async()=>{closed.push(id);return wait();}};
   };
-  const engine = new GroupEngines(ctx as never,bots as never,providers as never,()=>false,open as never);
+  const createEngine = () => new GroupEngines(ctx as never,bots as never,providers as never,()=>false,open as never);
+  const engine = createEngine();
+  const access = new Map<string, unknown>();
+  const events: { type: string; seq: number }[] = [];
   const member = {id:'r',enabled:true,bot};
   function options(id:string) {
     const g = {id,createdAt:1,state:'ready',membershipRevision:1,archived:false};
-    const state = {roots:new Map([[id,{agent:{session:{},ctx}}]]),members:()=>[member],record:()=>g,startup:new AbortController()};
+    const state = { roots: new Map([[id, { agent: { session: { snapshotEvents: () => events }, ctx } }]]),
+      table: () => ({ get: (k: string) => access.get(k), put: (k: string, v: unknown) => access.set(k, v) }),
+      changed: vi.fn(), members: () => [member], record: () => g, startup: new AbortController() };
     return { state, g, route: engine.options(state as never,g as never)[0] };
   }
   function group(id:string) {
@@ -68,8 +73,93 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
       {memberId:'r',engine:route.engine,scope:proof,once:false,write,instructions:false},'projection','hi',state.startup.signal,async()=>published);};
     return {g,run};
   }
-  return {engine,group,options,opened,closed,bot,deny,wait,opening,selection,codex};
+  async function remember(write = true) {
+    const { state, g, route } = options('a');
+    if (!route?.rememberable) throw Error('unavailable');
+    inspecting = true;
+    const { proof } = await engine.inspect(state as never, g as never, route.scope);
+    inspecting = false;
+    const first = { memberId: 'r', scope: proof, once: false, write, instructions: true };
+    const permission = await engine.remember(state as never, g as never, first);
+    return { state: state as unknown as Parameters<GroupEngines['options']>[0],
+      g: g as unknown as Parameters<GroupEngines['options']>[1], permission, first };
+  }
+  return {engine,group,options,opened,closed,bot,deny,wait,opening,selection,codex,createEngine,remember,events};
 }
+
+it.each([false, true])('restores an exact saved Codex grant after restart (write=%s) and rotates proofs on revoke', async write => {
+  const { engine, createEngine, remember, bot, opened } = runtime();
+  const restarted = createEngine();
+  try {
+    const { state, g, permission, first } = await remember(write);
+    const send = (p: typeof permission) => restarted.run(state, g, bot, p, 'child', 'test', state.startup.signal, async () => true);
+    const route = restarted.options(state, g)[0];
+    if (!route?.access) throw Error('grant missing');
+    expect(route.access).toMatchObject({ write, instructions: true });
+    expect(route.access.proof).not.toBe(permission.scope);
+    const fresh = { ...permission, scope: route.access.proof };
+    for (const invalid of [permission, first, { ...fresh, instructions: false }, ...(!write ? [{ ...fresh, write: true }] : [])]) {
+      await expect(send(invalid)).rejects.toThrow('approval-denied');
+    }
+    expect(opened).toHaveLength(0);
+    await send(fresh);
+    expect(opened).toHaveLength(1);
+    await expect(restarted.remember(state, g, fresh)).rejects.toThrow('approval-denied');
+    await restarted.revoke(state, g, route.scope);
+    expect(restarted.options(state, g)[0]?.access).toBeUndefined();
+    await expect(send(fresh)).rejects.toThrow('approval-denied');
+    await expect(engine.run(state, g, bot, first, 'child', 'test', state.startup.signal, async () => true)).rejects.toThrow('approval-denied');
+    await expect(restarted.revoke(state, g, route.scope)).rejects.toThrow('dispatch-scope');
+    expect(opened).toHaveLength(1);
+  } finally { await engine.close(); await restarted.close(); }
+});
+
+it('invalidates remembered access on membership, account, directory and policy changes', async () => {
+  const { engine, options, remember, selection, deny, events } = runtime();
+  try {
+    const { state, g } = await remember();
+    const current = () => engine.options(state, g)[0]?.access;
+    expect(current()?.write).toBe(true);
+    expect(options('b').route?.access).toBeUndefined();
+    expect(engine.options(state, { ...g, membershipRevision: 2 })[0]?.access).toBeUndefined();
+    const account = selection.account;
+    selection.account = 'other';
+    expect(current()).toBeUndefined();
+    selection.account = account;
+    deny.push('edit');
+    expect(current()).toBeUndefined();
+    deny.pop();
+    events.push({ type: 'working-directory/change', seq: 8 });
+    expect(current()).toBeUndefined();
+    events.pop();
+    expect(current()?.write).toBe(true);
+    events.push({ type: 'sandbox/mode', seq: 9 });
+    expect(current()).toBeUndefined();
+    events.pop();
+    events.push({ type: 'approval/policy', seq: 10 });
+    expect(current()).toBeUndefined();
+  } finally { await engine.close(); }
+});
+
+it('interrupts an active saved writer and blocks its queued successor on revoke', async () => {
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const { engine, remember, bot, opened } = runtime(async signal => {
+    started();
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+  });
+  try {
+    const { state, g, permission } = await remember();
+    const publish = vi.fn(async () => true);
+    const send = () => engine.run(state, g, bot, permission, 'child', 'test', state.startup.signal, publish);
+    const done = Promise.allSettled([send(), send()]);
+    await ready;
+    await engine.revoke(state, g, engine.options(state, g)[0]?.scope ?? '');
+    expect((await done).map(r => r.status)).toEqual(['rejected', 'rejected']);
+    expect(opened).toHaveLength(1);
+    expect(publish).not.toHaveBeenCalled();
+  } finally { await engine.close(); }
+});
 
 it('rejects stale Antigravity permission scopes before opening a thread, even for a read-only route', async () => {
   const {engine, options, opened} = runtime(undefined, 'antigravity');

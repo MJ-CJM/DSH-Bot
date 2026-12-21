@@ -17,6 +17,7 @@ export type DeliveryPhaseKey =
 export type DeliveryStatusKey =
   | NonNullable<ReturnType<typeof exportStatusKey>>
   | `groups.${GroupViewDelivery['state']}`
+  | 'execution.handoffBlocked'
   | 'execution.reportedBlocker'
   | 'execution.reviewNotPassed';
 
@@ -34,6 +35,7 @@ export function deliveryStatusKey(
 ): DeliveryStatusKey {
   if (exportStatus) return exportStatus;
   if (delivery.state === 'completed') {
+    if (delivery.reasonCode === 'handoff-blocked') return 'execution.handoffBlocked';
     if (delivery.reasonCode === 'member-reported-blocker') return 'execution.reportedBlocker';
     if (delivery.reviewVerdict === 'fail') return 'execution.reviewNotPassed';
   }
@@ -69,7 +71,7 @@ export function deliveryDotState(
     case 'running':
       return 'ongoing';
     case 'completed':
-      if (delivery.reasonCode === 'member-reported-blocker' || delivery.reviewVerdict === 'fail') return 'warning';
+      if (delivery.reasonCode === 'handoff-blocked' || delivery.reasonCode === 'member-reported-blocker' || delivery.reviewVerdict === 'fail') return 'warning';
       return 'done';
     case 'failed':
       return 'error';
@@ -87,6 +89,8 @@ export function deliveryStepPhase(
   turn: Pick<GroupTurn, 'leaderMemberId' | 'guestQuestion'>,
   delivery: Pick<GroupViewDelivery, 'id' | 'memberId' | 'automatic' | 'outputMessageId'>,
 ): DeliveryPhaseKey | undefined {
+  if (delivery.id.startsWith('group-handoff:')) return 'groups.tasks.execute';
+  if (delivery.id.startsWith('group-summary:')) return 'groups.tasks.summary';
   if (!turn.leaderMemberId || turn.guestQuestion) return undefined;
   if (delivery.id.startsWith('verify:')) return 'groups.tasks.verify';
   if (delivery.memberId !== turn.leaderMemberId) return 'groups.tasks.execute';

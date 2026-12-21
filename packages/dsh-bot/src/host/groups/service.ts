@@ -307,6 +307,13 @@ export class Groups {
   list(...args: Parameters<GroupMessages['list']>) {
     return this.messages.list(...args);
   }
+  revokeEngineAccess(key: GroupKey, scope: string) {
+    return this.state.queue.run(async () => {
+      const engine = engines.get(this.state.registry);
+      if (!engine) throw new Error('Engine unavailable');
+      return engine.revoke(this.state, this.state.record(key), scope);
+    });
+  }
   inspectEngine(key:GroupKey,scope:string,signal?:AbortSignal) {
     const engine=engines.get(this.state.registry);
     if(!engine) throw new Error('Engine unavailable');

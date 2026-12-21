@@ -188,7 +188,8 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
         activateWorkerMode(agent, binding, mode, state);
         return;
       }
-      if (bot.tools.deny.includes('group_message')) { activateWorkerMode(agent, binding, mode, state); return; }
+      if (bot.tools.deny.includes('group_message') || binding.deliveryId.startsWith('group-handoff:') ||
+          binding.deliveryId.startsWith('group-summary:')) { activateWorkerMode(agent, binding, mode, state); return; }
       bindings.set(agent, binding);
       const live = () => binding.agent === agent && !state.stopped && state.workers.get(agent.session.id) === binding &&
         !state.cancelledTurns.has(binding.turnId) && Boolean(binding.isActive?.());

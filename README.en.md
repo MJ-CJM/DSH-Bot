@@ -59,6 +59,14 @@ Chat requires an available DSH model, and model services may charge for usage. F
 
 In 0.8.0 you can choose an engine per Bot and continue, stop or review usage in the same conversation. Ordinary groups follow each member’s engine after separate approval. Group or member model overrides use DSH.
 
+In an ordinary group, select a Codex member as the default responder or mention just that member in your message. Depending on workspace permissions, you can grant read access, allow edits for one turn, or save an “Always” choice. Saved access and instruction preferences survive reopening the group for the same member, account and directory. Choose **Revoke** below the composer to remove access. Completed edits stay on disk. Broadcasts and rounds do not inherit edits.
+
+In an ordinary group, ask a single responder to delegate work. The Bot can send a reply consisting entirely of lines like `@PPT Bot: Prepare three slides`, one per recipient. Recipients can pass work to other members. Each member gets at most one handoff per turn. The initial responder summarizes the results. Incidental mentions, quotes, examples in code blocks, ambiguous names and nonmembers are ignored. Rounds, broadcasts, attachments and supervised tasks keep their own rules.
+
+For external recipients, choose a responder, compose the task and click **@ External team**. Review the external members, select the ones who may receive work and confirm. All external engines are read-only for this turn. No recipient inherits the sender’s write access. Ordinary sends do not substitute another engine for an unauthorized external member. Check execution details for actual deliveries and results.
+
+If Antigravity is unavailable after a restart, open the member’s engine settings, select **Antigravity** and click **Check sign-in and models**. Once it shows **Ready**, return to the group and use **@ External team** to review the recipients for this turn.
+
 **Enable external engines** (off by default). Back up DSH data and custom storage locations. Go to **Bots → Advanced settings → Execution engine → Enable external engines**. DSH saves the switch in your active profile for all Bots. Switching alone takes effect immediately. Finish active external tasks before disabling. Settings and history are retained.
 
 Open **Setup guide** for verified CLI versions. After installation or sign-in, choose **Detect again**. You can check login from the engine details. Detection makes no model requests. Select and authorize the engine separately in each Bot chat. Direct local integration requires an Apple silicon Mac with DSH subagent 0.3.0-rc.2, 0.3.0-rc.3 or 0.3.0-rc.4. Availability depends on the verified program, login method, model and permissions. Providers may charge for usage. Private chats pass the history and materials you approve. Groups use separate threads with optional work instructions and do not automatically receive private conversations or memories.

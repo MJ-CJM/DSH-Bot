@@ -14,8 +14,9 @@ export type InspectedEngine = {
   scope: string; proof: string; account: string; model: string; source: RuntimeSource; version: string;
 };
 export type GroupEngineReview = {
-  team?: boolean; key: string; round: boolean; once: boolean; directory: string; canWrite: boolean; write: boolean; instructions: boolean;
-  recipients: { route: Route; name: string; avatar: BotAvatarProps['bot'] }[];
+  team?: boolean; handoff?: boolean; excluded?: string[]; key: string; round: boolean; once: boolean; directory: string; canWrite: boolean; write: boolean; instructions: boolean;
+  recipients: { route: Route; optional?: boolean; name: string; avatar: BotAvatarProps['bot'] }[];
+  canRemember?: boolean; remember?: boolean;
   checks?: InspectedEngine[]; failure?: string; stale?: boolean;
 };
 
@@ -24,18 +25,21 @@ export function GroupEngineConsent({ review, canSend, onChange, onClose, onSend,
 }) {
   useStyleSheet('group-engine-consent', css);
   const ready = !review.failure && review.recipients.length > 0 &&
+    (!review.handoff || review.recipients.some(r => r.optional && !review.excluded?.includes(r.route.memberId))) &&
     review.recipients.every(({ route }) => review.checks?.some(check => check.scope === route.scope && check.proof));
   const write = review.canWrite && review.write;
   return <Modal title={t(review.once ? 'groupCode.taskTitle' : 'groupCode.consentTitle')} t={t} onClose={onClose} className={styles.consentDialog}>
     <div className={styles.engineConsent} data-group-engine-consent="">
       <div className={styles.consentRecipients}>
-        {review.recipients.map(({ route, name, avatar }) => {
+        {review.recipients.map(({ route, name, avatar, optional }) => {
           const check = review.checks?.find(item => item.scope === route.scope);
           return <div className={styles.consentRecipient} key={route.memberId}>
             <BotAvatar bot={avatar} size={32} />
             <div>
               <div className={styles.consentIdentity}>
-                <strong>{name}</strong>
+                {optional ? <Checkbox disabled={!review.checks} checked={!review.excluded?.includes(route.memberId)} label={name}
+                  onChange={include => onChange({ ...review, excluded: include ? review.excluded?.filter(id => id !== route.memberId)
+                    : [...(review.excluded ?? []), route.memberId] })} /> : <strong>{name}</strong>}
                 <span>{route.engine || !check ? engineName(route) : t(`engine.${check.source}`)} {check?.version}</span>
               </div>
               {check && <div className={styles.consentRuntime}>
@@ -58,15 +62,30 @@ export function GroupEngineConsent({ review, canSend, onChange, onClose, onSend,
       {!review.once && <div className={styles.consentChoices}>
         <Checkbox disabled={!ready} checked={review.instructions} label={t('groupCode.instructions')}
           onChange={instructions => onChange({ ...review, instructions })} />
-        {review.canWrite && <Checkbox disabled={!ready} checked={write} label={t('groupCode.writeOnce')}
+        {review.canRemember ? <>
+          <div className={styles.accessLevels} role="radiogroup" aria-label={t('dispatch.directory')}>
+            {(['readOnly', 'readAlways', 'writeOnce', 'writeAlways'] as const).map(level => {
+              const edit = level === 'writeOnce' || level === 'writeAlways';
+              const remember = level === 'readAlways' || level === 'writeAlways';
+              if (edit && !review.canWrite) return null;
+              return <label key={level}>
+                <input type="radio" name="group-engine-access" disabled={!ready}
+                  checked={write === edit && !!review.remember === remember}
+                  onChange={() => onChange({ ...review, write: edit, remember })} />
+                {t(`groupCode.${level}`)}
+              </label>;
+            })}
+          </div>
+          <p>{t('groupCode.scopeHint')}</p>
+        </> : review.canWrite && <Checkbox disabled={!ready} checked={write} label={t('groupCode.writeOnce')}
           onChange={value => onChange({ ...review, write: value })} />}
       </div>}
-      <p>{t(review.team ? 'groupCode.team' : review.once ? 'groupCode.once' : 'groupCode.share')}</p>
+      <p>{t(review.handoff ? 'groupCode.handoffHint' : review.team ? 'groupCode.team' : review.once ? 'groupCode.once' : 'groupCode.share')}</p>
     </div>
     <footer className={dialogStyles.dialogFooter}>
       <Button type="button" variant="ghost" onClick={onClose}>{t('actions.cancel')}</Button>
       <Button type="button" variant="primary" disabled={!canSend || !ready} onClick={onSend}>
-        {t(write ? 'groupCode.sendWrite' : 'groupCode.sendRead')}
+        {t(review.remember ? 'groupCode.saveSend' : write ? 'groupCode.sendWrite' : 'groupCode.sendRead')}
       </Button>
     </footer>
   </Modal>;

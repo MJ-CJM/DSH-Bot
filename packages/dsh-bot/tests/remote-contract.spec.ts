@@ -465,6 +465,7 @@ describe('Groups portable recipe Remote contract', () => {
     setWorkingDirectory: { args: { group: key, expectedCwd: '/fixture', path: '/project' },
       valid: { sessionId: group.rootSessionId, cwd: '/project' }, invalid: { sessionId: group.rootSessionId, cwd: 'relative' } },
     closeStaleExports: { args: { group: key, expectedMembershipRevision: 1 }, valid: { closed: 2 }, invalid: { closed: -1 } },
+    revokeEngineAccess: { args: { group:key,scope:'1'.repeat(64) },valid:true,invalid:'true' },
     inspectEngine: { args: { group:key,scope:'1'.repeat(64) },valid:{proof:'2'.repeat(64),account:'fixture',model:'test',source:'local',version:'0.172.0'},invalid:{} },
     setReplyMode: { args: { group: key, input: { expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:one' } } },
       valid: { ...group, replyMode: { kind: 'all' } }, invalid: { ...group, replyMode: { kind: 'member' } } },
@@ -482,7 +483,7 @@ describe('Groups portable recipe Remote contract', () => {
     expect(GROUPS_REMOTE.descriptors.map(row => `${row.namespace}/${row.method}`)).toEqual(Object.keys(groupsSpec.methods));
     expect(GROUPS_REMOTE.descriptors.map(row => row.method).sort()).toEqual(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
       'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
-      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].sort());
+      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'revokeEngineAccess', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].sort());
     for (const [name, value] of Object.entries(cases)) {
       const method = GROUPS_REMOTE.methods[`dshBot.groups/${name}`];
       if (!method) throw new Error(`Missing Groups method ${name}`);

@@ -174,6 +174,7 @@ export const groupTurnSchema = z.strictObject({
   routing: groupRoutingSchema.optional(),
   leaderMemberId: resourceId.optional(),
   supervised: z.boolean().optional(),
+  mentionHandoff: z.literal(true).optional(),
   delegatedEngines: z.array(codexPermission.extend({write:z.literal(false), engineName:z.string().max(48).optional()})).max(GROUP_MEMBER_LIMIT).optional(),
   contextThroughSeq: z.number().int(),
   modelSelection: groupModelSelectionSchema.optional(),
@@ -290,7 +291,9 @@ export const groupMemberEditResultSchema = z.strictObject({
 export type GroupMemberEditResult = z.infer<typeof groupMemberEditResultSchema>;
 export const groupSendSchema = z.strictObject({
   expectedReplyMode: groupReplyModeSchema.optional(),
-  engines: z.array(codexPermission.extend({delegate:z.literal(true).optional()})).max(GROUP_MEMBER_LIMIT).optional(),
+  engines: z.array(codexPermission.extend({
+    delegate: z.literal(true).optional(), defaultTarget: z.literal(true).optional(), remember: z.literal(true).optional(),
+  })).max(GROUP_MEMBER_LIMIT).optional(),
   expectedGuest: botKeySchema.optional(),
   expectedRelay: botKeySchema.optional(),
   relayTopic: z.string().trim().min(1).max(2048).optional(),
@@ -383,6 +386,8 @@ const groupViewDeliverySchema = groupDeliverySchema.extend({
 export const groupViewSchema = groupSummarySchema.extend({
   engines: z.array(z.strictObject({
     engine: executor.optional(), engineName: z.string().max(48).optional(), files:z.array(z.string()).optional(),editable:z.string().optional(), memberId: resourceId, scope: z.string(), inherited: z.boolean(), directory: z.string(), writable: z.boolean(),
+    rememberable: z.literal(true).optional(),
+    access: z.strictObject({ proof: z.string().length(64), write: z.boolean(), instructions: z.boolean() }).optional(),
   })).optional(),
   taskIndex: taskBook.optional(),
   /** Computed by the current Host; older responses omit it. */

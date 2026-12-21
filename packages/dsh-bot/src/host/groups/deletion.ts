@@ -177,6 +177,9 @@ export class GroupDeletionService {
       for (const delivery of this.state.deliveries(turnId)) await this.state.table('deliveries').delete(delivery.id);
       await this.state.table('turns').delete(turnId);
     }
+    for (const [id, access] of this.state.table('engine_access').entries()) {
+      if (belongs(access.group)) await this.state.table('engine_access').delete(id);
+    }
     for (const [memberId, member] of this.state.table('members').entries()) {
       if (belongs(member.group)) await this.state.table('members').delete(memberId);
     }

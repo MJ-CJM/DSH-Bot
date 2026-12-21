@@ -225,17 +225,31 @@ export class GroupTurns {
       const runtime = engines.get(this.state.registry);
       const consents = new Map(input.engines?.map(c => [c.memberId, c]));
       if (consents.size !== (input.engines?.length ?? 0)) throw new OperationError('approval-denied');
+      const single = selected.length === 1 && consents.size === 1 && !input.round && !input.fileReceiptIds.length;
+      const defaultTarget = single && replyMode?.kind === 'member' && replyMode.memberId === selected[0]?.id &&
+        !memberIds.length && !namedMember && !replyMember;
+      const mentioned = single && mentions?.memberIds.length === 1 && mentions.memberIds[0] === selected[0]?.id &&
+        !/[@＠]everyone\b/iu.test(input.text);
       for (const consent of consents.values()) {
         const route = engineRoutes.find(r => r.memberId === consent.memberId);
+        const saved = route?.access && route.access.proof === consent.scope;
+        const targeted = selected[0]?.id === consent.memberId && (consent.defaultTarget ? defaultTarget : mentioned);
         if (!ownerInput || !route?.scope || (!route.inherited && !explicit) || consent.engine !== route.engine ||
-          !runtime?.approved(route.scope, consent.scope)) throw new OperationError('approval-denied');
+            (consent.defaultTarget && !defaultTarget) ||
+            ((consent.write || consent.remember || saved) && (!targeted || !route.inherited || consent.delegate)) ||
+            (consent.remember && (!route.rememberable || saved)) ||
+            (saved ? route.access?.instructions !== consent.instructions || (consent.write && !route.access?.write)
+              : !runtime?.approved(route.scope, consent.scope))) throw new OperationError('approval-denied');
       }
+      const mentionHandoff = ownerInput && !restricted && !guest && !g.supergroup && !input.memoryStatusOnly &&
+        !input.round && !input.fileReceiptIds.length && !explicit && selected.length === 1 && g.mode !== 'round-robin' &&
+        !(leaderMemberId && g.supervision);
       const delegatedEngines:NonNullable<GroupTurn['delegatedEngines']>=[];
       for (const grant of consents.values()) {
         if (!grant.delegate) continue;
         const route=engineRoutes.find(r=>r.memberId===grant.memberId);
         const member=memberRows.find(m=>m.id===grant.memberId);
-        if (!leaderMemberId || !g.supervision || grant.write || grant.memberId===leaderMemberId || explicit ||
+        if ((!mentionHandoff && !(leaderMemberId && g.supervision)) || grant.write || selected.some(m => m.id === grant.memberId) || explicit ||
             !route?.inherited || !member || input.fileReceiptIds.length || isolated(this.state.registry.config,member.bot.botId))
           throw new OperationError('approval-denied');
         delegatedEngines.push({memberId:grant.memberId,engine:grant.engine,scope:grant.scope,write:false,
@@ -251,9 +265,10 @@ export class GroupTurns {
         // knowledge check. Refuse before starting one, never after its effects.
         if (isolated(this.state.registry.config, m.bot.botId)) throw new OperationError('approval-denied');
         const consent=consents.get(m.id);
-        if(!consent || input.fileReceiptIds.length || (consent.write && (!route.writable || !route.inherited || input.round || mentions?.memberIds.length!==1 || selected.length!==1)))
+        if (!consent || input.fileReceiptIds.length || (consent.write && !route.writable))
           throw new OperationError('approval-denied');
-        codex.set(m.id,{...consent,...(route.engineName ? { engineName:route.engineName } : {}),once:!route.inherited});
+        const { defaultTarget: _default, remember: _remember, delegate: _delegate, ...permission } = consent;
+        codex.set(m.id, { ...permission, ...(route.engineName ? { engineName:route.engineName } : {}), once: !route.inherited });
       }
       if (leaderMemberId && g.supervision && codex.has(leaderMemberId)) throw new OperationError('approval-denied');
       const provider = this.state.ctx.subagents.getProvider('spawn');
@@ -304,6 +319,7 @@ export class GroupTurns {
         membershipRevision: g.membershipRevision,
         orderedMemberIds: [...selected.map(m => m.id), ...(guest?.via ? [guest.via.memberId] : [])],
         ...(!restricted && !g.supergroup && choice ? { routing: choice.routing } : {}),
+        ...(mentionHandoff ? { mentionHandoff: true as const } : {}),
         ...(delegatedEngines.length ? { delegatedEngines } : {}),
         ...(leaderMemberId ? { leaderMemberId, supervised: g.supervision === true } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
@@ -386,7 +402,7 @@ export class GroupTurns {
             Boolean(turn.memoryStatusOnly),
             undefined,
             g.playbook,
-            leaderMemberId ? 'lead' : undefined,
+            mentionHandoff && (codex.has(m.id) || !leaderMemberId) ? 'handoff' : leaderMemberId ? 'lead' : undefined,
           );
         }
       }
@@ -412,6 +428,10 @@ export class GroupTurns {
             (owner && bot.updatedAt !== owner.binding.botRevision))
             throw new OperationError('conflict');
           const status = need(statuses.find((s) => s.id === bot.id));
+          if (consents.get(m.id)?.remember) {
+            const permission = await need(runtime).remember(this.state, g, need(codex.get(m.id)));
+            codex.set(m.id, permission);
+          }
           await this.state.putDelivery({
             id: `${id}:${ordinal}`,
             turnId: id,

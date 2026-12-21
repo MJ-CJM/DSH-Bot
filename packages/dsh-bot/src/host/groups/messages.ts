@@ -182,7 +182,8 @@ export class GroupMessages {
       const closed = this.state.closedExportReviews(groupKey(g));
       return {
         ...(await this.summary(g, turns, messages)),
-        engines: engines.get(this.state.registry)?.options(this.state,g),
+        engines: engines.get(this.state.registry)?.options(this.state,g).map(({ access, ...route }) =>
+          owner && access ? { ...route, access } : route),
         ...(owner && recordsEnabled(this.state,g) ? {taskIndex:deriveBook(currentBook(this.state,g),turns,messages)} : {}),
         memberLimit: this.state.memberLimit(Boolean(g.supergroup)),
         // Optional for older Clients; source-only fixtures may omit Host config.
@@ -194,7 +195,9 @@ export class GroupMessages {
           const staleExportClosedAt = closed.get(delivery.id);
           if(delivery.codex){
             const {childSessionId, nativeRunId, codexThread, inputFlowId, inputFlowSessionId, ...receipt}=delivery;
-            return {...receipt,...(staleExportClosedAt!==undefined?{staleExportClosedAt}:{})};
+            // Keep the engine label and permission mode visible, never the owner's proof.
+            return { ...receipt, codex: owner ? delivery.codex : { ...delivery.codex, scope: 'redacted' },
+              ...(staleExportClosedAt !== undefined ? { staleExportClosedAt } : {}) };
           }
           if (t.guestQuestion) {
             // Only the delivery receipt and approved answer are group-visible. The guest's session

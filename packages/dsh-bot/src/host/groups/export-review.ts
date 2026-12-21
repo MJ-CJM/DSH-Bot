@@ -25,12 +25,12 @@ export class GroupExportReview {
   private async settle(turnId: string) {
     const t = need(this.state.table('turns').get(turnId));
     if (['accepted', 'running', 'cancelled', 'paused'].includes(t.state)) return;
-    if (t.leaderMemberId && t.state === 'partial' && await this.resumeLeader?.(t)) {
+    if ((t.leaderMemberId || t.mentionHandoff) && t.state === 'partial' && await this.resumeLeader?.(t)) {
       this.resumeRelay(t);
       return;
     }
     const rows = this.state.deliveries(turnId);
-    const failed = rows.some(d => d.state === 'failed' &&
+    const failed = rows.some(d => d.reasonCode === 'handoff-blocked' || d.state === 'failed' &&
       !(d.reasonCode === 'export-rejected' && d.stopReason === 'completed'));
     await this.state.putTurn({ ...t, state: rows.some(d => d.state === 'unknown') ? 'recovery_needed' :
       failed ? 'partial' : t.protocol === 2 ? 'idle' : 'completed' });

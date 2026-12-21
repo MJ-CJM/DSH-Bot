@@ -1,5 +1,5 @@
 import { required } from './fixtures/required.js';
-import { engines } from '../src/host/groups/engines.js';
+import { engines, type GroupEngines } from '../src/host/groups/engines.js';
 import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
 import { ForgetRunner } from '../src/host/memory/forget-runner.js';
 import { createHash } from 'node:crypto';
@@ -1437,6 +1437,143 @@ it.each(['write', 'one-off'])('keeps a default responder from authorizing an imp
     expect(s.start).not.toHaveBeenCalled();
   } finally { engines.delete(f.registry); await s.close(); }
 }));
+
+it('checks the owner, saved target and scope before using remembered access, never routing an engine @ as user input', () => withIntegrations(async f => {
+  const s = await fixture(f), flow = await flowFixture();
+  try {
+    flow.current.set(alpha.botId, alpha.botCreatedAt);
+    flow.current.set(beta.botId, beta.botCreatedAt);
+    Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+    const g = await s.createGroup(), key = groupKey(g);
+    const memberId = need((await s.groups.view(key)).members[0]).id;
+    const preferred = { kind: 'member' as const, memberId };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: preferred });
+    const access = { proof: 'a'.repeat(64), instructions: true, write: true };
+    const run = vi.fn<GroupEngines['run']>(async (_state, _g, _bot, _permission, _child, _prompt, _signal, publish) => {
+      await publish('@Beta please start', 'codex-thread', async () => {});
+    });
+    engines.set(f.registry, {
+      inherits: (bot: typeof alpha) => bot.botId === alpha.botId,
+      options: () => [{ memberId, inherited: true, scope: 'binding', writable: true, directory: f.root, access, rememberable: true }],
+      approved: () => false, invalidate: async () => {}, run,
+    } as never);
+    expect((await s.groups.view(key)).engines?.[0]?.access).toBeUndefined();
+    expect((await s.groups.view(key, {}, true)).engines?.[0]?.access).toEqual(access);
+    const grant = { memberId, scope: access.proof, write: true, instructions: true, defaultTarget: true };
+    const input = { operationId: 'check-default', text: 'Start', expectedMembershipRevision: g.membershipRevision,
+      expectedReplyMode: preferred, engines: [grant] };
+    for (const patch of [{ scope: 'stale' }, { instructions: false }, { remember: true }, { defaultTarget: undefined }]) {
+      await expect(s.groups.sendOwner(key, { ...input, engines: [{ ...grant, ...patch }] })).rejects.toThrow('approval-denied');
+    }
+    for (const patch of [{ round: true }, { memberIds: [memberId] }, { text: '@everyone start' }]) {
+      await expect(s.groups.sendOwner(key, { ...input, ...patch })).rejects.toThrow();
+    }
+    await expect(s.groups.send(key, input)).rejects.toThrow();
+    expect((await s.groups.view(key)).turns).toHaveLength(0);
+    const turn = await s.groups.sendOwner(key, input);
+    expect(turn.orderedMemberIds).toEqual([memberId]);
+    const result = await s.settle(g);
+    expect(result.deliveries).toHaveLength(1);
+    expect(s.domain.table('deliveries').get(need(result.deliveries[0]).id)?.codex).toEqual({
+      memberId, scope: access.proof, write: true, instructions: true, once: false,
+    });
+    expect(result.turns[0]?.state).toBe('idle');
+    expect(result.messages.at(-1)?.text).toBe('@Beta please start');
+    expect(JSON.stringify(result)).not.toContain(access.proof);
+    expect((await s.groups.view(key, {}, true)).deliveries[0]?.codex?.scope).toBe(access.proof);
+    expect(run).toHaveBeenCalledOnce();
+    expect(s.start).not.toHaveBeenCalled();
+  } finally { engines.delete(f.registry); await s.close(); await flow.close(); }
+}));
+
+it.each(['native', 'parallel', 'chain', 'cycle', 'denied', 'budget', 'cancel', 'failed'] as const)(
+  'routes a confirmed Codex handoff through real receipts, returns once and isolates permissions (%s)', scenario => withIntegrations(async f => {
+    const s = await fixture(f), flow = await flowFixture();
+    try {
+      // These are full multi-hop receipts. Use the production default and
+      // await the task chain. The deadline cases above exercise cancellation.
+      f.registry.config.groupTaskTimeoutMs=0;
+      const gamma = { botId:'gamma', botCreatedAt:1 };
+      f.bots.set('gamma', { ...need(f.bots.get('beta')), id:'gamma', name:'gamma' });
+      for (const key of [alpha,beta,gamma]) flow.current.set(key.botId,key.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({operationId:'new',name:'Handoffs',mode:'natural',members:[alpha,beta,gamma],historyConfirmed:true});
+      const key = groupKey(g);
+      const [first, second, third] = (await s.groups.view(key)).members.map(m=>m.id);
+      const a=need(first), b=need(second), c=need(third);
+      const external = !['native','cancel','failed'].includes(scenario);
+      const answer = scenario==='parallel' ? '@beta：Check\n@gamma：Inspect' : '@beta：Check';
+      const permission = {memberId:a, scope:'initial', instructions:false, write:!external};
+      const delegate = {memberId:b,engine:'antigravity' as const,scope:'second',instructions:false,write:false,delegate:true as const};
+      const seen: string[]=[];
+      const run = vi.fn<GroupEngines['run']>(async (_state, _g, who, grant, _child, prompt, _signal, publish) => {
+        seen.push(who.botId);
+        if (seen.length===1) {
+          expect(prompt).toContain('@Exact Member Name');
+          await publish(answer,'codex',async()=>{});
+        } else if(who.botId==='beta') {
+          expect(grant).toMatchObject({engine:'antigravity',scope:'second',write:false});
+          await publish(scenario==='chain'?'@gamma: Verify':scenario==='cycle'?'@alpha: Repeat':'Verified','agy',async()=>{});
+        } else {
+          expect(prompt).toContain('final summary');
+          if (scenario==='cycle') {
+            expect(prompt).toContain('handoff-blocked');
+            expect(prompt).not.toContain('"currentReport":true');
+          } else if (scenario!=='failed') expect(prompt).toContain('"currentReport":true');
+          expect(grant).toMatchObject({scope:'initial',write:false});
+          await publish('@gamma: Do not delegate a summary','codex-return',async()=>{});
+        }
+      });
+      engines.set(f.registry, {
+        inherits: (bot: typeof alpha) => bot.botId==='alpha' || (external && bot.botId==='beta'),
+        options: () => [{ memberId:a,inherited:true,scope:'scope-a',writable:true,directory:f.root },
+          ...(external?[{ memberId:b,engine:'antigravity',inherited:true,scope:'scope-b',writable:false,directory:f.root }]:[])],
+        invalidate: async () => {},
+        approved: (scope:string,proof:string) => scope==='scope-a' ? proof==='initial' : scope==='scope-b' && proof==='second', run,
+      } as never);
+      if (scenario==='budget') f.registry.config.groupMaxContinuations=1;
+      if (scenario==='cancel') s.setBehavior('hold');
+      if (scenario==='failed') s.setBehavior('quota-empty');
+      const input={ operationId:'hand-off',text:'@alpha Delegate',memberIds:[a],expectedMembershipRevision:g.membershipRevision,
+        engines:[permission,...(external && scenario!=='denied'?[delegate]:[])] };
+      const t=await s.groups.sendOwner(key,input);
+      if (scenario==='cancel') {
+        await vi.waitFor(()=>expect(s.start).toHaveBeenCalledOnce());
+        await s.groups.cancel(key,t.id,need(s.domain.table('turns').get(t.id)).revision);
+      }
+      await s.groups.waitForTurn(t.id);
+      const v=await s.groups.view(key);
+      const ds=v.deliveries;
+      expect(ds[0]).toMatchObject({memberId:a,state:'completed'});
+      if (scenario==='denied' || scenario==='budget') {
+        expect(ds).toHaveLength(1);
+        expect(ds[0]?.reasonCode).toBe('handoff-blocked');
+        expect(s.start).not.toHaveBeenCalled();
+        expect(v.turns[0]?.state).toBe('partial');
+      } else {
+        expect(ds[1]).toMatchObject({memberId:b,triggerMessageId:ds[0]?.outputMessageId,automatic:true});
+        if (scenario==='cancel') {
+          expect(v.turns[0]?.state).toBe('cancelled');
+          expect(seen).toEqual(['alpha']);
+        } else {
+          if (scenario==='cycle') expect(ds[1]?.reasonCode).toBe('handoff-blocked');
+          if (scenario==='failed') expect(ds[1]?.state).toBe('failed');
+          if (['parallel','chain'].includes(scenario)) {
+            expect(ds[2]).toMatchObject({memberId:c,state:'completed',triggerMessageId:ds[scenario==='parallel'?0:1]?.outputMessageId});
+            expect(s.start).toHaveBeenCalledOnce();
+          }
+          expect(ds.at(-1)).toMatchObject({memberId:a,state:'completed',automatic:true});
+          expect(ds.at(-1)?.id).toMatch(/^group-summary:/);
+          expect(ds).toHaveLength(['parallel','chain'].includes(scenario)?4:3);
+          expect(seen).toEqual(external?['alpha','beta','alpha']:['alpha','alpha']);
+          expect(v.turns[0]?.state).toBe(['cycle','failed'].includes(scenario)?'partial':'idle');
+        }
+      }
+      expect((await s.groups.sendOwner(key,input)).id).toBe(t.id);
+      expect((await s.settle(g)).deliveries).toHaveLength(ds.length);
+    } finally { engines.delete(f.registry); await s.close(); await flow.close(); }
+  }),
+);
 
 it('routes @ by active group membership, including Bot IDs and everyone, while keeping quoted examples as text', () => withIntegrations(async f => {
   const s = await fixture(f);

@@ -38,6 +38,9 @@
 .consentDirectory code { display: block; margin-top: 6px; white-space: pre-wrap; font-size: 13px; }
 .consentChoices { display: grid; gap: 10px; }
 .consentChoices label { white-space: normal; }
+.accessLevels { display: grid; gap: 8px; }
+.accessLevels label { display: flex; align-items: center; gap: 8px; }
+.accessLevels input { margin: 0; accent-color: var(--dsw-alias-state-business-primary); }
 @media (max-width: 480px) {
   .consentDialog > :is(header, footer), .engineConsent { padding-inline: 16px; }
   .consentDialog > header h2 { font-size: 17px; }

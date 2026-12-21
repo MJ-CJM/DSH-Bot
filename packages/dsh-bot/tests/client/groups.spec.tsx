@@ -29,7 +29,11 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     data.group = { ...data.group, revision: data.group.revision + 1, replyMode: input.replyMode ?? undefined };
     return { ok: true, value: data.group };
   });
-  const remote = { setReplyMode, view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
+  const revokeEngineAccess = vi.fn<GroupMethods['revokeEngineAccess']>(async (_group, scope) => {
+    data.engines = data.engines?.map(r => r.scope === scope ? { ...r, scope: 'c'.repeat(64), access: undefined } : r);
+    return { ok: true, value: true };
+  });
+  const remote = { revokeEngineAccess, setReplyMode, view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
   ctx.provide('remote.dshBot.groups', remote);
   const actions = createGroupActions(ctx, {}), element = document.createElement('div'); document.body.append(element);
   let root = createRoot(element); const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
@@ -38,7 +42,7 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
     await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy()); };
   await render();
-  return { element, actions, send, cancel, markRead, inspectEngine, setReplyMode, t, data,
+  return { element, actions, send, cancel, markRead, inspectEngine, revokeEngineAccess, setReplyMode, t, data,
     async remount() { await act(async () => root.unmount()); root = createRoot(element); await render(); },
     async refresh() { await act(async () => { for (const listener of [] as Array<() => void>) listener(); await actions.catalog.refresh(); }); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); },
@@ -97,7 +101,7 @@ describe('workspace group composer and management', () => {
       expect(f.send).not.toHaveBeenCalled();
     } finally { await f.close(); }
   });
-  it('sends the default to the Host without manufacturing a mention or offering project writes', async () => {
+  it('keeps a legacy Host default read-only without manufacturing a mention', async () => {
     const f = await composer();
     try {
       const mode = { kind: 'member' as const, memberId: 'member:beta' };
@@ -113,6 +117,165 @@ describe('workspace group composer and management', () => {
       await click(button(document, f.t('groupCode.sendRead')));
       expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: 'Check this', memberIds: [], expectedReplyMode: mode,
         engines: [{ memberId: 'member:beta', write: false }] });
+    } finally { await f.close(); }
+  });
+  it.each(['en', 'zh'] as const)('%s offers scoped access for the saved responder and revokes without sending a message', async language => {
+    const f = await composer(language);
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64);
+      const mode = { kind: 'member' as const, memberId };
+      const route = { memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true as const };
+      f.data.group.replyMode = mode;
+      f.data.engines = [route];
+      await f.remount();
+      const send = async (text: string) => {
+        await fill(field(f.element, f.t('groups.message')), text);
+        await click(button(f.element, f.t('groups.send')));
+      };
+      await send('Read this');
+      const dialog = required(document.querySelector<HTMLElement>('[data-group-engine-consent]'));
+      expect(field(dialog, f.t('groupCode.readOnly'))).toMatchObject({ checked: true });
+      await click(field(dialog, f.t('groupCode.writeOnce')));
+      await click(field(dialog, f.t('groupCode.writeAlways')));
+      expect(field(dialog, f.t('groupCode.writeOnce'))).toMatchObject({ checked: false });
+      await click(field(dialog, f.t('groupCode.instructions')));
+      await click(button(document, f.t('groupCode.saveSend')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ expectedReplyMode: mode, memberIds: [],
+        engines: [{ memberId, instructions: true, defaultTarget: true, write: true, remember: true }] });
+      const access = { proof: 'd'.repeat(64), write: true, instructions: true };
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64), access }];
+      await f.remount();
+      await send('Edit this');
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      expect(document.querySelector('[data-group-engine-consent]')).toBeNull();
+      expect(f.send.mock.calls[1]?.[1].engines).toEqual([{ memberId, instructions: true, defaultTarget: true, write: true, scope: access.proof }]);
+      await fill(field(f.element, f.t('groups.message')), '');
+      await click(button(f.element, f.t('groupCode.revokeWrite', { engine: 'Codex' })));
+      expect(f.revokeEngineAccess.mock.calls[0]?.[1]).toBe('b'.repeat(64));
+      expect(f.send).toHaveBeenCalledTimes(2);
+      await send('After revoke');
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(field(document, f.t('groupCode.writeAlways'))).toMatchObject({ checked: false });
+    } finally { await f.close(); }
+  });
+  it.each([
+    ['antigravity', 'engine.antigravityGroupUnavailable'],
+    ['acp', 'acp.groupUnavailable'],
+    ['codex', 'groupCode.unsupported'],
+  ] as const)('keeps handoff visible while %s is unavailable and requires fresh consent after refresh', async (engine, issue) => {
+    const f = await composer('zh');
+    try {
+      const mode = { kind: 'member' as const, memberId: 'member:beta' };
+      const primary = engine === 'acp' ? [] : [{ memberId: mode.memberId, scope: 'a'.repeat(64),
+        directory: '/project', inherited: true, writable: true }];
+      const peer = { memberId: 'member:alpha', engine, directory: '/project', inherited: true, writable: false };
+      f.data.group.replyMode = mode;
+      f.data.engines = [...primary, { ...peer, scope: '' }];
+      await f.remount();
+      const text = '请安排同伴核对文档';
+      await fill(field(f.element, f.t('groups.message')), text);
+      const handoff = () => click(button(f.element, f.t('groupCode.handoff')));
+      await handoff();
+      expect(f.element.textContent).toContain(f.t(issue));
+      expect(field(f.element, f.t('groups.message')).value).toBe(text);
+      expect(document.querySelector('[data-group-engine-consent]')).toBeNull();
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+
+      const scope = 'b'.repeat(64);
+      f.data.engines = [...primary, { ...peer, scope }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      await handoff();
+      expect(f.element.textContent).not.toContain(f.t(issue));
+      expect(f.inspectEngine.mock.calls.map(([, value]) => value)).toEqual([...primary.map(r => r.scope), scope]);
+      expect(f.send).not.toHaveBeenCalled();
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text, expectedReplyMode: mode, engines: [
+        ...primary.map(r => ({ memberId: r.memberId, write: false })),
+        { memberId: peer.memberId, engine, delegate: true, write: false, scope: 'f'.repeat(64) },
+      ] });
+    } finally { await f.close(); }
+  });
+  it('only offers scoped peers when another inherited engine is unavailable', async () => {
+    const unavailable = bot({ id: 'gamma', name: 'Offline peer' });
+    const f = await composer('en', true, [...bots, unavailable]);
+    try {
+      f.data.members.push({ ...required(f.data.members[0]), id: 'member:gamma', order: 2,
+        bot: { botId: unavailable.id, botCreatedAt: unavailable.createdAt } });
+      f.data.group.replyMode = { kind: 'member', memberId: 'member:beta' };
+      const peer = { memberId: 'member:alpha', scope: 'b'.repeat(64), directory: '/project', inherited: true, writable: false };
+      f.data.engines = [peer, { ...peer, memberId: 'member:gamma', engine: 'antigravity', scope: '' }];
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Ask a teammate to check.');
+      await click(button(f.element, f.t('groupCode.handoff')));
+      expect(f.inspectEngine.mock.calls.map(([, scope]) => scope)).toEqual([peer.scope]);
+      expect(required(document.querySelector('[data-group-engine-consent]')).textContent).not.toContain(unavailable.name);
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1].engines).toMatchObject([{ memberId: peer.memberId, delegate: true, write: false }]);
+    } finally { await f.close(); }
+  });
+  it('requests separate read-only engine delegation without carrying a saved write into a team', async () => {
+    const f = await composer();
+    try {
+      const route = { memberId: 'member:beta', scope: 'a'.repeat(64), directory: '/project', inherited: true, writable: true,
+        rememberable: true as const, access: { proof: 'd'.repeat(64), write: true, instructions: true } };
+      f.data.group.replyMode = { kind: 'member', memberId: route.memberId };
+      f.data.engines = [route, { memberId: 'member:alpha', scope: 'b'.repeat(64), directory: '/project',
+        inherited: true, writable: false, engine: 'antigravity' }];
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Ask alpha to check.');
+      await click(button(f.element, f.t('groupCode.handoff')));
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(f.send).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-group-engine-consent]')?.textContent).toContain(f.t('groupCode.handoffHint'));
+      await click(field(document, 'Same name'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      await click(field(document, 'Same name'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      const grants = f.send.mock.calls[0]?.[1].engines;
+      expect(grants).toMatchObject([{ memberId: route.memberId, write: false },
+        { memberId:'member:alpha', engine:'antigravity', delegate:true, write:false }]);
+      expect(grants?.[0]?.delegate).toBeUndefined();
+      expect(grants?.[0]?.scope).not.toBe(route.access.proof);
+    } finally { await f.close(); }
+  });
+  it('retries the original request after remembering access rotates the proof and the response is lost', async () => {
+    const f = await composer();
+    try {
+      const memberId = 'member:beta', text = 'Append one line';
+      const route = { memberId, scope: 'a'.repeat(64), directory: '/project', inherited: true, writable: true, rememberable: true as const };
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [route];
+      await f.remount();
+      const send = () => click(button(f.element, f.t('groups.send')));
+      await fill(field(f.element, f.t('groups.message')), text);
+      await send();
+      await click(field(document, f.t('groupCode.writeAlways')));
+      await click(button(document, f.t('groupCode.saveSend')));
+      const original = required(f.send.mock.calls[0])[1];
+      expect(original.engines).toMatchObject([{ memberId, write: true, remember: true }]);
+      expect(f.element.textContent).toContain(f.t('groups.export.sendFailed'));
+
+      const access = { proof: 'd'.repeat(64), write: true, instructions: false };
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64), access }];
+      f.data.turns.push({
+        id: 'turn:saved', group: { groupId: f.data.group.id, groupCreatedAt: 1 }, operationId: original.operationId,
+        requestDigest: 'hash', inputMessageId: 'msg:saved', createdAt: 1, updatedAt: 1, revision: 1,
+        schemaVersion: 1, membershipRevision: 1, orderedMemberIds: [memberId], mode: 'natural',
+        contextThroughSeq: -1, state: 'completed',
+      });
+      await f.remount();
+      f.send.mockResolvedValueOnce({ ok: true, value: required(f.data.turns[0]) });
+      await send();
+      expect(f.send.mock.calls[1]?.[1]).toEqual(original);
+      expect(field(f.element, f.t('groups.message')).value).toBe('');
+      await fill(field(f.element, f.t('groups.message')), text);
+      await send();
+      const next = required(f.send.mock.calls[2])[1];
+      expect(next.operationId).not.toBe(original.operationId);
+      expect(next.engines).toMatchObject([{ memberId, scope: access.proof, write: true }]);
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
     } finally { await f.close(); }
   });
   it('requires new read-only consent for every supervised team turn', async()=>{

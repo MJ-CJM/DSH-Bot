@@ -67,6 +67,11 @@ export const groupsDomain = defineDomain({
   version: 1,
   tables: {
     groups: domainTable(groupRecordSchema),
+    // Rotating the ID also invalidates receipts issued before a revocation.
+    engine_access: domainTable(z.strictObject({
+      group: groupKeySchema, id: z.uuid(),
+      grant: z.strictObject({ binding: z.string().length(64), write: z.boolean(), instructions: z.boolean() }).optional(),
+    })),
     // Intent precedes multi-table membership writes; unknown intents are never replayed.
     member_edits: domainTable(z.strictObject({
       group: groupKeySchema, operationId: resourceId, requestDigest: z.string().length(64),
