@@ -51,7 +51,9 @@ export function deriveBook(saved: TaskBook, turns: GroupTurn[], messages: GroupM
     const msg = input.get(t.inputMessageId);
     if (!msg) continue;
     let row = prior.get(t.id);
-    if (!row || !originals.has(row.root)) {
+    if (!row && t.discussion) {
+      row = { turnId:t.id, root:t.id, number:++number, kind:'new', source:'rule' };
+    } else if (!row || !originals.has(row.root)) {
       const text = msg.text.trim();
       const reply = (t.replyTo || msg.replyTo) && input.get(t.replyTo ?? msg.replyTo ?? '');
       const via = reply && known.get(reply.turnId);

@@ -1,6 +1,7 @@
 import type { StepSpec } from '../../shared/task-plan.js';
-import { checkLaunch, addSteps, advancePlan, commitSteps, refreshPlan, scopedProgress, stepHash, validateSteps } from './task-plan.js';
-import { canCoordinate, live, needsAttention, nextReview, supervised } from './supervision.js';
+import { discussionComplete } from '../../shared/discussion-progress.js';
+import { checkLaunch, addSteps, advancePlan, commitSteps, planContext, refreshPlan, reservedSteps, scopedProgress, stepHash, validateSteps } from './task-plan.js';
+import { canCoordinate, live, needsAttention, nextReview, remaining, supervised } from './supervision.js';
 import { guestActivity } from './guest-activity.js';
 import { markRelay, readRelayAnswer, assertRelayMember } from './relay-answer.js';
 import { bindRelayPrompt } from './cleanup-admission.js';
@@ -80,7 +81,8 @@ export class ConcurrentGroups {
         if (tasks.every(s=>plan.latest.get(s.key)?.hash===stepHash(s) && !s.replaces))
           return {status:'duplicate',steps:scopedProgress(plan,d.memberId,true)};
         validateSteps(plan.history,tasks,new Set(members.filter(m=>m.id!==d.memberId && !t.stoppedMemberIds?.includes(m.id)).map(m=>m.id)));
-        if (this.state.deliveries(t.id).filter(r=>r.automatic).length+tasks.length+tasks.filter(s=>s.independent).length+1>(t.continuationAllowance??0))
+        const required = reservedSteps(t, plan.latest, tasks) + tasks.length + tasks.filter(s => s.independent).length + 1;
+        if (remaining(t, this.state.deliveries(t.id)) < required)
           throw new OperationError('budget-exhausted');
       }
       const root = need(this.state.roots.get(g.id)), bot = await this.state.bot(d.bot),
@@ -107,7 +109,7 @@ export class ConcurrentGroups {
           if (same.some(row => all.some(m => m.id === row.triggerMessageId && m.text.trim() === input.text.trim())))
             throw new OperationError('conflict');
         }
-        if (assigned.length + requested.length + 1 > (t.continuationAllowance ?? 0)) throw new OperationError('budget-exhausted');
+        if (remaining(t, assigned) < requested.length + 1) throw new OperationError('budget-exhausted');
       }
       // Reject an unapproved engine before writing a public request or starting
       // any sibling. An approval failure is not an uncertain native append.
@@ -215,14 +217,15 @@ export class ConcurrentGroups {
             const current = need(this.state.table('turns').get(id));
             const leader = current.leaderMemberId, rows = this.state.deliveries(id);
             if (!leader || this.state.stopped || this.state.cancelledTurns.has(id)) return;
-            const failed = nextReview(current, rows, true);
+            const reserved = this.state.taskRecords ? reservedSteps(current, planContext(this.state, current).latest) : 0;
+            const failed = nextReview(current, rows, true, undefined, reserved);
             if (failed && !this.state.table('deliveries').get(failed)) {
               await this.runner.enqueue(current, leader, current.inputMessageId, failed);
               return;
             }
             for (const deliveryId of overdue) {
               overdue.delete(deliveryId);
-              const key = nextReview(current, rows, true, deliveryId);
+              const key = nextReview(current, rows, true, deliveryId, reserved);
               if (key && !this.state.table('deliveries').get(key)) {
                 await this.runner.enqueue(current, leader, current.inputMessageId, key, undefined, digest(deliveryId));
                 break;
@@ -255,7 +258,8 @@ export class ConcurrentGroups {
             const outcome = settledConcurrentState(rows, this.state.stopped || this.state.cancelledTurns.has(id));
             const plan=this.state.taskRecords && supervised(this.state,t) ? await refreshPlan(this.state,t) : undefined;
             const held=plan && [...plan.latest.values()].some(s=>s.turnId===id && s.state!=='submitted');
-            const state = outcome==='idle' && (held || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
+            const missingVerdict = t.discussion && !discussionComplete(t, rows);
+            const state = outcome==='idle' && (missingVerdict || held || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
             await this.state.putTurn({ ...t, state }); return true;
           });
           if (settled) break;
@@ -299,7 +303,8 @@ export class ConcurrentGroups {
           let alarm: ReturnType<typeof setTimeout> | undefined;
           // Observe timestamps only. Never read worker text, interrupt a slow
           // execution, or infer that a pending native side effect is safe to replay.
-          if (interval && d.automatic && d.memberId !== t.leaderMemberId && supervised(this.state, t)) {
+          if (interval && d.automatic && d.memberId !== t.leaderMemberId && supervised(this.state, t) && !t.discussion &&
+              effectiveConcurrentMembers(this.state.record(t.group), this.state.registry.config.groupConcurrentMembers) > 1) {
             const check = () => {
               if (controller.signal.aborted || this.state.stopped) return;
               const row = this.state.table('deliveries').get(d.id);

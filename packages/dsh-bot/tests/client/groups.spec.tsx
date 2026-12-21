@@ -430,15 +430,87 @@ describe('workspace group composer and management', () => {
       expect(f.inspectEngine).toHaveBeenCalledOnce();
     } finally { await f.close(); }
   });
-  it('requires new read-only consent for every supervised team turn', async()=>{
+  it.each(['rotation', 'role', 'fallback', 'preference', 'mention'] as const)('keeps attachments on the selected DSH member despite an unavailable bystander (%s)', async rule => {
+    const f = await composer();
+    try {
+      const [alpha, beta] = [required(f.data.members[0]), required(f.data.members[1])];
+      const group = f.data.group;
+      group.mode = rule === 'rotation' || rule === 'preference' ? 'round-robin' : 'natural';
+      group.nextMemberId = rule === 'rotation' ? beta.id : alpha.id;
+      group.onDemand = group.mode === 'natural';
+      group.memberRoles = [{ bot: rule === 'mention' ? alpha.bot : beta.bot, role: 'proofreading' }];
+      if (rule === 'preference') group.replyMode = { kind: 'member', memberId: beta.id };
+      f.data.members.reverse();
+      f.data.engines = [{ memberId: rule === 'fallback' ? beta.id : alpha.id,
+        scope: '', inherited: true, directory: '/project', writable: false, engine: 'antigravity' }];
+      await f.remount();
+      const text = rule === 'fallback' ? 'unmatched' : rule === 'mention' ? '@beta proofreading' : 'proofreading';
+      await fill(field(f.element, f.t('groups.message')), text);
+      await act(async () => f.actions.patchDraft(group.rootSessionId, value => ({ ...value,
+        uploads: [{ id: 'a', name: 'file.txt', bytes: 3, state: 'uploaded', receiptId: 'receipt' }] })));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text, fileReceiptIds: ['receipt'], memberIds: rule === 'mention' ? [beta.id] : [] });
+      expect(f.send.mock.calls[0]?.[1].engines).toBeUndefined();
+    } finally { await f.close(); }
+  });
+  it.each(['round-robin', 'natural'] as const)('only inspects the intended external respondent in %s and keeps broadcast checks', async mode => {
+    const f = await composer();
+    try {
+      const beta = required(f.data.members[1]);
+      Object.assign(f.data.group, { mode, nextMemberId: beta.id, onDemand: mode === 'natural',
+        memberRoles: [{ bot: beta.bot, role: 'proofreading' }] });
+      f.data.engines = f.data.members.map(member => ({ memberId: member.id, inherited: true, directory: '/project',
+        scope: member.id === beta.id ? 'b'.repeat(64) : '', writable: true }));
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'proofreading');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(([, scope]) => scope)).toEqual(['b'.repeat(64)]);
+      expect(f.send).not.toHaveBeenCalled();
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ memberIds: [], engines: [{ memberId: beta.id, write: false }] });
+      if (mode === 'natural') await fill(field(f.element, f.t('groups.message')), '@everyone proofreading');
+      await click(button(f.element, f.t(mode === 'natural' ? 'groups.send' : 'groups.round')));
+      expect(f.element.textContent).toContain(f.t('groupCode.unsupported'));
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
+  it.each(['zh', 'en'] as const)('%s explains how to switch a supervised leader before inspecting an external engine', async language => {
+    const f = await composer(language);
+    try {
+      const leader = required(f.data.members[0]);
+      Object.assign(f.data.group, { leader: leader.bot, supervision: true });
+      f.data.engines = [{ memberId: leader.id, scope: 'a'.repeat(64), inherited: true, directory: '/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Coordinate this');
+      expect(f.element.querySelector('[data-group-supervision-model]')?.textContent).toBe(f.t('groups.supervisionNativeLeader'));
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      await act(async () => draft.closest('form')?.requestSubmit());
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+      expect(draft.value).toBe('Coordinate this');
+
+      f.data.engines = [];
+      f.data.group.memberModelSelections = [{ memberId: leader.id, modelSelection: { provider: 'fixture', model: 'native' } }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(f.element.querySelector('[data-group-supervision-model]')).toBeNull();
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1].text).toBe('Coordinate this');
+    } finally { await f.close(); }
+  });
+  it.each(['default', 'member', 'mentions'])('requires new read-only consent for every supervised team turn with %s replies', async rule => {
     const f=await composer();
     try {
       const leader=f.data.members[0];
       if (!leader) throw new Error('missing leader');
       Object.assign(f.data.group,{mode:'natural',leader:leader.bot,supervision:true});
+      if (rule === 'member') f.data.group.replyMode = { kind: 'member', memberId: leader.id };
+      if (rule === 'mentions') f.data.group.replyMode = { kind: 'mentions' };
       f.data.engines=[{memberId:'member:beta',scope:'b'.repeat(64),inherited:true,directory:'/workspace/project',writable:true}];
       await f.remount();
-      for (const text of ['First check','Second check']) {
+      for (const check of ['First check','Second check']) {
+        const text = rule === 'mentions' ? `@alpha ${check}` : check;
         await fill(field(f.element,f.t('groups.message')),text);
         await click(button(f.element,f.t('groups.send')));
         const dialog=document.querySelector('[data-group-engine-consent]');
@@ -448,6 +520,65 @@ describe('workspace group composer and management', () => {
         expect(f.send.mock.calls.at(-1)?.[1]).toMatchObject({text,engines:[{memberId:'member:beta',delegate:true,write:false}]});
       }
       expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+  it.each(['offline', 'upload', 'excluded'])('keeps an ordinary supervised request native when an external peer is %s', async condition => {
+    const f = await composer();
+    try {
+      const group = f.data.group;
+      Object.assign(group, { leader: required(f.data.members[0]).bot, supervision: true });
+      f.data.engines = [{ memberId: 'member:beta', scope: condition === 'offline' ? '' : 'b'.repeat(64),
+        inherited: true, directory: '/project', writable: true }];
+      await f.remount();
+      const text = 'Coordinate this';
+      await fill(field(f.element, f.t('groups.message')), text);
+      if (condition === 'upload') await act(async () => f.actions.patchDraft(group.rootSessionId, value => ({ ...value,
+        uploads: [{ id: 'a', name: 'file.txt', bytes: 3, state: 'uploaded', receiptId: 'receipt' }] })));
+      await click(button(f.element, f.t('groups.send')));
+      if (condition === 'excluded') {
+        expect(f.send).not.toHaveBeenCalled();
+        await click(field(document, 'Same name'));
+        await click(button(document, f.t('groupCode.sendRead')));
+      } else expect(f.inspectEngine).not.toHaveBeenCalled();
+      const sent = required(f.send.mock.calls[0])[1];
+      expect(sent).toMatchObject({ text, memberIds: [], fileReceiptIds: condition === 'upload' ? ['receipt'] : [] });
+      expect(sent.engines).toBeUndefined();
+    } finally { await f.close(); }
+  });
+  it.each(['default', 'mentions'])('requires every external participant in a planned discussion with %s replies', async rule => {
+    const gamma = bot({ id: 'gamma', name: 'Third member' });
+    const f = await composer('zh', true, [...bots, gamma]);
+    try {
+      const leader = required(f.data.members[0]);
+      const group = f.data.group;
+      Object.assign(group, { leader: leader.bot, supervision: true });
+      if (rule === 'mentions') group.replyMode = { kind: 'mentions' };
+      f.data.members.push({ ...leader, id: 'member:gamma', order: 2, bot: { botId: gamma.id, botCreatedAt: gamma.createdAt } });
+      const peer = { memberId: 'member:beta', scope: 'b'.repeat(64), inherited: true, directory: '/project', writable: true };
+      const offline = { ...peer, memberId: 'member:gamma', engine: 'antigravity' as const, scope: '' };
+      f.data.engines = [peer, offline];
+      await f.remount();
+      const text = rule === 'mentions' ? '@alpha 请主持两轮讨论' : '请主持两轮讨论';
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, text);
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.element.textContent).toContain(f.t('engine.antigravityGroupUnavailable'));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+      expect(draft.value).toBe(text);
+      f.data.engines = [peer, { ...offline, scope: 'c'.repeat(64) }];
+      await act(async () => f.actions.refreshRoster({ groupId: group.id, groupCreatedAt: group.createdAt }));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(([, scope]) => scope)).toEqual([peer.scope, 'c'.repeat(64)]);
+      expect(f.send).not.toHaveBeenCalled();
+      const dialog = required(document.querySelector('[data-group-engine-consent]'));
+      expect(dialog.textContent).toContain(gamma.name);
+      expect(dialog.querySelectorAll('input[type=checkbox]')).toHaveLength(1); // Instructions only.
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text, engines: [
+        { memberId: peer.memberId, delegate: true, write: false },
+        { memberId: offline.memberId, delegate: true, write: false },
+      ] });
     } finally { await f.close(); }
   });
   it('keeps the draft on a stale preference and skips engine checks for an unaddressed post', async () => {

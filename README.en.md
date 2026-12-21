@@ -157,7 +157,9 @@ Native background tasks, result review, ordinary schedules, Bot messages, and op
 
 Choose a leader under Collaboration rules in an ordinary group. Without a saved reply override, the leader handles general questions and quoted follow-ups. Explicit mentions can address individual members. The right rail tracks user messages. Task history groups related prompts, rework and retests under one task.
 
-For staged execution, add the Bot IDs of the leader **and each participating worker** to the plugin’s `selfSkillBotIds` setting. It defaults to an empty array. Enable memory and the required tools for each participant and select native DSH models in the group. These Bots no longer automatically load global or workspace skills. See each Bot’s active entries in Bots → Overview → Bot skills.
+For staged work, enable continuous supervision under Collaboration rules and choose a leader using a native DSH model. Follow the group reply rule or address the leader alone. New groups built from Town templates T02, T05, T06, T09 and T10 use the designated coordinator with supervision enabled. Existing groups keep their settings. Private skills use the separate `selfSkillBotIds` option.
+
+Start your request with “Host a 3-round debate” or “Run 3 rounds of discussion” followed by the topic. After the chair opens, other enabled members take turns in group order. Each receives the preceding speech. Three rounds with two speakers require six published speeches and one automatic ruling. The chair receives the decision task only after all speeches arrive. Pending approvals, blockers, cancellations and unknown outcomes do not count as completed speeches. Track the current speaker and next step or stop the task in the progress view. For other staged work, the leader can submit a plan with dependencies.
 
 The leader can review completed stages, failures and inactivity, then dispatch more work, request repairs or summarize. The task view distinguishes submitted work from blockers, stale versions and pending verification. See the [changelog](CHANGELOG.md) and [configuration and API notes](docs/dsh-api-notes.md).
 

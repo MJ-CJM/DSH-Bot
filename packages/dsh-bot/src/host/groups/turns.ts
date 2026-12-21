@@ -1,10 +1,11 @@
 import { engines } from './engines.js';
+import { discussionInstructions, discussionOrder } from './discussion.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
 import { isolated } from '../owned-skills/vault.js';
 import { refreshPlan } from './task-plan.js';
 import { captureTask } from './task-records.js';
 import { relayPreference } from './relay-approval.js';
-import { roleKeywords } from '../../shared/builtin-team.js';
+import { routingDescription } from '../../shared/group-auto-recipient.js';
 import { followupInput, groupInput, checkGroupDispatch } from './data-flow.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { SessionId } from '@deepseek-ai/dsh-session';
@@ -200,7 +201,7 @@ export class GroupTurns {
         // Read only public Bot metadata; a missing Bot falls through to existing admission checks.
         for (const member of memberRows) {
           const bot = await this.state.bot(member.bot).catch(() => undefined);
-          if (bot) descriptions.set(member.id, `${bot.name} ${bot.description} ${roleKeywords(bot.builtinRole).join(' ')}`);
+          if (bot) descriptions.set(member.id, routingDescription(bot));
         }
       }
       const choice = guest ? undefined : selectOnDemand(restricted || input.memoryStatusOnly ? { ...g, onDemand: false, leader: undefined } : g, memberRows, input.text,
@@ -271,6 +272,14 @@ export class GroupTurns {
         codex.set(m.id, { ...permission, ...(route.engineName ? { engineName:route.engineName } : {}), once: !route.inherited });
       }
       if (leaderMemberId && g.supervision && codex.has(leaderMemberId)) throw new OperationError('approval-denied');
+      const discussion = ordinary && leaderMemberId && g.supervision && !input.fileReceiptIds.length
+        ? discussionOrder(input.text, leaderMemberId, memberRows, this.state.registry.config.groupMaxContinuations)
+        : undefined;
+      if (discussion) {
+        if (!this.state.taskRecords) throw new OperationError('unavailable');
+        await this.state.validateMembers(memberRows.filter(m => discussion.memberIds.includes(m.id)).map(m => m.bot));
+        if ((await this.state.bot(need(g.leader))).tools.deny.includes('group_message')) throw new OperationError('approval-denied');
+      }
       const provider = this.state.ctx.subagents.getProvider('spawn');
       if (proactive) await proactive.check();
       else if (!owner && selected.length && (
@@ -322,6 +331,7 @@ export class GroupTurns {
         ...(mentionHandoff ? { mentionHandoff: true as const } : {}),
         ...(delegatedEngines.length ? { delegatedEngines } : {}),
         ...(leaderMemberId ? { leaderMemberId, supervised: g.supervision === true } : {}),
+        ...(discussion ? { discussion } : {}),
         ...(guest ? { guestQuestion: guest } : {}),
         ...(relayApproval ? { relayApprovalId: relayApproval.id } : {}),
         mode: restricted ? 'round-robin' : g.mode,
@@ -403,8 +413,12 @@ export class GroupTurns {
             undefined,
             g.playbook,
             mentionHandoff && (codex.has(m.id) || !leaderMemberId) ? 'handoff' : leaderMemberId ? 'lead' : undefined,
+            discussion && discussionInstructions(discussion, 0, false),
           );
         }
+      }
+      if (discussion) for (const m of memberRows) {
+        if (discussion.memberIds.includes(m.id)) this.runner.delegatedPermission(turn,g,m);
       }
       if (owner) {
         await verifyOwnerFollowUpChoice(this.state, key, owner.binding);

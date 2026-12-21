@@ -13,7 +13,7 @@ import { TownService } from '../src/host/town/service.js';
 import { groupCreateSchema, groupRecordSchema, type GroupMessage, type GroupView } from '../src/shared/groups.js';
 import { hasOperationCode } from '../src/shared/operation-errors.js';
 import { botCreateSchema, botSchema, type BotCreateInput, type BotRecord } from '../src/shared/schema.js';
-import { findBuiltInTownBot } from '../src/shared/town-catalog.js';
+import { findBuiltInTownBot, findBuiltInTownGroup } from '../src/shared/town-catalog.js';
 
 async function withTownService(run: (ctx: {
   service: TownService;
@@ -90,6 +90,7 @@ async function withTownService(run: (ctx: {
           rootPresetId: 'dsh-bot-group-root',
           cwd: parsed.cwd ?? root,
           mode: parsed.mode,
+          ...(parsed.leader ? { leader: parsed.leader, supervision: parsed.supervision } : {}),
           ...(parsed.onDemand !== undefined ? { onDemand: parsed.onDemand } : {}),
           ...(parsed.memberRoles ? { memberRoles: parsed.memberRoles } : {}),
           ...(parsed.townCardId ? { townCardId: parsed.townCardId } : {}),
@@ -232,6 +233,8 @@ describe('TownService & group playbook boundary', () => {
       expect(assembled.createdBots).toHaveLength(2);
       expect(bots.size).toBe(3);
       expect(assembled.group.townCardId).toBe('T04');
+      expect(assembled.group.leader).toBeUndefined();
+      expect(assembled.group.supervision).toBeUndefined();
       expect(assembled.group.mode).toBe('natural');
       expect(assembled.group.onDemand).toBe(true);
       expect(assembled.group.playbook).toContain('Company Intel');
@@ -258,9 +261,39 @@ describe('TownService & group playbook boundary', () => {
         ),
       });
       expect(assembled6.group.mode).toBe('natural');
+      expect(assembled6.group.leader).toEqual(assembled6.group.memberRoles?.[0]?.bot);
+      expect(assembled6.group.supervision).toBe(true);
       expect(assembled6.group.onDemand).toBe(true);
       expect(assembled6.createdBots.some((b) => b.id === 'fact-checker')).toBe(true);
       expect(assembled6.createdBots.every((b) => b.townCardId !== 'M08')).toBe(true);
+    });
+  });
+
+  it('binds T09 supervision to the chosen referee, preserving prior groups and custom copies', async () => {
+    await withTownService(async ({ service, groups }) => {
+      const referee = await service.installBot({ cardId: 'M01', botId: 'my-referee', language: 'zh', params: {} });
+      const leader = { botId: referee.id, botCreatedAt: referee.createdAt };
+      const input = {
+        operationId: 'review-built-in', cardId: 'T09', language: 'zh',
+        slots: [
+          { roleId: 'role-3', mode: 'reuse', bot: leader },
+          { roleId: 'role-1', mode: 'create', newBotId: 'blue-team' },
+          { roleId: 'role-2', mode: 'create', newBotId: 'red-team' },
+        ],
+      };
+      const { group } = await service.assembleGroup(input);
+      expect(group).toMatchObject({ leader, supervision: true, mode: 'natural' });
+      const previous = { ...group, leader: undefined, supervision: undefined };
+      groups.set(group.id, previous);
+      expect((await service.assembleGroup(input)).group).toEqual(previous);
+
+      const copy = await service.saveCustomGroup({ ...required(findBuiltInTownGroup('T09')), id: 'custom-review' });
+      const custom = await service.assembleGroup({
+        operationId: 'review-copy', cardId: copy.id, language: 'en',
+        slots: required(group.memberRoles).map(({ bot }, index) => ({ roleId: `role-${index + 1}`, mode: 'reuse', bot })),
+      });
+      expect(custom.group.leader).toBeUndefined();
+      expect(custom.group.supervision).toBeUndefined();
     });
   });
 

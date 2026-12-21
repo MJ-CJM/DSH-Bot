@@ -65,7 +65,7 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   const errors: unknown[] = [];
   let behavior: 'success' | 'hold' | 'partial' | 'throw' = 'success';
   const calls: { preset: string; prompt: string; signal: AbortSignal; route?: AgentOptions }[] = [];
-  let onStart: ((input: { childId: SessionId; request: { parent: Agent; agentPreset: string; agentOptions?: AgentOptions; prompt: { text: string }[] } }, index: number) => Promise<SubagentResult>) | undefined;
+  let onStart: ((input: { childId: SessionId; signal: AbortSignal; request: { parent: Agent; agentPreset: string; agentOptions?: AgentOptions; prompt: { text: string }[] } }, index: number) => Promise<SubagentResult>) | undefined;
   const priorInputs = new Map<string, { childId: SessionId; signal: AbortSignal; request: { parent: Agent; agentPreset: string; agentOptions?: AgentOptions; prompt: { text: string }[] } }>();
   const activeChildren = new Map<string, { dispose(): Promise<void> }>();
   const start = vi.fn(async (input: { childId: SessionId; signal: AbortSignal; request: { parent: Agent; agentPreset: string; agentOptions?: AgentOptions; prompt: { text: string }[] } }) => {
@@ -1166,6 +1166,77 @@ describe('per-group flexible leader routing', () => {
       const count=s.calls.length;
       await s.groups.sendOwner(key,request);
       expect(s.calls).toHaveLength(count);
+    } finally { await s.close(); for (const scope of scopes) await scope.dispose(); }
+  }));
+
+  it.each(['completed', 'blocked', 'cancelled'] as const)('isolates a new plan after a %s plan using the same member and step keys', outcome => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'reuse', name: 'Team', members: [alpha, beta],
+        mode: 'natural', leader: alpha, supervision: true, historyConfirmed: true });
+      const key = groupKey(g);
+      const to = need((await s.groups.view(key)).members.find(m => m.bot.botId === 'beta')).id;
+      const plan = [
+        { key: 'draft', to, text: 'Prepare evidence', criteria: 'source' },
+        { key: 'check', to, text: 'Check evidence', criteria: 'verdict', after: ['draft'] },
+      ];
+      for (const project of ['first', 'second']) {
+        const result = project === 'first' ? outcome : 'completed';
+        const stages: string[] = [];
+        let opening = true, summaries = 0;
+        s.setOnStart(async input => {
+          const prompt = need(input.request.prompt[0]).text;
+          const data: { question: string; history: Array<{ currentReport?: boolean; text: string }> } = JSON.parse(need(prompt.split('\n').at(-1)));
+          if (input.request.agentPreset === 'bot-beta') {
+            if (data.question.includes('[draft] Prepare evidence')) {
+              stages.push('draft');
+              if (result === 'cancelled') {
+                await new Promise<void>(resolve => input.signal.addEventListener('abort', () => resolve(), { once: true }));
+                return answer('LATE');
+              }
+              return answer(result === 'blocked' ? '[BLOCKED] Missing source' : `SOURCE_${project}`);
+            }
+            expect(data.question).toContain('[check] Check evidence');
+            expect(data.history.map(m => m.text)).toContain(`SOURCE_${project}`);
+            stages.push('check');
+            return answer(`CHECKED_${project}`);
+          }
+          if (!opening) {
+            summaries++;
+            if (result === 'completed') {
+              expect(data.history.filter(m => m.currentReport).map(m => m.text))
+                .toEqual([`SOURCE_${project}`, `CHECKED_${project}`]);
+            }
+            return answer(`FINAL_${project}`);
+          }
+          opening = false;
+          const worker = f.createAgent(input.childId); scopes.push(worker.scope);
+          worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(),
+            isSeeded: false, parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
+          Object.assign(worker.value, { inject: vi.fn() });
+          await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
+          await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
+          const receipt = await worker.agent.ctx.tools.execute({ agent: worker.agent, name: 'group_message',
+            arguments: { action: 'plan', text: JSON.stringify(plan) }, callId: ToolCallId(`plan-${project}`), signal: input.signal });
+          expect(receipt.isError, JSON.stringify(receipt)).toBe(false);
+          return answer('PRELIMINARY');
+        });
+        const turn = await s.groups.sendOwner(key, { operationId: project, expectedMembershipRevision: 1, text: `New task: ${project}` });
+        if (result === 'cancelled') {
+          await vi.waitFor(() => expect(stages).toEqual(['draft']));
+          await s.groups.cancel(key, turn.id, need((await s.groups.view(key)).turns.find(t => t.id === turn.id)).revision);
+        }
+        const view = await s.settle(g);
+        expect(stages).toEqual(result === 'completed' ? ['draft', 'check'] : ['draft']);
+        expect(summaries).toBe(result === 'cancelled' ? 0 : 1);
+        expect(view.messages.filter(m => m.turnId === turn.id && m.text === `FINAL_${project}`)).toHaveLength(result === 'completed' ? 1 : 0);
+        expect(view.messages.some(m => m.text === 'LATE' || m.text === 'PRELIMINARY')).toBe(false);
+        const row = need((await s.groups.view(key, {}, true)).taskIndex?.rows.find(r => r.turnId === turn.id));
+        expect(row.root).toBe(turn.id);
+        expect(row.plan?.map(step => step.state)).toEqual(result === 'completed' ? ['submitted', 'submitted'] : [result, result]);
+        if (result === 'completed') expect(row.plan?.[1]?.inputs).toEqual([{ key: 'draft', version: row.plan?.[0]?.version }]);
+      }
     } finally { await s.close(); for (const scope of scopes) await scope.dispose(); }
   }));
 

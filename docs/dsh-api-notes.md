@@ -146,7 +146,8 @@ DSH 0.2.1-rc.2 在 `uiSession` 上提供 `sessionStatus`。0.3.0-rc.1 将它拆�
 
 ## A2H 监督、任务记录和专属技能（2026-12-19）
 
-- `selfSkillBotIds` 默认 `[]`。自然群选定的 Leader 在名单中时，启用多阶段监督和任务计划。每名执行成员也应分别加入名单才能产生专属检索回执。若缺少放行回执，计划不会把该步骤视作已提交。来宾、自动协作、记忆专用轮次和主动跟进不会因此获得群内派发权。
+- 监督以群保存的 `supervision` 为准，普通自然群本轮只选中 Leader 时生效。专属技能 `selfSkillBotIds` 默认 `[]`，仅对启用专属技能的成员要求额外的检索放行回执。来宾、自动协作、记忆专用轮次和主动跟进不会因此获得群内派发权。
+- 多轮讨论在所有者输入时冻结 `GroupTurn.discussion` 的轮数与成员顺序。复用原生子会话、群任务计划、发布审批和停止机制。开场发布后把每次发言登记为依赖前一步的计划项，使用原问题作为任务来源。预留一次裁决，超出 `groupMaxContinuations` 拒绝接单。开场与各项发言均须正式发布，只有同一轮次的完整回执可触发裁决。旧群和旧任务无此字段时保持原有路由。未新增 DSH 服务或 Remote 接口。
 - `groupLeaderStallNoticeMs` 默认 `180000`，`0` 关闭提醒。宿主按执行事件时间检查活动，不解析成员私有正文。工作尚在运行时只发检查通知。已知失败和延迟检查分别用稳定的投递标识去重，任务停止时清理定时器。原有 `groupMaxContinuations`、并发与超时限制仍然适用。
 - 现有 `group_message` 增加首轮 `classify-task` 和受监督 Leader 的 `plan`。步骤字段见 `src/shared/task-plan.ts`。当某步要求独立证明时，普通回执只能到达 `review`。只读工具 `bot_task_status` 校验活动会话、投递、成员版本和调用者。它不接受任意任务 ID。
 - 所有者接口 `dshBot.groups/taskDetails` 与 `dshBot.groups/adjustTask` 复用群身份和版本校验。前者按需读取宿主 `sessionPersistence` 的会话头与调用回执，核对父会话和预设后统计。后者只改本地归属索引，不能通过合并或拆分授予执行权。新增的 `dsh_bot_task_records` 通过 `storageDomain` 管理，群删除时清理相应索引。

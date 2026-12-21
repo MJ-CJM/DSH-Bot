@@ -10,7 +10,9 @@ import { assertPath } from '../owned-skills/paths.js';
 import type { GroupState } from './state.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { currentBook, storeBook } from './task-records.js';
-import { supervised, unsafe } from './supervision.js';
+import { remaining, supervised, unsafe } from './supervision.js';
+import { publishedSpeech } from '../../shared/discussion-progress.js';
+import { discussionSteps } from './discussion.js';
 
 const live = (s:StepRecord)=>s.state==='queued'||s.state==='running'||s.state==='review' && !!s.verification;
 export const stepHash=(s:StepSpec)=>digest([s.to,s.text.trim(),s.criteria.trim(),[...s.after].sort(),s.file,s.independent,...(s.reviewer?[s.reviewer]:[])]);
@@ -75,11 +77,29 @@ export function validateSteps(history:StepRecord[], specs:StepSpec[], members:Se
 export function planContext(state:GroupState,t:GroupTurn) {
   const group=state.record(t.group), book=currentBook(state,group);
   const row=book.rows.find(r=>r.turnId===t.id);
-  const rows=row?book.rows.filter(x=>x.root===row.root):[];
+  // Quoted follow-ups may share the task index root, but cannot add to or
+  // revise the frozen order of an ongoing discussion.
+  const rows=row?book.rows.filter(x=>t.discussion ? x.turnId===t.id :
+    x.root===row.root && !state.table('turns').get(x.turnId)?.discussion):[];
   const history=rows.flatMap(r=>r.plan??[]).map(x=>({...x}));
   return {group,book,row,rows,history,latest:latestSteps(history)};
 }
 type Plan=ReturnType<typeof planContext>;
+
+/** Protect accepted dependencies and independent checks before they have a
+ * delivery of their own. Enqueued work already counts against remaining(). */
+export function reservedSteps(t: GroupTurn, latest: ReadonlyMap<string, StepRecord>, replacing: readonly StepSpec[] = []) {
+  let count = 0;
+  for (const step of latest.values()) {
+    if (step.turnId !== t.id || replacing.some(s => s.key === step.key)) continue;
+    const unqueued = step.state === 'ready' || step.state === 'waiting' ||
+      (step.state === 'blocked' && step.reason === 'upstream-blocked');
+    if (unqueued) count++;
+    if (step.independent && !step.verification &&
+        (unqueued || step.state === 'queued' || step.state === 'running' || step.state === 'review')) count++;
+  }
+  return count;
+}
 async function save(state:GroupState,plan:Plan) {
   const {group,book,history}=plan;
   const byTurn=new Map<string,StepRecord[]>();
@@ -96,11 +116,28 @@ export function addSteps(plan:Plan,t:GroupTurn,specs:StepSpec[],requests:string[
     const attempt=(s.replaces??0)+1;
     const step:StepRecord={key:s.key,to:s.to,turnId:t.id,after:s.after,independent:s.independent,
       ...(s.file?{file:s.file}:{}),...(s.reviewer?{reviewer:s.reviewer}:{}),automatic,request:need(requests[i]),hash:stepHash(s),attempt,
-      delivery:`work:${digest([t.group,row.root,s.key,attempt])}`,state:'waiting',inputs:[],createdAt:Date.now()};
+      delivery:`work:${digest([t.group,t.discussion ? ['discussion',t.id] : row.root,s.key,attempt])}`,state:'waiting',inputs:[],createdAt:Date.now()};
     plan.history.push(step); plan.latest.set(step.key,step);
   }
 }
 export async function commitSteps(state:GroupState,plan:Plan) {await save(state,plan);}
+
+/** Queue-owned. Only a published, unblocked opening releases the first
+ * speaker. Bind each assignment to the original input rather than synthesizing
+ * tool calls or attributing host-written messages to the chair. */
+export async function prepareDiscussion(state: GroupState, t: GroupTurn) {
+  if (!t.discussion || !supervised(state,t) || state.stopped || state.cancelledTurns.has(t.id) ||
+      t.stoppedMemberIds?.length || !['running','partial'].includes(t.state)) return;
+  const opening = state.deliveries(t.id).find(d => d.ordinal === 0 && d.memberId === t.leaderMemberId && !d.automatic);
+  if (!opening || !publishedSpeech(opening)) return;
+  const p = planContext(state,t);
+  if (p.group.archived || p.group.membershipRevision !== t.membershipRevision || p.history.length) return;
+  if (!p.row || p.row.root !== t.id) throw new OperationError('conflict');
+  const specs = discussionSteps(t.discussion);
+  validateSteps(p.history,specs,new Set(t.discussion.memberIds));
+  addSteps(p,t,specs,specs.map(() => t.inputMessageId),false);
+  await commitSteps(state,p);
+}
 
 export function boundInputs(step:StepRecord, latest:Map<string,StepRecord>) {
   const refs:StepRecord['inputs']=[];
@@ -211,12 +248,16 @@ export async function refreshPlan(state:GroupState,t:GroupTurn) {
  * before enqueue. A crash in between never grants a second execution. */
 export async function advancePlan(state:GroupState,t:GroupTurn,runner:GroupTurnRunner) {
   if (!state.taskRecords || !supervised(state,t)) return false;
+  if (t.discussion) {
+    if (t.stoppedMemberIds?.length) return false;
+    await prepareDiscussion(state,t);
+  }
   const p=await refreshPlan(state,t);
   if (!p.history.length || state.stopped || state.cancelledTurns.has(t.id) || t.state!=='running' ||
     p.group.archived || p.group.membershipRevision!==t.membershipRevision) return false;
   const rows=state.deliveries(t.id);
   if (rows.some(unsafe)) return false;
-  const slots=(t.continuationAllowance??0)-rows.filter(r=>r.automatic).length-1;
+  const slots=remaining(t,rows)-1;
   const ready=[...p.latest.values()].filter(s=>s.turnId===t.id && (
     s.state==='ready' && !state.table('deliveries').get(s.delivery) ||
     s.state==='review' && !!s.reviewer && !s.verification && !t.stoppedMemberIds?.includes(s.reviewer)));

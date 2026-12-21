@@ -5,8 +5,8 @@ import { dispatchIntro } from '../../shared/external-dispatch.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
 import type { StepSpec } from '../../shared/task-plan.js';
 import { reviewVerdict } from './supervision.js';
-import { advancePlan, checkLaunch, checkStart, planContext, refreshPlan, scopedProgress } from './task-plan.js';
-import { delayed, nextReview, remaining, reportsBlocker, reviewing, supervised, watching } from './supervision.js';
+import { advancePlan, checkLaunch, checkStart, planContext, prepareDiscussion, refreshPlan, reservedSteps, scopedProgress } from './task-plan.js';
+import { delayed, nextReview, obsoleteWatch, remaining, reportsBlocker, reviewing, supervised, watching } from './supervision.js';
 import { mayDeliver } from '../owned-skills/gate.js';
 import { isolated } from '../owned-skills/vault.js';
 import { releaseRelayAnswer, readRelayAnswer } from './relay-answer.js';
@@ -43,6 +43,8 @@ import { groupContext, groupParticipantLabel } from './routing.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
 
 import { blocks, textOf, terminal } from './model.js';
+import { discussionInstructions } from './discussion.js';
+import { completedSpeeches } from '../../shared/discussion-progress.js';
 import { memberRunFailure } from './failure.js';
 import type { GroupState, GroupRoot } from './state.js';
 import type { GroupRecord } from '../../shared/groups.js';
@@ -113,16 +115,33 @@ export class GroupTurnRunner {
         t.state === 'cancelled' || t.stoppedMemberIds?.includes(leader) ||
         rows.some(row => ['pending', 'starting', 'running', 'unknown'].includes(row.state))) return false;
     if (t.state==='partial' && supervised(this.state,t) && this.state.taskRecords) {
+      if (t.discussion) await prepareDiscussion(this.state,t);
       const plan=await refreshPlan(this.state,t);
       if ([...plan.latest.values()].some(s=>s.turnId===t.id && (s.state==='ready'||s.state==='review' && !!s.reviewer && !s.verification)) &&
           !rows.some(d=>d.reasonCode==='export-approval-required') && remaining(t,rows)>1) {
         const resumed=await this.state.putTurn({...t,state:'accepted'});
-        if (await advancePlan(this.state,{...resumed,state:'running'},this)) return true;
+        try {
+          if (await advancePlan(this.state,{...resumed,state:'running'},this)) return true;
+        } catch (error) {
+          // A late approval can race the deadline or revoked engine access.
+          // No runner owns this batch yet. Do not strand an accepted turn.
+          const failed = await this.state.putTurn({...resumed,state:'recovery_needed'});
+          for (const row of this.state.deliveries(t.id)) if (row.state === 'pending')
+            await this.state.putDelivery({...row,state:'cancelled',reasonCode:'previous-result-unknown',endedAt:Date.now()});
+          await refreshPlan(this.state,failed);
+          throw error;
+        }
         await this.state.putTurn({...resumed,state:'partial'});
       }
     }
     const assignments = rows.filter(row => row.automatic && row.memberId !== leader);
     if (!assignments.length || assignments.some(row => row.reasonCode === 'export-approval-required')) return false;
+    if (t.discussion) {
+      const total = t.discussion.rounds * t.discussion.memberIds.length;
+      if (t.stoppedMemberIds?.length || assignments.length !== total || completedSpeeches(t, rows) !== total) return false;
+      const plan = await refreshPlan(this.state,t);
+      if (plan.latest.size !== total || [...plan.latest.values()].some(s => s.turnId !== t.id || s.state !== 'submitted')) return false;
+    }
     // A final answer or attempted final handoff is never a new work frontier.
     if (rows.some(d => d.memberId === leader && d.automatic && (d.outputMessageId ||
         (reviewing(d) && !watching(d) && !assignments.some(a => a.ordinal > d.ordinal))))) return false;
@@ -274,14 +293,26 @@ export class GroupTurnRunner {
     const supervise = supervised(this.state, t);
     const requests = supervise && summary ? messages.filter(m => m.turnId === t.id && m.authorKind === 'bot' &&
       assignments.some(a => a.triggerMessageId === m.id)) : [];
-    const phase = summary
+    const opening = t.discussion && d.automatic ? this.state.deliveries(t.id).find(row => row.ordinal === 0) : undefined;
+    const chair = opening ? messages.filter(m => m.turnId === t.id && m.id === opening.outputMessageId && m.seq === opening.outputSeq) : [];
+    if (t.discussion && d.automatic && !chair.length) throw new OperationError('group-data-blocked');
+    // Keep earlier arguments from this exchange when they fit. The immediate
+    // prerequisite and the chair's motion take precedence over older context.
+    const earlier = t.discussion && ownStep ? this.state.deliveries(t.id)
+      .filter(row => row.id.startsWith('work:') && row.ordinal < d.ordinal - 1)
+      .flatMap(row => messages.filter(m => m.turnId === t.id && m.id === row.outputMessageId && m.seq === row.outputSeq)) : [];
+    if (t.discussion && summary && reports.length !== t.discussion.rounds * t.discussion.memberIds.length)
+      throw new OperationError('group-data-blocked');
+    const phase = t.discussion && ownStep
+      ? { reports: prerequisites.map(m => ({member:m.speaker?.bot.botId ?? '',state:'completed',outputId:m.id})) }
+      : summary
       ? { reports: assignments.map(row => ({ member: row.bot.botId, state: forwarded(row)
           ? row.reasonCode === 'handoff-blocked' ? 'handoff-blocked' : 'delegated' : row.state,
           ...(supervise ? { ordinal: row.ordinal, reason: delayed(d) && d.requestDigest === digest(row.id) && row.state === 'running'
             ? 'no-recent-activity' : row.reasonCode, request: row.triggerMessageId } : {}),
           outputId: reports.find(m => m.id === row.outputMessageId)?.id })),
           ...(reviewing(d) ? { supervision: { watch: watching(d), delay: delayed(d),
-            slots: Math.max(0, remaining(t, this.state.deliveries(t.id)) - 1) } } : {}) }
+            slots: Math.max(0, remaining(t, this.state.deliveries(t.id)) - 1 - (currentPlan ? reservedSteps(t, currentPlan.latest) : 0)) } } : {}) }
       : t.mentionHandoff && (d.id.startsWith('group-handoff:') || (!d.automatic && (d.codex || !t.leaderMemberId)))
         ? 'handoff' as const
       : !t.leaderMemberId ? undefined
@@ -291,13 +322,16 @@ export class GroupTurnRunner {
       bot.name,
       participantNames,
       question,
-      messages.filter((m) => m.seq <= t.contextThroughSeq),
-      [...previous, ...messages.filter(m => m.id === (d.triggerMessageId ? question.replyTo : t.replyTo)), ...requests, ...reports, ...prerequisites],
+      t.discussion && d.automatic ? [] : messages.filter((m) => m.seq <= t.contextThroughSeq),
+      [...previous, ...messages.filter(m => m.id === (d.triggerMessageId ? question.replyTo : t.replyTo)), ...requests, ...chair, ...earlier, ...reports, ...prerequisites],
       this.state.registry.config.groupContextMaxBytes,
       g.memberRoles?.find(row => row.bot.botId === bot.id && row.bot.botCreatedAt === bot.createdAt)?.role,
       t.memoryStatusOnly, relay, g.playbook, phase,
+      t.discussion && discussionInstructions(t.discussion, d.ordinal, !!summary),
+      chair[0]?.id,
     );
     if (prerequisites.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
+    if (t.discussion && reports.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
     const attachmentBlocks = [...new Map(messages.filter(m => context.messageIds.includes(m.id))
       .flatMap(m => m.attachments ?? []).map(block => [`${block.type}:${block.attachment.attachmentId}`, block])).values()] as import('@deepseek-ai/dsh-llm').ContentBlock[];
     return { context, attachmentBlocks, messageDigests };
@@ -322,6 +356,12 @@ export class GroupTurnRunner {
       ) {
         await this.state.putDelivery({ ...d, state: 'cancelled', endedAt: Date.now(),
           ...(signal.aborted ? { reasonCode: String(signal.reason) } : {}) });
+        return;
+      }
+      // A queued notice may lose its target while waiting for a member slot.
+      // Drop it before creating a child session or charging an execution.
+      if (watching(d) && obsoleteWatch(t, d, this.state.deliveries(t.id))) {
+        await this.state.putDelivery({ ...d, state: 'skipped', reasonCode: 'watch-obsolete', endedAt: Date.now() });
         return;
       }
       if (t.mentionHandoff && d.automatic && member) {
@@ -519,7 +559,7 @@ export class GroupTurnRunner {
       const guarded = !t.guestQuestion && !t.proactive && !t.ownerFollowUp && !g.supergroup &&
         this.state.registry.config && isolated(this.state.registry.config,d.bot.botId);
       const hasContent = (!guarded || mayDeliver(this.state.workers.get(childId),deliveryId)) && completedGuest && !d.skipped && !signal.aborted &&
-        (Boolean(text.trim()) || content.some((b) => b.type !== 'text'));
+        (Boolean(text.trim()) || !t.discussion && content.some((b) => b.type !== 'text'));
       const state = signal.aborted
         ? 'cancelled'
         : d.skipped && result.stopReason === 'completed'
@@ -584,7 +624,7 @@ export class GroupTurnRunner {
         ...output,
         ...(decision?{reviewVerdict:decision}:{}),
         ...(rejected ? {reasonCode:'plan-rejected'} : {}),
-        ...(state === 'completed' && output && d.automatic && d.memberId !== t.leaderMemberId &&
+        ...(state === 'completed' && output && (t.discussion || d.automatic && d.memberId !== t.leaderMemberId) &&
           supervised(this.state, t) && reportsBlocker(text) ? { reasonCode: 'member-reported-blocker' } : {}),
         stopReason: result.stopReason,
         ...(failure ? { failure } : {}),

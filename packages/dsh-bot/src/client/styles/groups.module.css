@@ -1188,6 +1188,39 @@
   margin: 4px 0;
   color: var(--dsw-alias-label-tertiary);
 }
+.discussionProgress {
+  margin-block: 6px;
+  max-width: 36rem;
+  min-width: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+.discussionProgress > div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 12px;
+}
+.discussionProgress :is(strong, [data-group-discussion-current]) {
+  color: var(--dsw-alias-label-primary);
+}
+.discussionProgress progress {
+  display: block;
+  width: 100%;
+  height: 5px;
+  margin-block: 5px;
+  border: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  appearance: none;
+  background: var(--dsw-alias-border-l3);
+}
+.discussionProgress progress::-webkit-progress-bar { background: var(--dsw-alias-border-l3); }
+.discussionProgress progress::-webkit-progress-value { background: var(--dsw-alias-state-business-primary); }
+.discussionProgress progress::-moz-progress-bar { background: var(--dsw-alias-state-business-primary); }
 .memberStatusList {
   display: flex;
   flex-wrap: wrap;

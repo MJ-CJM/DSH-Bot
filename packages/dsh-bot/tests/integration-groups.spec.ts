@@ -2672,3 +2672,87 @@ it.each([
     });
   } finally { await x.close(); }
 });
+
+it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervised', 'allow', 'reject', 'approved-blocker', 'expired'] as const)(
+  'runs a moderated discussion through actual task and delivery receipts (%s)', scenario => withIntegrations(async f => {
+    const s = await fixture(f), flow = await flowFixture();
+    try {
+      f.registry.config.groupTaskTimeoutMs = 0;
+      f.registry.config.groupMaxContinuations = scenario === 'budget' ? 6 : 7;
+      const gamma = { botId:'gamma', botCreatedAt:1 };
+      f.bots.set('gamma', { ...need(f.bots.get('beta')), id:'gamma', name:'gamma' });
+      for (const key of [alpha,beta,gamma]) flow.current.set(key.botId,key.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId:'debate', name:'Debate', mode:'natural', leader:gamma,
+        supervision:scenario !== 'unsupervised', members:[alpha,beta,gamma],historyConfirmed:true });
+      const key = groupKey(g);
+      const [a,b,c] = (await s.groups.view(key)).members.map(m=>m.id);
+      const input = { operationId:'host-debate', expectedMembershipRevision:g.membershipRevision,
+        text:scenario === 'ordinary' ? '总结一下上次三轮讨论' : '@gamma 重新开始三轮讨论，你来主持' };
+      if (scenario === 'budget') {
+        await expect(s.groups.sendOwner(key,input)).rejects.toMatchObject({code:'dsh-bot/budget-exhausted'});
+        expect(s.start).not.toHaveBeenCalled();
+        return;
+      }
+      const start = need(s.start.getMockImplementation());
+      s.start.mockImplementation(async request => {
+        if (s.calls.length === 2 && scenario === 'cancel') s.setBehavior('hold');
+        if (s.calls.length === 2 && scenario === 'quota') s.setBehavior('quota-empty');
+        const activation = await start(request);
+        if (s.calls.length === 3 && ['allow','reject','approved-blocker','expired'].includes(scenario)) {
+          await flow.flow.inherit(need(request.childId),{readers:[beta],originTrust:'candidate',sourceVersions:[],grants:[],restrictions:['no-egress']});
+        }
+        if (s.calls.length === 3 && (scenario === 'blocked' || scenario === 'approved-blocker'))
+          activation.result = Promise.resolve({output:[{type:'text',text:'[BLOCKED] no evidence'}],stopReason:'completed'});
+        return { ...activation, childId:request.childId ?? activation.childId, messageId: `accepted-${s.calls.length}` };
+      });
+      const t = await s.groups.sendOwner(key,input);
+      if (scenario === 'cancel') {
+        await vi.waitFor(()=>expect(s.calls).toHaveLength(3));
+        await s.groups.cancel(key,t.id,need(s.domain.table('turns').get(t.id)).revision);
+      }
+      await s.groups.waitForTurn(t.id);
+      if (['allow','reject','approved-blocker','expired'].includes(scenario)) {
+        const before = await s.groups.view(key);
+        const held = need(before.deliveries.at(-1));
+        expect(held.reasonCode).toBe('export-approval-required');
+        expect(s.calls).toHaveLength(3);
+        const preview = await s.groups.exportReview.review(key,held.id);
+        if (scenario === 'expired') f.registry.config.groupTaskTimeoutMs=1;
+        await s.groups.exportReview.decide(key,held.id,preview.token,scenario!=='reject');
+        await s.groups.waitForTurn(t.id);
+      }
+      const view = await s.groups.view(key);
+      const turn = need(view.turns.find(row=>row.id===t.id));
+      if (scenario === 'ordinary' || scenario === 'unsupervised') {
+        expect(turn.discussion).toBeUndefined();
+        expect(s.calls).toHaveLength(1);
+        return;
+      }
+      expect(turn.discussion).toEqual({memberIds:[a,b],rounds:3});
+      if (scenario !== 'three' && scenario !== 'allow') {
+        expect(turn.state).toBe(scenario === 'cancel' ? 'cancelled' : scenario === 'expired' ? 'recovery_needed' : 'partial');
+        expect(s.calls).toHaveLength(3);
+        expect(s.calls.some(call=>call.prompt.includes('explicit final verdict'))).toBe(false);
+        return;
+      }
+      expect(view.deliveries.map(d=>[d.memberId,d.state,d.reasonCode])).toEqual(
+        [c,a,b,a,b,a,b,c].map(id=>[id,'completed',undefined]));
+      expect(turn).toMatchObject({state:'idle',automaticExecutions:7});
+      for (let i=1;i<=6;i++) {
+        const prompt=need(s.calls[i]).prompt;
+        expect(prompt).toContain(`Round ${Math.ceil(i/2)} of 3`);
+        expect(prompt).toContain(`reply-${i}`);
+        if (i > 2) expect(prompt).toContain(`reply-${i-1}`);
+      }
+      const final = need(s.calls.at(-1)).prompt;
+      expect(final).toContain('explicit final verdict');
+      expect(final).toContain('"chairOpening":true');
+      expect(final).toContain('reply-1');
+      expect(final.match(/"currentReport":true/gu)).toHaveLength(6);
+      for (let i=2;i<=7;i++) expect(final).toContain(`reply-${i}`);
+      expect((await s.groups.sendOwner(key,input)).id).toBe(t.id);
+      expect(s.calls).toHaveLength(8);
+    } finally { await s.close(); await flow.close(); }
+  }),
+);

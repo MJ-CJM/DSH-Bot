@@ -9,6 +9,7 @@ import { groupExportReviewStatus } from '../../shared/group-export-review.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { BotAvatar } from './BotAvatar.js';
 import { GroupRelayDetails } from './RelayDetails.js';
+import { GroupDiscussionProgress } from './GroupDiscussionProgress.js';
 import { ReportIssue } from './ReportIssue.js';
 import { groupFailureCode, groupStopText } from '../group-failure.js';
 import { formatBytes } from '../format-bytes.js';
@@ -193,7 +194,7 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
   const memberBots = view.members.flatMap(member => { const bot = lookup(member.id); return bot ? [bot] : []; });
   const sourceLabel = view.group.supergroup ? t('groups.collaborationSource') : undefined;
   const executions = view.turns.filter(turn => turn.routing?.reason !== 'unmentioned');
-  const active = executions.filter(turn => ['accepted', 'running'].includes(turn.state));
+  const active = executions.filter(turn => ['accepted', 'running'].includes(turn.state) || (turn.discussion && turn.state === 'paused'));
   return <>
     {active.length > 0 && <section className={styles.working} aria-label={t('groups.working')}>
       <strong role="status">{t('groups.working')}</strong>
@@ -230,6 +231,7 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
             <span data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: turn.leaderMemberId ? new Set(deliveries.map(row => row.memberId)).size : turn.orderedMemberIds.length, state: t(exportState ?? `groups.${turn.state}`) })}</span>
             <GroupTurnAttention group={view.group} turn={turn} deliveries={deliveries} t={t} />
           </button>
+          {turn.discussion && <GroupDiscussionProgress view={view} turn={turn} bots={memberBots} t={t} />}
           {turn.memoryStatusOnly && <p role="status">{t('groups.memoryStatus.summary', groupMemoryWriteCounts(deliveries))}</p>}
           <div hidden={!open}>
             {open && actions && <GroupRelayDetails actions={actions} view={view} turn={turn} deliveries={deliveries} t={t} />}

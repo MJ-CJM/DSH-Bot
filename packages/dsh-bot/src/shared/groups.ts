@@ -174,6 +174,10 @@ export const groupTurnSchema = z.strictObject({
   routing: groupRoutingSchema.optional(),
   leaderMemberId: resourceId.optional(),
   supervised: z.boolean().optional(),
+  discussion: z.strictObject({
+    rounds: z.number().int().positive().max(32),
+    memberIds: z.array(resourceId).min(2).max(GROUP_MEMBER_LIMIT),
+  }).optional(),
   mentionHandoff: z.literal(true).optional(),
   delegatedEngines: z.array(codexPermission.extend({write:z.literal(false), engineName:z.string().max(48).optional()})).max(GROUP_MEMBER_LIMIT).optional(),
   contextThroughSeq: z.number().int(),

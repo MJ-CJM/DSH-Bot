@@ -2,6 +2,7 @@ import { required } from './fixtures/required.js';
 import { describe, expect, it } from 'vitest';
 import { botCreateSchema, botSchema, utf8Bytes } from '../src/shared/schema.js';
 import { hasCredential } from '../src/shared/secrets.js';
+import { townLeaderRole } from '../src/shared/town-leader.js';
 import {
   BUILT_IN_TOWN_BOTS,
   BUILT_IN_TOWN_GROUPS,
@@ -19,6 +20,16 @@ import {
 } from '../src/shared/town.js';
 
 describe('Bot & Group Town offline catalog', () => {
+  it('selects only the designated coordinator slots of trusted built-in teams', () => {
+    const expected = new Map([
+      ['T02', 'role-1'], ['T05', 'role-1'], ['T06', 'role-1'], ['T09', 'role-3'], ['T10', 'role-2'],
+    ]);
+    for (const card of BUILT_IN_TOWN_GROUPS) {
+      expect(townLeaderRole(card)).toBe(expected.get(card.id));
+      expect(townLeaderRole(structuredClone(card))).toBeUndefined();
+    }
+  });
+
   it('contains all 126 validated built-in cards across 10 districts without malformed artifacts', () => {
     expect(BUILT_IN_TOWN_BOTS).toHaveLength(116);
     expect(BUILT_IN_TOWN_GROUPS).toHaveLength(10);

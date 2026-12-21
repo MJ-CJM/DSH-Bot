@@ -3,6 +3,8 @@ import { builtinName } from '../../shared/builtin-team.js';
 import { isManagedInternalWorkspacePath } from '../../shared/workspace-paths.js';
 import { engineName } from '../../shared/external-dispatch.js';
 import { explicitEngineTask } from '../../shared/group-engine.js';
+import { requestedRounds } from '../../shared/discussion-progress.js';
+import { onDemandRecipient, rotationRecipient, routingDescription, routingMembers } from '../../shared/group-auto-recipient.js';
 import { GroupEngineConsent, type GroupEngineReview, type InspectedEngine } from './GroupEngineConsent.js';
 import { GroupExportQueue } from './GroupExportQueue.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
@@ -26,6 +28,7 @@ import { GroupDeleteDialog } from './GroupDeleteDialog.js';
 import { GroupMembersView, GroupOverview } from './GroupOverview.js';
 import { RosterManagement, rosterMemberName } from './RosterManagement.js';
 import { memoryOnlyIntent, singleMemoryReference } from '../../shared/group-memory-intent.js';
+import { sameBot } from '../../shared/identity.js';
 import { isGroupDelegation, matchAddressedBot, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
 import { resolveGroupMentions } from '../group-mentions.js';
 import { useCallback, useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
@@ -64,6 +67,19 @@ function unavailableEngineIssue(routes: NonNullable<GroupView['engines']>) {
   if (routes.some(route => !route.scope && route.engine === 'antigravity')) return 'engine.antigravityGroupUnavailable';
   if (routes.some(route => !route.scope && route.engine === 'acp')) return 'acp.groupUnavailable';
   return 'groupCode.unsupported';
+}
+/** Limit consent checks without pinning the selection or changing the outgoing mentions. */
+function previewAutoRecipient(view: GroupView, draft: string, bots: readonly BotRecord[]) {
+  const { group } = view;
+  if (group.mode === 'round-robin') return rotationRecipient(group, routingMembers(view.members));
+  if (group.mode !== 'natural' || !group.onDemand || group.leader) return;
+  const live = routingMembers(view.members);
+  const descriptions = new Map<string, string>();
+  for (const member of live) {
+    const bot = bots.find(candidate => candidate.id === member.bot.botId && candidate.createdAt === member.bot.botCreatedAt);
+    if (bot) descriptions.set(member.id, routingDescription(bot));
+  }
+  return onDemandRecipient(group, live, draft, descriptions).member;
 }
 const safeErrorCode = (error: unknown): string | undefined => {
   if (typeof error !== 'object' || error === null || !('code' in error) || typeof error.code !== 'string') return;
@@ -965,7 +981,7 @@ export function GroupConversation({
   ));
   const memoryConflict = Boolean(sharedDraft.followup && (sharedDraft.memoryStatusOnly || memoryIntent) ||
     sharedDraft.memoryStatusOnly && replyTo && !memoryIntent);
-  const canSend = Boolean(view && !restart && !memoryConflict && uploads.length <= GROUP_ATTACHMENT_LIMIT && !overMemberLimit && !busy && !view.group.archived && !view.reason && view.group.state === 'ready' &&
+  const draftReady = Boolean(view && !restart && !memoryConflict && uploads.length <= GROUP_ATTACHMENT_LIMIT && !overMemberLimit && !busy && !view.group.archived && !view.reason && view.group.state === 'ready' &&
     (draft.trim() || uploads.length) && uploads.every(row => row.state === 'uploaded'));
   const [modelOpen, setModelOpen] = useState(0), [permissionOpen, setPermissionOpen] = useState(0);
   const commandLauncher = useRef<() => void>();
@@ -1070,7 +1086,8 @@ export function GroupConversation({
   const recipient = addressed?.kind === 'match' && memberBots.includes(addressed.bot) ? addressed.bot : replyAuthor;
   // A quoted message supplies context to the leader under the default rule.
   // Preview the same recipient that will be asked for engine authorization.
-  const leader = ordinary && !mode && view?.group.mode === 'natural' ? view.group.leader : undefined;
+  const configuredLeader = ordinary && view?.group.mode === 'natural' ? view.group.leader : undefined;
+  const leader = !mode ? configuredLeader : undefined;
   const direct = leader && addressed?.kind !== 'match'
     ? availableMembers.find(m => m.bot.botId === leader.botId && m.bot.botCreatedAt === leader.botCreatedAt)
     : recipient && mentionTargets.find(member => member.botId === recipient.id);
@@ -1081,14 +1098,19 @@ export function GroupConversation({
   const audience = explicitIds.length ? explicitIds : mode?.kind === 'member' ? [mode.memberId] :
     mode?.kind === 'mentions' ? [] : mode?.kind === 'all' ? mentionTargets.map(m => m.id) : undefined;
   const targetIds = ordinary ? audience ?? [] : [];
+  // The Host also supervises an explicitly selected leader, regardless of the saved reply rule.
+  const supervisedTarget = !!(configuredLeader && view?.group.supervision && targetIds.length === 1 &&
+    availableMembers.some(member => member.id === targetIds[0] && sameBot(member.bot, configuredLeader)));
+  const externalLeader = supervisedTarget && view?.engines?.some(route => route.memberId === targetIds[0] && route.inherited);
+  const canSend = draftReady && !externalLeader;
   // A quoted author, implicit leader or broadcast cannot use saved write access.
   const explicitTarget = tagged.length === 1 && !/[@＠]everyone\b/iu.test(draft);
   const defaultMember = mode?.kind === 'member' && !explicitIds.length;
-  const selectedEngine = targetIds.length === 1 && (explicitTarget || defaultMember) ? view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited) : undefined;
+  const selectedEngine = !supervisedTarget && targetIds.length === 1 && (explicitTarget || defaultMember) ? view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited) : undefined;
   const handoffPeers = targetIds.length === 1
     ? (view?.engines ?? []).filter(route => route.inherited && route.memberId !== targetIds[0]) : [];
   const canHandoff = ordinary && !explicit && !uploads.length && audience?.length === 1 &&
-    view?.group.mode !== 'round-robin' && !(leader && view?.group.supervision) && handoffPeers.length > 0;
+    view?.group.mode !== 'round-robin' && !supervisedTarget && handoffPeers.length > 0;
   const pageAccess = approved.find(a => a.scope === selectedEngine?.scope);
   const canConfigure = usable && !busy && !restart && !snapshot.error && !view?.reason && !!selectedEngine?.scope;
   const recipientInfo = (route: GroupEngineReview['recipients'][number]['route'], optional = false) => {
@@ -1234,14 +1256,20 @@ export function GroupConversation({
       return;
     }
     const reference = replyTo ?? suggestedQuote;
-    const team = handoff || !!(ordinary && !round && !explicit && !guest && leader && view.group.supervision &&
-      audience?.length===1 && availableMembers.some(m=>m.id===audience[0] && m.bot.botId===leader.botId && m.bot.botCreatedAt===leader.botCreatedAt));
+    const team = handoff || (!round && !explicit && supervisedTarget);
+    // Only a counted discussion requires every peer. Other delegations are
+    // optional and the Host never accepts external delegates on uploads.
+    const discussion = team && !handoff && !uploads.length && (requestedRounds(draft) ?? 0) > 0;
+    const optionalPeer = (id: string) => team && !discussion && !audience?.includes(id);
+    const autoRecipient = ordinary && !round && !team && !audience && !explicit
+      ? previewAutoRecipient(view, draft, bots) : undefined;
     const routes = !ordinary ? [] :
       (view.engines ?? []).filter(route => {
         if (!route.inherited && !explicit) return false;
-        if (handoff && !audience?.includes(route.memberId)) return !!route.scope;
+        if (optionalPeer(route.memberId)) return !uploads.length && !!route.scope;
         if (round || team) return true;
         if (audience) return audience.includes(route.memberId);
+        if (autoRecipient) return autoRecipient.id === route.memberId;
         return view.group.mode !== 'mention';
       });
     if (routes.length && snapshot.error) { setReview(undefined); refreshScope(); return; }
@@ -1254,7 +1282,7 @@ export function GroupConversation({
         (explicit && !automaticGroup && (round || resolved.memberIds.length !== 1 || routes.length !== 1 || (routes[0]?.engine??'codex')!==explicit.executor || reference))) {
       setGuestIssue('groupCode.unsupported'); return;
     }
-    const consentKey = JSON.stringify([rootId, draft, round, team, handoff, routes, reference?.id, resolved.memberIds, view.group.replyMode]);
+    const consentKey = JSON.stringify([rootId, draft, round, team, handoff, discussion, routes, reference?.id, resolved.memberIds, view.group.replyMode]);
     const route = routes[0];
     const defaultTarget = mode?.kind === 'member' && mode.memberId === route?.memberId &&
       !explicitIds.length && !resolved.memberIds.length && !!route?.rememberable;
@@ -1264,7 +1292,7 @@ export function GroupConversation({
     const saved = single && !consent ? route?.access : undefined;
     if (consent && consent.key !== consentKey) { setReview(undefined); setGuestIssue('groupCode.unsupported'); return; }
     if (routes[0] && !consent && !saved && (team || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
-      const recipients = routes.map(r => recipientInfo(r, handoff && !audience?.includes(r.memberId)));
+      const recipients = routes.map(r => recipientInfo(r, optionalPeer(r.memberId)));
       const next: GroupEngineReview = {
         key: consentKey, team, handoff, round, once, canWrite, write: false, canRemember: single && route?.rememberable,
         recipients, directory: routes[0].directory,
@@ -1285,9 +1313,9 @@ export function GroupConversation({
     }
     const nextWrite = canWrite && !saved && !consent && approved.find(a => a.scope === route?.scope && a.write);
     const write = canWrite && !!(saved?.write ?? consent?.write ?? nextWrite);
+    const allowed = routes.filter(r => !optionalPeer(r.memberId) || !consent?.excluded?.includes(r.memberId));
     const base = {
-      ...(routes.length ? { engines: routes.filter(r => !handoff || audience?.includes(r.memberId) ||
-          !consent?.excluded?.includes(r.memberId)).map(r => ({
+      ...(allowed.length ? { engines: allowed.map(r => ({
         ...(team && !audience?.includes(r.memberId) ? { delegate: true as const } : {}), ...(r.engine ? { engine: r.engine } : {}),
         ...(defaultTarget && (saved || consent?.remember || write) ? { defaultTarget: true as const } : {}),
         ...(consent?.remember ? { remember: true as const } : {}),
@@ -1657,6 +1685,7 @@ export function GroupConversation({
           </button>}
         </>}
         {guest && !via && replyTo && <p role="status">{t('groups.guest.quoteHint', { name: guest.name })}</p>}
+        {externalLeader && <p role="alert" data-group-supervision-model="">{t('groups.supervisionNativeLeader')}</p>}
         {guestIssue && <p role="alert">{t(guestIssue)}</p>}
         {replyNotice && <p role="alert">{t(`groups.replyPicker.${replyNotice}`)}</p>}
         {Array.from(mentionAlerts, ([key, issue]) => (

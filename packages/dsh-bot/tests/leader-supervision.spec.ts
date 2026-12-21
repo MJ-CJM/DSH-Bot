@@ -1,12 +1,14 @@
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
-import { need, Serial } from '../src/host/common/operations.js';
+import { digest, need, Serial } from '../src/host/common/operations.js';
 import { groupChild, groupInput } from '../src/host/groups/data-flow.js';
 import { rememberAsset } from '../src/host/owned-skills/privacy.js';
 import { GROUP_ROOT_PRESET, type GroupRecord } from '../src/shared/groups.js';
 import { alpha, beta, flowFixture } from './deepening/managed-flow-fixture.js';
 import { expect, it } from 'vitest';
-import { canCoordinate, nextReview, remaining, reportsBlocker } from '../src/host/groups/supervision.js';
+import { canCoordinate, nextReview, obsoleteWatch, remaining, reportsBlocker } from '../src/host/groups/supervision.js';
+import { reservedSteps } from '../src/host/groups/task-plan.js';
+import type { StepRecord } from '../src/shared/task-plan.js';
 import type { GroupTurn, GroupDelivery } from '../src/shared/groups.js';
 import type { GroupState } from '../src/host/groups/state.js';
 
@@ -17,6 +19,58 @@ function delivery(id: string, state: GroupDelivery['state'], memberId = 'worker'
 const fail = delivery('failed', 'failed');
 const slow = delivery('slow', 'running', 'other');
 const done = delivery('slow', 'completed', 'other');
+
+it('protects accepted dependencies and independent checks from optional stall notices', () => {
+  const limited = { ...turn, continuationAllowance: 5 };
+  const steps = new Map(['a', 'b', 'c', 'd'].map((key, i) => [key, {
+    key, turnId: limited.id, state: i ? 'waiting' : 'running', independent: false,
+  } as StepRecord]));
+  expect(nextReview(limited, [slow], true, slow.id)).toMatch(/^group-delay:/);
+  expect(reservedSteps(limited, steps)).toBe(3);
+  expect(nextReview(limited, [slow], true, slow.id, reservedSteps(limited, steps))).toBeUndefined();
+  const worker = need(steps.get('a'));
+  worker.independent = true;
+  expect(reservedSteps(limited, steps)).toBe(4);
+  worker.state = 'review';
+  expect(reservedSteps(limited, steps)).toBe(4);
+  worker.verification = { delivery: 'verify:a', version: 'version' };
+  expect(reservedSteps(limited, steps)).toBe(3);
+  expect(reservedSteps({ ...limited, id: 'unrelated' }, steps)).toBe(0);
+});
+
+it('discards stale notifications without charging an execution or suppressing the final review', () => {
+  const id = need(nextReview(turn, [slow], true, slow.id));
+  const notice = { ...delivery(id, 'pending', 'lead'), requestDigest: digest(slow.id) };
+  expect(obsoleteWatch(turn, notice, [slow, notice])).toBe(false);
+  expect(obsoleteWatch(turn, notice, [done, notice, delivery('other', 'running')])).toBe(true);
+  const stale = { ...notice, state: 'skipped' as const, reasonCode: 'watch-obsolete' };
+  expect(remaining(turn, [done, stale])).toBe(remaining(turn, [done]));
+  expect(nextReview(turn, [done, stale], false)).toBe(nextReview(turn, [done], false));
+  expect(remaining(turn, [done, notice])).toBe(remaining(turn, [done]) - 1);
+});
+
+it('wakes for a late blocker even when its assignment predates a delay or failure watch', () => {
+  const pending = { ...delivery('peer', 'running', 'peer'), ordinal: 3 };
+  const blocked = { ...pending, state: 'completed' as const, reasonCode: 'member-reported-blocker' };
+  const delay = need(nextReview(turn, [slow, pending], true, slow.id));
+  const watch = need(nextReview(turn, [slow, pending, fail], true));
+  for (const [id, prior] of [[delay, []], [watch, [fail]]] as const) {
+    const reviewed = { ...delivery(id, 'completed', 'lead'), ordinal: 4 };
+    const rows = [slow, ...prior, reviewed, blocked];
+    const alert = nextReview(turn, rows, true);
+    expect(alert).toMatch(/^group-watch:/);
+    expect(alert).not.toBe(id);
+    expect(nextReview(turn, [...rows].reverse(), true)).toBe(alert);
+    const notified = { ...delivery(need(alert), 'completed', 'lead'), ordinal: 5 };
+    expect(nextReview(turn, [...rows, notified], true)).toBeUndefined();
+  }
+});
+
+it('does not reopen earlier failures while repairs from a settled review are running', () => {
+  const review = { ...delivery(need(nextReview(turn, [fail, done], false)), 'completed', 'lead'), ordinal: 3 };
+  const repair = { ...slow, id: 'repair', ordinal: 4 };
+  expect(nextReview(turn, [fail, done, review, repair], true)).toBeUndefined();
+});
 
 it('coalesces a failure while peers run and reviews a new frontier only after it settles', () => {
   const alert = nextReview(turn, [slow, fail], true);

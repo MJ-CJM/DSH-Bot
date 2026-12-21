@@ -16,6 +16,7 @@ import {
   turnWorkerDeliveries,
 } from '../group-turn-status.js';
 import { GroupRelayDetails } from './RelayDetails.js';
+import { GroupDiscussionProgress } from './GroupDiscussionProgress.js';
 import { GroupMemberStatistics } from './GroupStatistics.js';
 import { Button, Menu, StateDot } from '@deepseek-ai/dsh-client-ui-primitives';
 import { Fragment, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react';
@@ -170,7 +171,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
     {active && onStopTurn !== null && <button type="button" className={styles.stopTurn} disabled={disabled} onClick={() => {
       void perform(async () => onStopTurn ? onStopTurn() : stopDisplayedTurn(actions, view, turn));
     }}>{t('execution.stopTurn')}</button>}
-    {progress && <span className={styles.executionMeta} data-group-reply-progress="">
+    {turn.discussion ? <GroupDiscussionProgress view={view} turn={turn} bots={botRecords} t={t} /> : progress && <span className={styles.executionMeta} data-group-reply-progress="">
       {t('execution.replyProgress', { replied: progress.replied, total: progress.total })}
     </span>}
     {failed && <p role="alert">{t('groups.conflict')}</p>}
