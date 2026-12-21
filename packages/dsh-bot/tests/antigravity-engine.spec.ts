@@ -13,6 +13,7 @@ import * as programs from '../src/host/external-dispatch/local-program.js';
 import { ProductDirectory, releases } from '../src/host/external-dispatch/products.js';
 import { DispatchProviders } from '../src/host/external-dispatch/providers.js';
 import { CodexRuntimeResolver } from '../src/host/external-dispatch/runtime.js';
+import * as settings from '../src/host/external-dispatch/settings.js';
 import { engineStatusQuery } from '../src/host/external-dispatch/status-query.js';
 import { Config } from '../src/host/registry-config.js';
 import type { DshBotRegistry } from '../src/host/registry.js';
@@ -591,16 +592,29 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
     const resolver = new CodexRuntimeResolver();
     vi.spyOn(resolver, 'discover').mockResolvedValue(undefined);
     vi.spyOn(resolver, 'view').mockReturnValue({ runtimes: [], engineIssue: undefined, products: products.view().products ?? [] });
-    const dir = new AcpDirectory(
-      { get: (n: string) => (n === 'subprocess' ? {} : ctx.get(n as never)) } as unknown as Context,
-      registry,
-      resolver,
-      new AbortController().signal,
-      async () => {},
-    );
-    const listed = await dir.request({ op: 'list' });
-    expect(listed.builtins.some((b) => b.engine === 'antigravity' && b.version === '1.6.0' && b.login === 'signedIn')).toBe(true);
-    await dir.close();
+    const host = { get: (n: string) => (n === 'subprocess' ? {} : ctx.get(n as never)) } as unknown as Context;
+    const dir = new AcpDirectory(host, registry, resolver, new AbortController().signal, async () => {});
+    try {
+      // Discovering a signed-in identity alone cannot enable a local engine on an unsupported host.
+      const actual = await dir.request({ op: 'list' });
+      const supported = process.platform === 'darwin' && process.arch === 'arm64';
+      expect(actual.available).toBe(supported);
+      const identity = { engine: 'antigravity', version: '1.6.0', login: 'signedIn', status: 'identity' };
+      expect(actual.builtins.filter(b => b.engine === 'antigravity')).toEqual(supported ? [expect.objectContaining(identity)] : []);
+
+      // Exercise both directory projections on every runner without changing process.platform.
+      const env = settings.engineEnvironment(host, true);
+      const environment = vi.spyOn(settings, 'engineEnvironment');
+      environment.mockReturnValueOnce({ ...env, platform: 'darwin', arch: 'arm64', supported: true, available: true });
+      const listed = await dir.request({ op: 'list' });
+      expect(listed.builtins).toContainEqual(expect.objectContaining(identity));
+      environment.mockReturnValueOnce({ ...env, platform: 'linux', arch: 'x64', supported: false, available: false });
+      const unavailable = await dir.request({ op: 'list' });
+      expect(unavailable.available).toBe(false);
+      expect(unavailable.builtins.some(b => b.engine === 'antigravity')).toBe(false);
+    } finally {
+      await dir.close();
+    }
   });
 });
 

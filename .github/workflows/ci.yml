@@ -55,6 +55,7 @@ jobs:
         run: |
           scripts/pnpm -C packages/dsh-bot build
           scripts/pnpm -C packages/dsh-bot test tests/client tests/main-entry.spec.ts tests/third-party-notices.spec.ts
+          scripts/pnpm -C packages/dsh-bot test tests/bot-context.spec.ts tests/peer-task.spec.ts tests/engine-settings.spec.ts
           scripts/pnpm -C packages/dsh-bot test tests/proactive-coordinator-launch.spec.ts tests/proactive-state-ownership.spec.ts
           scripts/pnpm -C packages/dsh-bot typecheck
           scripts/pnpm lint
