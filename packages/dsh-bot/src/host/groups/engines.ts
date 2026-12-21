@@ -2,11 +2,12 @@ import type { EngineUsage } from '../../shared/engine-usage.js';
 import { realpathSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
-import type { GroupDelivery, GroupRecord, GroupView } from '../../shared/groups.js';
+import type { GroupDelivery, GroupRecord, GroupSetEngineAccess, GroupView } from '../../shared/groups.js';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { followsBot } from '../../shared/group-engine.js';
 import { isDirectoryChange } from '../common/working-directory-notice.js';
 import { directoryAccess } from '../common/workspace-write-root.js';
+import { isolated } from '../owned-skills/vault.js';
 import { digest, need, OperationError, Serial } from '../common/operations.js';
 import type { DshBotRegistry } from '../registry.js';
 import type { GroupState } from './state.js';
@@ -19,6 +20,9 @@ export { engineKey } from '../external-dispatch/peer.js';
 import { botPreference } from '../external-dispatch/peer.js';
 type Permission = NonNullable<GroupDelivery['codex']>;
 type Route = NonNullable<GroupView['engines']>[number];
+type BoundRoute = Route & { binding: string };
+type AccessChoice = Pick<Permission, 'write' | 'instructions'>;
+type Check = { scope: string; page?: AccessChoice & { writer?: symbol } };
 function savedProof(route: Route, permission: Pick<Permission, 'scope' | 'instructions' | 'write'>) {
   return !!route.access && route.access.proof === permission.scope &&
     route.access.instructions === permission.instructions && (!permission.write || route.access.write);
@@ -61,9 +65,19 @@ export class GroupEngines {
   }
 
   inherits(bot: BotKey) { return !!this.preference(bot); }
-  private readonly checks = new Map<string,string>();
+  private readonly checks = new Map<string, Check>();
   private checking = new Set<string>();
-  approved(scope:string, proof:string) { return !!scope && this.checks.get(proof)===scope; }
+  private issue(proof: string, check: Check) {
+    if (this.checks.size >= 256) this.checks.delete(need(this.checks.keys().next().value));
+    this.checks.set(proof, check);
+  }
+  approved(scope: string, proof: string, choice?: AccessChoice & { remember?: true; delegate?: true }, writer?: symbol) {
+    const check = this.checks.get(proof);
+    if (!scope || check?.scope !== scope) return false;
+    const page = check.page;
+    return !page || (!!choice && !choice.remember && !choice.delegate && choice.instructions === page.instructions &&
+      (!choice.write || (page.write && (!page.writer || page.writer === writer))));
+  }
   async inspect(state:GroupState, g:GroupRecord, scope:string, signal?:AbortSignal) {
     const route=this.options(state,g).find(r=>r.scope && r.scope===scope);
     if (!route) throw new OperationError('dispatch-scope');
@@ -96,8 +110,7 @@ export class GroupEngines {
         throw new OperationError('dispatch-scope');
       const files=runtime.project?.directory===directory ? thread.instructionSources : [];
       const proof=digest([this.nonce,scope,account,...files]);
-      if(this.checks.size>=256)this.checks.delete(need(this.checks.keys().next().value));
-      this.checks.set(proof,scope);
+      this.issue(proof, { scope });
       return { proof, account:thread.email, model:thread.model, source:runtime.source, version:runtime.version };
     } finally {
       if(!exited)await thread.waitForClose().catch(()=>false);
@@ -110,7 +123,7 @@ export class GroupEngines {
 
   // The stable digest remains in the Host. A saved choice confers no reusable
   // bearer token across Host restarts, directory changes or revocation.
-  private routes(state: GroupState, g: GroupRecord): (Route & { binding: string })[] {
+  private routes(state: GroupState, g: GroupRecord): BoundRoute[] {
     if (g.archived || g.supergroup || g.state !== 'ready') return [];
     const root = state.roots.get(g.id)?.agent;
     if (!root) return [];
@@ -149,52 +162,92 @@ export class GroupEngines {
           acp.program.verifiedProduct === acp.live.product && acp.live.models.includes(runtime?.model ?? '') &&
           acp.live.valid())
         : !engine || this.providers.runtime.products.supports(engine,'group');
-      // The old selection can only open a read-only review. inspect() still
-      // checks the saved account/model and issues a new proof for this Host.
+      // A previous Host selection starts read-only. Only a separate settings
+      // change can confirm the inspected account/model for this group member.
       const current = !!runtime && p?.runtimeFingerprint === runtime.generation;
       const reviewUpgrade = (!engine || engine === 'codex') && runtime?.source === 'local' &&
         !!runtime.previousHostFingerprint && p?.runtimeFingerprint === runtime.previousHostFingerprint;
       const ready=supported && this.bots.config.externalDispatch.enabled && runtime && (!inherited ||
         (p?.source===runtime.source && (current || reviewUpgrade) && !!p.accountBinding));
       const project=runtime?.project?.directory===directory?runtime.project:undefined;
-      const canWrite = inherited && current && writable && engine !== 'acp' &&
+      const reviewable = inherited && !current && reviewUpgrade && !runtime?.project;
+      const mayWrite = inherited && (current || reviewable) && writable && engine !== 'acp' &&
         !bot.tools.deny.some(k => k === 'write' || k === 'edit') &&
-        (!engine || (!!project?.editable && this.providers.runtime.products.supports(engine, 'write')));
+        (!engine || reviewable || (!!project?.editable && this.providers.runtime.products.supports(engine, 'write')));
       const binding = !ready || !inode || !kernel || kernel.blocked ||
         bot.tools.deny.some(k => ['read','subagent',`subagent_${(engine??'codex').replaceAll('-','_')}`,engine??'codex'].includes(k)) ? '' :
         digest([g.id, g.createdAt, g.rootSessionId, g.membershipRevision, g.modelRevision, g.playbook, g.memberRoles,
           m.id, m.bot, bot.updatedAt, p?.id, engine, p?.source, p?.accountBinding, p?.runtimeFingerprint,
-          runtime.generation, inherited, directory, inode, revision, writable, canWrite, kernel.epoch, kernel.policyRevision]);
+          runtime.generation, inherited, directory, inode, revision, writable, mayWrite, kernel.epoch, kernel.policyRevision,
+          ...(reviewable ? ['host-review'] : [])]);
       const saved = binding ? state.table('engine_access').get(m.id) : undefined;
       const scope = binding ? digest([this.nonce, binding, saved?.id]) : '';
       const grant = saved?.grant;
-      const rememberable = !!scope && inherited && current && !engine && !runtime?.project;
-      const access = rememberable && grant?.binding === binding && (!grant.write || canWrite)
+      const validGrant = grant?.binding === binding && (!grant.write || mayWrite);
+      const reviewed = !!scope && reviewable && (validGrant ||
+        [...this.checks.values()].some(check => check.scope === scope && check.page));
+      const canWrite = mayWrite && (current || reviewed);
+      const rememberable = !!scope && inherited && ((current && !engine && !runtime?.project) || reviewed);
+      const access = rememberable && validGrant
         ? { write: grant.write, instructions: grant.instructions, proof: digest([this.nonce, scope, 'saved', grant]) }
         : undefined;
       return { ...(engine==='acp'?{engineName:p?.engineName}:{}), ...(engine?{engine,files:project?.files,editable:project?.editable}:{}),
+        ...(scope && reviewable && !reviewed ? { hostReview: { writable: mayWrite } } : {}),
         memberId: m.id, inherited, binding, scope, directory, writable: canWrite, ...(rememberable ? { rememberable: true as const } : {}), ...(access ? { access } : {}) };
     });
   }
 
-  // Called in the group admission queue after the owner and the single target
-  // have been verified. A saved proof can never be used to mint another grant.
+  // Admission and standalone changes share the same queue and scope rotation.
+  // Only an inspection can authorize a change, never an existing access receipt.
+  async setAccess(state: GroupState, g: GroupRecord, input: GroupSetEngineAccess) {
+    const route = this.routes(state, g).find(r => r.scope === input.scope);
+    if (!route) throw new OperationError('dispatch-scope');
+    return this.changeAccess(state, g, route, input, true);
+  }
+
   async remember(state: GroupState, g: GroupRecord, permission: Permission): Promise<Permission> {
     const route = this.routes(state, g).find(r => r.memberId === permission.memberId);
-    if (!route?.rememberable || permission.engine || permission.once ||
-        !this.approved(route.scope, permission.scope) || (permission.write && !route.writable))
+    if (!route || permission.engine || permission.once) throw new OperationError('approval-denied');
+    const receipt = await this.changeAccess(state, g, route, {
+      scope: route.scope, proof: permission.scope, write: permission.write, instructions: permission.instructions, remember: true,
+    });
+    return { ...permission, scope: receipt.proof };
+  }
+
+  private async changeAccess(state: GroupState, g: GroupRecord, route: BoundRoute, input: GroupSetEngineAccess, standalone = false) {
+    const member = state.members(g).find(m => m.id === route.memberId && m.enabled && m.removedAt === undefined);
+    const account = member && this.preference(member.bot)?.accountBinding;
+    const review = standalone ? route.hostReview : undefined;
+    if ((!route.rememberable && !review) || !member || isolated(this.bots.config, member.bot.botId) || !account ||
+        !this.approved(route.scope, input.proof) || input.proof !== digest([this.nonce, route.scope, account]) ||
+        (input.write && !route.writable && !review?.writable))
       throw new OperationError('approval-denied');
     const group = { groupId: g.id, groupCreatedAt: g.createdAt };
-    const grant = { binding: route.binding, write: permission.write, instructions: permission.instructions };
-    await state.table('engine_access').put(route.memberId, { group, id: randomUUID(), grant });
+    const id = randomUUID();
+    const choice = { write: input.write, instructions: input.instructions };
+    await state.table('engine_access').put(route.memberId, {
+      group, id, ...(input.remember ? { grant: { binding: route.binding, ...choice } } : {}),
+    });
+    const scope = digest([this.nonce, route.binding, id]);
+    // Install the page receipt before publishing the route. It also records
+    // this Host's temporary review, and the member lane consumes its one write.
+    const proof = digest([this.nonce, scope, 'page', account, choice]);
+    if (!input.remember) this.issue(proof, { scope, page: choice });
     state.changed();
-    const access = this.options(state, state.record(group)).find(r => r.memberId === route.memberId)?.access;
-    if (!access) throw new OperationError('dispatch-scope');
-    return { ...permission, scope: access.proof };
+    await this.invalidate();
+    const updated = this.options(state, state.record(group)).find(r => r.memberId === route.memberId && r.scope === scope);
+    if (!updated?.rememberable || !!updated.access !== input.remember) {
+      if (!input.remember) this.checks.delete(proof);
+      throw new OperationError('dispatch-scope');
+    }
+    return { scope, proof: updated.access?.proof ?? proof };
   }
 
   async revoke(state: GroupState, g: GroupRecord, scope: string) {
-    const route = this.options(state, g).find(r => r.scope === scope && r.access);
+    // A page-only choice can come from settings or the original send dialog.
+    // Rotate its scope too, so pending work and active threads lose access.
+    const checked = [...this.checks.values()].some(check => check.scope === scope);
+    const route = this.options(state, g).find(r => r.scope === scope && r.inherited && (r.access || checked));
     if (!route) throw new OperationError('dispatch-scope');
     await state.table('engine_access').put(route.memberId, {
       group: { groupId: g.id, groupCreatedAt: g.createdAt }, id: randomUUID(),
@@ -259,14 +312,17 @@ export class GroupEngines {
         throw new OperationError('approval-denied');
       const source=preference?.source;
       const connection = need(resolveEngine(this.providers,permission.engine,source,preference?.runtimeFingerprint));
+      const writer = Symbol();
       const route = () => this.options(state,state.record({groupId:g.id,groupCreatedAt:g.createdAt}))
-        .find(r=>r.memberId===permission.memberId && r.engine===permission.engine && r.scope && (this.approved(r.scope, permission.scope) || savedProof(r, permission)) && r.inherited!==permission.once && (!permission.write || r.writable));
+        .find(r=>r.memberId===permission.memberId && r.engine===permission.engine && r.scope && (this.approved(r.scope, permission.scope, permission, writer) || savedProof(r, permission)) && r.inherited!==permission.once && (!permission.write || r.writable));
       const valid = () => {
         try {return !state.stopped && !this.shutdown.signal.aborted && !!route() &&
           resolveEngine(this.providers,permission.engine,source,preference?.runtimeFingerprint)?.generation===connection.generation;}catch{return false;}
       };
       const approved = route();
       if (!approved) throw new OperationError('approval-denied');
+      const page = this.checks.get(permission.scope)?.page;
+      if (page && permission.write) page.writer = writer;
       const {directory} = approved;
       const revision=need(this.bots.botSnapshot(bot.botId,bot.botCreatedAt)).updatedAt;
       const kernel = need(this.bots.memoryOutlets).kernel;
@@ -301,7 +357,7 @@ export class GroupEngines {
         const files=connection.project?.directory===directory ? thread.instructionSources : [];
         const checked = need(route());
         if ((!permission.once && account !== actual) ||
-            (savedProof(checked, permission) ? !!connection.project || permission.once :
+            (page || savedProof(checked, permission) ? !!connection.project || permission.once :
               digest([this.nonce, checked.scope, actual, ...files]) !== permission.scope))
           throw new OperationError('conflict');
         await thread.validate();

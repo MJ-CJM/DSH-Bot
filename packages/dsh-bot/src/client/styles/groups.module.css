@@ -1063,6 +1063,9 @@
 }
 .workspace .modelTrigger svg:last-child { color: var(--dsw-alias-label-caption); }
 .workspace .permissionChoice .modelTrigger { font-weight: 500; }
+.panel .composerFooter .engineAccess { flex: none; white-space: nowrap; padding-inline: 6px; }
+.workspace .composerFooter:has(.engineAccess) { column-gap: 6px; }
+.workspace .composerFooter:has(.engineAccess) .modelChoice + .sendActions { margin-inline-start: 4px; }
 .workspace .sendActions > :not(.sendAction) { padding: 3px 8px; font-size: 12px; }
 .workspace .composerFooter:has(.sendActions > :nth-child(2)) { flex-wrap: wrap; }
 .workspace .composer .attachAction,
@@ -1105,6 +1108,7 @@
 }
 @container group-composer (max-width: 576px) {
   .workspace .composerFooter { gap: 8px; }
+  .workspace .composerFooter:has(.engineAccess) { flex-wrap: wrap; }
   .workspace .modelChoice + .sendActions { margin-inline-start: 8px; }
 }
 @container group-composer (max-width: 476px) {

@@ -342,7 +342,7 @@ describe('built bundle contract', () => {
       const resources = [...(mode === 'missing-slot' ? [] : ['conversation.chat.turnTail']), ...(mode === 'native' ?
         ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         // The group composer's '/' menu drops its cached native command catalog on change.
-        []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity',
+        []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity', 'conversation.input.dock:dsh-bot-main-engine-route',
         'conversation.input.left:dsh-bot-conversation-workspace', 'conversation.input.left:dsh-bot-main-engine', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
         'plugins.bundle.config:dsh-botgroup',
         'remote.automation', 'remote.capabilities', 'remote.collaboration', 'remote.dshBot', 'remote.groups', 'remote.messaging', 'remote.p34', 'remote.permission', 'remote.proactive', 'remote.schedule', 'remote.subagents', 'remote.supergroup',
@@ -358,7 +358,7 @@ describe('built bundle contract', () => {
         'dshBot.collaboration/board', 'dshBot.collaboration/createTask', 'dshBot.collaboration/ensure', 'dshBot.collaboration/updateTask',
         'dshBot.connectors/applyIdle', 'dshBot.connectors/catalog', 'dshBot.connectors/importLegacy', 'dshBot.connectors/saveAssignment',
           'dshBot.connectors/saveDefinition',
-        'dshBot.groups/inspectEngine', 'dshBot.groups/revokeEngineAccess', 'dshBot.groups/setConcurrency', 'dshBot.groups/setReplyMode', 'dshBot.groups/setWorkingDirectory', 'dshBot.groups/taskDetails', 'dshBot.groups/adjustTask',
+        'dshBot.groups/inspectEngine', 'dshBot.groups/revokeEngineAccess', 'dshBot.groups/setEngineAccess', 'dshBot.groups/setConcurrency', 'dshBot.groups/setReplyMode', 'dshBot.groups/setWorkingDirectory', 'dshBot.groups/taskDetails', 'dshBot.groups/adjustTask',
         'dshBot.groups/getExportApprovalSettings', 'dshBot.groups/setExportApproval',
         'dshBot.groups/getRelayDetails', 'dshBot.groups/reviewExport', 'dshBot.groups/decideExport', 'dshBot.groups/discardExport', 'dshBot.groups/closeStaleExports', 'dshBot.groups/revokeExport', 'dshBot.groups/revokeRelayApproval', 'dshBot.groups/teamList', 'dshBot.groups/teamCapture', 'dshBot.groups/teamSave', 'dshBot.groups/teamRemove', 'dshBot.groups/teamPreview', 'dshBot.groups/teamApply', 'dshBot.groups/teamApplyMembers', 'dshBot.groups/editMembers', 'dshBot.groups/getMemberEditResult',
         'dshBot.groups/archive', 'dshBot.groups/cancel', 'dshBot.groups/continueTurn', 'dshBot.groups/create', 'dshBot.groups/deleteGroup', 'dshBot.groups/edit', 'dshBot.groups/list', 'dshBot.groups/markRead',
@@ -401,8 +401,8 @@ describe('built bundle contract', () => {
       expect(releases.sort()).toEqual([...resources, ...rolledBack,
         // The unified engine adds a scoped input alongside execution, unavailable mains and existing Bot composers.
         'conversation.composer', 'conversation.composer', 'conversation.composer', 'conversation.composer',
-        // Bot badge, first-chat guidance, engine controls, previous Codex history and group badge own header slots.
-        'conversation.session.header.utilities', 'conversation.session.header.utilities', 'conversation.session.header.utilities', 'conversation.session.header.utilities',
+        // Bot badge, first-chat guidance, previous Codex history and group badge own header slots.
+        'conversation.session.header.utilities', 'conversation.session.header.utilities', 'conversation.session.header.utilities',
         'sidebar.session.row.leading', 'sidebar.session.row.hover'].sort());
     } finally {
       await ctx.fiber.dispose();

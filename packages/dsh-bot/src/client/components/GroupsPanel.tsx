@@ -803,7 +803,7 @@ export function GroupConversation({
   }, [actions, catalog, groupId, groupCreatedAt, readSeq, readRevision, view?.unread]);
   const [mentionIssues, setMentionIssues] = useState<ReturnType<typeof resolveGroupMentions>['issues']>([]);
   const mentionAlerts = new Map(mentionIssues.map(issue => [`${issue.reason}:${issue.mention}`, issue]));
-  const [guestIssue, setGuestIssue] = useState<'groupCode.revokeFailed' | 'engine.antigravityGroupUnavailable' | 'acp.groupUnavailable' | 'groupCode.unsupported' | 'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
+  const [guestIssue, setGuestIssue] = useState<'groupCode.saveFailed' | 'groupCode.revokeFailed' | 'engine.antigravityGroupUnavailable' | 'acp.groupUnavailable' | 'groupCode.unsupported' | 'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
   const rootId = summary.group.rootSessionId;
   const dispatchLifetime = useRef(new AbortController());
   useEffect(() => {
@@ -1002,7 +1002,7 @@ export function GroupConversation({
     run(name) { if ((GROUP_COMMANDS as readonly string[]).includes(name)) runRef.current(name as GroupCommandName); },
   }));
   const [review, setReview] = useState<GroupEngineReview>();
-  const [approved, setApproved] = useState<{ scope: string; proof:string; instructions: boolean }[]>([]);
+  const [approved, setApproved] = useState<{ scope: string; proof: string; instructions: boolean; write?: boolean }[]>([]);
   const refreshScope = useCallback(() => {
     if (!catalog) return;
     const request = ++scopeRequest.current;
@@ -1081,28 +1081,99 @@ export function GroupConversation({
   const audience = explicitIds.length ? explicitIds : mode?.kind === 'member' ? [mode.memberId] :
     mode?.kind === 'mentions' ? [] : mode?.kind === 'all' ? mentionTargets.map(m => m.id) : undefined;
   const targetIds = ordinary ? audience ?? [] : [];
-  const selectedEngine = targetIds.length === 1 ? view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited) : undefined;
+  // A quoted author, implicit leader or broadcast cannot use saved write access.
+  const explicitTarget = tagged.length === 1 && !/[@＠]everyone\b/iu.test(draft);
+  const defaultMember = mode?.kind === 'member' && !explicitIds.length;
+  const selectedEngine = targetIds.length === 1 && (explicitTarget || defaultMember) ? view?.engines?.find(r => r.memberId === targetIds[0] && r.inherited) : undefined;
   const handoffPeers = targetIds.length === 1
     ? (view?.engines ?? []).filter(route => route.inherited && route.memberId !== targetIds[0]) : [];
   const canHandoff = ordinary && !explicit && !uploads.length && audience?.length === 1 &&
     view?.group.mode !== 'round-robin' && !(leader && view?.group.supervision) && handoffPeers.length > 0;
-  const revokeAccess = async (scope: string) => {
-    if (!view || lock.current || busy) return;
+  const pageAccess = approved.find(a => a.scope === selectedEngine?.scope);
+  const canConfigure = usable && !busy && !restart && !snapshot.error && !view?.reason && !!selectedEngine?.scope;
+  const recipientInfo = (route: GroupEngineReview['recipients'][number]['route'], optional = false) => {
+    const target = mentionTargets.find(m => m.id === route.memberId);
+    const bot = memberBots.find(b => b.id === target?.botId);
+    return { route, optional, name: target?.name ?? route.memberId, avatar: {
+      id: bot?.id ?? route.memberId, avatar: bot?.avatar, avatarColor: bot?.avatarColor, avatarVariant: bot?.avatarVariant,
+    } };
+  };
+  const openReview = (next: GroupEngineReview) => {
+    if (!view) return;
+    inspecting.current = next;
+    setReview(next);
+    void (async () => {
+      const checks: InspectedEngine[] = [];
+      for (const { route, name } of next.recipients) {
+        if (inspecting.current !== next) return;
+        try {
+          const actual = unwrapGroup(await actions.inspectEngine(groupKey(view.group), route.scope));
+          checks.push({ scope: route.scope, ...actual });
+        } catch (cause) {
+          if (inspecting.current !== next) return;
+          inspecting.current = undefined;
+          const stale = hasOperationCode(cause, 'dispatch-scope');
+          if (stale) { setApproved([]); refreshScope(); }
+          setReview(old => old === next ? { ...next, failure: name, stale } : old);
+          return;
+        }
+      }
+      if (inspecting.current !== next) return;
+      inspecting.current = undefined;
+      setReview(old => old === next ? { ...next, checks } : old);
+    })();
+  };
+  const configureAccess = () => {
+    if (!canConfigure || !selectedEngine || lock.current || review) return;
+    setGuestIssue(undefined);
+    const access = selectedEngine.access ?? pageAccess;
+    openReview({
+      settings: true, key: selectedEngine.scope, recipients: [recipientInfo(selectedEngine)],
+      directory: selectedEngine.directory, once: false, round: false,
+      canWrite: selectedEngine.hostReview?.writable ?? selectedEngine.writable,
+      canRemember: !!selectedEngine.hostReview || selectedEngine.rememberable,
+      write: !!access?.write, instructions: !!access?.instructions, remember: !!selectedEngine.access,
+    });
+  };
+  const changeAccess = async (revoke: boolean) => {
+    if (!view || !catalog || !review?.settings || !canConfigure || lock.current ||
+        !selectedEngine || review.key !== selectedEngine.scope) return;
+    const { scope, rememberable, hostReview } = selectedEngine;
+    const proof = review.checks?.find(check => check.scope === scope)?.proof;
+    if (!revoke && (!proof || review.failure)) return;
+    inspecting.current = undefined;
     lock.current = true;
     setBusy(true);
-    setGuestIssue(undefined);
+    setReview(undefined);
+    setApproved(old => old.filter(a => a.scope !== scope));
+    const choice = { instructions: review.instructions, write: review.canWrite && review.write, remember: !!review.remember };
     try {
-      unwrapGroup(await actions.remote().revokeEngineAccess(groupKey(view.group), scope));
-      setApproved(old => old.filter(a => a.scope !== scope));
+      const key = groupKey(view.group);
+      if (revoke) {
+        unwrapGroup(await actions.remote().revokeEngineAccess(key, scope));
+        await catalog.refresh();
+        if (catalog.getSnapshot().error) throw new GroupRouteUnavailable();
+      } else if (proof) {
+        const receipt = rememberable || hostReview
+          ? unwrapGroup(await actions.remote().setEngineAccess(key, { scope, proof, ...choice }))
+          : { scope, proof };
+        await catalog.refresh();
+        const fresh = catalog.getSnapshot();
+        const route = fresh.view?.engines?.find(r => r.scope === receipt.scope && r.memberId === selectedEngine.memberId);
+        if (fresh.error || !route || !!route.access !== choice.remember ||
+            (route.access && route.access.proof !== receipt.proof)) throw new GroupRouteUnavailable();
+        if (alive.current && !choice.remember) setApproved(old => [...old, { ...receipt, ...choice }]);
+      }
     } catch {
-      setGuestIssue('groupCode.revokeFailed');
+      if (alive.current) setGuestIssue(revoke ? 'groupCode.revokeFailed' : 'groupCode.saveFailed');
+      await catalog.refresh();
     } finally {
-      await catalog?.refresh();
       lock.current = false;
       if (alive.current) setBusy(false);
     }
   };
-  const submit = (round: boolean, consent?: GroupEngineReview, reopen = false, handoff = false) => {
+  const submit = (round: boolean, consent?: GroupEngineReview, handoff = false) => {
+    if (review?.settings) return;
     // Keep unavailable peers discoverable without falling back to a primary-only send.
     if (handoff && (!canHandoff || !handoffPeers.some(route => route.scope))) {
       setReview(undefined);
@@ -1190,43 +1261,16 @@ export function GroupConversation({
     const single = !team && !once && !round && routes.length === 1 && (defaultTarget ||
       (resolved.memberIds.length === 1 && resolved.memberIds[0] === route?.memberId && !/[@＠]everyone\b/iu.test(draft)));
     const canWrite = single && !!route?.writable;
-    const saved = single && !consent && !reopen ? route?.access : undefined;
+    const saved = single && !consent ? route?.access : undefined;
     if (consent && consent.key !== consentKey) { setReview(undefined); setGuestIssue('groupCode.unsupported'); return; }
-    if (routes[0] && !consent && !saved && (team || reopen || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
-      const recipients = routes.map(route => {
-        const target = mentionTargets.find(m => m.id === route.memberId);
-        const bot = memberBots.find(b => b.id === target?.botId);
-        return { route, optional: handoff && !audience?.includes(route.memberId), name: target?.name ?? route.memberId, avatar: {
-          id: bot?.id ?? route.memberId, avatar: bot?.avatar, avatarColor: bot?.avatarColor, avatarVariant: bot?.avatarVariant,
-        } };
-      });
+    if (routes[0] && !consent && !saved && (team || once || routes.some(r => !approved.some(a => a.scope === r.scope)))) {
+      const recipients = routes.map(r => recipientInfo(r, handoff && !audience?.includes(r.memberId)));
       const next: GroupEngineReview = {
         key: consentKey, team, handoff, round, once, canWrite, write: false, canRemember: single && route?.rememberable,
         recipients, directory: routes[0].directory,
         instructions: !team && !once && routes.every(r => approved.some(a => a.scope === r.scope && a.instructions)),
       };
-      inspecting.current = next;
-      setReview(next);
-      void (async () => {
-        const checks: InspectedEngine[] = [];
-        for (const { route, name } of recipients) {
-          if (inspecting.current !== next) return;
-          try {
-            const actual = unwrapGroup(await actions.inspectEngine(groupKey(view.group), route.scope));
-            checks.push({ scope: route.scope, ...actual });
-          } catch (cause) {
-            if (inspecting.current !== next) return;
-            inspecting.current = undefined;
-            const stale = hasOperationCode(cause, 'dispatch-scope');
-            if (stale) { setApproved([]); refreshScope(); }
-            setReview(old => old === next ? { ...next, failure: name, stale } : old);
-            return;
-          }
-        }
-        if (inspecting.current !== next) return;
-        inspecting.current = undefined;
-        setReview(old => old === next ? { ...next, checks } : old);
-      })();
+      openReview(next);
       return;
     }
     const grants = saved && route ? [{ scope: route.scope, proof: saved.proof }] : consent?.checks ?? approved;
@@ -1239,13 +1283,15 @@ export function GroupConversation({
         ...routes.map(r => ({ scope: r.scope, proof: proof(r.scope), instructions: consent.instructions })),
       ]);
     }
+    const nextWrite = canWrite && !saved && !consent && approved.find(a => a.scope === route?.scope && a.write);
+    const write = canWrite && !!(saved?.write ?? consent?.write ?? nextWrite);
     const base = {
       ...(routes.length ? { engines: routes.filter(r => !handoff || audience?.includes(r.memberId) ||
           !consent?.excluded?.includes(r.memberId)).map(r => ({
         ...(team && !audience?.includes(r.memberId) ? { delegate: true as const } : {}), ...(r.engine ? { engine: r.engine } : {}),
-        ...(defaultTarget && (saved || consent?.remember || consent?.write) ? { defaultTarget: true as const } : {}),
+        ...(defaultTarget && (saved || consent?.remember || write) ? { defaultTarget: true as const } : {}),
         ...(consent?.remember ? { remember: true as const } : {}),
-        memberId: r.memberId, scope: proof(r.scope), write: canWrite && !!(saved?.write ?? consent?.write),
+        memberId: r.memberId, scope: proof(r.scope), write,
         instructions: saved?.instructions ?? consent?.instructions ?? approved.find(a => a.scope === r.scope)?.instructions ?? false,
       })) } : {}),
       expectedMembershipRevision: view.group.membershipRevision,
@@ -1362,6 +1408,10 @@ export function GroupConversation({
         }
         throw cause;
       }
+      // Keep the same grant and operation id until the Host acknowledges this turn.
+      // The Host independently limits the receipt to a single write execution.
+      if (nextWrite && pending.request.engines?.some(r => r.write && r.scope === nextWrite.proof))
+        setApproved(old => old.map(a => a === nextWrite ? { ...a, write: false } : a));
       if (turnId && (round || audience?.length !== 0)) setStatisticsSent(previous => ({ turnId, followup: Boolean(pending.request.followup), sequence: (previous?.sequence ?? 0) + 1 }));
       actions.patchDraft(rootId, value => ({ ...value, mentionBindings: value.text === pending.request.text ? [] : value.mentionBindings,
         memoryReferenceId: value.text === pending.request.text ? undefined : value.memoryReferenceId,
@@ -1536,8 +1586,11 @@ export function GroupConversation({
         t={t}
       />
       </>}
-      {review && <GroupEngineConsent review={review} canSend={canSend && !snapshot.error} t={t} onChange={setReview}
-        onClose={() => { inspecting.current = undefined; setReview(undefined); }} onSend={() => submit(review.round, review, false, !!review.handoff)} />}
+      {review && <GroupEngineConsent review={review} t={t} onChange={setReview}
+        canConfirm={review.settings ? canConfigure && review.key === selectedEngine?.scope : canSend && !snapshot.error}
+        onRevoke={review.settings && (selectedEngine?.access || pageAccess) ? () => void changeAccess(true) : undefined}
+        onClose={() => { inspecting.current = undefined; setReview(undefined); }}
+        onConfirm={() => review.settings ? void changeAccess(false) : submit(review.round, review, !!review.handoff)} />}
       <form
         className={styles.composer}
         onSubmit={(e) => {
@@ -1621,16 +1674,15 @@ export function GroupConversation({
           {permissionState && permissionState.rootSessionId === rootId && <GroupPermissionControl state={permissionState} cwd={view.group.cwd} disabled={busy || view.group.archived || view.group.state !== 'ready'} openRequest={permissionOpen || undefined} t={t} />}
           {directoryControl}
           {canHandoff && <Button type="button" variant="ghost" size="sm" disabled={!canSend || !!review}
-            title={t('groupCode.handoffHint')} onClick={() => submit(false, undefined, false, true)}>
+            title={t('groupCode.handoffHint')} onClick={() => submit(false, undefined, true)}>
             {t('groupCode.handoff')}
           </Button>}
-          {selectedEngine?.access && <Button type="button" variant="ghost" size="sm"
-            title={t('groupCode.revokeHint')} disabled={busy || !!review}
-            onClick={() => void revokeAccess(selectedEngine.scope)}>
-            {t(selectedEngine.access.write ? 'groupCode.revokeWrite' : 'groupCode.revokeRead', { engine: engineName(selectedEngine) })}
-          </Button>}
-          {selectedEngine && !selectedEngine.access && approved.some(a => a.scope === selectedEngine.scope) && <Button type="button" variant="ghost" size="sm" title={t('groupCode.review')} disabled={busy}
-            onClick={() => submit(false, undefined, true)}>{t('groupCode.read', { engine: engineName(selectedEngine) })}</Button>}
+          {selectedEngine && (selectedEngine.rememberable || selectedEngine.hostReview || selectedEngine.access || pageAccess) &&
+            <Button type="button" variant="ghost" size="sm" className={`${styles.modelTrigger} ${styles.engineAccess}`} title={t('groupCode.review')}
+              disabled={!canConfigure || !!review} onClick={configureAccess}>
+              {t(selectedEngine.access?.write ? 'groupCode.edit' : pageAccess?.write ? 'groupCode.editNext' : 'groupCode.read',
+                { engine: engineName(selectedEngine) })}
+            </Button>}
           {!directoryControl && <span className={styles.keyboardHint}>{t('groups.keyboardHint')}</span>}
           {models && <GroupModelControl group={view.group} members={view.members} bots={bots} actions={actions} models={models} disabled={localBusy || sharedDraft.sending || permissionSaving || view.group.archived || view.group.state !== 'ready'} openRequest={modelOpen || undefined} onBusyChange={setModelBusy} onSaved={() => catalog.refresh()} t={t} />}
           <div className={styles.sendActions}>

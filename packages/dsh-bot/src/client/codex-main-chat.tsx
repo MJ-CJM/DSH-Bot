@@ -384,9 +384,11 @@ export function registerCodexMainChat(ctx: Context, catalog: BotCatalog, actions
     reelect = () => { const previous = remove; remove = register(); previous(); };
     return () => { reelect = () => {}; remove(); };
   }), 'dsh-bot: route the Bot composer');
-  ctx.effect(() => ctx.slots.inject('conversation.session.header.utilities', () => ctx.slots.register({
-    name: 'conversation.session.header.utilities', id: 'dsh-bot-main-engine-route',
-  }, function Route({ sessionId }: PropsRuntime<'conversation.session.header.utilities'>) {
+  // Blank sessions omit the header. The native input dock stays mounted under
+  // the composer overlay, so it can return the first draft to DSH safely.
+  ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
+    name: 'conversation.input.dock', id: 'dsh-bot-main-engine-route',
+  }, function Route({ sessionId }: PropsRuntime<'conversation.input.dock'>) {
     const { loaded } = useSyncExternalStore(catalog.observe, catalog.getSnapshot);
     const row = owner(sessionId);
     const store = row && mainChatState(actions, row.bot, sessionId), key = row && identifier(row);

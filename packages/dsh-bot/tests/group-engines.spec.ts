@@ -73,19 +73,108 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
       {memberId:'r',engine:route.engine,scope:proof,once:false,write,instructions:false},'projection','hi',state.startup.signal,async()=>published);};
     return {g,run};
   }
-  async function remember(write = true) {
+  async function inspect() {
     const { state, g, route } = options('a');
-    if (!route?.rememberable) throw Error('unavailable');
+    if (!route?.scope) throw Error('unavailable');
     inspecting = true;
-    const { proof } = await engine.inspect(state as never, g as never, route.scope);
-    inspecting = false;
-    const first = { memberId: 'r', scope: proof, once: false, write, instructions: true };
-    const permission = await engine.remember(state as never, g as never, first);
-    return { state: state as unknown as Parameters<GroupEngines['options']>[0],
-      g: g as unknown as Parameters<GroupEngines['options']>[1], permission, first };
+    try {
+      const { proof } = await engine.inspect(state as never, g as never, route.scope);
+      return { state: state as unknown as Parameters<GroupEngines['options']>[0],
+        g: g as unknown as Parameters<GroupEngines['options']>[1], scope: route.scope, proof };
+    } finally { inspecting = false; }
   }
-  return {engine,group,options,opened,closed,bot,deny,wait,opening,selection,codex,createEngine,remember,events};
+  async function remember(write = true) {
+    const { state, g, proof } = await inspect();
+    const first = { memberId: 'r', scope: proof, once: false, write, instructions: true };
+    const permission = await engine.remember(state, g, first);
+    return { state, g, permission, first };
+  }
+  return {engine,group,options,opened,closed,bot,deny,wait,opening,selection,codex,createEngine,remember,events,inspect};
 }
+
+it.each([true, false])('changes a saved grant to page access without submitting a message (write=%s)', async write => {
+  const { engine, createEngine, inspect, bot, opened } = runtime();
+  const restarted = createEngine();
+  try {
+    const { state, g, scope, proof } = await inspect();
+    const input = { scope, proof, write: true, instructions: true, remember: true };
+    const saved = await engine.setAccess(state, g, input);
+    expect(saved.scope).not.toBe(scope);
+    expect(engine.options(state, g)[0]?.access).toEqual({ write: true, instructions: true, proof: saved.proof });
+    expect(restarted.options(state, g)[0]?.access?.write).toBe(true);
+    await expect(engine.setAccess(state, g, input)).rejects.toThrow('dispatch-scope');
+    await expect(engine.setAccess(state, g, { ...input, ...saved })).rejects.toThrow('approval-denied');
+    const fresh = await inspect();
+    const page = await engine.setAccess(state, g, {
+      scope: fresh.scope, proof: fresh.proof, write, instructions: false, remember: false,
+    });
+    expect(page.scope).not.toBe(saved.scope);
+    expect(opened).toHaveLength(0);
+    expect(engine.options(state, g)[0]?.access).toBeUndefined();
+    expect(restarted.options(state, g)[0]?.access).toBeUndefined();
+    await expect(engine.setAccess(state, g, { ...input, ...page })).rejects.toThrow('approval-denied');
+    const send = (runtime: GroupEngines, scope: string, edit: boolean, instructions = false) =>
+      runtime.run(state, g, bot, { memberId: 'r', scope, once: false, write: edit, instructions },
+        'child', 'test', state.startup.signal, async () => true);
+    await expect(send(engine, saved.proof, true, true)).rejects.toThrow('approval-denied');
+    await expect(send(restarted, page.proof, false)).rejects.toThrow('approval-denied');
+    await expect(send(engine, page.proof, false, true)).rejects.toThrow('approval-denied');
+    if (write) await send(engine, page.proof, true);
+    await expect(send(engine, page.proof, true)).rejects.toThrow('approval-denied');
+    await send(engine, page.proof, false);
+    expect(opened).toHaveLength(write ? 2 : 1);
+  } finally { await engine.close(); await restarted.close(); }
+});
+
+it.each(['settings', 'send'] as const)('revokes page-only access from %s while a writer is active', async origin => {
+  let started!: () => void;
+  const ready = new Promise<void>(resolve => { started = resolve; });
+  const { engine, inspect, bot, opened } = runtime(async signal => {
+    started();
+    await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+  });
+  try {
+    const { state, g, scope, proof } = await inspect();
+    const page = origin === 'settings' ? await engine.setAccess(state, g, {
+      scope, proof, write: true, instructions: false, remember: false,
+    }) : { scope, proof };
+    const send = (write: boolean) => engine.run(state, g, bot,
+      { memberId: 'r', scope: page.proof, write, once: false, instructions: false },
+      'child', 'test', state.startup.signal, async () => true);
+    const done = Promise.allSettled([send(true), send(false)]);
+    await ready;
+    await engine.revoke(state, g, page.scope);
+    expect(engine.options(state, g)[0]?.scope).not.toBe(page.scope);
+    expect((await done).map(r => r.status)).toEqual(['rejected', 'rejected']);
+    await expect(send(false)).rejects.toThrow('approval-denied');
+    await expect(engine.revoke(state, g, page.scope)).rejects.toThrow('dispatch-scope');
+    expect(opened).toHaveLength(1);
+  } finally { await engine.close(); }
+});
+
+it('rejects changed accounts, blocked writes, wrong groups and non-Codex routes before saving', async () => {
+  const { engine, inspect, selection, deny, options } = runtime();
+  const other = runtime(undefined, 'antigravity');
+  try {
+    const { state, g, scope, proof } = await inspect();
+    const input = { scope, proof, write: true, instructions: true, remember: true };
+    const foreign = options('b');
+    await expect(engine.setAccess(foreign.state as never, foreign.g as never, input)).rejects.toThrow('dispatch-scope');
+    await expect(engine.setAccess(state, g, { ...input, proof: '0'.repeat(64) })).rejects.toThrow('approval-denied');
+    const account = selection.account;
+    selection.account = 'another';
+    await expect(engine.setAccess(state, g, input)).rejects.toThrow('dispatch-scope');
+    selection.account = account;
+    deny.push('write');
+    const limited = await inspect();
+    await expect(engine.setAccess(state, g, { ...input, scope: limited.scope, proof: limited.proof })).rejects.toThrow('approval-denied');
+    const external = await other.inspect();
+    await expect(other.engine.setAccess(external.state, external.g, {
+      ...input, scope: external.scope, proof: external.proof, write: false,
+    })).rejects.toThrow('approval-denied');
+    expect(engine.options(state, g)[0]?.access).toBeUndefined();
+  } finally { await engine.close(); await other.engine.close(); }
+});
 
 it.each([false, true])('restores an exact saved Codex grant after restart (write=%s) and rotates proofs on revoke', async write => {
   const { engine, createEngine, remember, bot, opened } = runtime();
@@ -202,6 +291,53 @@ it('requires fresh read-only group consent for the same local Codex after a Host
     selection.fingerprint='two';
     expect(options('a').route?.writable).toBe(true);
   } finally {await engine.close();}
+});
+
+it.each([true, false])('requires separate group settings to renew a local Codex selection after a Host upgrade (remember=%s)', async remember => {
+  const { engine, createEngine, inspect, options, bot, codex, remember: save, selection, deny } = runtime();
+  const restarted = createEngine();
+  try {
+    const old = await save();
+    codex.generation = 'two';
+    codex.previousHostFingerprint = 'one';
+    const { state, g, scope, proof } = await inspect();
+    const route = () => engine.options(state, g)[0];
+    expect(route()).toMatchObject({ writable: false, hostReview: { writable: true } });
+    expect(route()?.rememberable).toBeUndefined();
+    expect(route()?.access).toBeUndefined();
+    const send = (token: string) => engine.run(state, g, bot, { ...old.permission, scope: token },
+      'child', 'test', state.startup.signal, async () => true);
+    await expect(send(old.permission.scope)).rejects.toThrow('approval-denied');
+    await expect(send(proof)).rejects.toThrow('approval-denied');
+    await expect(engine.remember(state, g, { ...old.permission, scope: proof })).rejects.toThrow('approval-denied');
+    const input = { scope, proof, write: false, instructions: true, remember };
+    await expect(engine.setAccess(state, g, { ...input, proof: old.permission.scope })).rejects.toThrow('approval-denied');
+    const read = await engine.setAccess(state, g, input);
+    expect(read.scope).not.toBe(scope);
+    expect(route()?.hostReview).toBeUndefined();
+    expect(route()).toMatchObject({ writable: true, rememberable: true });
+    await expect(send(read.proof)).rejects.toThrow('approval-denied');
+    await expect(send(proof)).rejects.toThrow('approval-denied');
+    const fresh = await inspect();
+    const write = await engine.setAccess(state, g, { ...input, scope: fresh.scope, proof: fresh.proof, write: true });
+    expect(write.scope).not.toBe(read.scope);
+    expect(selection.fingerprint).toBe('one');
+    expect(options('b').route).toMatchObject({ writable: false, hostReview: { writable: true } });
+    const restored = restarted.options(state, g)[0];
+    expect(restored?.writable).toBe(remember);
+    expect(restored?.access?.write).toBe(remember ? true : undefined);
+    await send(write.proof);
+    if (!remember) await expect(send(write.proof)).rejects.toThrow('approval-denied');
+    await engine.revoke(state, g, write.scope);
+    expect(route()).toMatchObject({ writable: false, hostReview: { writable: true } });
+    expect(restarted.options(state, g)[0]?.writable).toBe(false);
+    await expect(send(write.proof)).rejects.toThrow('approval-denied');
+    deny.push('write');
+    const limited = await inspect();
+    expect(route()?.hostReview?.writable).toBe(false);
+    await expect(engine.setAccess(state, g, { ...input, scope: limited.scope, proof: limited.proof, write: true }))
+      .rejects.toThrow('approval-denied');
+  } finally { await engine.close(); await restarted.close(); }
 });
 
 it('blocks a generic ACP group route even if a provider claims support',async()=>{

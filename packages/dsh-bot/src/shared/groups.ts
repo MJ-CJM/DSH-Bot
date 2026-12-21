@@ -289,6 +289,13 @@ export const groupMemberEditResultSchema = z.strictObject({
   operationId: resourceId, status: z.enum(['saved', 'unknown', 'not-found']), group: groupRecordSchema.optional(),
 }).refine(row => row.status === 'saved' ? Boolean(row.group) : row.group === undefined);
 export type GroupMemberEditResult = z.infer<typeof groupMemberEditResultSchema>;
+export const groupEngineReceiptSchema = z.strictObject({
+  scope: z.string().length(64), proof: z.string().length(64),
+});
+export const groupSetEngineAccessSchema = groupEngineReceiptSchema.extend({
+  write: z.boolean(), instructions: z.boolean(), remember: z.boolean(),
+});
+export type GroupSetEngineAccess = z.infer<typeof groupSetEngineAccessSchema>;
 export const groupSendSchema = z.strictObject({
   expectedReplyMode: groupReplyModeSchema.optional(),
   engines: z.array(codexPermission.extend({
@@ -387,6 +394,7 @@ export const groupViewSchema = groupSummarySchema.extend({
   engines: z.array(z.strictObject({
     engine: executor.optional(), engineName: z.string().max(48).optional(), files:z.array(z.string()).optional(),editable:z.string().optional(), memberId: resourceId, scope: z.string(), inherited: z.boolean(), directory: z.string(), writable: z.boolean(),
     rememberable: z.literal(true).optional(),
+    hostReview: z.strictObject({ writable: z.boolean() }).optional(),
     access: z.strictObject({ proof: z.string().length(64), write: z.boolean(), instructions: z.boolean() }).optional(),
   })).optional(),
   taskIndex: taskBook.optional(),

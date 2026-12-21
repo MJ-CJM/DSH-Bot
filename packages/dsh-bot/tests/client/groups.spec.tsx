@@ -29,11 +29,20 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     data.group = { ...data.group, revision: data.group.revision + 1, replyMode: input.replyMode ?? undefined };
     return { ok: true, value: data.group };
   });
+  let sequence = 0;
+  const setEngineAccess = vi.fn<GroupMethods['setEngineAccess']>(async (_group, input) => {
+    const scope = String(++sequence).repeat(64), proof = 'e'.repeat(64);
+    const access = input.remember ? { proof, write: input.write, instructions: input.instructions } : undefined;
+    data.engines = data.engines?.map(r => r.scope === input.scope ? {
+      ...r, scope, access, writable: r.hostReview?.writable ?? r.writable, hostReview: undefined, rememberable: true as const,
+    } : r);
+    return { ok: true, value: { scope, proof } };
+  });
   const revokeEngineAccess = vi.fn<GroupMethods['revokeEngineAccess']>(async (_group, scope) => {
     data.engines = data.engines?.map(r => r.scope === scope ? { ...r, scope: 'c'.repeat(64), access: undefined } : r);
     return { ok: true, value: true };
   });
-  const remote = { revokeEngineAccess, setReplyMode, view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
+  const remote = { setEngineAccess, revokeEngineAccess, setReplyMode, view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
   ctx.provide('remote.dshBot.groups', remote);
   const actions = createGroupActions(ctx, {}), element = document.createElement('div'); document.body.append(element);
   let root = createRoot(element); const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
@@ -42,7 +51,7 @@ async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog 
     expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
     await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy()); };
   await render();
-  return { element, actions, send, cancel, markRead, inspectEngine, revokeEngineAccess, setReplyMode, t, data,
+  return { element, actions, send, cancel, markRead, inspectEngine, setEngineAccess, revokeEngineAccess, setReplyMode, t, data,
     async remount() { await act(async () => root.unmount()); root = createRoot(element); await render(); },
     async refresh() { await act(async () => { for (const listener of [] as Array<() => void>) listener(); await actions.catalog.refresh(); }); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); },
@@ -53,7 +62,9 @@ describe('workspace group composer and management', () => {
     const f = await composer();
     try {
       f.data.group.leader = required(f.data.members[1]).bot;
+      f.data.engines = [{ memberId: 'member:beta', scope: 'a'.repeat(64), directory: '/project', inherited: true, writable: true, rememberable: true }];
       await f.remount();
+      expect(f.element.textContent).not.toContain(f.t('groupCode.read', { engine: 'Codex' }));
       const picker = () => required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]'));
       expect(picker().textContent).toContain('beta');
       await fill(field(f.element, f.t('groups.message')), '@alpha hello');
@@ -119,6 +130,145 @@ describe('workspace group composer and management', () => {
         engines: [{ memberId: 'member:beta', write: false }] });
     } finally { await f.close(); }
   });
+  it.each(['en', 'zh'] as const)('%s configures Codex from an empty composer, persists and downgrades without sending', async language => {
+    const f = await composer(language);
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64), engine = 'Codex';
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [{ memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true }];
+      await f.remount();
+      const open = (key: 'groupCode.read' | 'groupCode.edit' | 'groupCode.editNext') =>
+        click(button(f.element, f.t(key, { engine })));
+      const save = () => click(button(document, f.t('groupCode.save')));
+      const draft = () => field(f.element, f.t('groups.message'));
+      expect(draft().value).toBe('');
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      await open('groupCode.read');
+      await click(field(document, f.t('groupCode.writeAlways')));
+      await click(field(document, f.t('groupCode.instructions')));
+      await save();
+      expect(f.setEngineAccess.mock.calls[0]?.[1]).toEqual({ scope, proof: 'f'.repeat(64), write: true, instructions: true, remember: true });
+      expect(draft().value).toBe('');
+      expect(button(f.element, f.t('groupCode.edit', { engine })).disabled).toBe(false);
+      await f.remount();
+      await fill(draft(), 'Draft stays here');
+      await open('groupCode.edit');
+      expect(field(document, f.t('groupCode.writeAlways'))).toMatchObject({ checked: true });
+      expect(field(document, f.t('groupCode.instructions'))).toMatchObject({ checked: true });
+      await click(field(document, f.t('groupCode.readOnly')));
+      await click(button(document, f.t('actions.cancel')));
+      expect(f.setEngineAccess).toHaveBeenCalledOnce();
+      await open('groupCode.edit');
+      await click(field(document, f.t('groupCode.writeNext')));
+      await save();
+      expect(f.setEngineAccess.mock.calls[1]?.[1]).toMatchObject({ write: true, instructions: true, remember: false });
+      expect(f.data.engines?.[0]?.access).toBeUndefined();
+      expect(draft().value).toBe('Draft stays here');
+      expect(f.send).not.toHaveBeenCalled();
+      expect(button(f.element, f.t('groupCode.editNext', { engine })).disabled).toBe(false);
+      f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:once' } as never });
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1].engines).toEqual([{ memberId, defaultTarget: true, write: true, instructions: true, scope: 'e'.repeat(64) }]);
+      expect(button(f.element, f.t('groupCode.read', { engine })).disabled).toBe(false);
+      await fill(draft(), 'Read this time');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[1]?.[1].engines).toMatchObject([{ memberId, write: false, instructions: true }]);
+      await f.remount();
+      await open('groupCode.read');
+      expect(field(document, f.t('groupCode.readOnly'))).toMatchObject({ checked: true });
+      expect(field(document, f.t('groupCode.instructions'))).toMatchObject({ checked: false });
+      await click(field(document, f.t('groupCode.readAlways')));
+      await save();
+      await f.remount();
+      await open('groupCode.read');
+      expect(field(document, f.t('groupCode.readAlways'))).toMatchObject({ checked: true });
+      await click(field(document, f.t('groupCode.readOnly')));
+      await save();
+      expect(f.data.engines?.[0]?.access).toBeUndefined();
+      expect(f.send).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+
+  it.each([true, false])('offers a new, scoped Codex review after a Host upgrade, directory writable=%s', async writable => {
+    const f = await composer('zh');
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64), engine = 'Codex';
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [{ memberId, scope, directory: '/project', inherited: true, writable: false, hostReview: { writable } }];
+      await f.remount();
+      const open = () => click(button(f.element, f.t('groupCode.read', { engine })));
+      expect(field(f.element, f.t('groups.message')).value).toBe('');
+      f.inspectEngine.mockRejectedValueOnce(new Error('account changed'));
+      await open();
+      expect(button(document, f.t('groupCode.save')).disabled).toBe(true);
+      await click(button(document, f.t('actions.cancel')));
+      expect(f.setEngineAccess).not.toHaveBeenCalled();
+      await open();
+      const dialog = required(document.querySelector<HTMLElement>('[data-group-engine-consent]'));
+      expect(dialog.textContent).toContain(f.t('groupCode.hostReview'));
+      expect(dialog.textContent?.includes(f.t('groupCode.writeAlways'))).toBe(writable);
+      await click(field(dialog, f.t(writable ? 'groupCode.writeAlways' : 'groupCode.readAlways')));
+      await click(button(document, f.t('groupCode.save')));
+      expect(f.setEngineAccess.mock.calls[0]?.[1]).toEqual({ scope, proof: 'f'.repeat(64), write: writable, remember: true, instructions: false });
+      expect(f.send).not.toHaveBeenCalled();
+      await f.remount();
+      expect(button(f.element, f.t(writable ? 'groupCode.edit' : 'groupCode.read', { engine })).disabled).toBe(false);
+      await fill(field(f.element, f.t('groups.message')), 'After upgrade');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1].engines).toMatchObject([{ memberId, write: writable, defaultTarget: true, scope: 'e'.repeat(64) }]);
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+
+  it('retains the next-turn receipt for an uncertain retry and rotates page access on revoke', async () => {
+    const f = await composer();
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64);
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [{ memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true }];
+      await f.remount();
+      const open = () => click(button(f.element, f.t('groupCode.read', { engine: 'Codex' })));
+      await open();
+      await click(field(document, f.t('groupCode.writeNext')));
+      await click(button(document, f.t('groupCode.save')));
+      await fill(field(f.element, f.t('groups.message')), 'Edit once');
+      const send = () => click(button(f.element, f.t('groups.send')));
+      await send();
+      const first = required(f.send.mock.calls[0])[1];
+      expect(first.engines).toMatchObject([{ memberId, write: true }]);
+      f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:receipt' } as never });
+      await send();
+      expect(f.send.mock.calls[1]?.[1]).toEqual(first);
+      await open();
+      await click(button(document, f.t('groupCode.revoke')));
+      expect(f.revokeEngineAccess.mock.calls[0]?.[1]).toBe('1'.repeat(64));
+      expect(f.send).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+
+  it('keeps blank access changes separate from sending on a failed save or stale review', async () => {
+    const f = await composer();
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64);
+      const route = { memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true as const };
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [route];
+      await f.remount();
+      const open = () => click(button(f.element, f.t('groupCode.read', { engine: 'Codex' })));
+      await open();
+      await click(field(document, f.t('groupCode.writeAlways')));
+      f.setEngineAccess.mockRejectedValueOnce(new Error('offline'));
+      await click(button(document, f.t('groupCode.save')));
+      expect(f.element.textContent).toContain(f.t('groupCode.saveFailed'));
+      await open();
+      f.data.engines = [{ ...route, scope: 'd'.repeat(64), writable: false }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(button(document, f.t('groupCode.save')).disabled).toBe(true);
+      expect(f.setEngineAccess).toHaveBeenCalledOnce();
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+
   it.each(['en', 'zh'] as const)('%s offers scoped access for the saved responder and revokes without sending a message', async language => {
     const f = await composer(language);
     try {
@@ -150,11 +300,13 @@ describe('workspace group composer and management', () => {
       expect(document.querySelector('[data-group-engine-consent]')).toBeNull();
       expect(f.send.mock.calls[1]?.[1].engines).toEqual([{ memberId, instructions: true, defaultTarget: true, write: true, scope: access.proof }]);
       await fill(field(f.element, f.t('groups.message')), '');
-      await click(button(f.element, f.t('groupCode.revokeWrite', { engine: 'Codex' })));
+      await click(button(f.element, f.t('groupCode.edit', { engine: 'Codex' })));
+      expect(field(document, f.t('groupCode.writeAlways'))).toMatchObject({ checked: true });
+      await click(button(document, f.t('groupCode.revoke')));
       expect(f.revokeEngineAccess.mock.calls[0]?.[1]).toBe('b'.repeat(64));
       expect(f.send).toHaveBeenCalledTimes(2);
       await send('After revoke');
-      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(f.inspectEngine).toHaveBeenCalledTimes(3);
       expect(field(document, f.t('groupCode.writeAlways'))).toMatchObject({ checked: false });
     } finally { await f.close(); }
   });

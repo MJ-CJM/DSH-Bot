@@ -305,6 +305,7 @@ export function remoteDouble(initial: BotRecord[] = []) {
       if (!group || key.groupId !== group.id || key.groupCreatedAt !== group.createdAt) throw new Error('No group fixture');
       return { ok: true, value: { sessionId: group.rootSessionId, cwd: path } };
     }),
+    setEngineAccess: vi.fn<GroupMethods['setEngineAccess']>(),
     revokeEngineAccess: vi.fn<GroupMethods['revokeEngineAccess']>(),
     inspectEngine: vi.fn<GroupMethods['inspectEngine']>(),
     setReplyMode: vi.fn<GroupMethods['setReplyMode']>(async (key, input) => {

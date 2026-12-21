@@ -1,11 +1,11 @@
 import { required } from './fixtures/required.js';
-import { engines, type GroupEngines } from '../src/host/groups/engines.js';
+import { engines, GroupEngines } from '../src/host/groups/engines.js';
 import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
 import { ForgetRunner } from '../src/host/memory/forget-runner.js';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { need } from '../src/host/common/operations.js';
+import { digest, need } from '../src/host/common/operations.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
 import { describe, expect, it, vi } from 'vitest';
 import { Session, type SessionId } from '@deepseek-ai/dsh-session';
@@ -1436,6 +1436,51 @@ it.each(['write', 'one-off'])('keeps a default responder from authorizing an imp
     expect((await s.groups.view(key)).turns).toHaveLength(0);
     expect(s.start).not.toHaveBeenCalled();
   } finally { engines.delete(f.registry); await s.close(); }
+}));
+
+it('serializes standalone owner access changes without opening a turn or editing another group', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  const preference = { id: 'main', bot: alpha, source: 'local', runtimeFingerprint: 'one', accountBinding: digest(['user', 'model']) };
+  const registry = { config: { externalDispatch: { enabled: true } }, botSnapshot: (id: string) => f.bots.get(id),
+    memoryOutlets: { kernel: { epoch: 1, policyRevision: 1, domain: { table: () => ({ get: () => preference }) } } } };
+  const providers = { codexChat: () => ({ generation: 'one', source: 'local', model: 'model', version: 'test' }) };
+  const open = vi.fn(async () => ({ email: 'user', model: 'model', validate: async () => {}, waitForClose: async () => true }));
+  const engine = new GroupEngines({ get: () => ({}) } as never, registry as never, providers as never, () => false, open as never);
+  try {
+    const g = await s.createGroup(), key = groupKey(g), other = groupKey(await s.createGroup('second'));
+    f.ctx.provide('workingDirectory', { get: (session: Session) => session.header.cwd } as never);
+    f.ctx.provide('sandboxPolicy', { resolve: ({ session }: { session: Session }) =>
+      ({ mode: 'workspace-write', workspaceRoot: session.header.cwd }) } as never);
+    engines.set(f.registry, engine);
+    const remote = Object.create(GroupsRemote.prototype) as GroupsRemote;
+    Object.defineProperties(remote, {
+      ctx: { value: { invocation: { peer: { principal: { kind: 'owner' } }, signal: new AbortController().signal } } },
+      groups: { get: () => s.groups },
+    });
+    const before = await remote.view(key, {});
+    const { scope, memberId } = need(before.engines?.find(r => r.rememberable));
+    const { proof } = await remote.inspectEngine(key, scope);
+    const input = { scope, proof, write: true, instructions: true, remember: true };
+    await expect(remote.setEngineAccess(other, input)).rejects.toThrow('dispatch-scope');
+    const [first, second] = await Promise.allSettled([
+      remote.setEngineAccess(key, input), remote.setEngineAccess(key, { ...input, write: false }),
+    ]);
+    if (first.status === 'rejected') throw first.reason;
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'dsh-bot/dispatch-scope' } });
+    const saved = await remote.view(key, {});
+    expect(saved.engines?.find(r => r.memberId === memberId)).toMatchObject({
+      scope: first.value.scope, access: { proof: first.value.proof, write: true, instructions: true },
+    });
+    expect(s.domain.table('engine_access').get(memberId)?.grant?.write).toBe(true);
+    expect((await remote.view(other, {})).engines?.some(r => r.access)).toBe(false);
+    expect(saved.messages).toEqual(before.messages);
+    expect(saved.turns).toHaveLength(0);
+    expect(saved.deliveries).toHaveLength(0);
+    expect(s.start).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledOnce();
+    await remote.revokeEngineAccess(key, first.value.scope);
+    expect(s.domain.table('engine_access').get(memberId)?.grant).toBeUndefined();
+  } finally { engines.delete(f.registry); await engine.close(); await s.close(); }
 }));
 
 it('checks the owner, saved target and scope before using remembered access, never routing an engine @ as user input', () => withIntegrations(async f => {

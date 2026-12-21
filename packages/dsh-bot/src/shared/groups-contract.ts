@@ -18,6 +18,8 @@ import {
   groupSendSchema,
   groupSetModelSchema,
   groupSetReplyModeSchema,
+  groupSetEngineAccessSchema,
+  groupEngineReceiptSchema,
   groupExportApprovalSettingsSchema,
   groupPageSchema,
   groupRecordSchema,
@@ -129,6 +131,10 @@ export const groupsSpec = {
       ...base,
       parameters: [param('group', groupKeySchema), param('input', groupSetConcurrencySchema)],
       result: codec('Group', groupRecordSchema),
+    },
+    'dshBot.groups/setEngineAccess': {
+      ...base, parameters: [param('group', groupKeySchema), param('input', groupSetEngineAccessSchema)],
+      result: codec('EngineAccessReceipt', groupEngineReceiptSchema),
     },
     'dshBot.groups/revokeEngineAccess': {
       ...base, parameters: [param('group', groupKeySchema), param('scope', z.string().length(64))],

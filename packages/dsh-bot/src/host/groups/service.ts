@@ -9,7 +9,8 @@ import { sameBot, sameGroupReaders, type BotKey } from '../../shared/identity.js
 import { getGroupWorkerBinding, installWorkerTools, isLiveGroupWorker, workerReservations } from './worker-tool.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionSeq } from '@deepseek-ai/dsh-session';
-import { GROUP_ROOT_PRESET } from '../../shared/groups.js';
+import { GROUP_ROOT_PRESET, groupSetEngineAccessSchema } from '../../shared/groups.js';
+import { need, OperationError, parse } from '../common/operations.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Domain } from '@deepseek-ai/dsh-storage-domain';
 import type { DshBotRegistry } from '../registry.js';
@@ -306,6 +307,14 @@ export class Groups {
   }
   list(...args: Parameters<GroupMessages['list']>) {
     return this.messages.list(...args);
+  }
+  setEngineAccess(key: GroupKey, input: unknown, signal?: AbortSignal) {
+    return this.state.queue.run(async () => {
+      signal?.throwIfAborted();
+      const g = this.state.record(key);
+      if (this.state.reasons.has(g.id)) throw new OperationError('recovery-needed');
+      return need(engines.get(this.state.registry)).setAccess(this.state, g, parse(groupSetEngineAccessSchema, input));
+    });
   }
   revokeEngineAccess(key: GroupKey, scope: string) {
     return this.state.queue.run(async () => {

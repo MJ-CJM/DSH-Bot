@@ -239,7 +239,7 @@ export class GroupTurns {
             ((consent.write || consent.remember || saved) && (!targeted || !route.inherited || consent.delegate)) ||
             (consent.remember && (!route.rememberable || saved)) ||
             (saved ? route.access?.instructions !== consent.instructions || (consent.write && !route.access?.write)
-              : !runtime?.approved(route.scope, consent.scope))) throw new OperationError('approval-denied');
+              : !runtime?.approved(route.scope, consent.scope, consent))) throw new OperationError('approval-denied');
       }
       const mentionHandoff = ownerInput && !restricted && !guest && !g.supergroup && !input.memoryStatusOnly &&
         !input.round && !input.fileReceiptIds.length && !explicit && selected.length === 1 && g.mode !== 'round-robin' &&

@@ -16,7 +16,7 @@ import { requireValue } from './test-required.js';
 
 const release: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of release.splice(0)) await fn(); sessionStorage.clear(); vi.unstubAllGlobals(); });
-async function mount(withRoute = false, delegated = true, engines?: DispatchActions['engines'], workStatus?: DispatchActions['workStatus']) {
+async function mount(withRoute: boolean | 'blank-dsh' = false, delegated = true, engines?: DispatchActions['engines'], workStatus?: DispatchActions['workStatus']) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   vi.stubGlobal('crypto', webcrypto);
   const knownSessions = new Map<string, string>();
@@ -27,8 +27,9 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
   const catalog = { getSnapshot: () => snapshot, observe: () => () => {} } as unknown as BotCatalog;
   const owner = { botId: record.id, botCreatedAt: record.createdAt };
   const binding = (id: string) => ({ id, account: 'client', model: 'test', directory: '/project', sources: [], access: 'read-only' as const, includeRole: false, includeInstructions: false });
+  const blank = withRoute === 'blank-dsh';
   let page: DispatchPage = { kind: 'dispatch', enabled: true, online: true, previewChars: 500, connections: [], rows: [], sessionId: 'main',
-    chatAvailable: true, chat: binding('A'), preference: { id: 'A', directory: '/project', bot: owner } };
+    chatAvailable: true, ...(blank ? {} : { chat: binding('A'), preference: { id: 'A', directory: '/project', bot: owner } }) };
   let state = { draft: '', phase: 'plain', attachmentIds: [] };
   const inputListeners = new Set<() => void>(), changes = new Set<() => Promise<void>>();
   const calls: DispatchOperation[] = [];
@@ -90,24 +91,28 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
   let LeftControl!: ComponentType<{ sessionId: string; t(key: string): string }>;
   let Chart!: Chart, select!: (scope: { sessionId: string; pendingInteraction?: object }) => unknown;
   ctx.provide('slots', { inject: (_: string, fn: () => () => void) => fn(), register: (options: { name: string; select: typeof select }, component: Chart) => {
-    if (options.name === 'conversation.session.header.utilities') Route = component as unknown as typeof Route;
+    if (options.name === 'conversation.input.dock') Route = component as unknown as typeof Route;
     if (options.name === 'conversation.input.left') LeftControl = component as unknown as typeof LeftControl;
     if (options.name === 'conversation.composer') { Chart = component; select = options.select; }
     return () => {};
   }} as never);
   ctx.provide('sessions', { binding: () => ({ctx}), list: { getSnapshot: () => ({byId: {
-    main: { projectionValues: { agentPreset: 'bot-researcher' } }, ordinary: { projectionValues: { agentPreset: 'standard' } },
+    main: { blank, projectionValues: { agentPreset: 'bot-researcher' } }, ordinary: { projectionValues: { agentPreset: 'standard' } },
     child: { parentId: 'main', projectionValues: { agentPreset: 'bot-researcher' } },
   }}) } } as never);
+  const setDraft = (draft: string) => { state = { ...state, draft }; for (const fn of [...inputListeners]) fn(); };
   ctx.provide('conversation', { input: { for: () => ({ state: { getSnapshot: () => state, subscribe: (fn: () => void) => {
     inputListeners.add(fn); return () => inputListeners.delete(fn);
-  }}, setDraft: (draft: string) => { state = {...state, draft}; for (const fn of [...inputListeners]) fn(); } }) } } as never);
+  }}, setDraft }) } } as never);
   registerCodexMainChat(ctx, catalog, actions);
   const el = document.createElement('div');
   document.body.appendChild(el);
   const root = createRoot(el);
   let renderKey = 0;
-  const render = () => act(async () => { root.render(<>{withRoute && <Route sessionId="main" />}<Chart key={++renderKey} matched={{id: 'main'}} t={k => k} /></>); });
+  const render = () => act(async () => { root.render(<>
+    {withRoute && <Route sessionId="main" />}
+    {(!blank || !!select({ sessionId: 'main' })) && <Chart key={++renderKey} matched={{id: 'main'}} t={k => k} />}
+  </>); });
   const update = async () => { await act(async () => { await Promise.all([...changes].map(fn => fn())); }); };
   const toggle = async (id: string) => { page = { ...page, chat: binding(id), preference: { id, bot: owner, directory: '/project' } }; await update(); };
   release.push(async () => { await act(async () => root.unmount()); el.remove(); await ctx.fiber.dispose(); });
@@ -126,8 +131,31 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
   };
   const renderLeft = () => act(async () => { root.render(<LeftControl sessionId="main" t={k => k} />); });
   return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, previews, select, snapshot, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
-    input: () => requireValue(el.querySelector('textarea')) };
+    setDraft, input: () => requireValue(el.querySelector('textarea')) };
 }
+it('releases a blank Bot session to DSH without a header and protects the native draft on engine changes', async () => {
+  const app = await mount('blank-dsh');
+  const session = { sessionId: 'main' };
+  expect(app.calls[0]?.op).toBe('list');
+  expect(app.select(session)).toBeNull();
+  await app.render();
+  expect(app.el.querySelector('[data-main-chat-composer]')).toBeNull();
+  await act(async () => app.setDraft('first DSH message'));
+  expect(readDraft(app.key)?.target).toBe('dsh');
+  expect(app.select(session)).toBeNull();
+
+  await app.toggle('B');
+  expect(app.select(session)).toEqual({ id: 'main' });
+  await app.render();
+  expect(app.input().value).toBe('first DSH message');
+  expect(app.input().readOnly).toBe(true);
+  expect(button(app.el, 'engine.send').disabled).toBe(true);
+  await app.patch({ preference: undefined, chat: undefined });
+  expect(app.select(session)).toBeNull();
+  await act(async () => app.setDraft(''));
+  expect(readDraft(app.key)).toBeUndefined();
+  expect(app.calls.every(op => op.op === 'list')).toBe(true);
+});
 it('keeps the owner work card local and refreshes without a chat send or material preview',async()=>{
   const read=vi.fn(async()=>[{name:'Researcher',bot:{botId:'researcher',botCreatedAt:5},engine:'OpenCode',at:1,
     partial:false,items:[{kind:'group' as const,state:'running' as const,title:'Progress test'}]}]);

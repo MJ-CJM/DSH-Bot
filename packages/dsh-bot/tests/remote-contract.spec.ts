@@ -466,6 +466,8 @@ describe('Groups portable recipe Remote contract', () => {
       valid: { sessionId: group.rootSessionId, cwd: '/project' }, invalid: { sessionId: group.rootSessionId, cwd: 'relative' } },
     closeStaleExports: { args: { group: key, expectedMembershipRevision: 1 }, valid: { closed: 2 }, invalid: { closed: -1 } },
     revokeEngineAccess: { args: { group:key,scope:'1'.repeat(64) },valid:true,invalid:'true' },
+    setEngineAccess: { args: { group: key, input: { scope: '1'.repeat(64), proof: '2'.repeat(64), write: true, instructions: false, remember: true } },
+      valid: { scope: '3'.repeat(64), proof: '4'.repeat(64) }, invalid: { scope: '3'.repeat(64) } },
     inspectEngine: { args: { group:key,scope:'1'.repeat(64) },valid:{proof:'2'.repeat(64),account:'fixture',model:'test',source:'local',version:'0.172.0'},invalid:{} },
     setReplyMode: { args: { group: key, input: { expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:one' } } },
       valid: { ...group, replyMode: { kind: 'all' } }, invalid: { ...group, replyMode: { kind: 'member' } } },
@@ -483,7 +485,7 @@ describe('Groups portable recipe Remote contract', () => {
     expect(GROUPS_REMOTE.descriptors.map(row => `${row.namespace}/${row.method}`)).toEqual(Object.keys(groupsSpec.methods));
     expect(GROUPS_REMOTE.descriptors.map(row => row.method).sort()).toEqual(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
       'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
-      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'revokeEngineAccess', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].sort());
+      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'revokeEngineAccess', 'setEngineAccess', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].sort());
     for (const [name, value] of Object.entries(cases)) {
       const method = GROUPS_REMOTE.methods[`dshBot.groups/${name}`];
       if (!method) throw new Error(`Missing Groups method ${name}`);
@@ -508,5 +510,9 @@ describe('Groups portable recipe Remote contract', () => {
     expect(() => input('teamApply', { ...cases.teamApply?.args, expectedRevision: 0 })).toThrow();
     expect(() => input('closeStaleExports', { group: key })).toThrow();
     expect(() => input('closeStaleExports', { group: key, expectedMembershipRevision: 0 })).toThrow();
+    const access = { scope: '1'.repeat(64), proof: '2'.repeat(64), write: false, instructions: true, remember: false };
+    for (const patch of [{ text: 'message' }, { write: 'yes' }, { remember: undefined }, { scope: '' }, { proof: 'bad' }]) {
+      expect(() => input('setEngineAccess', { group: key, input: { ...access, ...patch } })).toThrow();
+    }
   });
 });

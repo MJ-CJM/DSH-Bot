@@ -52,8 +52,10 @@
 
 ## 2026-12-21 普通群 Codex 授权
 
+- 仅当本地 Codex 的旧偏好精确匹配当前运行时提供的 `previousHostFingerprint`（Host rc.3 升至 rc.4）时，群路由才可返回 `hostReview: { writable }`。此时普通发送仍只读，旧授权失效。群主须通过 `inspectEngine` 重新核对账号和模型，再用独立的 `setEngineAccess` 确认本群此成员的权限。临时选择随 Host 重启失效，持续选择须匹配新运行时及原授权范围。撤销后恢复待确认的只读状态，全局与单聊偏好不变。
 - 原生 sandboxPolicy 决定当前群工作目录可写的上限。原生权限不包含按 Bot、群和外部账号绑定的持续授权。复用工作目录、会话事件、storageDomain 和 owner Remote，表 engine_access 只保留范围摘要、选择和轮换标识。变更群成员、Bot 版本、模型、账号、目录、权限或记忆策略会改变校验范围。Host 重新生成本次证明，执行时仍检查实际账号与目录。
 - 普通群用户单独点名或明确选择单一默认回复人时可记住 Codex 读取或修改选择。默认目标须同时匹配 expectedReplyMode、实际收件人和 defaultTarget，不将引用、轮询、多人或监督派工推定为此授权。revokeEngineAccess 限 owner，轮换标识并中止失效线程。已完成的文件修改不会回滚。删除群时一并移除该群记录。
+- 本插件的 owner Remote `dshBot.groups/setEngineAccess` 可在输入框为空时独立修改授权。先由 `inspectEngine` 核对账号和模型，再提交群标识及 `{ scope, proof, write, instructions, remember }`。Host 在群队列内复核成员、账号、目录与权限，替换旧授权，返回新的 `{ scope, proof }`，不创建群消息或启动推理。切换到临时模式时只持久化轮换标识，旧的持续授权随即失效。临时证明只能按确认的指令选择使用，最多启动一次写入，之后仍可只读。此段记录实现约定，实测另记。
 - 群用户输入仍由 Host 解析。外部引擎没有原生 worker 的工具上下文。普通群 owner 单人文字任务中，只有成功发布并刷盘的完整派工行（如 `@PPT Bot：制作提纲`）才会由 Host 通过原投递队列转交。已使用原生 `group_message` 的回复、历史消息、重放、引用、未通过导出审核的内容均不据此派工。复用群消息 ID、成员版本、取消、预算及收据。保留一次汇总，汇总不再派工，未输出、被拦下和已转交的指令不作为已完成报告。
 - 通过「@ 外部协作」选定的外部接收人使用单轮只读授权。初始成员回到外部引擎汇总时也只读，并再次核对原授权。外部引擎不注入原生 worker 收件箱。以上为实现规则，实测结果单独记录。
 
@@ -2589,6 +2591,8 @@ DSH 0.3.0-rc.1 在恢复会话或工具运行环境重置时，可能在 `agent/
 群内 Codex 的输入经过 groupChild 与 external-dispatch 两次准入，输出经过 groupResult 回到原群消息流。群投影 ID 不指向原生子会话，禁止用它恢复原生 worker。群线程由群代、成员和 Bot 代分隔，切换引擎时关闭空闲线程，执行中的线程在收尾后释放。空闲上限由 externalDispatch.groupIdleMs 指定（默认 300000 毫秒）。重启后不恢复旧 Codex 进程。宿主仍使用原有公开接口，不新增 DSH 内部 import。
 
 ### 主会话引擎与委派权限分离（2026-12-14）
+
+2026-12-21 核对锁定版和 Desktop 0.3.0-rc.4。空白会话隐藏顶部工具区，`conversation.session.header.utilities` 在首轮前不会挂载。主聊引擎判定改用公开的会话级 `conversation.input.dock`。宿主以 `overlay: true` 渲染 `conversation.composer`，即使插件暂时接管输入，原生输入区仍保持挂载。确认该 Bot 没有外部引擎偏好，且草稿为空或已明确归属 DSH 后，插件交还原生输入框。无需为小镇成员自动发送欢迎消息。外部引擎草稿仍需明确确认才能转交。
 
 主会话输入区仅依据主会话 ID 匹配当前 Bot。每个 Bot 默认展示 DSH 和 Codex，引擎连接能力取决于宿主开关和已核验的官方扩展。尚未登录的错误由原有 Codex 连接核对流程返回。不会自动安装扩展、授权目录、传送历史或修改 Bot 的 allowedExecutors。
 
