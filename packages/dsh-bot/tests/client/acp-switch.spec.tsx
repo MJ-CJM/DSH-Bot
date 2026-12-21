@@ -50,7 +50,7 @@ async function renderSwitch(source: 'menu' | 'review', run: (mount: HTMLElement,
 
 function field(mount: HTMLElement, label: string) {
   const field = [...mount.querySelectorAll('label')].find(el => el.textContent === label)?.querySelector('input');
-  if (!field) throw Error('Missing field ' + label);
+  if (!field) throw Error(`Missing field ${label}`);
   return field;
 }
 

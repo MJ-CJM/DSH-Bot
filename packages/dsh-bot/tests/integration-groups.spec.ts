@@ -61,7 +61,7 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
     let workspace = workspaces.get(path);
     if (!workspace) {
       workspace = {
-        id: 'workspace-' + workspaces.size, path, sessionIds: [],
+        id: `workspace-${workspaces.size}`, path, sessionIds: [],
         async attachSession(id: SessionId) { if (!this.sessionIds.includes(id)) this.sessionIds.push(id); },
         async detachSession(id: SessionId) { removeId(this.sessionIds, id); },
       };
@@ -1136,7 +1136,7 @@ describe('group context and strict Remote boundary', () => {
   });
   it('keeps evidence from every contributor when reports exceed the summary context', () => {
     const msg = (id: string, text: string): GroupMessage => ({ id, text, turnId: 't', seq: 1, at: 0 });
-    const reports = [msg('one', 'FIRST ' + '测试'.repeat(5000)), msg('two', 'SECOND ' + '验证'.repeat(5000))];
+    const reports = [msg('one', `FIRST ${'测试'.repeat(5000)}`), msg('two', `SECOND ${'验证'.repeat(5000)}`)];
     const result = groupContext('g', 'leader', ['a', 'b'], msg('q', 'summarize'), [msg('old', 'older')], reports,
       2048, undefined, false, undefined, undefined,
       { reports: reports.map(m => ({ member: m.id, state: 'completed', outputId: m.id })) });
@@ -1341,7 +1341,7 @@ it('records only the referenced shared message on an owner memory instruction', 
     await s.groups.waitForTurn(turn.id);
     expect(turn.memoryStatusOnly).toBe(true);
     await expect(s.groups.sendOwner(key, { operationId: 'unsafe-supplement', expectedMembershipRevision: g.membershipRevision,
-      text: '只记下来：仅保存状态', followup: { turnId: previous.id, deliveryId: previous.id + ':0' } })).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+      text: '只记下来：仅保存状态', followup: { turnId: previous.id, deliveryId: `${previous.id}:0` } })).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
     expect(s.calls.slice(before)).toHaveLength(2);
     for (const call of s.calls.slice(before)) {
       expect(call.prompt).toContain('SHARED_LESSON_TO_RECORD');
@@ -1452,7 +1452,7 @@ it('routes @ by active group membership, including Bot IDs and everyone, while k
       text: '@alpha 最近的进展', memberIds: [betaId] })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     expect(s.calls).toHaveLength(0);
     const send = async (text: string, memberIds?: string[]) => {
-      const turn = await s.groups.sendOwner(key, { operationId: 'typed-' + s.calls.length, expectedMembershipRevision: 1, text, memberIds });
+      const turn = await s.groups.sendOwner(key, { operationId: `typed-${s.calls.length}`, expectedMembershipRevision: 1, text, memberIds });
       await s.groups.waitForTurn(turn.id);
       expect(turn.guestQuestion).toBeUndefined();
       return turn.orderedMemberIds;
@@ -1619,14 +1619,14 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
                 createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }),
               ], 1, 1);
               expect(cleanMember(x.f.kernel, agent, [])?.localOnly).toBe(protect);
-              expect(step(prompt + ' substituted')).toBeUndefined();
+              expect(step(`${prompt} substituted`)).toBeUndefined();
               expect(step(prompt)?.owner).toEqual(alpha);
               const parentId = request.parent.session.id;
               const relay = (text: string, sender = parentId, name = parentId) => beginMemberStep(x.f.kernel, agent, [], [
                 createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: sender },
                   content: [{ type: 'text', text: `Agent ${name} sent a message: ` }, { type: 'text', text }] }),
               ], 1, 1);
-              expect(relay(prompt + ' substituted')).toBeUndefined();
+              expect(relay(`${prompt} substituted`)).toBeUndefined();
               expect(relay(prompt, agent.session.id)).toBeUndefined();
               expect(relay(prompt, parentId, agent.session.id)).toBeUndefined();
               expect(relay(prompt)?.owner).toEqual(alpha);
@@ -1643,7 +1643,7 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
             expect(prompt).toContain('Jarvis');
             if (prompt.includes('最近有和这个相关的吗')) expect(prompt).toContain('reply-1');
           }
-          return { childId: need(childId), messageId: 'accepted-' + request.agentPreset, result: Promise.resolve({
+          return { childId: need(childId), messageId: `accepted-${request.agentPreset}`, result: Promise.resolve({
             output: [{ type: 'text', text }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
         });
         await expect(s.groups.sendOwner(key, { ...request, relayTopic: 'toolchain', expectedRelay: beta }))
@@ -1652,7 +1652,7 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
         for (const [i, text] of ['@Jarvis toolchain', '请问＠Jarvis toolchain', '让 alpha 问@Jarvis toolchain',
           '@alpha 问下 @Jarvis toolchain', '还有一题，@Jarvis 请回答'].entries()) {
           // Old clients can retain an exact guest selection, a quote, or just the typed text.
-          await expect(s.groups.sendOwner(key, { ...request, operationId: 'outside-mention-' + i, text,
+          await expect(s.groups.sendOwner(key, { ...request, operationId: `outside-mention-${i}`, text,
             memberIds: i === 3 ? [member.id] : [], expectedGuest: i === 0 ? guest : undefined, expectedRelay: undefined }))
             .rejects.toMatchObject({ code: 'dsh-bot/mention-not-member' });
         }
@@ -1716,7 +1716,7 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
           expect(messages[0]).toMatchObject({ relayReply: true, speaker: { bot: alpha }, text: 'Alpha published answer using Jarvis', replyTo: t.inputMessageId });
           expect(JSON.stringify(view)).not.toContain('JARVIS_RAW_REPLY');
           expect((await s.groups.sendOwner(key, input)).id).toBe(t.id);
-          const d = need(s.domain.table('deliveries').get(t.id + ':1')), copy = need(s.domain.table('deliveries').get(t.id + ':0')?.relayAnswerFlowId);
+          const d = need(s.domain.table('deliveries').get(`${t.id}:1`)), copy = need(s.domain.table('deliveries').get(`${t.id}:0`)?.relayAnswerFlowId);
           expect(x.flow.get(copy).envelope?.binding.target).toEqual({ kind: 'bot', bot: alpha });
           expect(x.flow.get(need(d.inputFlowId)).envelope?.content).not.toContain('JARVIS_RAW_REPLY');
           if (i > 0) {
@@ -1970,12 +1970,12 @@ it.each([false, true])('remembers only the approved guest → member → group r
             if (readViaMemory) await x.seed(need(childId), x.privateId);
           }
           const text = (outside ? 'PRIVATE_OUTSIDE_' : 'MEMBER_REPORT_') + ++serial;
-          return { childId: need(childId), messageId: 'accepted-' + serial, result: Promise.resolve({
+          return { childId: need(childId), messageId: `accepted-${serial}`, result: Promise.resolve({
             output: [{ type: 'text', text }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
         });
         const ask = async (operationId: string, via = alpha, target = key) => {
           const t = await s.groups.sendOwner(target, { operationId, expectedMembershipRevision: 1,
-            expectedGuest: currentGuest, expectedRelay: via, text: '@' + via.botId + ' 问下 Jarvis toolchain' });
+            expectedGuest: currentGuest, expectedRelay: via, text: `@${via.botId} 问下 Jarvis toolchain` });
           await s.groups.waitForTurn(t.id);
           return t.id;
         };
@@ -1993,9 +1993,9 @@ it.each([false, true])('remembers only the approved guest → member → group r
           ]);
           expect(JSON.stringify(view)).not.toContain('PRIVATE_OUTSIDE_');
           for (const ordinal of [0, 1]) {
-            const d = need(s.domain.table('deliveries').get(id + ':' + ordinal));
+            const d = need(s.domain.table('deliveries').get(`${id}:${ordinal}`));
             const rows = [...x.f.kernel.domain.table('flows').entries()].filter(([, row]) =>
-              row.state === 'delivered' && row.envelope?.binding.invocation === d.childSessionId + '/' + d.id + ':result');
+              row.state === 'delivered' && row.envelope?.binding.invocation === `${d.childSessionId}/${d.id}:result`);
             expect(rows).toHaveLength(1);
             const [flowId, row] = need(rows[0]), grant = need(row.grantUse);
             expect(row.envelope?.binding.target).toEqual(ordinal ? { kind: 'group', ...key, members: [alpha, beta] } : { kind: 'bot', bot: alpha });
@@ -2023,10 +2023,10 @@ it.each([false, true])('remembers only the approved guest → member → group r
         await delivered(failed);
         expect(grantIds.size).toBe(2);
         const older = await ask('older'), first = await ask('grant');
-        const preview = await pending(first + ':0');
+        const preview = await pending(`${first}:0`);
         expect(preview.relay).toMatchObject({ guest: { bot: guest }, via: { bot: alpha }, readers: [{ bot: alpha }, { bot: beta }] });
-        await expect(remote.decideExport(key, first + ':0', preview.token, 'always')).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
-        await remote.decideExport(key, first + ':0', preview.token, 'relay-tools');
+        await expect(remote.decideExport(key, `${first}:0`, preview.token, 'always')).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+        await remote.decideExport(key, `${first}:0`, preview.token, 'relay-tools');
         await delivered(first);
         await s.reopen();
         const settings = await remote.getExportApprovalSettings(key);
@@ -2055,23 +2055,23 @@ it.each([false, true])('remembers only the approved guest → member → group r
         }
 
         // New preferences must not silently publish the report of an older held request.
-        await remote.decideExport(key, older + ':0', (await pending(older + ':0')).token, true);
+        await remote.decideExport(key, `${older}:0`, (await pending(`${older}:0`)).token, true);
         await s.groups.waitForTurn(older);
-        const oldReport = await pending(older + ':1');
+        const oldReport = await pending(`${older}:1`);
         const changedVia = await ask('different-member', beta);
-        expect((await pending(changedVia + ':0')).recipients.map(r => r.bot)).toEqual([beta]);
+        expect((await pending(`${changedVia}:0`)).recipients.map(r => r.bot)).toEqual([beta]);
         const other = groupKey(await s.createGroup('other-group'));
         const otherTurn = await ask('different-group', alpha, other);
-        await pending(otherTurn + ':0', other);
+        await pending(`${otherTurn}:0`, other);
         await expect(remote.revokeRelayApproval(key, guest, alpha, settings.groupRevision + 1, settings.membershipRevision))
           .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
         await remote.revokeRelayApproval(key, guest, alpha, settings.groupRevision, settings.membershipRevision);
         expect((await remote.getExportApprovalSettings(key)).relayApprovals ?? []).toEqual([]);
-        await expect(remote.decideExport(key, older + ':1', oldReport.token, 'relay-always')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+        await expect(remote.decideExport(key, `${older}:1`, oldReport.token, 'relay-always')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
         const after = await ask('after-revoke');
-        await remote.decideExport(key, after + ':0', (await pending(after + ':0')).token, true);
+        await remote.decideExport(key, `${after}:0`, (await pending(`${after}:0`)).token, true);
         await s.groups.waitForTurn(after);
-        await remote.decideExport(key, after + ':1', (await pending(after + ':1')).token, 'relay-always');
+        await remote.decideExport(key, `${after}:1`, (await pending(`${after}:1`)).token, 'relay-always');
         await delivered(after);
         readViaMemory = !stopped;
         await delivered(await ask('after-report-approval'));
@@ -2081,7 +2081,7 @@ it.each([false, true])('remembers only the approved guest → member → group r
         currentGuest = { ...guest, botCreatedAt: guest.botCreatedAt + 1 };
         f.bots.set(guest.botId, { ...need(f.bots.get(guest.botId)), createdAt: currentGuest.botCreatedAt });
         x.current.set(guest.botId, currentGuest.botCreatedAt);
-        await pending((await ask('recreated-guest')) + ':0');
+        await pending(`${await ask('recreated-guest')}:0`);
         const gamma = { botId: 'gamma', botCreatedAt: 1 };
         f.bots.set('gamma', { ...need(f.bots.get('alpha')), id: 'gamma', name: 'Gamma' });
         x.current.set('gamma', gamma.botCreatedAt);

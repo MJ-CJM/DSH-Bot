@@ -11,7 +11,7 @@ import { AutoShareQuota } from '../../lib/host/memory/quota.js';
 import { retireShard } from '../../lib/host/memory/shards.js';
 import { memoryVersionSchema } from '../../lib/shared/memory-v2.js';
 const [phase, root] = process.argv.slice(2), repo = fileURLToPath(new URL('../../../../', import.meta.url));
-assert.ok(['seed', 'cold'].includes(phase)); assert.ok(resolve(root).startsWith(resolve(repo, '.dsh-dev') + '/'));
+assert.ok(['seed', 'cold'].includes(phase)); assert.ok(resolve(root).startsWith(`${resolve(repo, '.dsh-dev')}/`));
 const ctx = new Context(); let stores;
 try {
   await ctx.plugin(Storage).await(); await ctx.plugin(Json, { root: join(root, 'storage') }).await();

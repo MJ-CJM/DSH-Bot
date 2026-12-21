@@ -103,9 +103,9 @@ function matchDispatchName(input: string, directory: Directory) {
         if (key(quoteText(quote) ?? '') === key(alias)) matches.push({ id, length: quote[0].length });
         continue;
       }
-      const pattern = alias.trim().split(/\s+/u).map(part => part.replace(/[.*+?^$\{\}()|[\]\\]/gu, '\\$&'))
+      const pattern = alias.trim().split(/\s+/u).map(part => part.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&'))
         .join(/\p{Script=Han}/u.test(alias) ? '[ \t]*' : '[ \t]+');
-      const raw = new RegExp('^(?:' + pattern + ')', 'iu').exec(input)?.[0];
+      const raw = new RegExp(`^(?:${pattern})`, 'iu').exec(input)?.[0];
       if (!raw) continue;
       const after = input.slice(raw.length);
       if (!after || taskBoundary.test(after) || /^(?:修复|修改|测试|补齐|发(?:送)?|派发|下达|、)/u.test(after)) {

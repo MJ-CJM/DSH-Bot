@@ -284,7 +284,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
           <dl className={`${styles.statisticsDetails} ${styles.statisticsBreakdown}`}>
             {statisticsByEngine(whole ? groupRows : workers, values).map(e => <div key={e.name}>
               <dt>{e.name} · {t('statistics.reported', { count: e.reported, total: e.count })}</dt>
-              <dd>{e.reported && e.usage ? number(tokenTotal(e.usage), locale) + ' tok' : t('statistics.noUsage')}</dd>
+              <dd>{e.reported && e.usage ? `${number(tokenTotal(e.usage), locale)} tok` : t('statistics.noUsage')}</dd>
             </div>)}
           </dl>
         </section>

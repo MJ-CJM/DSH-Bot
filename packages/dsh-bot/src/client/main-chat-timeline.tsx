@@ -25,7 +25,7 @@ export function MainChatRow({ bot, sessionId, commandId, actions, historical, t 
 }) {
   useStyleSheet('main-chat-timeline', css);
   const store = mainChatState(actions, bot, sessionId, historical);
-  const { commands, page } = useMainChatState(store, 'command:' + commandId);
+  const { commands, page } = useMainChatState(store, `command:${commandId}`);
   const row = commands?.get(commandId);
   const [copyState, setCopyState] = useState<boolean>();
   if (!row || !page) return null;
@@ -99,7 +99,7 @@ const mainTurn: ConversationNodeDefinition<string> = {
     if (event.type === 'command/run' && event.data.name === mainChatCommand) {
       return { id: event.data.commandId, role: 'start', exclusive: true };
     }
-    if (event.type === 'command/done' && event.data.text === mainChatCommand + ':' + event.data.commandId) {
+    if (event.type === 'command/done' && event.data.text === `${mainChatCommand}:${event.data.commandId}`) {
       return { id: event.data.commandId, role: 'update', exclusive: true };
     }
     return null;

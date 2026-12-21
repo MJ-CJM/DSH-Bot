@@ -100,7 +100,7 @@ export function ManagementWorkspace({
             label: key === 'notifications' && integrations ? <NotificationLabel actions={integrations} t={t} /> : t(labels[key]),
           })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Tab>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Tab>[]]} />
       </div>
-      {engines && tab==='engines'&&<div role="tabpanel" id={uid+'-engines-panel'} aria-labelledby={uid+'-engines'}>
+      {engines && tab==='engines'&&<div role="tabpanel" id={`${uid}-engines-panel`} aria-labelledby={`${uid}-engines`}>
         <SettingsDrafts.Provider value={enginesNavigation.registry}>
           <EngineManager request={engines} t={t} />
         </SettingsDrafts.Provider>

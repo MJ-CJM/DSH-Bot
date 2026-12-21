@@ -34,7 +34,7 @@ export function apply(ctx, config) {
         if (result) return result;
         await delay(50, undefined, { signal: lifetime.signal });
       }
-      throw Error('Timed out waiting for ' + label);
+      throw Error(`Timed out waiting for ${label}`);
     };
     class OfflineModel extends LlmAdapter {
       async listModels(provider) { return [{ provider, id: 'fixture', name: 'Local collaboration fixture' }]; }
@@ -49,7 +49,7 @@ export function apply(ctx, config) {
         const tools = (options.tools ?? []).map(tool => tool.name);
         calls.push({ guest, relayGuest, relayMember, sessionId: options.sessionId, tools });
         const allowedTools = guest ? guestTools : memberTools;
-        assert.ok(tools.every(tool => allowedTools.has(tool)), 'unexpected ambient tool: ' + tools.join(', '));
+        assert.ok(tools.every(tool => allowedTools.has(tool)), `unexpected ambient tool: ${tools.join(', ')}`);
         if (guest && messages.includes('测试无法回答')) throw Error('Offline model could not answer this question');
         const privateRequest = guest && messages.includes('核对你的测试记忆');
         if ((privateRequest || relayGuest) && !privateSessions.has(options.sessionId)) {
@@ -241,7 +241,7 @@ export function apply(ctx, config) {
         expectedGuest: fixture.jarvis, expectedRelay: fixture.members[0], expectedMembershipRevision: fixture.revision });
       const review = async ordinal => {
         const delivery = await waitFor(async () => (await groups.view(fixture.key)).deliveries.find(row =>
-          row.turnId === privateRelay.id && row.ordinal === ordinal && row.reasonCode === 'export-approval-required'), 'private handoff ' + ordinal);
+          row.turnId === privateRelay.id && row.ordinal === ordinal && row.reasonCode === 'export-approval-required'), `private handoff ${ordinal}`);
         const target = { group: fixture.key, deliveryId: delivery.id };
         return { target, preview: await invoke('reviewExport', target) };
       };

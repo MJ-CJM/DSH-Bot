@@ -63,12 +63,12 @@ export function WorkCard({actions,query,session,t,live,close}:Locale&{
     </header>
     {(!rows||error||draft)&&<span role="status">{t(draft?'workStatus.manual':failed||error?'workStatus.unavailable':'bots.loading')}</span>}
     {rows?.map(r=><article key={JSON.stringify(r.bot)}>
-      <div><b>{r.name}</b> · {r.engine}{r.selected?' · '+r.selected:''}</div>
+      <div><b>{r.name}</b> · {r.engine}{r.selected?` · ${r.selected}`:''}</div>
       {!team && <small>{t('workStatus.selected')} {r.selected??t('workStatus.unreported')} · {t('workStatus.last')} {r.last??t('workStatus.unreported')}
-        {r.lastAt?' · '+new Date(r.lastAt).toLocaleString():''}</small>}
+        {r.lastAt?` · ${new Date(r.lastAt).toLocaleString()}`:''}</small>}
       {query.topic!=='runtime' && <div>{workLabel(r,t)}</div>}
       {r.items.map((i,n)=><div className={styles.item} key={JSON.stringify([i.kind,i.session,i.at,n])}>
-        <span>{t(`workStatus.kind.${i.kind}`)}{i.title?' · '+i.title:''}
+        <span>{t(`workStatus.kind.${i.kind}`)}{i.title?` · ${i.title}`:''}
           <small>{[i.engine,i.model,i.phase&&t(`workStatus.phase.${i.phase}`),i.at&&new Date(i.at).toLocaleTimeString()].filter(Boolean).join(' · ')}</small>
         </span>
         <span>{t(`workStatus.state.${i.state}`)}</span>

@@ -17,7 +17,7 @@ export function apply(ctx) {
       const info = { enumerates: typeof ctx.subagents.list === 'function', providers: [] };
       for (const id of ['codex', 'claude-code']) {
         const profile = createRequire(join(home, 'profiles/web/package.json'));
-        const officialEntry = profile.resolve('@deepseek-ai/dsh-subagent-' + id);
+        const officialEntry = profile.resolve(`@deepseek-ai/dsh-subagent-${id}`);
         const extension = await import(pathToFileURL(officialEntry).href);
         assert.equal(ctx.subagents.getProvider(id), undefined);
         const instance = ctx.plugin(extension, { providerName: id });

@@ -63,7 +63,7 @@ export function apply(ctx, config) {
         const saved = await ctx.dshBots.get('rea'), old = await ctx.dshBots.get('legacy-files');
         const file = (record, path) => ctx.dshBots.botFiles({ botId: record.id, botCreatedAt: record.createdAt }, { op: 'read', path });
         const soul = await file(saved, 'SOUL.md');
-        assert.equal(soul.file.content, PROPOSED + '\n' + ADDED);
+        assert.equal(soul.file.content, `${PROPOSED}\n${ADDED}`);
         assert.equal((await file(saved, 'memory/archive/Weekly.md')).file.content, 'First window draft');
         assert.equal((await file(old, 'SOUL.md')).file.content, 'Legacy role');
         assert.equal((await file(saved, 'AGENTS.md')).file.workInstructions, RETAINED_RULE);

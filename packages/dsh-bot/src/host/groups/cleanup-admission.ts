@@ -164,10 +164,10 @@ export function assertRelayHistory(state: GroupState, group: GroupRecord, turn: 
   if (group.id !== turn.group.groupId || group.createdAt !== turn.group.groupCreatedAt || group.state !== 'ready' ||
       group.supergroup || group.archived || (turn.state === 'cancelled' && !unloaded) || turn.membershipRevision !== group.membershipRevision ||
       state.members(group).some(m => m.removedAt === undefined && sameBot(m.bot, guest.bot)) ||
-      first.id !== turn.id + ':0' || first.turnId !== turn.id || first.ordinal !== 0 || !sameBot(first.bot, guest.bot) ||
+      first.id !== `${turn.id}:0` || first.turnId !== turn.id || first.ordinal !== 0 || !sameBot(first.bot, guest.bot) ||
       first.memberId !== guestDeliveryKey(guest.bot) || turn.stoppedMemberIds?.includes(first.memberId) ||
       turn.orderedMemberIds.length !== 2 || turn.orderedMemberIds[0] !== first.memberId || turn.orderedMemberIds[1] !== via.memberId ||
-      (member && (member.id !== turn.id + ':1' || member.turnId !== turn.id || member.ordinal !== 1 ||
+      (member && (member.id !== `${turn.id}:1` || member.turnId !== turn.id || member.ordinal !== 1 ||
         member.botRevision !== via.botRevision || member.memberId !== via.memberId || !sameBot(member.bot, via.bot))))
     throw new OperationError('group-data-blocked');
   const kernel = need(state.registry.memoryKernel);
@@ -188,10 +188,10 @@ function relayInspection(state: GroupState, group: GroupRecord, turn: GroupTurn,
   if (!answer && (row.id !== id || row.state !== 'delivered' || !sameBot(e.binding.bot, first.bot) ||
         row.grantUse || e.outlet !== 'group-input' || e.binding.target.kind !== 'bot' ||
         !sameBot(e.binding.target.bot, first.bot) || source !== guestProjectionId(turn, e.content) ||
-        e.binding.invocation !== source + '/' + first.id)) throw new OperationError('group-data-blocked');
+        e.binding.invocation !== `${source}/${first.id}`)) throw new OperationError('group-data-blocked');
   if (answer) {
     const msg = JSON.parse(e.content) as UserMessage, origin = msg.source;
-    if (e.binding.invocation !== source + '/' + first.id + ':result' || origin.kind !== 'dsh-bot-group' ||
+    if (e.binding.invocation !== `${source}/${first.id}:result` || origin.kind !== 'dsh-bot-group' ||
         !origin.guestReply || origin.relayReply || origin.childSessionId !== undefined || origin.stopReason !== 'completed' ||
         origin.replyTo !== turn.inputMessageId || origin.causeId !== turn.id || origin.turnId !== turn.id ||
         origin.memberId !== first.memberId || !sameBot(origin.speaker.bot, first.bot) || !isDeepStrictEqual(origin.group, turn.group) ||

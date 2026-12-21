@@ -159,7 +159,7 @@ export class CodexRuntimeResolver {
             entry = await verifyProgram(join(dirname(manifest),'bin/codex.js'));
             if (entry.version !== codexCliVersion) throw new OperationError('codex-unsupported');
           }
-          add('bundled',entry,'@deepseek-ai/dsh-subagent-codex · '+extension.version);
+          add('bundled',entry,`@deepseek-ai/dsh-subagent-codex · ${extension.version}`);
         }
       } catch { officialFailed = true; }
     }

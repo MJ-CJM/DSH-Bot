@@ -43,7 +43,7 @@ function bounded<T>(op: Promise<T>, signal: AbortSignal) {
 export function isolatedLaunch(file: string, home: string, authFile?: string, offline = false, database?: string, agy = false, googleLogin = false) {
   const literal = (path: string) => {
     if (/[\p{Cc}"\\]/u.test(path)) throw failed();
-    return '"' + path + '"';
+    return `"${path}"`;
   };
   const profile =
     '(version 1)(allow default)(deny file-read-data (regex #"^/[^/]+/"))(allow file-read-data (subpath "/private/var/db") (subpath "/private/preboot") (subpath "/Library/Preferences") (vnode-type SYMLINK))(deny file-write*)(deny process-exec)' +
@@ -56,10 +56,10 @@ export function isolatedLaunch(file: string, home: string, authFile?: string, of
     '(allow process-exec (literal ' +
     literal(file) +
     '))';
-  const readOnly = authFile ? '(allow file-read-data (literal ' + literal(authFile) + '))' : '';
+  const readOnly = authFile ? `(allow file-read-data (literal ${literal(authFile)}))` : '';
   const db = database
     ? '(allow file-read-data file-write* ' +
-      ['', '-wal', '-shm', '-journal'].map((s) => '(literal ' + literal(database + s) + ')').join(' ') +
+      ['', '-wal', '-shm', '-journal'].map((s) => `(literal ${literal(database + s)})`).join(' ') +
       ')'
     : '';
   // agy binds its language server on an ephemeral loopback port during
@@ -186,7 +186,7 @@ async function connectAcp(
         '--gemini-dir', join(dirname(cwd), '.gemini'), '--app-data-dir', 'dsh-bot'] : ['acp']);
   const goose=acp?.live?.product==='goose';
   const mode=goose?'approve':'default';
-  const expected=acp?.live ? goose?model:model+'(openai)' : acp?.record.model;
+  const expected=acp?.live ? goose?model:`${model}(openai)` : acp?.record.model;
   let id = '',
     output = '',
     busy = false,
@@ -258,7 +258,7 @@ async function connectAcp(
     const options=changed.configOptions.find(o=>o.id==='model');
     if(options?.type!=='select'||changed.configOptions.find(o=>o.id==='mode')?.currentValue!==mode ||
         (goose&&changed.configOptions.find(o=>o.id==='provider')?.currentValue!=='openai')||
-        options.currentValue!==(goose?acp.live.models[0]:acp.live.models[0]+'(openai)'))throw new ProfileError('model');
+        options.currentValue!==(goose?acp.live.models[0]:`${acp.live.models[0]}(openai)`))throw new ProfileError('model');
     const selected=options.currentValue===expected?changed:await rpc.setSessionConfigOption({sessionId:id,configId:'model',value:need(expected)});
     if(selected.configOptions.find(o=>o.id==='mode')?.currentValue!==mode ||
         selected.configOptions.find(o=>o.id==='model')?.currentValue!==expected)throw new ProfileError('model');

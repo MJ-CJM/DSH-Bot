@@ -194,7 +194,7 @@ export class GroupTurns {
       if (guest && addressed?.kind === 'match' && !input.relayTopic && relayNeedsTopic(addressed.question)) throw new OperationError('relay-topic-required');
       if (input.expectedRelay && (!guest?.via || !sameBot(input.expectedRelay, guest.via.bot))) throw new OperationError('guest-changed');
       if (input.relayTopic && !guest) throw new OperationError('invalid');
-      const text = input.relayTopic ? input.text + '\n\n' + input.relayTopic : input.text;
+      const text = input.relayTopic ? `${input.text}\n\n${input.relayTopic}` : input.text;
       const descriptions = new Map<string, string>();
       if (!replyMode && !coordinated && g.onDemand && !g.supergroup && !restricted && !input.memberIds.length && !replyMember && !input.round) {
         // Read only public Bot metadata; a missing Bot falls through to existing admission checks.

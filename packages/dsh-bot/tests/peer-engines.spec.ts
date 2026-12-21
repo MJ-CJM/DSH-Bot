@@ -8,7 +8,7 @@ function fixture(engine: 'codex'|'opencode'|'claude-code'|'acp'='codex') {
   const choice={bot,engine,source:'local',runtimeFingerprint:'v1',id:'main',accountBinding:digest(['user','model']),
     directory:'/private/dm',roleDisabled:false,instructionsDisabled:false};
   const record={updatedAt:3,name:'Researcher',tools:{deny:[] as string[]},persona:{prefix:'role text'},workInstructions:'work text'};
-  const preferences = new Map([['main-'+digest([bot.botId,bot.botCreatedAt]),choice]]);
+  const preferences = new Map([[`main-${digest([bot.botId,bot.botCreatedAt])}`,choice]]);
   const label={sourceVersions:[] as string[],grants:[],restrictions:[]};
   const flow={kernel:{epoch:1,policyRevision:2,blocked:false,domain:{table:()=>preferences}},
     draft:vi.fn(()=>({})),checker:{grants:{issue:()=>({})}},admit:async()=>1,

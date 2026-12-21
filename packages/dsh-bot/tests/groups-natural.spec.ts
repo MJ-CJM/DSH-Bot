@@ -76,7 +76,7 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
     const result = new Promise<SubagentResult>(r => { finish = r; });
     if (onStart) void onStart(input, calls.length).then(finish, error => { errors.push(error instanceof Error ? error.stack : error); finish(answer('fixture-error')); });
     else if (behavior !== 'hold') finish({ output: [{ type: 'text', text: `reply-${calls.length}` }], stopReason: behavior === 'partial' ? 'max-tokens' : 'completed' });
-    const handle = { childId: input.childId, messageId: MessageId('accepted-'+input.childId), result, dispose: vi.fn(async () => { sequence.push('child-dispose'); finish({ output: [], stopReason: 'aborted' }); }) };
+    const handle = { childId: input.childId, messageId: MessageId(`accepted-${input.childId}`), result, dispose: vi.fn(async () => { sequence.push('child-dispose'); finish({ output: [], stopReason: 'aborted' }); }) };
     activeChildren.set(input.childId, handle);
     void result.then(() => {
       if (activeChildren.get(input.childId) === handle) activeChildren.delete(input.childId);
@@ -1112,22 +1112,22 @@ describe('per-group flexible leader routing', () => {
           const spec={key:'draft',to:writer,reviewer,independent:true,text:index===1?'Write proof':'Repair proof',criteria:'evidence'};
           const plan=index===1?[spec,{key:'release',to:writer,text:'Release',after:['draft'],criteria:'publish'}]:[{...spec,replaces:1}];
           const result=await worker.agent.ctx.tools.execute({agent:worker.agent,name:'group_message',
-            arguments:{action:'plan',text:JSON.stringify(plan)},callId:ToolCallId('plan-'+index),signal:new AbortController().signal});
+            arguments:{action:'plan',text:JSON.stringify(plan)},callId:ToolCallId(`plan-${index}`),signal:new AbortController().signal});
           expect(result.isError,JSON.stringify(result)).toBe(false);
           return answer('PRELIMINARY');
         }
         if (input.request.agentPreset==='bot-gamma') {
           expect(prompt).toContain('independent reviewer');
-          expect(prompt).toContain('EVIDENCE_'+attempt);
+          expect(prompt).toContain(`EVIDENCE_${attempt}`);
           reviews++;
           return answer(scenario==='invalid'?'yes':scenario==='repair'&&reviews===1?'[FAIL] missing example':'[PASS] checked example');
         }
         if (prompt.includes('[release] Release')) {
           successors++;
-          expect(prompt).toContain('EVIDENCE_'+attempt);
+          expect(prompt).toContain(`EVIDENCE_${attempt}`);
           return answer('RELEASED');
         }
-        return answer('EVIDENCE_'+(++attempt));
+        return answer(`EVIDENCE_${++attempt}`);
       });
       const request={operationId:'controlled',expectedMembershipRevision:1,text:'Build a project'};
       await s.groups.sendOwner(key,request);

@@ -13,13 +13,13 @@ const releases = [
 for (const [version, integrity] of releases) {
 
 it.each(['old provider', 'wrong lock', 'modified entry', 'missing executor'])(
-  'rejects %s before importing a provider on ' + version,
+  `rejects %s before importing a provider on ${version}`,
   async scenario => {
     const base = resolve('../../.dsh-dev');
     await mkdir(base, { recursive: true });
     const profileDir = await mkdtemp(join(base, 'official-binding-'));
     const executor = scenario === 'missing executor' ? 'claude-code' : 'codex';
-    const name = '@deepseek-ai/dsh-subagent-' + executor;
+    const name = `@deepseek-ai/dsh-subagent-${executor}`;
     const resolution = {
       profileDir, localPackageNames: scenario === 'missing executor' ? [] : [name],
       entries: [{ scope: 'installation', name: '@deepseek-ai/dsh-subagent', version }],
@@ -36,7 +36,7 @@ it.each(['old provider', 'wrong lock', 'modified entry', 'missing executor'])(
         }));
         const locked = scenario === 'wrong lock' ? 'sha512-incorrect' : integrity;
         await writeFile(join(profileDir, 'pnpm-lock.yaml'), JSON.stringify({
-          packages: { [name + '@' + version]: { resolution: { integrity: locked } } },
+          packages: { [`${name}@${version}`]: { resolution: { integrity: locked } } },
         }));
         if (scenario === 'modified entry')
           await writeFile(join(root, 'lib/index.js'), 'throw new Error("untrusted provider loaded")');

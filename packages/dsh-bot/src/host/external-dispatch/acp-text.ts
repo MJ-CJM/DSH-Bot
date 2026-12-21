@@ -96,7 +96,7 @@ export async function openTextGate(
   let closing = false;
   const serve = async (req: IncomingMessage, res: ServerResponse) => {
     const grant = permit;
-    if (closing || req.headers.authorization !== 'Bearer ' + nonce) {
+    if (closing || req.headers.authorization !== `Bearer ${nonce}`) {
       res.writeHead(403).end();
       return;
     }
@@ -151,11 +151,11 @@ export async function openTextGate(
     });
     const question = { role: 'user', content: grant.text };
     const messages = [...history, question];
-    const upstream = await fetch(profile.endpoint + '/chat/completions', {
+    const upstream = await fetch(`${profile.endpoint}/chat/completions`, {
       method: 'POST',
       redirect: 'error',
       signal: grant.controller.signal,
-      headers: { 'content-type': 'application/json', authorization: 'Bearer ' + profile.authorize() },
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${profile.authorize()}` },
       body: JSON.stringify({ model, messages, stream: false }),
     });
     if (!upstream.ok || !upstream.body) {
@@ -184,7 +184,7 @@ export async function openTextGate(
     if (!answer.success || !answer.data.choices[0]) throw new ProfileError('capability');
     if (permit !== grant || !profile.valid()) throw new ProfileError('changed');
     const content = answer.data.choices[0].message.content;
-    const info = { id: 'chatcmpl-' + randomUUID(), model, created: Math.floor(Date.now() / 1000) };
+    const info = { id: `chatcmpl-${randomUUID()}`, model, created: Math.floor(Date.now() / 1000) };
     history.push(question, { role: 'assistant', content });
     while (history.length > 40 || JSON.stringify(history).length > 1048576) history.splice(0, 2);
     grant.usage = completionUsage(payload.usage);
@@ -236,7 +236,7 @@ export async function openTextGate(
     await once(server, 'listening');
     const addr = server.address();
     if (!addr || typeof addr === 'string') throw new ProfileError('network');
-    const baseUrl = 'http://127.0.0.1:' + addr.port + '/v1';
+    const baseUrl = `http://127.0.0.1:${addr.port}/v1`;
     if (goose) {
       Object.assign(stage.env, {
         GOOSE_PATH_ROOT: stage.env.HOME,
@@ -271,7 +271,7 @@ export async function openTextGate(
       stage.env.QWEN_HOME = dir;
       stage.env.DSH_ACP_SESSION = nonce;
     }
-    stage.argv[2] += '(allow network-outbound (remote ip "localhost:' + addr.port + '"))';
+    stage.argv[2] += `(allow network-outbound (remote ip "localhost:${addr.port}"))`;
     return {
       close,
       finish,

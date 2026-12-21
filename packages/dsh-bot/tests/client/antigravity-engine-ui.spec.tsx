@@ -78,14 +78,14 @@ describe('Antigravity engine UI visibility & honest auth guidance', () => {
       expect(document.body.textContent).toContain('engine.antigravityKeys');
       expect(document.body.textContent).toContain('engine.antigravityPinned');
       expect(document.body.textContent).not.toContain('engine.product.pinned');
-      const picker = (id: string) => document.querySelector<HTMLSelectElement>('option[value="' + id + '"]')?.closest('select');
+      const picker = (id: string) => document.querySelector<HTMLSelectElement>(`option[value="${id}"]`)?.closest('select');
       const levels = picker('agy2');
       expect(levels).not.toBe(picker('agy3'));
       expect(levels?.textContent).toContain('groups.reasoningDefault');
       expect(levels?.textContent).toContain('high');
       const choose = async (id: string) => {
         const select = picker(id);
-        if (!select) throw Error('missing option ' + id);
+        if (!select) throw Error(`missing option ${id}`);
         await act(async () => { select.value = id; select.dispatchEvent(new Event('change', { bubbles: true })); });
       };
       await choose('agy2');

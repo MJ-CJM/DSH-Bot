@@ -74,8 +74,8 @@ export function registerSupergroupTool(agent: Agent) {
           : '';
         const harmonyConfig = config.leaderHarmony;
         const harmony = harmonyConfig && allowed.length
-          ? '\n' + en.tools['bot_harmony_verify.leader'].replace('{project}', () => JSON.stringify(harmonyConfig.projectName))
-            .replace('{operators}', () => JSON.stringify(harmonyConfig.operators.filter(key => allowed.includes(key.botId)).map(key => key.botId)))
+          ? `\n${en.tools['bot_harmony_verify.leader'].replace('{project}', () => JSON.stringify(harmonyConfig.projectName))
+            .replace('{operators}', () => JSON.stringify(harmonyConfig.operators.filter(key => allowed.includes(key.botId)).map(key => key.botId)))}`
           : '';
         const leaderGuidance = allowed.length ? `\n${en.tools['bot_supergroup.leaderDispatchInstructions']} ${JSON.stringify(allowed)}${workspace}${harmony}` : '';
         releasePrompt = ctx.systemPrompt.section({ name: 'dsh-bot:supergroup', order: 9050,

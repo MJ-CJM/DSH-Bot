@@ -115,7 +115,7 @@ export function AcpSwitch({
   return (
     <Modal
       t={t}
-      title={bot.name + ' · ' + entry.name}
+      title={`${bot.name} · ${entry.name}`}
       className={styles.engineDialog}
       busy={busy}
       onClose={onClose}
@@ -146,7 +146,7 @@ export function AcpSwitch({
                 >
                   {entry.live.models.map((m, i) => (
                     <option key={m.option} value={m.option}>
-                      {i === 0 ? t('engine.product.default') + ' · ' : ''}
+                      {i === 0 ? `${t('engine.product.default')} · ` : ''}
                       {m.id}
                     </option>
                   ))}

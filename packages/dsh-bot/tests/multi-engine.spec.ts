@@ -18,11 +18,11 @@ describe('explicit delegation and discovery', () => {
     ['Qwen Code', 'qwen-code'],
     ['DevEco Code', 'deveco'],
   ])('routes only a named %s request', (name, id) => {
-    expect(task('请让 ' + name + ' 核对')).toEqual({ executor: id, text: '核对' });
-    expect(task('Ask ' + name + ' to review')).toEqual({ executor: id, text: 'review' });
-    expect(task('让 ' + name + ' 核对', 'agent')).toBeUndefined();
-    expect(task('不要让 ' + name + ' 核对')).toBeUndefined();
-    expect(task('用 ' + name + 'CLI 核对')).toBeUndefined();
+    expect(task(`请让 ${name} 核对`)).toEqual({ executor: id, text: '核对' });
+    expect(task(`Ask ${name} to review`)).toEqual({ executor: id, text: 'review' });
+    expect(task(`让 ${name} 核对`, 'agent')).toBeUndefined();
+    expect(task(`不要让 ${name} 核对`)).toBeUndefined();
+    expect(task(`用 ${name}CLI 核对`)).toBeUndefined();
   });
   it.each(['0.3.0-rc.2','0.3.0-rc.3','0.3.0-rc.4'])('keeps an unavailable product distinct from Codex and denies a spawn without the original activation on %s', async (version) => {
     const directory = new ProductDirectory();
@@ -97,7 +97,7 @@ describe.skipIf(process.platform === 'win32')('approved source snapshot', () => 
     const open = (name: string) => new ProjectSnapshot({ directory, files: [name] }, false);
     linkSync(path(), path('alias.py'));
     for (const file of ['alias.py', '../other.py', '.env', 'secrets.py']) expect(() => open(file)).toThrow();
-    writeFileSync(path('content.py'), 'sk-' + 'a'.repeat(26));
+    writeFileSync(path('content.py'), `sk-${'a'.repeat(26)}`);
     expect(() => open('content.py')).toThrow();
     if (process.platform !== 'win32') {
       symlinkSync(path('private.py'), path('link.py'));

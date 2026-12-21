@@ -19,7 +19,7 @@ export function summaryWindow(
   const revision = digest([coverage, query.bot, query.id, limit, rows]);
   const offset = query.cursor ? Number(query.cursor.split(':')[1]) : 0;
   const kind = 'dispatchSummary' as const;
-  if (query.cursor && (query.cursor !== revision + ':' + offset || offset >= rows.length || offset % limit))
+  if (query.cursor && (query.cursor !== `${revision}:${offset}` || offset >= rows.length || offset % limit))
     return { kind, coverage: 'stale', revision, rows: [], total: 0, pending: 0 };
   const firstNonPending = rows.findIndex(row => priority(row) > 1);
   const pending = firstNonPending < 0 ? rows.length : firstNonPending;
@@ -27,5 +27,5 @@ export function summaryWindow(
   if (!query.id && !query.cursor && query.knownRevision === revision)
     return { ...page, rows: [], unchanged: true };
   const end = offset + limit;
-  return { ...page, rows: rows.slice(offset, end), ...(end < rows.length ? { next: revision + ':' + end } : {}) };
+  return { ...page, rows: rows.slice(offset, end), ...(end < rows.length ? { next: `${revision}:${end}` } : {}) };
 }

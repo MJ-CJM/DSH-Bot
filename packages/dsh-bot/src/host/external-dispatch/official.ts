@@ -59,7 +59,7 @@ export interface OfficialBinding { entry?: string; provider: SubagentProvider; g
 export async function resolveOfficial(ctx: Context, id: Executor, diagnose?: (issue: ConnectorDiagnostic) => void) {
   const service = ctx.get('pluginPackages') as { resolution?: Resolution } | undefined;
   const resolution = service?.resolution;
-  const name = '@deepseek-ai/dsh-subagent-' + (id==='codex'||id==='claude-code'?id:'acp');
+  const name = `@deepseek-ai/dsh-subagent-${id==='codex'||id==='claude-code'?id:'acp'}`;
   const version = resolution?.entries.find(e => e.scope === 'installation' && e.name === '@deepseek-ai/dsh-subagent')?.version;
   const processService = ctx.get('subprocess');
   const info: ConnectorDiagnostic = { host: safeVersion(version), reason: 'host' };
@@ -75,7 +75,7 @@ export async function resolveOfficial(ctx: Context, id: Executor, diagnose?: (is
   try {
     rootReal = await realpath(root);
     const location = relative(await realpath(join(directory, 'node_modules')), rootReal);
-    if (isAbsolute(location) || location === '..' || location.startsWith('..' + sep)) return report('entry');
+    if (isAbsolute(location) || location === '..' || location.startsWith(`..${sep}`)) return report('entry');
     manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return report('missing');
@@ -87,7 +87,7 @@ export async function resolveOfficial(ctx: Context, id: Executor, diagnose?: (is
   if (!pin) return report('unreviewed');
   report('integrity');
   const lock = load(await readFile(join(directory, 'pnpm-lock.yaml'), 'utf8')) as Lock;
-  if (lock.packages?.[name+'@'+version]?.resolution?.integrity !== pin.integrity) return;
+  if (lock.packages?.[`${name}@${version}`]?.resolution?.integrity !== pin.integrity) return;
   report('entry');
   const entry = createRequire(join(directory, 'package.json')).resolve(name);
   if (await realpath(entry) !== join(rootReal, 'lib/index.js') ||
@@ -117,7 +117,7 @@ export async function mountOfficial(ctx: Context, id: Executor, model: string | 
   const mode = id === 'codex' ? 'never' : id==='claude-code'?'dontAsk':'reject';
   let child: ReturnType<Context['plugin']> | undefined;
   const scope = ctx.isolate('subagents');
-  const fork = (id === 'codex' || isolated ? scope.isolate('subprocess') : scope).plugin({ name: 'dsh-bot-bound-' + id, apply(inner: Context) {
+  const fork = (id === 'codex' || isolated ? scope.isolate('subprocess') : scope).plugin({ name: `dsh-bot-bound-${id}`, apply(inner: Context) {
     if (id === 'codex') inner.provide('subprocess', {
       spawn: (spec: SubprocessSpawnSpec) => processService.spawn(codexSandboxSpec(spec)),
     });

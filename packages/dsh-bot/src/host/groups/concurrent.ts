@@ -65,7 +65,7 @@ export class ConcurrentGroups {
       if (plan?.history.some(x=>x.state==='unknown')) throw new OperationError('recovery-needed');
       const tasks:StepSpec[]=specs??recipients.map(to=>{
         const last=plan && [...plan.latest.values()].reverse().find(x=>x.automatic && x.to===to && x.state==='blocked');
-        return {key:last?.key??'work-'+digest([to,input.text]).slice(0,12),to,text:input.text,after:[],criteria:'Published work report',independent:false,
+        return {key:last?.key??`work-${digest([to,input.text]).slice(0,12)}`,to,text:input.text,after:[],criteria:'Published work report',independent:false,
           ...(last?{replaces:last.attempt}:{})};
       });
       if (plan) {
@@ -146,9 +146,9 @@ export class ConcurrentGroups {
         for (const [i,s] of specs.entries()) {
           signal.throwIfAborted();
           const chinese=/\p{Script=Han}/u.test(s.text);
-          const body=['['+s.key+'] '+s.text,(chinese?'交付条件 · ':'Criteria · ')+s.criteria,
+          const body=[`[${s.key}] ${s.text}`,(chinese?'交付条件 · ':'Criteria · ')+s.criteria,
             ...(s.file?[(chinese?'交付文件 · ':'Output · ')+s.file]:[]),...(s.after.length?[(chinese?'前置任务 · ':'Prerequisites · ')+s.after.join(', ')]:[])].join('\n');
-          const receipt=await publish(body,'group-message:'+digest([id,i]));
+          const receipt=await publish(body,`group-message:${digest([id,i])}`);
           requests.push(receipt.messageId);
         }
       } else {
@@ -280,7 +280,7 @@ export class ConcurrentGroups {
     try {
       // Time awaiting human approval does not consume the relay recipient's window.
       const timeout = this.state.registry.config.groupTaskTimeoutMs;
-      const admittedAt = t.guestQuestion?.via && d.ordinal === 1 ? need(this.state.table('deliveries').get(t.id + ':0')?.answeredAt) : t.createdAt;
+      const admittedAt = t.guestQuestion?.via && d.ordinal === 1 ? need(this.state.table('deliveries').get(`${t.id}:0`)?.answeredAt) : t.createdAt;
       const deadline = timeout ? admittedAt + timeout : Infinity;
       if (Date.now() >= deadline) controller.abort('configured-timeout');
       else if (timeout) timer = setTimeout(() => controller.abort('configured-timeout'), deadline - Date.now());

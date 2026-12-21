@@ -83,7 +83,7 @@ async function cliStatus(ctx: Context, binary: LocalProgram, signal: AbortSignal
       if (kind === 'antigravity') {
         const { exitCode, signal: terminated } = await child.done;
         if (terminated || exitCode === null || diagnostic.length > 16384) return 'unknown';
-        if (/\bnot (?:signed in|logged in|authenticated)\b/i.test(data + '\n' + diagnostic)) return 'signedOut';
+        if (/\bnot (?:signed in|logged in|authenticated)\b/i.test(`${data}\n${diagnostic}`)) return 'signedOut';
         // A successful real agy check may also warn on stderr about blocked
         // settings. Only the single positive stdout identity binds a runtime.
         const match = /^signed in as ([^\s@]+@[^\s@]+) \(Google OAuth\)\.?$/i.exec(data.trim());

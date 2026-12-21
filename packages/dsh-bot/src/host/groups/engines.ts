@@ -118,7 +118,7 @@ export class GroupEngines {
     try {
       const stat = statSync(directory,{bigint:true});
       if (stat.isDirectory() && realpathSync(directory) === directory) {
-        inode = String(stat.dev) + '/' + String(stat.ino);
+        inode = `${String(stat.dev)}/${String(stat.ino)}`;
         writable = directoryAccess(root,directory) === 'writable';
       }
     } catch { /* Display an unavailable route without substituting a native model. */ }
@@ -146,7 +146,7 @@ export class GroupEngines {
       const canWrite = inherited && current && writable && engine !== 'acp' &&
         !bot.tools.deny.some(k => k === 'write' || k === 'edit') &&
         (!engine || (!!project?.editable && this.providers.runtime.products.supports(engine, 'write')));
-      const scope = !ready || !inode || !kernel || kernel.blocked || bot.tools.deny.some(k=>['read','subagent','subagent_'+(engine??'codex').replaceAll('-','_'),engine??'codex'].includes(k)) ? '' :
+      const scope = !ready || !inode || !kernel || kernel.blocked || bot.tools.deny.some(k=>['read','subagent',`subagent_${(engine??'codex').replaceAll('-','_')}`,engine??'codex'].includes(k)) ? '' :
         digest([this.nonce,g.id,g.createdAt,g.membershipRevision,g.modelRevision,g.playbook,g.memberRoles,
           m.id,m.bot,bot.updatedAt,p?.id,p?.accountBinding,p?.runtimeFingerprint,runtime.generation,inherited,directory,inode,writable,canWrite,kernel.epoch,kernel.policyRevision]);
       return { ...(engine==='acp'?{engineName:p?.engineName}:{}), ...(engine?{engine,files:project?.files,editable:project?.editable}:{}), memberId:m.id, inherited, scope, directory, writable:canWrite };

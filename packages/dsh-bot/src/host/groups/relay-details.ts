@@ -64,7 +64,7 @@ function reportPart(state: GroupState, turn: GroupTurn, member: GroupDelivery | 
     const e = row.envelope;
     if (!e || row.id !== id || row.state !== 'delivered' || e.outlet !== 'group-result' || !sameBot(e.binding.bot, member.bot) ||
         (row.grantUse && flow.kernel.domain.table('ops').get(id)?.grantUse !== row.grantUse) ||
-        e.binding.invocation !== member.childSessionId + '/' + member.id + ':result' ||
+        e.binding.invocation !== `${member.childSessionId}/${member.id}:result` ||
         e.binding.target.kind !== 'group' || e.binding.target.groupId !== turn.group.groupId ||
         e.binding.target.groupCreatedAt !== turn.group.groupCreatedAt) continue;
     const message = JSON.parse(e.content) as UserMessage, source = message.source;
@@ -95,7 +95,7 @@ export async function readRelayDetails(state: GroupState, raw: RelayDetailsReque
   await Promise.all([state.bot(initial.bot), state.bot(initial.via.bot)]);
   signal?.throwIfAborted(); state.check();
   const { group, turn, viewer, phase } = scope();
-  const first = need(state.table('deliveries').get(turn.id + ':0')), member = state.table('deliveries').get(turn.id + ':1');
+  const first = need(state.table('deliveries').get(`${turn.id}:0`)), member = state.table('deliveries').get(`${turn.id}:1`);
   const guest = need(turn.guestQuestion), via = assertRelayHistory(state, group, turn, first, member);
   const flow = need(outlets(state.registry)), groupTarget = audience(state, group);
   flow.kernel.assertReadable(); flow.kernel.assertOwnership();
@@ -103,7 +103,7 @@ export async function readRelayDetails(state: GroupState, raw: RelayDetailsReque
   const inputId = need(turn.inputFlowId), input = flow.get(inputId), e = need(input.envelope);
   flow.checker.checkGroupCopies([inputId], groupTarget);
   if (input.id !== inputId || e.outlet !== 'group-input' ||
-      e.binding.invocation !== need(turn.inputFlowSessionId) + '/' + turn.id) return unavailable();
+      e.binding.invocation !== `${need(turn.inputFlowSessionId)}/${turn.id}`) return unavailable();
   const message = JSON.parse(e.content) as UserMessage;
   const origin = message.source as { kind: string; turnId?: string; group?: GroupTurn['group'] };
   if (message.id !== turn.inputMessageId || origin.kind !== 'user' || origin.turnId !== turn.id ||

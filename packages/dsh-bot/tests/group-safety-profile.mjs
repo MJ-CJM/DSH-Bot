@@ -19,19 +19,19 @@ export function apply(ctx, config) { ctx.effect(() => {
       calls.push({phase,sessionId:options.sessionId,oldPrivate:prompt.includes('OLD_APPROVED_PRIVATE'),tools:(options.tools??[]).map(t=>t.name)});
       await capture({phase,sessionId:options.sessionId,step:n});
       const tool = !n && phase==='private' ? ['bot_memory_list','{}'] : !n && phase==='memory' ? ['bot_memory_save',JSON.stringify({content:'The owner prefers jasmine tea.'})] : undefined;
-      if(tool){const id=ToolCallId('fixture-'+n);yield {type:'block-start',index:0,blockType:'tool-call'};yield {type:'tool-call-delta',index:0,id,name:tool[0],argumentsDelta:tool[1]};yield {type:'block-end',index:0,block:{type:'tool-call',id,name:tool[0],arguments:tool[1]}};yield {type:'finish',reason:{kind:'tool-calls'}};return;}
+      if(tool){const id=ToolCallId(`fixture-${n}`);yield {type:'block-start',index:0,blockType:'tool-call'};yield {type:'tool-call-delta',index:0,id,name:tool[0],argumentsDelta:tool[1]};yield {type:'block-end',index:0,block:{type:'tool-call',id,name:tool[0],arguments:tool[1]}};yield {type:'finish',reason:{kind:'tool-calls'}};return;}
       const text=phase==='private'?'OLD_APPROVED_PRIVATE':phase==='memory'?'PRIVATE_NARRATIVE_MUST_NOT_BE_SHARED':phase==='proactive'?'PROACTIVE_NATIVE_REPLY':'FRESH_PUBLIC_REPLY';
       yield {type:'block-start',index:0,blockType:'text'};yield {type:'text-delta',index:0,text};yield {type:'block-end',index:0,block:{type:'text',text}};yield {type:'finish',reason:{kind:'stop'}};
     }
   }
-  const wait=async fn=>{for(let i=0;i<1200;i++){const value=await fn();if(value)return value;await delay(25);}throw Error('timeout '+phase);};
+  const wait=async fn=>{for(let i=0;i<1200;i++){const value=await fn();if(value)return value;await delay(25);}throw Error(`timeout ${phase}`);};
   const run=(async()=>{
     await ctx.loader.await();await ctx.dshBots.waitUntilReady();releases.push(ctx.llm.registerAdapter(['group-safety'],new Adapter()));
     const groups=await wait(()=>ctx.get('dshBotGroups')),peer=new Peer(ctx,{principal:{kind:'owner'},interactions:'none'});releases.push(()=>peer.dispose());
     const invoke=(method,args)=>ctx.typertGateway.invoke({namespace:'dshBot.groups',method,args,peer,signal:stop.signal});
     if((await groups.list()).length){assert.equal(calls.length,0);await writeFile(resolve(config.outputDir,'cold-result.json'),JSON.stringify({status:'PASS',modelRequests:0}));console.log('B4_WEB_READY');return;}
     const bots=[];
-    for(let i=0;i<6;i++){const b=await ctx.dshBots.create({id:'safety-'+i,name:'Safety '+i,template:'minimal',model:{provider:'group-safety',model:'fixture'},memory:{enabled:true,injectLimit:0}});bots.push({botId:b.id,botCreatedAt:b.createdAt});await ctx.dshBots.memoryFor(b.id).save({content:'Private fact for '+i});}
+    for(let i=0;i<6;i++){const b=await ctx.dshBots.create({id:`safety-${i}`,name:`Safety ${i}`,template:'minimal',model:{provider:'group-safety',model:'fixture'},memory:{enabled:true,injectLimit:0}});bots.push({botId:b.id,botCreatedAt:b.createdAt});await ctx.dshBots.memoryFor(b.id).save({content:`Private fact for ${i}`});}
     const make=async(name,members)=>{const g=await groups.create({operationId:crypto.randomUUID(),name,mode:'natural',members,historyConfirmed:true});return {groupId:g.id,groupCreatedAt:g.createdAt};};
     const send=async(key,text,extra={})=>{const v=await groups.view(key);const t=await invoke('send',{group:key,input:{operationId:crypto.randomUUID(),text,expectedMembershipRevision:v.group.membershipRevision,...extra}});const done=await wait(async()=>{const view=await groups.view(key);return view.turns.some(row=>row.id===t.id&&!['accepted','running'].includes(row.state))&&view;});return {view:done,turn:done.turns.find(row=>row.id===t.id),deliveries:done.deliveries.filter(row=>row.turnId===t.id)};};
     phase='private';const key=await make('Audience filtering',bots.slice(0,2)),first=await send(key,'Review old private facts');
@@ -50,7 +50,7 @@ export function apply(ctx, config) { ctx.effect(() => {
     const records=await ctx.dshBots.list();const t=await groups.startProactiveReview(proactiveKey,{operationId:crypto.randomUUID(),text:'PROACTIVE_NATIVE_INPUT',memberIds:before.members.map(m=>m.id),expectedMembershipRevision:before.group.membershipRevision},{ticketId:'ticket-native',assignmentId:'assignment-native',provider:'group-safety',model:'fixture',botRevisions:before.members.map(m=>records.find(b=>b.id===m.bot.botId).updatedAt)},async()=>{});
     const end=await wait(async()=>{const v=await groups.view(proactiveKey);return v.turns.some(row=>row.id===t.id&&row.state==='completed')&&v;});
     const ds=end.deliveries.filter(d=>d.turnId===t.id);assert.ok(ds.every(d=>d.inputFlowId&&d.inputFlowSessionId.startsWith('group-context-')));
-    const ownedCalls=new Set([t.id,...ds.flatMap(d=>[d.id,d.id+':result'])]);
+    const ownedCalls=new Set([t.id,...ds.flatMap(d=>[d.id,`${d.id}:result`])]);
     const ownedCopies=[...ctx.dshBots.memoryKernel.domain.table('flows').entries()].filter(([,row])=>ownedCalls.has(row.envelope?.binding.invocation.split('/').at(-1)));assert.equal(ownedCopies.length,5);
     const nativeBefore=JSON.stringify(end.messages);assert.equal(await groups.purgeProactiveCopies(['assignment-native']),true);assert.equal(JSON.stringify((await groups.view(proactiveKey)).messages),nativeBefore);
     const flows=ctx.dshBots.memoryOutlets;assert.ok(ownedCopies.every(([id])=>!flows.get(id).envelope));for(const d of ds)assert.equal(flows.get(d.inputFlowId).envelope,undefined);assert.equal(flows.get(end.turns.find(row=>row.id===t.id).inputFlowId).envelope,undefined);assert.equal(await groups.purgeProactiveCopies(['assignment-native']),true);

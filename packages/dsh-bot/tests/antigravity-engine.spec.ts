@@ -499,8 +499,8 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
       expect(spec.env?.CFFIXED_USER_HOME).not.toBe(homedir());
       if (spec.argv[4] === 'login') {
         expect(spec.argv.slice(4)).toEqual(['login', '--status']);
-        const status = 'Signed in as ' + account + ' (Google OAuth).';
-        return { command: process.execPath, args: ['-e', 'console.error("settings unavailable"); console.log(' + JSON.stringify(status) + ')'] };
+        const status = `Signed in as ${account} (Google OAuth).`;
+        return { command: process.execPath, args: ['-e', `console.error("settings unavailable"); console.log(${JSON.stringify(status)})`] };
       }
       expect(spec.argv.slice(4)).toEqual(['acp', '--sandbox', '--disable-telemetry', '--include-default-customizations=false',
         '--gemini-dir', join(String(spec.env?.CFFIXED_USER_HOME), '.gemini'), '--app-data-dir', 'dsh-bot']);

@@ -20,12 +20,12 @@ export async function recoverRelayDecisions(state: GroupState, group: GroupRecor
   let changed = false;
   for (const d of affected) {
     const guest = d.ordinal === 0;
-    if (d.id !== turn.id + ':' + d.ordinal || (guest ? !sameBot(d.bot, question.bot) :
+    if (d.id !== `${turn.id}:${d.ordinal}` || (guest ? !sameBot(d.bot, question.bot) :
       d.ordinal !== 1 || !sameBot(d.bot, via.bot) || d.memberId !== via.memberId)) continue;
     const held = d.exportFlowId && flow.kernel.domain.table('flows').get(d.exportFlowId);
     if (held && held.state === 'awaiting-approval') continue;
     const target = audience(state, group);
-    const matches = (e: FlowEnvelope) => e.outlet === 'group-result' && e.binding.invocation === d.childSessionId + '/' + d.id + ':result' &&
+    const matches = (e: FlowEnvelope) => e.outlet === 'group-result' && e.binding.invocation === `${d.childSessionId}/${d.id}:result` &&
       sameBot(e.binding.bot, d.bot) && (guest ? e.binding.target.kind === 'bot' && sameBot(e.binding.target.bot, via.bot) :
         e.binding.target.kind === 'group' && e.binding.target.groupId === group.id && e.binding.target.groupCreatedAt === group.createdAt &&
         sameGroupReaders(e.binding.target.members, target.members));

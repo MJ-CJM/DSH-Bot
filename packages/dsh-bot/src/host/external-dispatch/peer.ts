@@ -16,7 +16,7 @@ import { resolveEngine, type DispatchProviders } from './providers.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 
-export const engineKey = (bot: BotKey) => 'main-' + digest([bot.botId, bot.botCreatedAt]);
+export const engineKey = (bot: BotKey) => `main-${digest([bot.botId, bot.botCreatedAt])}`;
 
 /** Read the same durable selection even while a provider is unavailable. Never borrow a DM thread. */
 export function botPreference(bots: DshBotRegistry, bot: BotKey) {
@@ -75,7 +75,7 @@ export class PeerEngines {
       const record = need(this.bots.botSnapshot(bot.botId,bot.botCreatedAt));
       if (this.closed || !config.enabled || flow.kernel.blocked || peerRoute(this.bots,bot)?.stamp !== route.stamp ||
           record.updatedAt !== input.revision || record.tools.deny.some(k =>
-            ['read','subagent','subagent_'+id.replaceAll('-','_'),id].includes(k))) throw new OperationError('approval-denied');
+            ['read','subagent',`subagent_${id.replaceAll('-','_')}`,id].includes(k))) throw new OperationError('approval-denied');
       return record;
     };
     const record = current();
@@ -102,8 +102,8 @@ export class PeerEngines {
       throw new OperationError('approval-denied');
     await input.check();
     if (!fullAccess(agent)) {
-      const describe = (locale: typeof en) => locale.tools['bot_message.engineReview']
-        .replace('{bot}',()=>record.name).replace('{engine}',()=>route.name) + '\n\n' + text;
+      const describe = (locale: typeof en) => `${locale.tools['bot_message.engineReview']
+        .replace('{bot}',()=>record.name).replace('{engine}',()=>route.name)}\n\n${text}`;
       const displayReason = {en:describe(en),zh:describe(zh)};
       const outcome = await agent.ctx.get('approval')?.request({agent,signal,toolName:'dsh_bot_peer_engine',
         reason:displayReason.en,displayReason});

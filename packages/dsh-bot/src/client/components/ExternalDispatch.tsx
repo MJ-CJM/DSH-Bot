@@ -35,7 +35,7 @@ function DispatchForm({ directed="codex", bot, actions, settings, sessionId, ini
   useStyleSheet('bot-panel', css);
   const uid = useId();
   const store = mainChatState(actions, bot, sessionId ?? '', historical);
-  const { page, failed } = useMainChatState(store, messageId ? 'message:' + messageId : undefined);
+  const { page, failed } = useMainChatState(store, messageId ? `message:${messageId}` : undefined);
   const [missing, setMissing] = useState(false);
   const [preview, setPreview] = useState<DispatchPage['preview']>();
   const [executor, setExecutor] = useState<Executor>();
@@ -111,8 +111,8 @@ function DispatchForm({ directed="codex", bot, actions, settings, sessionId, ini
     {!hideTitle && <h3>{t(settings ? 'dispatch.settings' : 'dispatch.title')}</h3>}
     {error && <p role="alert" className={styles.warning}>{t(error)}</p>}
     {page.enabled && !historical && (settings || (validPreview?.executor ?? selected ?? directed) === 'codex') && allowed.includes('codex') && page.connections.filter(c=>c.executor==='codex').map(c=>
-      <p key={c.executor} className={styles.notice}>{c.status==='verified' ? t('dispatch.extension') + ' · ' + (c.version ?? '—') :
-        t('dispatch.extensionMissing')}{c.status!=='verified' && c.diagnostic && ' '+t(`engine.issue.${c.diagnostic.reason}`)}</p>)}
+      <p key={c.executor} className={styles.notice}>{c.status==='verified' ? `${t('dispatch.extension')} · ${c.version ?? '—'}` :
+        t('dispatch.extensionMissing')}{c.status!=='verified' && c.diagnostic && ` ${t(`engine.issue.${c.diagnostic.reason}`)}`}</p>)}
     {settings ? <div className={styles.dispatchChecks}>
       <p className={styles.notice}>{t('dispatch.permissionsHint')}</p>
       {page.sessionId && <Recovery bot={bot} sessionId={page.sessionId} page={page} actions={actions} t={t} />}
@@ -136,7 +136,7 @@ function DispatchForm({ directed="codex", bot, actions, settings, sessionId, ini
       {!messageId && sessionId && !historical && <Recovery {...{bot, sessionId, page, actions, t}} />}
       {page.enabled && !historical && (validPreview && preview ? <div className={styles.dispatchCard} {...receiptAnchor(validPreview, surface)}>
         <strong>{executorNames[preview.executor]}</strong> <code>{preview.directory}</code>
-        {preview.version && <p>{t('dispatch.binding', { version: preview.version, mode: preview.mode ?? '' })}{preview.model && ' · ' + preview.model}</p>}
+        {preview.version && <p>{t('dispatch.binding', { version: preview.version, mode: preview.mode ?? '' })}{preview.model && ` · ${preview.model}`}</p>}
         {preview.access && <p>{t(`dispatch.${preview.access}`)}</p>}
         <pre className={styles.persona}>{preview.text}</pre>{!preview.access && <p>{t(preview.version==='0.3.0-rc.2'?'dispatch.isolated':'dispatch.permissions')}</p>}
         {!page.online && <p>{t('dispatch.openMain')}</p>}

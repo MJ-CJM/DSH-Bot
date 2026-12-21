@@ -181,7 +181,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
               selectedRows.some(old => !after.rows.some(row => row.id === old.id && row.executor === old.executor && row.chatId === old.chatId && row.state === 'completed' &&
                 row.userText === old.userText && row.memoryEpoch === old.memoryEpoch && row.output === old.output)) ||
               !actions.insertQuote?.(bot, sessionId, selectedRows.map(r =>
-                t('materials.quote', { engine: engineName(r) }) + '\n' + t('materials.you') + ' · ' + r.userText + '\n' + bot.name + ' · ' + r.output).join('\n\n')))) {
+                `${t('materials.quote', { engine: engineName(r) })}\n${t('materials.you')} · ${r.userText}\n${bot.name} · ${r.output}`).join('\n\n')))) {
             setError('engine.quoteFailed');
             return;
           }
@@ -216,7 +216,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
   if(acpEntry)return <AcpSwitch entry={acpEntry} bot={bot} sessionId={sessionId} store={store} page={page} t={t} onClose={onClose}/>;
   return <Modal title={t('engine.settings')} description={t('groupCode.follow')} className={styles.engineDialog} onClose={onClose} busy={busy} t={t}>
     <div className={styles.dialogBody} ref={body}>
-      {initialTarget && page?.products?.length ? <strong>{selected==='dsh'?'DSH':executorNames[selected]}</strong> : !!page?.products?.length ? <div className={styles.engineTabs}>
+      {initialTarget && page?.products?.length ? <strong>{selected==='dsh'?'DSH':executorNames[selected]}</strong> : page?.products?.length ? <div className={styles.engineTabs}>
         {(['dsh','codex',...page.products.map(p=>p.engine)] as const).map(id=>
           <Button key={id} size="sm" aria-pressed={selected===id} variant={selected===id?'primary':'ghost'} disabled={busy} onClick={()=>{
             if(selected===id)return;
@@ -276,7 +276,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
                   <select className={styles.engineSelect} disabled={busy||stale} value={baseModel?.option ?? selectedOption.option}
                     onChange={e=>changeOption(e.target.value)}>
                     {baseModels.map(o=><option key={o.option} value={o.option}>
-                      {o.preferred?t('engine.product.default')+' · ':''}{o.model}</option>)}
+                      {o.preferred?`${t('engine.product.default')} · `:''}{o.model}</option>)}
                   </select>
                 </label>
                 {baseModel && efforts.length > 0 && <label className={styles.field}>
@@ -308,9 +308,9 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
             </>}
             {(!other ? codexAvailable : available) && <>
             {!other && page?.runtimes && <details className={styles.sourcesDetails} open={!runtime || undefined}>
-              <summary>{t('engine.source')} · {runtime ? t(`engine.${runtime.source}`) + ' · ' + runtime.version : t('engine.changed')}</summary>
+              <summary>{t('engine.source')} · {runtime ? `${t(`engine.${runtime.source}`)} · ${runtime.version}` : t('engine.changed')}</summary>
               {page.runtimes.map(r=><label key={r.source} className={styles.directoryRow}>
-                <input type="radio" name={uid+'-source'} checked={source===r.source} disabled={busy || stale}
+                <input type="radio" name={`${uid}-source`} checked={source===r.source} disabled={busy || stale}
                   onChange={()=>{
                     pick(r.source);setInspection(undefined);setWrite(false);setRestart(false);
                     setRole(defaultRole);setWork(defaultWork);choose({history:[],memories:[]});setError(undefined);
@@ -375,7 +375,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
               </div>
             )}
             {context && <>
-      <SegmentedControl id={uid + '-resume'} label={t('engine.history')} disabled={busy}
+      <SegmentedControl id={`${uid}-resume`} label={t('engine.history')} disabled={busy}
                 value={fresh ? 'fresh' : 'resume'}
                 options={[{ value: 'resume', label: t('engine.resume') }, { value: 'fresh', label: t('engine.fresh') }]}
                 onChange={mode => {
@@ -397,7 +397,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
                     disabled={busy || (!choice.oneTurn && (choice.memories.length > context.memoryItems || selectedSize > context.memoryChars))}
                     onChange={yes => choose({ ...choice, oneTurn: yes ? true : undefined })} />}
                   {!context.memories.length && <p>{t('engine.noMemory')}</p>}
-                  {context.memories.map(m => <Checkbox key={m.key} label={t(m.scope === 'shared' ? 'engine.shared' : 'engine.private') + ' · ' + m.text}
+                  {context.memories.map(m => <Checkbox key={m.key} label={`${t(m.scope === 'shared' ? 'engine.shared' : 'engine.private')} · ${m.text}`}
                     checked={choice.memories.includes(m.key)} disabled={busy || (!choice.memories.includes(m.key) &&
                       (!dynamic || choice.oneTurn ? choice.memories.length >= context.memoryItems || selectedSize + [...m.text].length > context.memoryChars : choice.memories.length >= 10))}
                     onChange={yes => choose({ ...choice, memories: yes ? [...choice.memories, m.key] : choice.memories.filter(k => k !== m.key) })} />)}

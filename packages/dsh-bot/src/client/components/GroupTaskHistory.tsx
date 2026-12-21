@@ -277,7 +277,7 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
   if (!all.length) return null;
   const filter = query.trim().toLocaleLowerCase();
   const hits=new Set(all.filter(task=>task.text?.toLocaleLowerCase().includes(filter)).map(task=>byTurn.get(task.turnId)?.root ?? task.turnId));
-  const shown = tasks.filter(task => !filter || hits.has(task.turnId) || ('#'+task.number).includes(filter));
+  const shown = tasks.filter(task => !filter || hits.has(task.turnId) || (`#${task.number}`).includes(filter));
   const title = t('groups.tasks.title');
   const label = (task: Task) => task.text ?? (historyError ? t('groups.tasks.unavailable') : t('groups.loading'));
   const openMenu = () => { setSelected(''); setQuery(''); setJumpError(false); setOpen(true); };

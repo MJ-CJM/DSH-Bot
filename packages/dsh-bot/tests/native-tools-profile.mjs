@@ -57,7 +57,7 @@ export function apply(ctx, config) {
       { name: 'read', args: { file_path: path } },
       { name: 'bash', args: { command, description: 'Print one synthetic native process marker', workdir } },
       { name: 'schedule_create', args: { title: 'Synthetic future task', prompt: 'NATIVE_SCHEDULE_TASK', ...(targeted
-        ? { rrule: 'DTSTART:' + new Date(Date.now()+3600000).toISOString().replace(/[-:]/g,'').replace(/[.]\d+Z$/,'Z') + '\nRRULE:FREQ=DAILY;COUNT=1', target:'this_session' }
+        ? { rrule: `DTSTART:${new Date(Date.now()+3600000).toISOString().replace(/[-:]/g,'').replace(/[.]\d+Z$/,'Z')}\nRRULE:FREQ=DAILY;COUNT=1`, target:'this_session' }
         : { after_seconds: 3600 }) } },
     ]; };
     adapter.delegateStep = { name: 'bot_delegate', args: { targetBotId: 'native-smoke', task: 'NATIVE_POST_SCHEDULE_CHILD', title: 'Synthetic post-schedule child' } };
@@ -82,7 +82,7 @@ export function apply(ctx, config) {
         model: { provider: 'dp-b6b', model: 'fixture' }, memory: { enabled: false, injectLimit: 0 } });
       const main = await ctx.dshBots.openConversation('native-smoke'); agent = (await ctx.sessionController.resolveAgent(main.sessionId)).agent; assert.ok(agent);
       const workdir = agent.ctx.get('workingDirectory')?.get(agent.session) ?? agent.session.header.cwd;
-      assert.ok(workdir.startsWith(config.outputDir + '/'));
+      assert.ok(workdir.startsWith(`${config.outputDir}/`));
       path = resolve(workdir, 'native-artifact.txt'); defineSteps(workdir);
       const definitions = ['write', 'read', 'bash', 'schedule_create'].map(name => {
         const definition = agent.ctx.tools.get(name, agent); assert.ok(definition, `Real native provider missing: ${name}`); return { name, parameters: definition.parameters };

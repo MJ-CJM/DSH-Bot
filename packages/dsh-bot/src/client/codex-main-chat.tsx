@@ -137,7 +137,7 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
       if (!origin || origin.target !== chat.id) return;
       if (intent === 'send' ? origin.pending : !origin.pending) return;
       const fresh = await store.request({ op: 'list', sessionId,
-        visible: origin.pending ? ['operation:' + origin.pending.id] : [] });
+        visible: origin.pending ? [`operation:${origin.pending.id}`] : [] });
       if (fresh.chat?.id !== chat.id || fresh.preference?.id !== chat.id) throw new Error('Binding changed');
       const textFingerprint = await payloadFingerprint(text);
       const fingerprint = visibleQuote || materials.omit
@@ -327,7 +327,7 @@ function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & 
         </Button>
       </div>
     </div>
-    {chat && detailsFor === chat.id && <SessionMaterials key={'materials-' + chat.id} store={store}
+    {chat && detailsFor === chat.id && <SessionMaterials key={`materials-${chat.id}`} store={store}
       chat={chat} engine={engine} access={accessLabel ?? ''} plan={reviewed} t={t} />}
     {chat && <EngineUsageBar key={chat.id} botName={entry.bot.name} page={page} store={store}
       sessionId={sessionId} binding={nativeBinding(ctx, sessionId)} running={!!active} t={t} />}

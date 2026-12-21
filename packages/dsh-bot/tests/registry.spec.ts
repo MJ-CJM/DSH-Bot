@@ -462,12 +462,12 @@ it('keeps healthy main-conversation previews and historical rows when a single m
   const { registry } = await start();
   for (const id of ['alpha', 'beta']) {
     const bot = await registry.create({ id, name: id });
-    await registry.recordActivity({ botId: id, expectedBotCreatedAt: bot.createdAt, sessionId: id + '-main', role: 'assistant', text: id, at: 3 });
+    await registry.recordActivity({ botId: id, expectedBotCreatedAt: bot.createdAt, sessionId: `${id}-main`, role: 'assistant', text: id, at: 3 });
   }
   let offline = true;
   registry.mainSessions = { find: async (id: string) => {
     if (offline && id === 'beta') throw Error('Unavailable main');
-    return { sessionId: id + '-main' };
+    return { sessionId: `${id}-main` };
   } } as unknown as NonNullable<typeof registry.mainSessions>;
   const partial = await registry.listActivity();
   expect(partial.sessions).toHaveLength(2);

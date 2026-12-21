@@ -45,9 +45,9 @@ function CodexLimits({ page, store, sessionId, running, t }: Props) {
     </div>
     {quota && !quota.pending && (quota.result?.primary || quota.result?.secondary ?
       Object.entries(quota.result).map(([key, value]) => value && <div key={key}>
-        {value.windowDurationMins ? t('statistics.window', { minutes: value.windowDurationMins }) + ' · ' : ''}
+        {value.windowDurationMins ? `${t('statistics.window', { minutes: value.windowDurationMins })} · ` : ''}
         {t('statistics.used', { percent: value.usedPercent })}
-        {value.resetsAt ? ' · ' + t('statistics.reset') + ' ' + new Date(value.resetsAt * 1000).toLocaleString() : ''}
+        {value.resetsAt ? ` · ${t('statistics.reset')} ${new Date(value.resetsAt * 1000).toLocaleString()}` : ''}
       </div>) : <small>{t('statistics.limitsUnknown')}</small>)}
   </div>;
 }
@@ -60,7 +60,7 @@ export function EngineUsageBar(props: Props) {
   const context = usage.contextUsed !== undefined && usage.contextWindow
     ? usage.contextUsed * 100 / usage.contextWindow : undefined;
   return <div className={styles.usageBar} data-engine-usage="">
-    <span>{t('statistics.segment')} · {usage.reported ? usage.tokens.toLocaleString() + ' tok' : t('statistics.noUsage')}</span>
+    <span>{t('statistics.segment')} · {usage.reported ? `${usage.tokens.toLocaleString()} tok` : t('statistics.noUsage')}</span>
     {usage.reported < usage.turns && <span>{t('statistics.reported', { count: usage.reported, total: usage.turns })}</span>}
     {usage.cacheRead !== undefined && usage.input > 0 && <span>{t('statistics.cache', { percent: formatUsagePercent(usage.cacheRead * 100 / usage.input) })}</span>}
     {context !== undefined && <span title={t('statistics.latestContext')}>{t('statistics.contextEstimate', { percent: formatUsagePercent(context) })}</span>}
@@ -92,8 +92,8 @@ export function EngineUsageDialog(props: Props & { onClose(): void; initialCurre
   const model = selected === 'dsh' ? native?.modelSelection?.lastUsed?.model : external?.model;
   const metric = (label: string, value?: number) => value !== undefined &&
     <div className={styles.usageLine}><span>{label}</span><strong>{value.toLocaleString()}</strong></div>;
-  const amount = (tokens?: number) => tokens === undefined ? t('statistics.noUsage') : tokens.toLocaleString() + ' tok';
-  return <Modal title={t('statistics.title') + ' · ' + botName} className={styles.taskDialog} t={t} onClose={onClose}>
+  const amount = (tokens?: number) => tokens === undefined ? t('statistics.noUsage') : `${tokens.toLocaleString()} tok`;
+  return <Modal title={`${t('statistics.title')} · ${botName}`} className={styles.taskDialog} t={t} onClose={onClose}>
     <div className={styles.dialogBody} data-usage-dialog="">
       <div className={styles.usageTabs}>
         {[{ id: 'overview', name: t('statistics.overview') }, ...readings].map(e =>

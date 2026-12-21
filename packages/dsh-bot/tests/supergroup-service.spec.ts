@@ -1676,7 +1676,7 @@ test.each([false, true])('a peer receives the exact response constraint even whe
       Object.assign(f.registry, { memoryAdmission: { canServeExchange: () => true } });
     }
     const directive = '请只回复 确认，不用其他工具。';
-    f.human('peer-input', '请问 beta：' + directive);
+    f.human('peer-input', `请问 beta：${directive}`);
     const prepared = need(await f.channel.preparePeer(f.agent, 'beta', 'format', args, signal()));
     const result = await f.channel.execute(prepared, args, signal());
     const packets = f.startActivation.mock.calls.map(([spec]) => JSON.parse(need(spec.request.prompt[0]).text));

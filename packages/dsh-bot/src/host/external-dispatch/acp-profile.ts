@@ -64,7 +64,7 @@ function gooseSource() {
   const host = (OPENAI_HOST ?? 'https://api.openai.com').replace(/\/$/, '');
   const local = /^http:\/\/127\.0\.0\.1:[1-9]\d{3,4}$/.test(host);
   if (!local && host !== 'https://api.openai.com') throw new ProfileError('endpoint');
-  return source('goose:env', host + '/v1', local ? 'LOCAL_MODEL_API_KEY' : 'OPENAI_API_KEY', [selected.data]);
+  return source('goose:env', `${host}/v1`, local ? 'LOCAL_MODEL_API_KEY' : 'OPENAI_API_KEY', [selected.data]);
 }
 function source(file: string, endpoint: string, variable: string, models: string[]) {
   const key = process.env[variable];

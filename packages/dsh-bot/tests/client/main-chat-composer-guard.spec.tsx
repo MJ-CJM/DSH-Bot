@@ -50,7 +50,7 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
       } };
       if (op.op === 'readMaterials') return { ...page, receivedMemories:['Previously sent'] };
       if (op.op === 'planChat') {
-        const memory = 'Selected memory for ' + op.text;
+        const memory = `Selected memory for ${op.text}`;
         const added = op.text.startsWith('ordinary') || op.omit?.includes('selected') ? 0 : 1;
         const received = page.chat?.received ?? 0;
         const restrictedHistory = page.chat?.restrictedHistory;
@@ -527,7 +527,7 @@ it('shows the first-turn room before a restart and needs confirmation to replace
 it.each(['Codex', 'Qwen Code'])('selects just the previewed exchanges for %s and allows exceptions before confirmation', async engine => {
   const app = await mount();
   const id = 'acp:test';
-  const history = Array.from({ length: 6 }, (_, i) => ({ key: 'h' + i, question: 'Q' + i, answer: 'A' + i }));
+  const history = Array.from({ length: 6 }, (_, i) => ({ key: `h${i}`, question: `Q${i}`, answer: `A${i}` }));
   await app.patch({
     acp: [{ id, name: 'Qwen Code', state: 'ready', option: 'default',
       live: { provider: 'local', endpoint: 'local', variable: 'TEST', models: [{ id: 'test', option: 'default' }] } }],
@@ -605,7 +605,7 @@ it('matches only the last draft, invalidates the preview on edit and requires a 
   await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
   const calls = app.calls.filter(op => op.op === 'sendChat');
   expect(calls).toHaveLength(1);
-  expect(calls[0]?.planId).toBe('approved-' + calls[0]?.operationId);
+  expect(calls[0]?.planId).toBe(`approved-${calls[0]?.operationId}`);
   expect(calls[0]?.text).toBe('change');
   expect(app.input().value).toBe('');
 });

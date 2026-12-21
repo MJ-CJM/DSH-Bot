@@ -54,7 +54,7 @@ export function validModel(id: Executor, m: unknown): m is string {
 export function matchesClaude(requested: string, actual: string) {
   if (requested === actual) return true;
   const alias = /^(opus|sonnet|haiku)(\[1m\])?$/.exec(requested);
-  return !!alias && actual.startsWith('claude-' + alias[1] + '-') && validModel('claude-code', actual);
+  return !!alias && actual.startsWith(`claude-${alias[1]}-`) && validModel('claude-code', actual);
 }
 function stamp(file: string) {
   try {
@@ -157,7 +157,7 @@ export function cliProfile(id: Executor): CliProfile {
         ];
   };
   const files = paths();
-  if (!claude && !process.env.OPENCODE_CONFIG && existsSync(files[0] + 'c')) throw Error('unsupported jsonc override');
+  if (!claude && !process.env.OPENCODE_CONFIG && existsSync(`${files[0]}c`)) throw Error('unsupported jsonc override');
   const dbStamp = () => {
     const path = files[3];
     if (!path || !existsSync(path)) return '';
@@ -206,7 +206,7 @@ export function cliProfile(id: Executor): CliProfile {
   const recent = files[2] && stamp(files[2]) ? JSON.parse(readFileSync(files[2], 'utf8')).recent?.[0] : undefined;
   const model = claude
     ? (config.env?.ANTHROPIC_MODEL ?? e.ANTHROPIC_MODEL ?? config.model)
-    : (config.model ?? (recent ? recent.providerID + '/' + recent.modelID : undefined));
+    : (config.model ?? (recent ? `${recent.providerID}/${recent.modelID}` : undefined));
   if (model !== undefined && !validModel(id, model)) throw Error('unsupported model');
   if (claude) {
     for (const settings of [e, config.env ?? {}])

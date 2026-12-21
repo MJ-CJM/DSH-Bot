@@ -45,7 +45,7 @@ export function codexSandboxSpec(spec: SubprocessSpawnSpec): SubprocessSpawnSpec
     throw new OperationError('conflict');
   approval.signal.throwIfAborted();
   return { ...spec, argv: [...spec.argv,
-    '-c', 'sandbox_mode=' + JSON.stringify(approval.access),
+    '-c', `sandbox_mode=${JSON.stringify(approval.access)}`,
     '-c', 'sandbox_workspace_write.writable_roots=[]',
     '-c', 'sandbox_workspace_write.exclude_tmpdir_env_var=true',
     '-c', 'sandbox_workspace_write.exclude_slash_tmp=true',
@@ -55,7 +55,7 @@ export function codexSandboxSpec(spec: SubprocessSpawnSpec): SubprocessSpawnSpec
 
 /** Only the bound receiver gets the authorized directory and plaintext. Native lookup carries an opaque receipt. */
 export async function startBoundActivation(ctx: Context, native: SubagentRuntime, admission: Admission) {
-  const name = 'dsh-bot-dispatch-' + randomUUID();
+  const name = `dsh-bot-dispatch-${randomUUID()}`;
   let consumed = false;
   let forwarded = false;
   const removed = new AbortController();

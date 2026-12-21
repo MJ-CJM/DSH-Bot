@@ -460,7 +460,7 @@ describe('workspace group composer and management', () => {
       const text = '@Jarvis 请核实版本';
       const mention = '@Jarvis';
       await act(async () => f.actions.patchDraft(f.data.group.rootSessionId, draft => ({ ...draft, text,
-        mentionBindings: [{ start: 0, end: mention.length, text: mention, memberId: 'guest:' + JSON.stringify([jarvis.id, jarvis.createdAt]) }] })));
+        mentionBindings: [{ start: 0, end: mention.length, text: mention, memberId: `guest:${JSON.stringify([jarvis.id, jarvis.createdAt])}` }] })));
       await f.remount();
       await click(button(f.element, f.t('groups.send')));
       expect(f.send).not.toHaveBeenCalled();
@@ -732,7 +732,7 @@ it('folds group-only task inputs, owner follow-ups and unassigned Supergroup mes
     root.render(<WorkspaceMessage sessionId={sessionId} node={{ data: input(id, source) } as never} actions={actions} onOpenSession={async () => {}} t={t} />);
   });
   const fold = async (kind: 'user' | 'proactive') => {
-    const button = element.querySelector<HTMLButtonElement>('[data-group-author="' + kind + '"] [data-group-reply-toggle]');
+    const button = element.querySelector<HTMLButtonElement>(`[data-group-author="${kind}"] [data-group-reply-toggle]`);
     if (!button) throw Error('Missing public message fold control');
     expect(button.getAttribute('aria-expanded')).toBe('true');
     await click(button);

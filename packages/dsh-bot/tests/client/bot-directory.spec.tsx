@@ -55,7 +55,7 @@ it('displays the effective directory and the distinct original workspace, and pr
 it.each([
   ['/work/Project A/', 'Project A'],
   [String.raw`/work/back\slash`, String.raw`back\slash`],
-  [String.raw`C:\work\Project B` + '\\', 'Project B'],
+  [`${String.raw`C:\work\Project B`}\\`, 'Project B'],
   [String.raw`\\server\share\project`, 'project'],
   ['/Users/tester/.dsh/dsh-bot/bots/architect/home', 'architect/home'],
   ['/Users/tester/.DSH/DSH-Bot/Bots/architect/Home', 'architect/Home'],

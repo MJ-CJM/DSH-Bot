@@ -270,7 +270,7 @@ export function BotSessionsSidebar({
                         {expanded ? '⌄' : '›'}
                       </span>
                       <BotIdentity bot={bot} size={28} disambiguate={entries.filter(entry => entry.bot.name === bot.name).length > 1} />
-                      {summary&&<small title={summary.engine+' · '+workLabel(summary,t)}>{workLabel(summary,t)}</small>}
+                      {summary&&<small title={`${summary.engine} · ${workLabel(summary,t)}`}>{workLabel(summary,t)}</small>}
                       {botUnread > 0 && (
                         <span
                           className={styles.unreadCount}

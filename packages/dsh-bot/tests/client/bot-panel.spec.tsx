@@ -74,7 +74,7 @@ describe('Compact Bot details preview', () => {
       files: async (_, op) => {
         if (op.op === 'write') { revision++; text = op.content; }
         return { kind: 'files', root: '/private', paths: ['AGENTS.md'], file: op.op === 'list' ? undefined :
-          { path: 'AGENTS.md', generated: true, revision, content: text, workInstructions: text, hash: 'version-' + revision } };
+          { path: 'AGENTS.md', generated: true, revision, content: text, workInstructions: text, hash: `version-${revision}` } };
       },
     };
     const render = () => act(async () => root.render(<BotMaterialsWorkspace actions={actions}
@@ -331,9 +331,9 @@ describe('Bot details in the native right sidebar', () => {
       const input = capabilityRequest.parse(raw);
       if (input.action !== 'files') return { ok: true, value: { kind: 'models', providers: [] } };
       if (input.bot.botId === 'alpha-bot') await new Promise<void>(resolve => { release = resolve; });
-      const filename = input.bot.botId + '.md';
-      return { ok: true, value: { kind: 'files', root: '/private/' + input.bot.botId,
-        paths: ['MEMORY.md', 'memory/notes/' + filename, 'memory/archive/' + filename],
+      const filename = `${input.bot.botId}.md`;
+      return { ok: true, value: { kind: 'files', root: `/private/${input.bot.botId}`,
+        paths: ['MEMORY.md', `memory/notes/${filename}`, `memory/archive/${filename}`],
         unavailable: [{ folder: 'memory', name: filename, reason: 'location' }],
         ...(input.operation.op === 'read' ? { file: { path: 'MEMORY.md', content: 'Index', hash: 'one', revision: 1, generated: false } } : {}) } };
     });
@@ -383,7 +383,7 @@ describe('Bot details in the native right sidebar', () => {
         workInstructions = op.content;
         revision++;
       }
-      const content = instructionsOverview + '\n\n' + workInstructions;
+      const content = `${instructionsOverview}\n\n${workInstructions}`;
       return { ok: true, value: { kind: 'files', root: '/private/alpha-bot', paths: ['AGENTS.md'],
         ...(op.op === 'list' ? {} : { file: { path: 'AGENTS.md', generated: true, revision,
           content: drifted ? 'Finder edit' : content, hash: drifted ? 'external' : content,
@@ -475,7 +475,7 @@ describe('Bot details in the native right sidebar', () => {
     const overview = panel.container.querySelector('[data-bot-panel-overview]');
     expect(overview?.textContent).toContain(en.ui['workReview.pending']);
     expect(overview?.querySelector('details')?.open).toBe(false);
-    await click(button(panel.container, en.ui['workReview.focus'] + ' ›'));
+    await click(button(panel.container, `${en.ui['workReview.focus']} ›`));
     expect(selectedTab(panel.container)).toBe(en.ui['botPanel.tasks']);
     expect(status).toHaveBeenCalledTimes(2);
 
@@ -512,7 +512,7 @@ describe('Bot details in the native right sidebar', () => {
     await click(deliveryRow);
     await click(button(panel.container, en.ui['workReview.origin']));
     expect(document.activeElement?.getAttribute('data-proactive-ticket')).toBe(delivery.ticketId);
-    await click(button(panel.container, '‹ ' + en.ui['workReview.back']));
+    await click(button(panel.container, `‹ ${en.ui['workReview.back']}`));
 
     unavailable = true;
     await tick();

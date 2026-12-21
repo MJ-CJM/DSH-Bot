@@ -7,9 +7,9 @@ import { digest } from '../lib/host/common/operations.js';
 import { latestSteps, stepSpec, type StepRecord } from '../lib/shared/task-plan.js';
 import type { GroupDelivery,GroupTurn } from '../lib/shared/groups.js';
 
-const input=(key:string,after:string[]=[])=>stepSpec.parse({key,to:key,text:'report '+key,after,criteria:'evidence'});
+const input=(key:string,after:string[]=[])=>stepSpec.parse({key,to:key,text:`report ${key}`,after,criteria:'evidence'});
 const node=(key:string,after:string[]=[]):StepRecord=>({
-  key,after,to:key,turnId:'turn',attempt:1,delivery:'work:'+key,request:'msg-'+key,
+  key,after,to:key,turnId:'turn',attempt:1,delivery:`work:${key}`,request:`msg-${key}`,
   state:'ready',automatic:false,independent:false,hash:stepHash(input(key,after)),inputs:[],createdAt:1,
 });
 const t={id:'turn',state:'running'} as GroupTurn;

@@ -67,7 +67,7 @@ describe('text-only CLI approval', () => {
   it('rejects credentials, model and endpoint overrides in the owner Remote', () => {
     const op = {
       op: 'connectProfile',
-      id: 'acp:' + randomUUID(),
+      id: `acp:${randomUUID()}`,
       revision: randomUUID(),
       ticket: randomUUID(),
       consent: true,

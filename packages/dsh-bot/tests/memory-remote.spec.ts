@@ -99,10 +99,10 @@ async function withFacility(run: (fixture: Awaited<ReturnType<typeof facility>>)
 describe('memory Remote methods over the T06 registry queue and actual JSON domain', () => {
   it('recognizes only whole-file managed references, preserving Markdown examples', () => {
     const id = randomUUID(), header = `dsh-memory:${id}`, current = formatMemoryReference(id);
-    for (const content of [header, header + '\n', current, current.trimEnd(), current.replaceAll('\n', '\r\n')]) {
+    for (const content of [header, `${header}\n`, current, current.trimEnd(), current.replaceAll('\n', '\r\n')]) {
       expect(parseMemoryReference(content)).toBe(id);
     }
-    for (const content of ['dsh-memory:example', header + '\n\n', '  ' + header, `Example\n${current}`, current + 'my notes']) {
+    for (const content of ['dsh-memory:example', `${header}\n\n`, `  ${header}`, `Example\n${current}`, `${current}my notes`]) {
       expect(parseMemoryReference(content)).toBeUndefined();
     }
   });
@@ -156,11 +156,11 @@ describe('memory Remote methods over the T06 registry queue and actual JSON doma
     await writeFile(join(promoted.root, 'memory/notes/Example.md'), markerExample);
     expect((await run({ op: 'read', path: 'memory/notes/Example.md' })).facts).toBeUndefined();
     const manual = 'Personal notes  \n\n';
-    await writeFile(indexFile, manual + (await readFile(indexFile, 'utf8')) + 'My own footer\n');
+    await writeFile(indexFile, `${manual}${await readFile(indexFile, 'utf8')}My own footer\n`);
     const index = required((await run({ op: 'read', path: 'MEMORY.md' })).file);
     expect(index.content).toContain('文件 → 管理记忆');
     expect(index.content).toContain(fact.id);
-    expect(indexNotes(index.content)).toBe(manual + 'My own footer\n');
+    expect(indexNotes(index.content)).toBe(`${manual}My own footer\n`);
     const chat = await remote.save('alpha', { content: 'Chat-only saved fact' });
     const indexOnly = await run({ op: 'read', path: 'MEMORY.md' });
     expect(indexOnly.facts?.map(row => row.id)).toEqual([fact.id]);

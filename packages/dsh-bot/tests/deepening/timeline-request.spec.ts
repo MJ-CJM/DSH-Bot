@@ -28,7 +28,7 @@ function setup() {
   }
   function report(kind: 'base' | 'repair' | 'rollup' = 'base', patch: Record<string, unknown> = {}, rows = [row], model = route.model) {
     const text = kind === 'repair' ? 'Repair the draft' : kind === 'rollup'
-      ? 'Combine reports\n' + JSON.stringify(rows) : 'Write a Timeline report';
+      ? `Combine reports\n${JSON.stringify(rows)}` : 'Write a Timeline report';
     const messages = [{ role: 'user' as const, content: [{ type: 'text' as const, text }] }];
     const request = { ...route, model, purpose: 'timeline-report', messages, maxTokens: 4096,
       ...(kind === 'base' ? {} : { system: 'Summary style' }) };

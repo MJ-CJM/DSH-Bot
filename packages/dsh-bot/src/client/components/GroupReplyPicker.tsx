@@ -20,7 +20,7 @@ type Props = PropsLocale<'dsh-bot'> & {
 export function GroupReplyPicker({ group, members, bots, explicitIds, disabled, onChoose, t }: Props) {
   const [open, setOpen] = useState(false);
   const mode = group.replyMode;
-  const selected = mode?.kind === 'member' ? 'bot:' + mode.memberId : mode?.kind ?? 'default';
+  const selected = mode?.kind === 'member' ? `bot:${mode.memberId}` : mode?.kind ?? 'default';
   const all = t('groups.replyPicker.all');
   const mentions = t('groups.replyPicker.mentions');
   const groupRule = group.mode !== 'natural' ? t(`groups.${group.mode}`) :
@@ -40,7 +40,7 @@ export function GroupReplyPicker({ group, members, bots, explicitIds, disabled, 
     { type: 'label', id: 'title', text: t('groups.replyPicker.title') },
     ...members.map(member => {
       const bot = bots.find(row => row.id === member.botId);
-      return { id: 'bot:' + member.id, label: <span className={styles.replyMember} data-reply-member={member.id} title={memberName(member.id)}>
+      return { id: `bot:${member.id}`, label: <span className={styles.replyMember} data-reply-member={member.id} title={memberName(member.id)}>
         <BotAvatar bot={bot ?? { id: member.botId }} size={20} />
         <span>{member.name}</span>{duplicate(member) && <small>{member.botId}</small>}
       </span> };
@@ -56,7 +56,7 @@ export function GroupReplyPicker({ group, members, bots, explicitIds, disabled, 
     if (id === 'default') onChoose(null);
     else if (id === 'all' || id === 'mentions') onChoose({ kind: id });
     else {
-      const member = members.find(row => 'bot:' + row.id === id);
+      const member = members.find(row => `bot:${row.id}` === id);
       if (member) onChoose({ kind: 'member', memberId: member.id });
     }
   }

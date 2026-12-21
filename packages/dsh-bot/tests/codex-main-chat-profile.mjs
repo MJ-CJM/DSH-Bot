@@ -29,13 +29,13 @@ async function exercise(invoke, agent, sessionId, directory, submitted, fixtureE
     }
     throw Error('Missing terminal receipt');
   }
-  const marker='C'+randomUUID().slice(0,8);
+  const marker=`C${randomUUID().slice(0,8)}`;
   for(const kind of ['user','dsh-bot-message','schedule']){
-    agent.followup(createUserMessage({source:{kind}, content:[{type:'text',text:'Background-only '+kind}]}));
+    agent.followup(createUserMessage({source:{kind}, content:[{type:'text',text:`Background-only ${kind}`}]}));
     await agent.whenIdle();
   }
   assert.equal((await invoke({op:'list'})).rows.length,0); assert.equal(submitted.length,0);
-  const first=await draft('Reply with exactly '+marker);
+  const first=await draft(`Reply with exactly ${marker}`);
   const stale=await draft('This preview must expire when the thread advances.');
   await assert.rejects(()=>confirm({...first,digest:'0'.repeat(64)}));
   await Promise.all([confirm(first),confirm(first)]);
@@ -50,8 +50,8 @@ async function exercise(invoke, agent, sessionId, directory, submitted, fixtureE
   // Stub only the independent dispatch. The main chat keeps its real Codex thread.
   const lookup=DispatchProviders.prototype.lookup;
   let calls=0;
-  const excerpt='quoted-'+randomUUID().slice(0,8);
-  const resultText='PRIVATE-PREFIX '+excerpt+' PRIVATE-SUFFIX';
+  const excerpt=`quoted-${randomUUID().slice(0,8)}`;
+  const resultText=`PRIVATE-PREFIX ${excerpt} PRIVATE-SUFFIX`;
   const replaced=new Map();
   DispatchProviders.prototype.lookup=function(id) {
     const connection=lookup.call(this,id);
@@ -70,7 +70,7 @@ async function exercise(invoke, agent, sessionId, directory, submitted, fixtureE
       text:'Repeat just the quoted word from the first line.',receipt:{id:b.id,excerpt}};
     await assert.rejects(()=>invoke({...quote,receipt:{id:b.id,excerpt:'absent'}}));
     const preview=(await invoke(quote)).preview;
-    assert.equal(preview.text,excerpt+'\n\n'+quote.text);
+    assert.equal(preview.text,`${excerpt}\n\n${quote.text}`);
     await confirm(preview);
     const three=await read(preview.id);assert.equal(three.childId,chatId);assert.equal(three.output.trim(),excerpt);assert.equal(submitted[2], preview.text);
   } finally {
@@ -115,17 +115,17 @@ export async function verifyUnifiedSend(invoke, unprivileged, otherBot, agent, s
       agent.followup(createUserMessage({source:{kind},content:[{type:'text',text}]}));
       await agent.whenIdle();
     };
-    const before='DSH-before-'+randomUUID().slice(0,8);
-    const after='DSH-after-'+randomUUID().slice(0,8);
+    const before=`DSH-before-${randomUUID().slice(0,8)}`;
+    const after=`DSH-after-${randomUUID().slice(0,8)}`;
     if(blank) assert.equal(agent.session.snapshotEvents().some(event=>event.type==='user/message'),false);
     else await notify('user',before);
     const page=await invoke({op:'openChat',sessionId,directory});
     assert.ok(page.chat?.id);
-    if (!blank) for (const kind of ['user','schedule','dsh-bot-message']) await notify(kind,'background '+kind);
+    if (!blank) for (const kind of ['user','schedule','dsh-bot-message']) await notify(kind,`background ${kind}`);
     assert.equal(turnInputs.length,0);
     const nativeRequests=messages.length;
-    const marker='EXTERNAL-'+randomUUID().slice(0,8);
-    const text='Reply only with '+marker;
+    const marker=`EXTERNAL-${randomUUID().slice(0,8)}`;
+    const text=`Reply only with ${marker}`;
     const submit={op:'sendChat',sessionId,chatId:page.chat.id,operationId:randomUUID(),text};
     await assert.rejects(()=>unprivileged(submit));
     await assert.rejects(()=>otherBot(submit));
@@ -151,7 +151,7 @@ export async function verifyUnifiedSend(invoke, unprivileged, otherBot, agent, s
     await invoke(submit);
     assert.equal(turnInputs.length,1);
     assert.ok(turnInputs[0].includes(text));
-    for(const kind of ['user','schedule','dsh-bot-message']) assert.ok(!turnInputs[0].includes('background '+kind));
+    for(const kind of ['user','schedule','dsh-bot-message']) assert.ok(!turnInputs[0].includes(`background ${kind}`));
     await invoke({op:'closeChat',sessionId,chatId:page.chat.id});
     await notify('user',after);
     assert.equal(messages.length,nativeRequests+1);
@@ -201,8 +201,8 @@ export async function verifyEngineBinding(invoke,bot,sessionId,directory) {
       }
       throw Error('Missing response');
     };
-    const token='BIND-'+randomUUID().slice(0,8);
-    const first=await submit(chosen.chat.id,'Remember this reference '+token+'. Reply only with the reference.');
+    const token=`BIND-${randomUUID().slice(0,8)}`;
+    const first=await submit(chosen.chat.id,`Remember this reference ${token}. Reply only with the reference.`);
     assert.equal(first.state,'completed');assert.ok(first.output.includes(token));
     assert.ok(inputs[0].includes(bot.name) && inputs[0].includes(bot.persona.prefix) && inputs[0].includes(bot.workInstructions));
     assert.ok(!first.userText.includes(bot.workInstructions));
@@ -243,7 +243,7 @@ export async function verifyMaterials(invoke, bot, sessionId, directory, memory,
   proto.validate=async function(){assert.ok(!this.closed);};
   proto.send=async (text,signal,before,_progress,_usage,received) => {
     signal.throwIfAborted(); before(); requests.push(text); received();
-    return {turnId:randomUUID(),state:'completed',output:'SYNTHETIC_CODEX_REPLY_'+requests.length};
+    return {turnId:randomUUID(),state:'completed',output:`SYNTHETIC_CODEX_REPLY_${requests.length}`};
   };
   try {
     await memory.save({content:'报告格式 REPORT_A17'});
@@ -318,7 +318,7 @@ export async function verifyMaterials(invoke, bot, sessionId, directory, memory,
     assert.equal(messages.length,1);
     assert.ok(threads.every(t=>t.closed));
     const quote=back.rows[0].output;
-    agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:'> '+quote+'\n\nContinue'}]}));
+    agent.followup(createUserMessage({source:{kind:'user'},content:[{type:'text',text:`> ${quote}\n\nContinue`}]}));
     await agent.whenIdle();
     assert.equal(messages.length,2);
     assert.ok(messages[1].includes('SYNTHETIC_CODEX_REPLY_2'));
@@ -331,8 +331,8 @@ export async function verifyMaterials(invoke, bot, sessionId, directory, memory,
 // Explicit opt-in only. Both turns go to real Codex, each on a new read-only thread.
 export async function verifyLiveNote(invoke, bot, sessionId, directory, memory) {
   const base = { sessionId, directory, access: 'read-only' };
-  const marker = 'NOTE' + randomUUID().replaceAll('-', '').slice(0, 9);
-  const note = '验收专用索引 ' + marker;
+  const marker = `NOTE${randomUUID().replaceAll('-', '').slice(0, 9)}`;
+  const note = `验收专用索引 ${marker}`;
   let previous;
   for (const readBack of [false, true]) {
     const { inspection } = await invoke({ op: 'inspectChat', ...base, withContext: true });
@@ -345,7 +345,7 @@ export async function verifyLiveNote(invoke, bot, sessionId, directory, memory) 
     try {
       assert.notEqual(chatId, previous);
       const text = readBack ? '不使用工具。从验收专用索引记忆中提取校验值，只输出以 NOTE 开头的完整字符串。'
-        : '不使用工具，逐字输出以下一行，不附加任何内容：\n' + note;
+        : `不使用工具，逐字输出以下一行，不附加任何内容：\n${note}`;
       const op = { sessionId, chatId, text, operationId: randomUUID() };
       const { plan } = await invoke({ op: 'planChat', ...op });
       assert.equal(plan.added, Number(readBack));

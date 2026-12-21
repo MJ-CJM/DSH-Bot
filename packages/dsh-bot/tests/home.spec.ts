@@ -144,7 +144,7 @@ describe('owned Bot private homes', () => {
     await expect(lstat(witness)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(homes.prepareRemoval('alpha', err.token, { ...rev, updatedAt: 10 })).rejects.toBeInstanceOf(HomeRemovalReview);
     const remove = await homes.prepareRemoval('alpha', err.token, rev);
-    await rename(path, path+'-kept');
+    await rename(path, `${path}-kept`);
     await mkdir(path);
     await writeFile(join(path, 'foreign'), 'Protected');
     await expect(remove()).rejects.toMatchObject({ code: 'bot/invalid' });

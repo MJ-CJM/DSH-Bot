@@ -57,7 +57,7 @@ async function read(path: string, expectedLinks = 1, byteLimit = maxBytes): Prom
 
 async function write(path: string, content: string, previous: string | undefined, byteLimit = maxBytes) {
   if (Buffer.byteLength(content) > byteLimit) throw new OperationError('invalid');
-  const tmp = join(dirname(path), '.write-' + randomUUID());
+  const tmp = join(dirname(path), `.write-${randomUUID()}`);
   await safeDirectory(dirname(path), false);
   await writeFile(tmp, content, { flag: 'wx', mode: 0o600 });
   try {
@@ -73,12 +73,12 @@ function instructionsOverview(bot: BotRecord): string {
 
 function sources(bot: BotRecord): Record<string, string> {
   return {
-    [agents]: instructionsOverview(bot) + '\n## 自定义工作指令 / Custom work instructions\n\n' + (bot.workInstructions ?? ''),
+    [agents]: `${instructionsOverview(bot)}\n## 自定义工作指令 / Custom work instructions\n\n${bot.workInstructions ?? ''}`,
     'CLAUDE.md': '@AGENTS.md\n',
-    'bot.json': JSON.stringify({ schemaVersion: 2, id: bot.id, createdAt: bot.createdAt, name: bot.name,
+    'bot.json': `${JSON.stringify({ schemaVersion: 2, id: bot.id, createdAt: bot.createdAt, name: bot.name,
       description: bot.description, avatar: bot.avatar?.startsWith('data:image/') ? { source: 'bot-profile' } : bot.avatar, avatarColor: bot.avatarColor, avatarVariant: bot.avatarVariant,
       defaultEngine: 'DSH', dshDefaultModel: bot.model ?? null, allowedExecutors: bot.allowedExecutors ?? [],
-      skills: { extraDirectoryCount: bot.skills.extraDirs.length }, memory: bot.memory, template: bot.template }, null, 2) + '\n',
+      skills: { extraDirectoryCount: bot.skills.extraDirs.length }, memory: bot.memory, template: bot.template }, null, 2)}\n`,
     [role]: bot.persona.prefix,
   };
 }
@@ -91,7 +91,7 @@ export class BotFiles {
     const base = join(await realpath(this.home), 'dsh-bot', 'bot-files', bot.id);
     await safeDirectory(base, create);
     for (let i = 0; i < 32; i++) {
-      const root = join(base, String(bot.createdAt) + (i ? '-' + i : ''));
+      const root = join(base, String(bot.createdAt) + (i ? `-${i}` : ''));
       let fresh = false;
       if (create) {
         try { await mkdir(root, { mode: 0o700 }); fresh = true; }
@@ -127,8 +127,8 @@ export class BotFiles {
     const oldBlock = original.match(generatedIndexSection)?.[0];
     const refs = facts?.map(row => `- <dsh-memory:${row.id}>`) ?? oldBlock?.split(/\r?\n/u).filter(line => indexRef.test(line)) ?? [];
     const header = [topicMarker, `# ${zh.ui['files.noteIndex']} / ${en.ui['files.noteIndex']}`, '', zh.ui['files.indexGuide'], en.ui['files.indexGuide'], '', ''].join('\n');
-    const footer = endMarker + '\n';
-    const notice = zh.ui['files.indexOverflow'] + '\n' + en.ui['files.indexOverflow'] + '\n';
+    const footer = `${endMarker}\n`;
+    const notice = `${zh.ui['files.indexOverflow']}\n${en.ui['files.indexOverflow']}\n`;
     const refOverflow = '<!-- dsh:more-file-memories -->\n';
     const budget = Math.min(maxBytes, maxIndexBytes - Buffer.byteLength(indexNotes(original)));
     let remaining = budget - Buffer.byteLength(header + notice + refOverflow + footer);
@@ -138,7 +138,7 @@ export class BotFiles {
       const size = Buffer.byteLength(line) + 1;
       if (size > remaining) return false;
       remaining -= size;
-      rows.push(line + '\n');
+      rows.push(`${line}\n`);
       return true;
     };
     const moreRefs = !refs.every(append) || (!facts && !!oldBlock?.includes(refOverflow));
@@ -174,7 +174,7 @@ export class BotFiles {
     }
     if (migrate) {
       const receipts = await safeDirectory(join(root, '.notes-migration'));
-      const record = join(receipts, digest(from) + '.json');
+      const record = join(receipts, `${digest(from)}.json`);
       const previous = await read(record);
       const receipt = JSON.stringify({ from, to });
       if (previous === undefined) await write(record, receipt, undefined);
@@ -228,7 +228,7 @@ export class BotFiles {
     for (const entry of await readdir(dir)) {
       if (!/^[a-f0-9]{64}\.json$/u.test(entry)) continue;
       const receipt = movePaths.parse(JSON.parse((await read(join(dir, entry))) ?? 'null'));
-      if (entry !== digest(receipt.from) + '.json') throw new OperationError('invalid');
+      if (entry !== `${digest(receipt.from)}.json`) throw new OperationError('invalid');
       moved.push(receipt);
     }
     return moved.sort((a, b) => a.from.localeCompare(b.from));
@@ -388,7 +388,7 @@ export class BotFiles {
       return { facts: rows, memoryRevision: revision };
     };
     const remember = op.op === 'remember' || op.op === 'revise';
-    if (op.op === 'remember') await saveFact(op.content, 'dsh-bot-files:' + randomUUID(), op.expectedRevision);
+    if (op.op === 'remember') await saveFact(op.content, `dsh-bot-files:${randomUUID()}`, op.expectedRevision);
     if (op.op === 'revise') {
       if (!memory || !factsPage().facts?.some(row => row.id === op.id)) throw new OperationError('conflict');
       await memory.revise({ id: op.id, expectedRevision: op.expectedRevision, patch: { content: op.content } });
@@ -412,7 +412,7 @@ export class BotFiles {
         if (!memory || !bot.memory.enabled || !disk?.trim() || parseMemoryReference(disk)) throw new OperationError('invalid');
         const id = randomUUID();
         await write(join(root, '.promotion.json'), JSON.stringify({ path: name, hash: op.hash, id }), undefined);
-        await saveFact(disk, 'dsh-bot-files:' + id, memory.kernel.seq, id);
+        await saveFact(disk, `dsh-bot-files:${id}`, memory.kernel.seq, id);
         await this.finishPromotion(root, () => 'active');
       } else if (op.op === 'delete' || op.op === 'move') {
         if (op.op === 'move') {

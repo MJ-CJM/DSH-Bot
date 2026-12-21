@@ -8,7 +8,7 @@ const owner = { botId: 'ui', botCreatedAt: 42 };
 const peer = { botId: 'leader', botCreatedAt: 7 };
 const later = { ...owner, botCreatedAt: 43 };
 const secret = 'private_ref_7239514a851aca3276';
-const content = 'Only for the local procedure.\nInternal reference ' + secret + '.';
+const content = `Only for the local procedure.\nInternal reference ${secret}.`;
 const createKernel = () => ({} as MemoryKernel);
 describe('private knowledge in member sessions', () => {
   it('requires a live private version, the exact generation and its sole reader', () => {
@@ -25,7 +25,7 @@ describe('private knowledge in member sessions', () => {
     const kernel = createKernel();
     rememberAsset(kernel, owner, content);
     expect(() => assertSafe(kernel, owner, 'UI check passed.')).not.toThrow();
-    for (const text of [content, 'check '+secret, secret.toUpperCase(), secret.split('').join('\u200b '),
+    for (const text of [content, `check ${secret}`, secret.toUpperCase(), secret.split('').join('\u200b '),
       JSON.stringify({blocks:[{text:secret.slice(0,12)},{text:secret.slice(12)}]})]) {
       expect(() => assertSafe(kernel, owner, text)).toThrow('Private Bot knowledge');
     }

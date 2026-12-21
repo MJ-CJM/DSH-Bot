@@ -90,7 +90,7 @@ export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoad
     // Keep the published name even when the original Bot has been renamed.
     const duplicate = members?.some(member => !sameBot(member.bot, speaker.bot) &&
       bots?.some(bot => bot.id === member.bot.botId && bot.createdAt === member.bot.botCreatedAt && bot.name === speaker.name));
-    return duplicate ? speaker.name + ' · ' + speaker.bot.botId : speaker.name;
+    return duplicate ? `${speaker.name} · ${speaker.bot.botId}` : speaker.name;
   };
   const author = authorOf(m);
   const foldLabel = t(collapsed ? 'groups.replies.expand' : 'groups.replies.collapse', { name: author });

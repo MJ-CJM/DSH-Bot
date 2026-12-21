@@ -19,8 +19,8 @@ export function searchSkills(config:OwnerConfig, owner:BotKey, query:string): Se
     const hashes=new Map<string,string>();
     const all=await vault(config,owner).list(s=>hashes.set(s.name,digest(s.content)),true);
     const matches=retrievalRank(all.map(s=>({version:{memoryId:s.name,commitSeq:0},
-      payload:{content:s.name+' '+s.description},s})),query,3);
-    return matches.map(({s},i)=>({key:s.name,label:'S'+(i+1),text:s.description,version:hashes.get(s.name)??''}));
+      payload:{content:`${s.name} ${s.description}`},s})),query,3);
+    return matches.map(({s},i)=>({key:s.name,label:`S${i+1}`,text:s.description,version:hashes.get(s.name)??''}));
   };
 }
 

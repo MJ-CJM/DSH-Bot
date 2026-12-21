@@ -22,7 +22,7 @@ type Props = Locale & {
 const none = () => undefined;
 const idle = () => none;
 const label = (row: PendingWorkRow, t: Locale['t']) => row.receipt
-  ? executorNames[row.receipt.executor] + ' · ' + t(row.receipt.chat ? 'workReview.chat' : 'workReview.dispatch')
+  ? `${executorNames[row.receipt.executor]} · ${t(row.receipt.chat ? 'workReview.chat' : 'workReview.dispatch')}`
   : row.source === 'native' ? t('pendingWork.openNative') : row.title;
 function statusText(row: PendingWorkRow, t: Locale['t']) {
   const receipt = row.receipt;
@@ -34,7 +34,7 @@ function statusText(row: PendingWorkRow, t: Locale['t']) {
   return t(`workReview.${row.kind === 'closed' ? 'recent' : row.kind}`);
 }
 function globalLabel(row: PendingWorkRow, t: Locale['t']) {
-  if (row.source === 'native') return row.name + ' · ' + label(row,t);
+  if (row.source === 'native') return `${row.name} · ${label(row,t)}`;
   const kind = row.kind === 'unknown' || row.kind === 'input' || row.kind === 'review'
     ? t(`pendingWork.${row.kind}`) : statusText(row,t);
   return [row.name, kind, label(row,t)].join(' · ');
@@ -136,7 +136,7 @@ function WorkList({ source, t, groups, mode = 'global', onShowAll, statuses }: P
             onClick={() => quick ? void open(item) : select(item)}>
             <span className={styles.dot} aria-hidden="true" />
             <span className={styles.copy}>
-              <span className={styles.title} title={label(item,t)}>{global && item.name + ' · '}{label(item,t)}</span>
+              <span className={styles.title} title={label(item,t)}>{global && `${item.name} · `}{label(item,t)}</span>
               <span className={styles.reason}>{statusText(item,t)}</span>
             </span>
             {!!time && <time title={time.toLocaleString()} dateTime={time.toISOString()}>
@@ -172,7 +172,7 @@ function WorkList({ source, t, groups, mode = 'global', onShowAll, statuses }: P
       {row.reason && <p>{row.reason}</p>}
       {!!row.related?.length && <div className={styles.note}>
         <strong>{t('workReview.blocked')}</strong>
-        {row.related.map(other => <p key={other.source + other.id}>{statusText(other,t)}{other.reason && ' · ' + other.reason}</p>)}
+        {row.related.map(other => <p key={other.source + other.id}>{statusText(other,t)}{other.reason && ` · ${other.reason}`}</p>)}
       </div>}
       {row.receipt && <div className={styles.note}>
         {row.receipt.historical && <strong>{t('workReview.old')}</strong>}

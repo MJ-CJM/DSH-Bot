@@ -24,7 +24,7 @@ it('blocks a pre-ACP v3 reader and reopens the connection under the storage-safe
   try {
     const key = randomUUID();
     const record = {
-      id: 'acp:' + key, revision: randomUUID(), template: 'custom', name: 'Pine', args: [],
+      id: `acp:${key}`, revision: randomUUID(), template: 'custom', name: 'Pine', args: [],
       path: '/opt/agents/pine', version: 'abc', fingerprint: 'fixture', state: 'pending',
     } as const;
     await f.kernel.domain.table('acp_connections').put(key, { ...record, args: [] });

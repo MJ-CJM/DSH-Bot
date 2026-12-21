@@ -61,7 +61,7 @@ export function knownExchangeFailure(name: string, args: string, text: string) {
 export function reviewedHistoryResult(name: string, args: string, text: string, displays: ReadonlyMap<string, MessageRecord>, sessionId: string): boolean {
   try {
     if (name === 'web_search') {
-      return searchArgs.safeParse(JSON.parse(args)).success && text.startsWith(externalNotice + '\n\nSources:\n');
+      return searchArgs.safeParse(JSON.parse(args)).success && text.startsWith(`${externalNotice}\n\nSources:\n`);
     }
     if (name === 'web_fetch') {
       const request = fetchArgs.safeParse(JSON.parse(args));

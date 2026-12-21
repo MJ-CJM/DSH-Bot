@@ -67,9 +67,9 @@ export function registerGroupUsage(state: GroupState, agent: Agent, binding: Wor
     const unknown = parts.reduce((n, p) => n + (p?.unknown ?? 0), 0);
     const language = ui === zh.ui ? 'zh' : 'en';
     const name = (row: (typeof rows)[number]) => state.registry.botSnapshot(row.bot.botId, row.bot.botCreatedAt)?.name ?? row.bot.botId;
-    return usageMarkdown([ui['teamUsage.total'] + ' ' + (measured ? usageNumber(parts.reduce((n, p) => n + (p?.tokens ?? 0), 0)) : ui['teamUsage.unknown']) + ' tokens',
-      ...unique.map((row, i) => name(row) + ' · ' + (parts[i]?.measured ? usageNumber(parts[i].tokens) : ui['teamUsage.unknown']) + ' · ' + (row.codex ? engineName(row.codex) : 'DSH')),
-      ui['teamUsage.measured'] + ' ' + measured + '/' + (measured + unknown),
+    return usageMarkdown([`${ui['teamUsage.total']} ${measured ? usageNumber(parts.reduce((n, p) => n + (p?.tokens ?? 0), 0)) : ui['teamUsage.unknown']} tokens`,
+      ...unique.map((row, i) => `${name(row)} · ${parts[i]?.measured ? usageNumber(parts[i].tokens) : ui['teamUsage.unknown']} · ${row.codex ? engineName(row.codex) : 'DSH'}`),
+      `${ui['teamUsage.measured']} ${measured}/${measured + unknown}`,
       ...(unknown || parts.some(p => !p || !p.measured && !p.unknown) ? [ui['teamUsage.partial']] : []), ui['teamUsage.fees'],
       `${ui['teamUsage.time']} ${usageTime(Date.now(), language)}`, `${ui['teamUsage.taskId']} ${targetId}`].join('\n'));
   };

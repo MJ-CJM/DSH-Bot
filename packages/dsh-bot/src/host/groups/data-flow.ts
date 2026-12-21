@@ -109,7 +109,7 @@ export async function groupResult<T>(state: GroupState, g: GroupRecord, bot: Bot
   let envelope: FlowEnvelope | undefined, group: GroupPermit | undefined;
   let id: string;
   const relayApproval = (result: FlowEnvelope) => {
-    if (useSavedApproval || !relayDelivery || call !== relayDelivery.id + ':result') return;
+    if (useSavedApproval || !relayDelivery || call !== `${relayDelivery.id}:result`) return;
     const d = state.table('deliveries').get(relayDelivery.id), t = d && state.table('turns').get(d.turnId);
     if (!d || !t?.guestQuestion?.via || t.group.groupId !== g.id || t.group.groupCreatedAt !== g.createdAt ||
         d.childSessionId !== childId || !sameBot(d.bot, bot) || (d.ordinal === 0

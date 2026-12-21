@@ -281,7 +281,7 @@ export function useBotsPage({
       if (alive()) {
         if (errorKey === 'errors.delete') setShowDetail(false);
         if (successKey) {
-          const note = errorKey === 'errors.delete' && deleteSession ? ' ' + t('delete.sessionRelease') : '';
+          const note = errorKey === 'errors.delete' && deleteSession ? ` ${t('delete.sessionRelease')}` : '';
           setToast({ text: t(successKey) + note, error: false });
         }
         setDialog(undefined);

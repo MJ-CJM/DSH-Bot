@@ -193,7 +193,7 @@ export class ProductDirectory {
     }
     for (const profile of [cli, api]) {
       if (!profile || (!profile.key?.() && !profile.authFile && !profile.database && !profile.agyLogin)) continue;
-      const cache = id + ':' + profile.auth;
+      const cache = `${id}:${profile.auth}`;
       const signature = digest([binary.stamp, profile.identity]);
       const cached = this.menus.get(cache);
       let menu = cached?.signature === signature ? cached : undefined;
@@ -300,7 +300,7 @@ export class ProductDirectory {
       model,
       generation,
       version: binary.version,
-      location: '…/' + id,
+      location: `…/${id}`,
       mode: 'never',
     };
   }

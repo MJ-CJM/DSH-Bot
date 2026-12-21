@@ -91,7 +91,7 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
       if (op.op === 'restore' && op.path !== 'AGENTS.md') edits.delete(key(op.path));
       if (next.file && !options.closeAfter) {
         const file = next.file;
-        if (file.path !== docPath && file.path.startsWith(topicFolders.legacy + '/')) {
+        if (file.path !== docPath && file.path.startsWith(`${topicFolders.legacy}/`)) {
           const parent = file.path.slice(0, file.path.lastIndexOf('/'));
           setOpenFolders(current => new Set([...current, topicFolders.legacy, parent]));
         }
@@ -222,7 +222,7 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
     if (command === 'create' || command === 'rename') {
       const folder = command === 'rename' && doc ? doc.path.slice(0, doc.path.lastIndexOf('/')) : topicFolders.notes;
       const filename = input.trim().replace(/\.md$/iu, '');
-      const path = folder + '/' + filename + '.md';
+      const path = `${folder}/${filename}.md`;
       if (filename.includes('/') || !topicPath.safeParse(path).success) { setError('error'); return; }
       if (command === 'create') await load({ op: 'create', path });
       else if (doc) await load({ op: 'move', path: doc.path, to: path, hash: doc.hash, revision: doc.revision }, { replace: doc.path });
@@ -270,8 +270,8 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
     <div>{button(t('files.cancel'), () => setCommand(undefined))} <button type="submit" disabled={busy}>{t('files.confirm')}</button></div>
   </form>;
   const warning = error && <p role="alert">{t(`files.${error}`)} {button(t('bots.refresh'), refresh)}</p>;
-  const topic = doc?.path.startsWith(topicFolders.legacy + '/');
-  const archived = doc?.path.startsWith(topicFolders.archive + '/');
+  const topic = doc?.path.startsWith(`${topicFolders.legacy}/`);
+  const archived = doc?.path.startsWith(`${topicFolders.archive}/`);
   const builtinRole = entry.bot.builtinRole;
   const roleLanguage = doc?.path === 'SOUL.md' && builtinRole
     ? (['zh', 'en'] as const).find(lang => builtinCard(builtinRole, lang).persona === entry.bot.persona.prefix) : undefined;
@@ -334,9 +334,9 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
         {doc.canonical !== undefined && button(t('files.restore'), () => { void load({ op: 'restore', path: doc.path, hash: doc.hash, revision: doc.revision }); }, !!draft && !instructionDrift)}
       </div>}
       {workInstructions !== undefined ? <>
-        <label htmlFor={fieldId + '-instructions'}>{t('files.workInstructions')}</label>
-        <p id={fieldId + '-instructions-help'}>{t('files.workInstructionsHelp')}</p>
-        <textarea id={fieldId + '-instructions'} aria-describedby={fieldId + '-instructions-help'} aria-invalid={instructionsTooLong}
+        <label htmlFor={`${fieldId}-instructions`}>{t('files.workInstructions')}</label>
+        <p id={`${fieldId}-instructions-help`}>{t('files.workInstructionsHelp')}</p>
+        <textarea id={`${fieldId}-instructions`} aria-describedby={`${fieldId}-instructions-help`} aria-invalid={instructionsTooLong}
           value={draft?.text ?? workInstructions} disabled={busy} onChange={e => edit(e.target.value)} />
         {instructionsTooLong && <p role="alert">{t('files.workInstructionsTooLong')}</p>}
       </> : doc.generated ? <><p>{t('files.generated')}</p><pre>{doc.content}</pre></> :
@@ -354,7 +354,7 @@ export function BotFileBrowser({ entry, request, watch, onMemory, onSettings, en
         {topic && <>
           {button(t('files.rename'), () => ask('rename', doc.path.slice(doc.path.lastIndexOf('/') + 1, -3)), !!draft)}
           {button(t(archived ? 'files.unarchive' : 'files.archive'), () => { void load({ op: 'move', path: doc.path,
-            to: (archived ? topicFolders.notes : topicFolders.archive) + '/' + doc.path.split('/').at(-1), hash: doc.hash, revision: doc.revision }, { replace: doc.path }); }, !!draft)}
+            to: `${archived ? topicFolders.notes : topicFolders.archive}/${doc.path.split('/').at(-1)}`, hash: doc.hash, revision: doc.revision }, { replace: doc.path }); }, !!draft)}
           {button(t('files.delete'), () => ask('delete'), !!draft)}
           {!reference && button(t('files.promote'), () => ask('promote'), !!draft || !doc.content.trim() || !!noteTooLarge || !entry.bot.memory.enabled)}
         </>}

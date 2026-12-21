@@ -57,7 +57,7 @@ export function assertAssignmentFile(agent: Agent, exec: Pick<ToolExecution, 'na
   const file = resolve(root, args.file_path);
   if (file !== args.file_path) throw new OperationError('approval-denied');
   const fromRoot = relative(root, file);
-  if (!fromRoot || isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith('..' + sep))
+  if (!fromRoot || isAbsolute(fromRoot) || fromRoot === '..' || fromRoot.startsWith(`..${sep}`))
     throw new OperationError('approval-denied');
   const segments = fromRoot.split(sep);
   if (segments.some(part => /^(?:\.git|\.dsh|\.ssh|\.npmrc|\.netrc)$|^\.env(?:\.|$)/iu.test(part)))

@@ -797,7 +797,7 @@ export function GroupConversation({
     };
   }, [actions, catalog, groupId, groupCreatedAt, readSeq, readRevision, view?.unread]);
   const [mentionIssues, setMentionIssues] = useState<ReturnType<typeof resolveGroupMentions>['issues']>([]);
-  const mentionAlerts = new Map(mentionIssues.map(issue => [issue.reason + ':' + issue.mention, issue]));
+  const mentionAlerts = new Map(mentionIssues.map(issue => [`${issue.reason}:${issue.mention}`, issue]));
   const [guestIssue, setGuestIssue] = useState<'engine.antigravityGroupUnavailable' | 'acp.groupUnavailable' | 'groupCode.unsupported' | 'groups.memoryStatus.needsText' | 'groups.mentionMembersOnly' | 'groups.guest.changed' | 'groups.guest.unsupported' | 'groups.guest.ambiguous' | 'groups.relay.topicRequired'>();
   const rootId = summary.group.rootSessionId;
   const dispatchLifetime = useRef(new AbortController());

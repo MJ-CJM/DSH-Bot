@@ -14,7 +14,7 @@ export function directoryAccess(agent: Agent, cwd: string): DirectoryAccess {
   const within = [policy.workspaceRoot, ...extra].some(root => {
     if (!root || !isAbsolute(root) || !isAbsolute(cwd)) return false;
     const suffix = relative(root, cwd);
-    return !isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith('..' + sep);
+    return !isAbsolute(suffix) && suffix !== '..' && !suffix.startsWith(`..${sep}`);
   });
   if (within) return 'writable';
   return writableRootPolicy(agent) ? 'needsGrant' : 'unsupported';

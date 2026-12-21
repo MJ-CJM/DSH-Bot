@@ -126,18 +126,18 @@ describe('Memory forgetting distinguishes native history from managed outlet lab
   it('stops an unrelated private memory after group, guest, relay, task and peer traffic', async () => {
     const x = await setup();
     try {
-      const context = 'group-context-' + digest(['group', 1, 1, []]);
-      const withCopies = 'group-context-' + digest('copies');
+      const context = `group-context-${digest(['group', 1, 1, []])}`;
+      const withCopies = `group-context-${digest('copies')}`;
       x.retained.add(context);
       x.retained.add(withCopies);
       await x.flow.inherit(context, group);
       await x.flow.inherit(context, peer);
       await x.flow.inherit(withCopies, { ...group, groupCopies: [randomUUID()] });
-      await x.flow.inherit('guest-question-' + digest('guest'), group);
-      await x.flow.inherit('group-relay-' + digest('relay'), peer);
-      await x.flow.inherit('task-material-' + digest('file'), peer);
-      await x.flow.inherit('peer-query-' + randomUUID(), peer);
-      await x.flow.inherit('peer-status-' + randomUUID(), peer);
+      await x.flow.inherit(`guest-question-${digest('guest')}`, group);
+      await x.flow.inherit(`group-relay-${digest('relay')}`, peer);
+      await x.flow.inherit(`task-material-${digest('file')}`, peer);
+      await x.flow.inherit(`peer-query-${randomUUID()}`, peer);
+      await x.flow.inherit(`peer-status-${randomUUID()}`, peer);
       const preview = await x.preview();
       expect(preview.sessionIds).toEqual([]);
       const result = await x.service.choose({ previewRevision: preview.previewRevision, choice: 'stop' });
@@ -151,12 +151,12 @@ describe('Memory forgetting distinguishes native history from managed outlet lab
   it('retains unconfirmed readers and native sessions even with a matching projection key and label', async () => {
     const x = await setup();
     try {
-      const unlabeled = 'group-context-' + digest('missing'), receipt = randomUUID();
+      const unlabeled = `group-context-${digest('missing')}`, receipt = randomUUID();
       await x.v.kernel.domain.table('receipts').put(receipt, { id: receipt, state: 'read',
         sessionId: unlabeled, versionIds: [], epoch: x.v.kernel.epoch });
-      const archived = 'group-context-' + digest('archived'), live = 'group-relay-' + digest('live');
-      const malformed = 'group-context-partial', mismatch = 'guest-question-' + digest('mismatch');
-      const contaminated = 'group-context-' + digest('version');
+      const archived = `group-context-${digest('archived')}`, live = `group-relay-${digest('live')}`;
+      const malformed = 'group-context-partial', mismatch = `guest-question-${digest('mismatch')}`;
+      const contaminated = `group-context-${digest('version')}`;
       await x.flow.inherit(archived, group); x.archived.push(archived);
       await x.flow.inherit(live, peer);
       await x.f.harness.create(SessionId(live), { provider: 'dp-fixture', model: 'mock' });
@@ -174,11 +174,11 @@ describe('Memory forgetting distinguishes native history from managed outlet lab
   it('revalidates the complete inventory and the projection receipts before commit', async () => {
     const x = await setup();
     try {
-      const key = 'group-context-' + digest('source');
+      const key = `group-context-${digest('source')}`;
       x.retained.add(key);
       await x.flow.inherit(key, group);
       const preview = await x.preview();
-      await x.flow.inherit('guest-question-' + digest('later'), group);
+      await x.flow.inherit(`guest-question-${digest('later')}`, group);
       await expect(x.service.choose({ previewRevision: preview.previewRevision, choice: 'stop' })).rejects.toThrow('preview changed');
       const updated = await x.preview();
       x.archived.push(key);
@@ -190,7 +190,7 @@ describe('Memory forgetting distinguishes native history from managed outlet lab
   it('requires a native inventory before excluding any projection', async () => {
     const x = await setup(false);
     try {
-      const id = 'group-context-' + digest('no-query');
+      const id = `group-context-${digest('no-query')}`;
       await x.flow.inherit(id, group);
       expect((await x.preview()).sessionIds).toEqual([id]);
     } finally { await x.close(); }
@@ -199,7 +199,7 @@ describe('Memory forgetting distinguishes native history from managed outlet lab
   it('keeps every version of a deferred notice covered by its original native reader', async () => {
     const x = await setup();
     try {
-      const key = 'proactive-notice-' + digest(randomUUID());
+      const key = `proactive-notice-${digest(randomUUID())}`;
       const label = { ...peer, sourceVersions: [randomUUID()] };
       await x.flow.inherit(key, label);
       expect((await x.preview()).sessionIds).toEqual([key]);

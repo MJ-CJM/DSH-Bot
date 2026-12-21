@@ -56,7 +56,7 @@ describe('self-authored skills', () => {
     await v.activate('layout',id,'verified');
     const dir=join(config.dataDir,vaultName,'alpha','1');
     await writeFile(join(dir,'SKILL.md'),'unmanaged');
-    await writeFile(join(dir,id+'.draft'),'substitution');
+    await writeFile(join(dir,`${id}.draft`),'substitution');
     expect(await v.list()).toEqual([]);
   });
   it('rejects direct paths, aliases, and unprotected process launches',async()=>{

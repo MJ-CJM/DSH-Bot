@@ -9,7 +9,7 @@ it('uses one round lookup and event snapshot to page a long group while preservi
   const key = { groupId: 'group', groupCreatedAt: 1 };
   const group = { id: key.groupId, createdAt: key.groupCreatedAt, rootSessionId: 'root' };
   const turns = Array.from({ length: 2_000 }, (_, i) => ({
-    id: 'turn-' + i, inputMessageId: 'input-' + i, replyTo: i > 0 ? 'input-' + (i - 1) : undefined, state: 'completed',
+    id: `turn-${i}`, inputMessageId: `input-${i}`, replyTo: i > 0 ? `input-${i - 1}` : undefined, state: 'completed',
   }));
   const events = turns.map((turn, i) => ({
     type: 'user/message', seq: i + 1, time: i + 1,

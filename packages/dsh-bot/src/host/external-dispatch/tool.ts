@@ -70,7 +70,7 @@ export function registerAgentDispatch(agent: Agent, registry: DshBotRegistry, ke
           await realpath(registry.config.dataDir).catch(() => registry.config.dataDir)];
         const contains = (parent: string, child: string) => {
           const path = relative(parent, child);
-          return !isAbsolute(path) && path !== '..' && !path.startsWith('..' + sep);
+          return !isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`);
         };
         if (protectedPaths.some(path => contains(path, root) || contains(root, path)))
           throw new Error(en.tools['bot_dispatch_agent.project']);

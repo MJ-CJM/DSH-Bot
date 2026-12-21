@@ -26,19 +26,19 @@ export function assertPath(input: string, cwd = process.cwd()) {
   if (!allowed(realpathSync(current))) throw new Error('Private skill boundary');
 }
 
-const pattern = (name: string) => name.replace(/[a-z]/g,c => '[' + c + c.toUpperCase() + ']').replaceAll('.', '[.]');
-const deny = [...segments.map(s=>'/'+pattern(s)),...dirs.map(s=>'/'+pattern('.dsh')+'/'+pattern(s))]
-  .map(s => '(regex #"' + s + '(/|$)")').join(' ');
-export const seatbelt = '(deny file-read* file-write* ' + deny + ')';
+const pattern = (name: string) => name.replace(/[a-z]/g,c => `[${c}${c.toUpperCase()}]`).replaceAll('.', '[.]');
+const deny = [...segments.map(s=>`/${pattern(s)}`),...dirs.map(s=>`/${pattern('.dsh')}/${pattern(s)}`)]
+  .map(s => `(regex #"${s}(/|$)")`).join(' ');
+export const seatbelt = `(deny file-read* file-write* ${deny})`;
 /** Preserve native policy. macOS forbids nested sandbox_init, so extend the existing
  * runner's profile when present. Full-access and search processes get a new profile. */
 export function privateArgv(argv: readonly string[], platform = process.platform): string[] {
   if (!argv[0] || platform !== 'darwin') throw new Error('Private skill sandbox unavailable');
   if (basename(argv[0]) === 'sandbox-exec') {
     if (argv[1] !== '-p' || !argv[2]?.startsWith('(version 1)')) throw new Error('Unrecognized native sandbox');
-    return ['/usr/bin/sandbox-exec','-p',argv[2]+' '+seatbelt,...argv.slice(3)];
+    return ['/usr/bin/sandbox-exec','-p',`${argv[2]} ${seatbelt}`,...argv.slice(3)];
   }
-  return ['/usr/bin/sandbox-exec','-p','(version 1)(allow default) '+seatbelt,...argv];
+  return ['/usr/bin/sandbox-exec','-p',`(version 1)(allow default) ${seatbelt}`,...argv];
 }
 
 /** Some file tool implementations resolve against the executing Agent context

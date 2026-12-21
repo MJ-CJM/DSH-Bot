@@ -55,7 +55,7 @@ async function rejectBindMounts(home: string) {
     const field = line.split(' ', 5)[4];
     check(field);
     const path = field.replace(/\\([0-7]{3})/g, (_, digits: string) => String.fromCharCode(Number.parseInt(digits, 8)));
-    for (const root of roots) check(path !== root && !path.startsWith(root + '/'));
+    for (const root of roots) check(path !== root && !path.startsWith(`${root}/`));
   }
 }
 
@@ -84,7 +84,7 @@ async function projects(root: Scope, expected?: string) {
     const names = await readdir(path);
     const conflicts = names.filter(name => {
       const lower = name.toLowerCase();
-      return lower === root.id || lower === root.id + '.jsonl' || lower === root.id + '.jsonl.zstd';
+      return lower === root.id || lower === `${root.id}.jsonl` || lower === `${root.id}.jsonl.zstd`;
     });
     if (entry.name === expected) check(conflicts.length === 1 && conflicts[0] === root.id);
     else check(!conflicts.length);

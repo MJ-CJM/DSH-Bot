@@ -25,7 +25,7 @@ it('previews the exact private body once, localizes both identities and binds th
     const question = required(approve.mock.calls[0])[0];
     expect(question.reason).toBe(`Share this private message from "Craft (alpha)" with "Jarvis (beta)"?\n\n${content}`);
     expect(question.displayReason?.zh).toBe(`允许 "Craft (alpha)" 向 "Jarvis (beta)" 分享以下私有内容吗？\n\n${content}`);
-    await expect(x.flow.admit({ ...draft, content: bytes + ' ' }, grant)).rejects.toThrow('Grant invalid');
+    await expect(x.flow.admit({ ...draft, content: `${bytes} ` }, grant)).rejects.toThrow('Grant invalid');
     const accepted = await x.flow.admit(draft, grant);
     expect(x.flow.get(accepted).state).toBe('admitted');
     await expect(x.flow.admit(draft, grant)).rejects.toThrow();

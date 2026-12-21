@@ -89,7 +89,7 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
       {onOpenBot
         ? <button type="button" className={styles.chip} data-bot-chip={peer.botId} aria-label={label} title={label} onClick={() => onOpenBot(peer.botId)}>{name}</button>
         : <span className={styles.chip} data-bot-chip={peer.botId}>{name}</span>}
-      {s.peerEngine && <span className={styles.meta} data-peer-engine={s.peerEngine}>{s.peerEngine}{s.peerModel?' · '+s.peerModel:''}</span>}
+      {s.peerEngine && <span className={styles.meta} data-peer-engine={s.peerEngine}>{s.peerEngine}{s.peerModel?` · ${s.peerModel}`:''}</span>}
       {s.groupRelayReceipt && <span className={styles.meta}>{t('groups.relay.marker')}</span>}
       {!s.groupRelayReceipt && s.mode !== 'reply' && <span className={styles.meta}>{t(`messages.${s.mode}`)}</span>}
       {s.priority === 'interrupt' && <span className={styles.meta}>{t('messages.interrupt')}</span>}

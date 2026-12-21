@@ -5,7 +5,7 @@ import type { DispatchPage, DispatchRow } from '../src/shared/external-dispatch.
 function fixture(count: number): DispatchPage {
   const rows: DispatchRow[] = Array.from({ length:count }, (_,i) => ({
     state:'completed',sessionId:'main', bot:{botId:'one',botCreatedAt:1}, memoryEpoch:0, generation:'one',
-    id:'row-'+i,chatId:'chat',operationId:'op-'+i, timelineCommandId:'turn-'+i,
+    id:`row-${i}`,chatId:'chat',operationId:`op-${i}`, timelineCommandId:`turn-${i}`,
     createdAt:count-i, digest:'digest',directory:'/project', executor:'codex',
     output:'text'.repeat(256), sentText:'PRIVATE_INSTRUCTIONS', userText:'question',
   }));

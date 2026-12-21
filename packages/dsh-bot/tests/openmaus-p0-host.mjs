@@ -147,7 +147,7 @@ export async function verify(ctx, config) {
     assert.ok(JSON.stringify(answer?.data.message.content).includes('OPENMAUS_P0_UNRELATED_SUCCESS_REPLY'));
     const noWork = await service.forSession({ sessionId: firstMain.id, messageId: successful.data.id });
     const pending = await invoke('pendingTasks');
-    ok('successful unrelated input with missing credentials never creates a work or pending task: ' + text.split(':')[0],
+    ok(`successful unrelated input with missing credentials never creates a work or pending task: ${text.split(':')[0]}`,
       noWork === null && (await service.catalog({ bot: firstOwner })).length === 0 && !pending.some(row => row.owner.botId === firstBot.id) && server.readCalls() === 0);
   }
   const firstInput = await firstPrompt(firstText); assert.ok(firstInput);

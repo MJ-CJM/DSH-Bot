@@ -25,7 +25,7 @@ const resetNotices = new Set([
   ...['run_code', 'cua_run_code'].flatMap(name => {
     const text = '<system-reminder>\nThis session has a fresh persistent PTC environment for `' + name +
       '`. Recreate variables and object handles before using them. Check files and completed external actions before repeating work.';
-    return [text + '\n</system-reminder>', text + ' The parent session has its own environment.\n</system-reminder>'];
+    return [`${text}\n</system-reminder>`, `${text} The parent session has its own environment.\n</system-reminder>`];
   }),
 ]);
 

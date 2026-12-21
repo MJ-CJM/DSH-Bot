@@ -80,7 +80,7 @@ export function apply(ctx, { outputDir }) {
         await dispatch({ op: 'closeChat', chatId: chat.id, sessionId });
       }
       if (stage === 'reopen') assert.equal((await invoke({ action: 'engines', operation: { op: 'list' } })).connections.length, 1);
-      await save(stage + '.json', { status: 'PASS', members: snapshot.members.length, memory: snapshot.memory.length, messages: messages.length });
+      await save(`${stage}.json`, { status: 'PASS', members: snapshot.members.length, memory: snapshot.memory.length, messages: messages.length });
       console.log('B4_WEB_READY');
     })().catch(async error => {
       await save('failure.json', { stack: error.stack });

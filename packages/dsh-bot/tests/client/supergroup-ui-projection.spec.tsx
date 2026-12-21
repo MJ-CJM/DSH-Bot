@@ -111,8 +111,8 @@ it.each(['en', 'zh'] as const)('%s existing card embeds beside a main-chat compo
     expect(disclosure.textContent).toContain(t('groups.turnSummary', { count: 2, state: t('groups.running') }));
     const original = data.deliveries;
     data.deliveries = (['opencode', 'claude-code', 'opencode', undefined] as const).map((engine, i) => ({
-      id: 'external-' + i, turnId: turn.id, memberId: 'test-' + i, bot: required(data.members[0]).bot,
-      state: 'completed', codex: { engine, memberId: 'test-' + i, instructions: false, write: false, once: false, scope: 'test' },
+      id: `external-${i}`, turnId: turn.id, memberId: `test-${i}`, bot: required(data.members[0]).bot,
+      state: 'completed', codex: { engine, memberId: `test-${i}`, instructions: false, write: false, once: false, scope: 'test' },
     } as (typeof data)['deliveries'][number]));
     await render();
     expect(disclosure.textContent).toContain('OpenCode / Claude Code / Codex · ');

@@ -83,7 +83,7 @@ export function codexStatusReply(query: Query, agent: Agent, registry: DshBotReg
       const label = item.resolved ? strings['statusQuery.resolved']
         : ['review', 'accepted', 'running', 'stopping'].includes(item.state)
           ? strings['statusQuery.provisional'].replace('{state}', status) : status;
-      return '- ' + kind + ' · ' + clock.format(item.createdAt) + ' · ' + label;
+      return `- ${kind} · ${clock.format(item.createdAt)} · ${label}`;
     });
     return name([strings[candidates.length > 1 ? 'statusQuery.multiple' : 'statusQuery.single'], lines.join('\n'),
       strings['statusQuery.evidence']].join('\n\n'));

@@ -38,12 +38,12 @@ async function qwenFiles(root: string, destination?: string) {
   const chunks = await readdir(join(root, 'chunks'));
   if (chunks.length > 1024 || chunks.some((n) => !/^[-\w.]+\.js$/.test(n))) throw unavailable();
   if (destination) await mkdir(join(destination, 'chunks'), { recursive: true });
-  for (const name of ['cli-entry.js', 'cli.js', 'package.json', ...chunks.sort().map((n) => 'chunks/' + n)]) {
+  for (const name of ['cli-entry.js', 'cli.js', 'package.json', ...chunks.sort().map((n) => `chunks/${n}`)]) {
     const file = join(root, name);
     if (realpathSync(file) !== file || !statSync(file).isFile()) throw unavailable();
     const copy = destination ? join(destination, name) : file;
     if (destination) await copyFile(file, copy);
-    hash.update(name + '\0').update(await sha(copy));
+    hash.update(`${name}\0`).update(await sha(copy));
   }
   if (hash.digest('hex') !== qwenDigest) throw unavailable();
 }

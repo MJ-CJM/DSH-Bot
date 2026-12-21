@@ -118,7 +118,7 @@ describe('generation-owned Bot files', () => {
     const archived = required((await run({ op: 'move', path: note.path, hash: note.hash, revision: note.revision, to: 'memory/archive/New.md' })).file);
     const index = required((await run({ op: 'read', path: 'MEMORY.md' })).file);
     expect(index.content).toContain(archived.path); expect(index.content).not.toContain(note.path);
-    await run({ op: 'write', path: index.path, hash: index.hash, revision: index.revision, content: 'Personal index\n' + index.content });
+    await run({ op: 'write', path: index.path, hash: index.hash, revision: index.revision, content: `Personal index\n${index.content}` });
     await run({ op: 'delete', path: archived.path, hash: archived.hash, revision: archived.revision });
     expect((await run({ op: 'read', path: index.path })).file?.content).toContain('Personal index');
     expect(await readFile(join(occupied, 'SOUL.md'), 'utf8')).toBe('existing');
@@ -200,7 +200,7 @@ describe('generation-owned Bot files', () => {
     const id = 'd9e78d6f-0d74-435f-95e2-82c408ee1b02';
     const current = join(root, 'memory/notes/Meeting.md');
     const legacy = join(root, 'memory/Meeting.md');
-    await writeFile(current, 'dsh-memory:' + id + '\n');
+    await writeFile(current, `dsh-memory:${id}\n`);
     await writeFile(legacy, 'keep this note');
     await files.cleanReferences(bot, new Set([id]));
     expect(await readFile(current, 'utf8')).toBe('');

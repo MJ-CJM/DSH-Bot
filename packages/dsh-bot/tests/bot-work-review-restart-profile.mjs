@@ -24,7 +24,7 @@ export function apply(ctx, { outputDir, endpoint, suite }) {
         if (value) return value;
         await delay(100, undefined, { signal: stop.signal });
       }
-      throw Error('Timed out during ' + suite);
+      throw Error(`Timed out during ${suite}`);
     };
     const exists = key => access(path(key)).then(() => true, () => false);
     async function run() {

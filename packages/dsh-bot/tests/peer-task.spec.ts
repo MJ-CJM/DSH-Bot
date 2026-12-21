@@ -8,7 +8,7 @@ describe('user-directed peer text', () => {
     const directory = [{ id: 'bill', name: '额度管家', builtinRole: 'tally' as const },
       { id: 'chief', name: '总管 Bot', builtinRole: 'chief' as const }];
     for (const name of ['额度总管', '额度管家']) {
-      const raw = '问下' + name + '有啥要求吗？';
+      const raw = `问下${name}有啥要求吗？`;
       expect(addressedPeerMaterial(raw, 'bill', directory)).toEqual({ text: '有啥要求吗？', quoted: false, directQuestion: true });
       expect(addressedPeerMaterial(raw, 'chief', directory)).toBeUndefined();
       const ambiguous = [...directory, { id: 'other', name }];
@@ -110,16 +110,16 @@ describe('user-directed peer text', () => {
 it('retains the exact public text and separates an ambiguous clause from the reviewable full draft', () => {
   const directory = [{ id:'helper', name:'Copy desk', builtinRole:'sidekick' as const }];
   const text = '翻译成英文，再给三个标题。\n周六两点的读书会。';
-  for (const command of ['请让杂活哥：「' + text + '」', 'Ask ＠Ｓｉｄｅｋｉｃｋ: "' + text + '"']) {
+  for (const command of [`请让杂活哥：「${text}」`, `Ask ＠Ｓｉｄｅｋｉｃｋ: "${text}"`]) {
     expect(addressedPeerTask(command, 'helper', directory)).toBe(text);
     expect(addressedPeerTask(command, 'helper', directory, true)).toBe(text);
   }
-  expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory)).toBe('翻译成英文');
-  expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory, true)).toBe(text);
+  expect(addressedPeerTask(`请让杂活哥：${text}`, 'helper', directory)).toBe('翻译成英文');
+  expect(addressedPeerTask(`请让杂活哥：${text}`, 'helper', directory, true)).toBe(text);
   // Handing work over is the same directive as asking (live run 2026-12-02: "请交给杂活哥：…").
   for (const verb of ['请交给杂活哥：', '交给杂活哥：', '转给杂活哥，', '派给 @杂活哥：', 'Hand this to Sidekick: ', 'please hand off to Sidekick: '])
     expect(addressedPeerTask(verb + text, 'helper', directory, true)).toBe(text);
-  expect(addressedPeerTask('交给你吧：' + text, 'helper', directory, true)).toBeUndefined();
+  expect(addressedPeerTask(`交给你吧：${text}`, 'helper', directory, true)).toBeUndefined();
 });
 
 it('accepts a task verb right after the name (desktop 2026-12-03)', () => {
@@ -148,7 +148,7 @@ describe('explicit answer constraints in a named ask', () => {
   });
   it('keeps private clauses out, including those resembling a restriction', () => {
     for (const tail of ['另外我私下告诉你一件事', '不用其他工具查看我的密码', '不用工具。PRIVATE_NOTE', '不用工具\nPRIVATE_NOTE']) {
-      expect(addressedPeerTask('请问 craft：只回复 确认，' + tail, 'bot-a', bots)).toBe('只回复 确认');
+      expect(addressedPeerTask(`请问 craft：只回复 确认，${tail}`, 'bot-a', bots)).toBe('只回复 确认');
     }
     expect(addressedPeerTask('请问 craft：只回复 ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ，不用工具。', 'bot-a', bots)).toBeUndefined();
     expect(addressedPeerTask('请问 craft：只回复 确认，不用工具。', 'bot-b', bots)).toBeUndefined();

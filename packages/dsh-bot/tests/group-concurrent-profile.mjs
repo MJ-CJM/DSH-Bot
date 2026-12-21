@@ -111,7 +111,7 @@ export function apply(ctx, config) {
           if (owner.memberId !== senders[0] || n > 0)
             await wait(async () => (await currentRows()).some(d => d.memberId === receiver && d.state === 'running'));
           pendingSenders.set(owner.memberId, n + 1);
-          return { tool: { action: 'send', to: receiver, text: 'Verify ' + owner.memberId + '-' + n, requestReply: true } };
+          return { tool: { action: 'send', to: receiver, text: `Verify ${owner.memberId}-${n}`, requestReply: true } };
         }
         return { text: 'Done' };
       };

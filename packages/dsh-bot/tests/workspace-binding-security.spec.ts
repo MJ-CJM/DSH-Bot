@@ -822,7 +822,7 @@ describe('Workspace binding security, canonicalization, resilience, and lifecycl
           config: { dataDir },
           mainSessions: { boundMainSnapshot: () => ({ sessionId: 'cold-main' }) },
         } as unknown as DshBotRegistry;
-        let currentSession: unknown = undefined;
+        let currentSession: unknown;
         capCtx.provide('sessions', { get: () => currentSession } as unknown as Context['sessions']);
         capCtx.provide('sessionPersistence', { stat: async () => ({ header: { cwd: alphaHome } }) } as unknown as Context['sessionPersistence']);
         capCtx.provide('workingDirectory', { get: () => userDir } as unknown as Context['workingDirectory']);
@@ -950,7 +950,7 @@ describe('Workspace binding security, canonicalization, resilience, and lifecycl
           const directory = join(dshHome, 'sessions', '--group-test--', session.id);
           await mkdir(directory, { recursive: true, mode: 0o700 });
           const file = join(directory, 'session.v4.jsonl');
-          await writeFile(file, JSON.stringify({ ...session.header, type: 'session', version: 4 }) + '\n', { mode: 0o600 });
+          await writeFile(file, `${JSON.stringify({ ...session.header, type: 'session', version: 4 })}\n`, { mode: 0o600 });
           await writeFile(join(directory, 'session.lock'), '', { mode: 0o600 });
           logs.set(session.id, file);
         }

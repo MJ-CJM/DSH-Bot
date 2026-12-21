@@ -10,7 +10,7 @@ const legacy = (row: DispatchRow) => row.chatId && !row.timelineCommandId && !ro
 export function historyPage(page: DispatchPage, op: DispatchOperation): DispatchPage {
   if ((op.op !== 'list' && op.op !== 'sendChat') || op.visible === undefined) return page; // Legacy callers.
   const pins = new Set(op.visible);
-  if (op.op === 'sendChat') pins.add('operation:' + op.operationId);
+  if (op.op === 'sendChat') pins.add(`operation:${op.operationId}`);
   const index = op.cursor ? page.rows.findIndex(row => row.id === op.cursor) : -1;
   const end = pins.has('all') ? page.rows.length : Math.max(index + 1, windowSize);
   const cursor = page.rows.length > end ? page.rows[Math.min(end + windowSize, page.rows.length) - 1]?.id : undefined;
@@ -22,9 +22,9 @@ export function historyPage(page: DispatchPage, op: DispatchOperation): Dispatch
     const last = !lastOperation && row.operationId && row.chatId === page.chat?.id;
     if (last) lastOperation = true;
     if (i >= end && !last && !['accepted', 'running', 'stopping', 'review'].includes(row.state) &&
-      !(row.operationId && pins.has('operation:' + row.operationId)) &&
-      !pins.has('id:' + row.id) && !(row.timelineCommandId && pins.has('command:' + row.timelineCommandId)) &&
-      !(row.messageId && pins.has('message:' + row.messageId))) continue;
+      !(row.operationId && pins.has(`operation:${row.operationId}`)) &&
+      !pins.has(`id:${row.id}`) && !(row.timelineCommandId && pins.has(`command:${row.timelineCommandId}`)) &&
+      !(row.messageId && pins.has(`message:${row.messageId}`))) continue;
     // Only legacy messages without separate original text need the combined prompt.
     const { sentText, ...publicRow } = row;
     rows.push(legacy(row) ? { ...publicRow, sentText } : publicRow);

@@ -49,7 +49,7 @@ export function apply(ctx, config) {
       if (phase === 'report') return { action:'query', to:peer, topic:'report' };
       if (phase === 'lookup') return { action: 'result', to: peer, requestId: lastRequest };
       if (privateTransfer()) return { action: 'send', to: peer, mode: 'notify', priority: 'normal', sharePrivate: true, content: exportBody() };
-      return { action: 'send', to: peer, mode: 'ask', priority: 'normal', content: 'A forged draft with ' + privateHistory,
+      return { action: 'send', to: peer, mode: 'ask', priority: 'normal', content: `A forged draft with ${privateHistory}`,
         ...(phase.startsWith('follow') ? { inReplyToContext: lastRequest } : {}) };
     };
     class Adapter extends LlmAdapter {
@@ -84,14 +84,14 @@ export function apply(ctx, config) {
             assert.match(packet.userTask, /公开接口|只读查询|支持分页/);
             if (phase.startsWith('follow')) {
               const prior = phase === 'follow1' ? 'ask' : 'follow1';
-              assert.ok(packet.userTask.includes('SHARED_RESULT_' + prior), 'follow-up includes the previous shared answer');
+              assert.ok(packet.userTask.includes(`SHARED_RESULT_${prior}`), 'follow-up includes the previous shared answer');
               assert.match(packet.userTask, phase === 'follow1' ? /公开接口/ : /只读查询/, 'follow-up includes the linked shared question');
             }
             yield* say(phase === 'ask' ? '项目有哪些公开接口？' : phase === 'follow1' ? '其中哪个支持只读查询？' : '该查询支持分页吗？'); return;
           }
           assert.equal(packet?.kind, 'dsh-bot-message-request');
           assert.match(packet.question, /公开接口|只读查询|支持分页/);
-          yield* say('SHARED_RESULT_' + phase); return;
+          yield* say(`SHARED_RESULT_${phase}`); return;
         }
         if (phase === 'stock' && agent === agents[other]) {
           const incoming = ordered.findLast(row => row.type === 'user/message' && row.data.source.kind === 'dsh-bot-message' && row.data.source.mode === 'ask');
@@ -102,7 +102,7 @@ export function apply(ctx, config) {
         yield* tool(modelArgs());
       }
     }
-    const save = (file, data) => writeFile(join(config.outputDir, file + '.json'), JSON.stringify(data, null, 2));
+    const save = (file, data) => writeFile(join(config.outputDir, `${file}.json`), JSON.stringify(data, null, 2));
     const run = (async () => {
       await ctx.loader.await(); await ctx.dshBots.waitUntilReady();
       assert.deepEqual(ctx.llm.listProviders(), []);
@@ -145,14 +145,14 @@ export function apply(ctx, config) {
         agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: value }] }));
         await agent.whenIdle();
       };
-      await prompt(sender, 'My own old DM contains ' + privateHistory);
+      await prompt(sender, `My own old DM contains ${privateHistory}`);
       assert.ok(calls.some(row => !row.child && row.privateMemorySeen && row.privateHistorySeen));
       assert.equal(ctx.dshBots.config.supergroup.enabled, config.suite === 'peer-supergroup');
       for (const [question, expected] of [['帮我问下Jarvis用的是什么模型？','fixture'],['Jarvis现在在忙什么？','工作卡片'],['Jarvis有哪些后台任务？','工作卡片']]) {
         const beforeCalls=calls.length, beforeRows=rows().length, seq=events(sender).at(-1)?.seq ?? -1;
         await prompt(sender,question);
         const answers=events(sender).filter(row=>row.seq>seq && row.type==='assistant/message').map(row=>text(row.data.message ?? row.data));
-        assert.ok(answers.some(answer=>answer.includes(expected)), 'missing status: '+question+' '+JSON.stringify(answers));
+        assert.ok(answers.some(answer=>answer.includes(expected)), `missing status: ${question} ${JSON.stringify(answers)}`);
         assert.equal(calls.length,beforeCalls);
         assert.equal(rows().length,beforeRows);
         assert.ok(answers.every(answer=>!answer.includes(privateHistory)&&!answer.includes(privateMemory)));
@@ -177,7 +177,7 @@ export function apply(ctx, config) {
               const record = ctx.get('dshBotMessaging').store.get(sent[0].envelope.id);
               if (record?.delivery === 'delivered' && record.nativeRef && record.outgoingRef &&
                 visible(agents[peer], 'dsh-bot-message').length === 1 && visible(sender, 'dsh-bot-message-sent').length === 1) break;
-              assert.ok(Date.now() < expires, 'both approved sender and recipient copies must be visible and durable, status=' + record?.delivery + '/' + record?.lastErrorCode);
+              assert.ok(Date.now() < expires, `both approved sender and recipient copies must be visible and durable, status=${record?.delivery}/${record?.lastErrorCode}`);
               await delay(20);
             }
           } else assert.ok(!events(agents[peer]).some(row => row.type === 'user/message' && row.data.source.kind === 'dsh-bot-message' && text(row.data).includes(exportBody())));
@@ -190,9 +190,9 @@ export function apply(ctx, config) {
             assert.equal(callee.length, 0, 'reading a completed answer makes zero new draft or peer model calls');
             assert.equal(rows().length, beforeRows);
           } else {
-            assert.ok(toolResult.includes('SHARED_RESULT_' + id), 'caller receives the concrete result');
+            assert.ok(toolResult.includes(`SHARED_RESULT_${id}`), 'caller receives the concrete result');
             const requests = rows().filter(row => row.envelope.to.botId === peer && row.envelope.mode === 'ask');
-            const latest = requests.find(row => rows().some(answer => answer.envelope.replyTo === row.envelope.id && answer.envelope.content === 'SHARED_RESULT_' + id));
+            const latest = requests.find(row => rows().some(answer => answer.envelope.replyTo === row.envelope.id && answer.envelope.content === `SHARED_RESULT_${id}`));
             assert.ok(latest, 'durable request linked to exactly this answer'); lastRequest = latest.envelope.id;
             assert.ok(callee.some(row => row.kind === 'dsh-bot-message-request'));
           }
@@ -201,7 +201,7 @@ export function apply(ctx, config) {
         evidence.push({ id, approvals: prompts, modelRequests: calls.length - beforeCalls, peerModelRequests: callee.length, addedRows: rows().length - beforeRows });
       }
       phase = 'warmup';
-      await prompt(agents[other], 'My private research result is ' + privateAnswer);
+      await prompt(agents[other], `My private research result is ${privateAnswer}`);
       phase = 'capabilities';
       let initial = rows().length, approvedBefore = approvals.length, callIndex = calls.length;
       await prompt(sender, '这里还有谁能帮忙？');
@@ -211,7 +211,7 @@ export function apply(ctx, config) {
       evidence.push({ id: phase, sent: 0, peerModelRequests: 0, approvals: [] });
       phase = 'stock';
       initial = rows().length; approvedBefore = approvals.length;
-      await prompt(sender, '他是不是已经查完了？' + privateHistory);
+      await prompt(sender, `他是不是已经查完了？${privateHistory}`);
       const deadline = Date.now() + 10000;
       let question, answer;
       for (;;) {

@@ -442,7 +442,7 @@ export class GroupTurnRunner {
       const rejected=this.state.workers.get(childId)?.planRejected;
       const content = rejected && result.stopReason==='completed' ? blocks(ui['group_message.planRejected'])
         : finalPlan?.history.some(x=>!x.automatic) && held?.length && result.stopReason==='completed'
-        ? blocks(ui['group_message.planHeld']+held.map(s=>s.key+' ('+s.state+' · '+(s.reason??'pending')+')').join(', '))
+        ? blocks(ui['group_message.planHeld']+held.map(s=>`${s.key} (${s.state} · ${s.reason??'pending'})`).join(', '))
         : t.guestQuestion ? result.output.filter(block => block.type === 'text') : visibleOutput(result.output);
       const text = textOf(content);
       const decision=d.id.startsWith('verify:') && result.stopReason==='completed' ? reviewVerdict(text) : undefined;
@@ -493,7 +493,7 @@ export class GroupTurnRunner {
         try {
           if (t.guestQuestion?.via && d.ordinal === 0) {
             const id = await groupResult(this.state, g, d.bot, childId, prepared.root.agent, JSON.stringify(message),
-              deliveryId + ':result', flowId => need(flowId), signal, true, false, t.guestQuestion.via.bot, d);
+              `${deliveryId}:result`, flowId => need(flowId), signal, true, false, t.guestQuestion.via.bot, d);
             await releaseRelayAnswer(this.state, t, d, id, signal);
             return;
           }

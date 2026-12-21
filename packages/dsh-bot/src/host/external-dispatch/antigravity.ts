@@ -23,7 +23,7 @@ export function agySandbox(googleLogin: boolean, offline: boolean, literal: (pat
     '(with-filter (process-path "/usr/bin/security")(allow file-read-data (literal ' +
     literal(join(homedir(), 'Library/Keychains/login.keychain-db')) +
     '))(allow mach-lookup (global-name-regex #"^com[.]apple[.]")))' : '';
-  return '(deny mach-lookup)' + lookup + account;
+  return `(deny mach-lookup)${lookup}${account}`;
 }
 
 // The stable ACP SDK drops the optional legacy models field. Observe just

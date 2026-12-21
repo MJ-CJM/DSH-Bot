@@ -19,11 +19,11 @@ export function registerMainChatTimelineCommand(ctx: Context) {
       recordInput: false,
       handler({ agent, signal, rawInput, commandId }) {
         const projection = projections.get(signal);
-        if (!projection || projection.agent !== agent || rawInput !== ' ' + projection.operationId) {
+        if (!projection || projection.agent !== agent || rawInput !== ` ${projection.operationId}`) {
           return { kind: 'error', text: 'Open the Bot main chat / 请打开 Bot 主聊' };
         }
         projection.commandId = commandId;
-        return { kind: 'success', text: mainChatCommand + ':' + commandId };
+        return { kind: 'success', text: `${mainChatCommand}:${commandId}` };
       },
     }), 'dsh-bot: native main chat timeline command');
   });
@@ -37,7 +37,7 @@ export async function projectMainChatTurn(ctx: Context, agent: Agent, operationI
   const projection: Projection = { agent, operationId };
   projections.set(signal, projection);
   try {
-    const result = await commands.execute(agent, '/' + mainChatCommand + ' ' + operationId, [], signal);
+    const result = await commands.execute(agent, `/${mainChatCommand} ${operationId}`, [], signal);
     if (result?.result.kind !== 'success' || result.commandId !== projection.commandId) {
       throw new OperationError('conflict');
     }

@@ -108,10 +108,10 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
   );
 
   const products = (page?.products??[]).filter(p=>p.status==='ready'||p.status==='identity'||p.engine===currentEngine||!actions.engines)
-    .map(p=>({key:p.engine as string,label:executorNames[p.engine]+(p.status==='ready'||p.status==='identity'?'':' · '+t(`engine.product.${p.status}`))}));
+    .map(p=>({key:p.engine as string,label:executorNames[p.engine]+(p.status==='ready'||p.status==='identity'?'':` · ${t(`engine.product.${p.status}`)}`)}));
   const local=(page?.acp??[]).filter(p=>p.state==='ready'||p.id===currentEngine)
-    .map(p=>({key:p.id,label:p.name+(p.state==='ready'?'':' · '+t('acp.recheck'))}));
-  if(page?.preference?.engine==='acp'&&!local.some(p=>p.key===currentEngine))local.unshift({key:currentEngine,label:engineLabel+' · '+t('acp.recheck')});
+    .map(p=>({key:p.id,label:p.name+(p.state==='ready'?'':` · ${t('acp.recheck')}`)}));
+  if(page?.preference?.engine==='acp'&&!local.some(p=>p.key===currentEngine))local.unshift({key:currentEngine,label:`${engineLabel} · ${t('acp.recheck')}`});
   const choices=[...products,...local];
   // Adding the built-in agy row must not displace the first saved ACP connection.
   const shortcutCount = products.some(item => item.key === 'antigravity') ? 4 : 3;
@@ -119,7 +119,7 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
     { type: 'label', id: 'engine-section', text: t('engine.settings') },
     { id: 'engine:dsh', label: 'DSH', disabled: engineDisabled },
     { id: 'engine:codex', label: 'Codex', disabled: engineDisabled },
-    ...choices.filter((item,index)=>item.key===currentEngine||index<shortcutCount).map(p=>({id:'engine:'+p.key,label:p.label,disabled:engineDisabled})),
+    ...choices.filter((item,index)=>item.key===currentEngine||index<shortcutCount).map(p=>({id:`engine:${p.key}`,label:p.label,disabled:engineDisabled})),
     ...(actions.engines?[{id:'manage',label:t(choices.length>shortcutCount?'acp.more':'acp.manage'),disabled:engineDisabled}]:[]),
     { id: 'usage', label: t('statistics.engines') },
     ...(page?.autoRead ? [{ id: 'revoke', label: t('dispatch.revokeRead') + ' · ' + page.autoRead.directory + ' · ' +
@@ -133,7 +133,7 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
 
   return <>
     {requestError && !review && <span role="alert">{t('dispatch.error')}</span>}
-    {review && <Modal title={bot.name + ' ' + t('dispatch.request')} t={t} busy={sending}
+    {review && <Modal title={`${bot.name} ${t('dispatch.request')}`} t={t} busy={sending}
       className={styles.taskDialog} onClose={() => void decide(false)} closeLabel={t('dispatch.stop')}>
       <div className={styles.dialogBody}>
         <p>{t('dispatch.consent')}</p>
@@ -172,12 +172,12 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
           else if (id === 'engine:codex') openEngine('codex');
           else if(id==='manage')setDialog({kind:'manage'});
           else if(id.startsWith('engine:acp')){
-            const entry=page?.acp?.find(r=>'engine:'+r.id===id);
+            const entry=page?.acp?.find(r=>`engine:${r.id}`===id);
             if (entry) openEngine(entry);
             else setDialog({kind:'manage'});
           }
           else if (id.startsWith('engine:')) {
-            const product=page?.products?.find(p=>id==='engine:'+p.engine);
+            const product=page?.products?.find(p=>id===`engine:${p.engine}`);
             if(product)openEngine(product.engine);
           }
           else if (id === 'task' && hasActions && page?.enabled) setDialog({ kind: 'task' });

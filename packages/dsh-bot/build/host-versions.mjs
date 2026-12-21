@@ -15,7 +15,7 @@ assert.ok((await readFile(new URL('shared/version.js', lib), 'utf8')).includes(`
 const transport = resolve(libPath, 'host/external-dispatch/wire.js');
 const license = await readFile(new URL('../node_modules/@deepseek-ai/dsh-sdk-protocol/LICENSE', import.meta.url), 'utf8');
 const bundled = await build({ entryPoints: [transport], bundle: true, platform: 'node', format: 'esm',
-  write: false, metafile: true, banner: { js: '/*!\n' + license + '\n*/' } });
+  write: false, metafile: true, banner: { js: `/*!\n${license}\n*/` } });
 for (const out of Object.values(bundled.metafile.outputs))
   assert.ok(out.imports.every(dep => dep.path.startsWith('node:')), 'unexpected SDK runtime dependency');
 await writeFile(transport, bundled.outputFiles[0].contents);

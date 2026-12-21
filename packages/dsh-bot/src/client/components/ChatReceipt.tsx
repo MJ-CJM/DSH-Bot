@@ -66,7 +66,7 @@ export function ExecutionDetails({ row, t, previewChars }: Locale & { row: Dispa
         </dd>
       </>}
       <dt>{t('timeline.state')}</dt><dd>{status}</dd>
-      <dt>{t('statistics.usage')}</dt><dd>{row.usage ? row.usage.totalTokens.toLocaleString() + ' tok' : t('statistics.noUsage')}</dd>
+      <dt>{t('statistics.usage')}</dt><dd>{row.usage ? `${row.usage.totalTokens.toLocaleString()} tok` : t('statistics.noUsage')}</dd>
       {row.usage && <>
         {row.usage.cacheUnreported ? <>
           <dt>{t('statistics.gross')}</dt><dd>{row.usage.totalTokens - row.usage.outputTokens}</dd>
@@ -77,7 +77,7 @@ export function ExecutionDetails({ row, t, previewChars }: Locale & { row: Dispa
         </>}
         <dt>{t('statistics.output')}</dt><dd>{row.usage.outputTokens}</dd>
         {row.usage.reasoningTokens !== undefined && <><dt>{t('statistics.reasoning')}</dt><dd>{row.usage.reasoningTokens}</dd></>}
-        {row.usage.contextUsed !== undefined && <><dt>{t('statistics.context')}</dt><dd>{row.usage.contextUsed}{row.usage.contextWindow ? ' / ' + row.usage.contextWindow : ''}</dd></>}
+        {row.usage.contextUsed !== undefined && <><dt>{t('statistics.context')}</dt><dd>{row.usage.contextUsed}{row.usage.contextWindow ? ` / ${row.usage.contextWindow}` : ''}</dd></>}
       </>}
       <dt>{t('receipt.started')}</dt><dd>{new Date(row.createdAt).toLocaleString()}</dd>
       {row.chatId && /^(local|bundled):[0-9.]+:/.test(row.generation) && <><dt>{t('engine.source')}</dt>
@@ -123,7 +123,7 @@ export function QuoteResult({ bot, sessionId, page, actions, row, t, onAttached 
     if (!selection || busy || target !== selection.target || row.id !== selection.source) return;
     setBusy(true); setFailed(false);
     try {
-      const fresh = await store.request({ op: 'list', visible: ['id:' + row.id] });
+      const fresh = await store.request({ op: 'list', visible: [`id:${row.id}`] });
       const excerpt = selection.excerpt;
       const source = fresh.rows.find(candidate => candidate.id === row.id);
       if (fresh.historical || fresh.sessionId !== sessionId || (fresh.preference ? fresh.chat?.id : 'dsh') !== target ||

@@ -49,7 +49,7 @@ export function formatUsagePercent(value: number, locale?: string) {
   const bounded = Math.max(0, Math.min(100, value));
   const tiny = bounded > 0 && bounded < 0.01;
   const text = (tiny ? 0.01 : bounded).toLocaleString(locale, { maximumFractionDigits: bounded < 1 ? 2 : 1 });
-  return tiny ? '<' + text : text;
+  return tiny ? `<${text}` : text;
 }
 export const contextPercent = (snapshot: Pick<ChildStatistics, 'modelSelection' | 'pressure'>) => {
   const last = snapshot.modelSelection?.lastUsed, next = snapshot.modelSelection?.next;
@@ -109,7 +109,7 @@ export function groupStatisticsWorkers(view: Pick<GroupView, 'deliveries' | 'tur
   const active = new Set(view.turns.filter(turn => ACTIVE_TURN.includes(turn.state)).map(turn => turn.id));
   const rows = new Map<string, { delivery: GroupDelivery; childId: string; live: boolean }>();
   for (const delivery of view.deliveries) {
-    const childId = delivery.codex ? 'codex:' + delivery.id : delivery.childSessionId;
+    const childId = delivery.codex ? `codex:${delivery.id}` : delivery.childSessionId;
     if (!childId || isMessageReceipt(delivery) || delivery.joinedDeliveryId || ['pending', 'starting'].includes(delivery.state) || rows.has(childId)) continue;
     rows.set(childId, { delivery, childId, live: active.has(delivery.turnId) || ['running', 'unknown'].includes(delivery.state) });
   }

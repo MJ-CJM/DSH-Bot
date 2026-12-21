@@ -100,7 +100,7 @@ export class ProjectSnapshot {
     this.snapshot = capture(scope);
   }
   get sources() {
-    return [...this.scope.files, 'sha256 ' + this.snapshot.id];
+    return [...this.scope.files, `sha256 ${this.snapshot.id}`];
   }
   validate() {
     if (capture(this.scope).id !== this.snapshot.id) throw new OperationError('conflict');
@@ -133,7 +133,7 @@ export class ProjectSnapshot {
     )
       return deny();
     const next = checked(entry.content.replace(patch.original, () => patch.replacement));
-    const temp = join(this.scope.directory, '.dsh-edit-' + randomUUID());
+    const temp = join(this.scope.directory, `.dsh-edit-${randomUUID()}`);
     authorize();
     const fd = openSync(
       temp,
@@ -164,12 +164,12 @@ export class ProjectSnapshot {
       '\n' +
       patch.original
         .split('\n')
-        .map((s) => '- ' + s)
+        .map((s) => `- ${s}`)
         .join('\n') +
       '\n' +
       patch.replacement
         .split('\n')
-        .map((s) => '+ ' + s)
+        .map((s) => `+ ${s}`)
         .join('\n')
     );
   }

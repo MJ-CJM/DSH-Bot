@@ -41,14 +41,14 @@ export function nextReview(t: GroupTurn, rows: GroupDelivery[], watch: boolean, 
       remaining(t, rows) < (watch ? 4 : 1)) return;
   if (watch) {
     if (overdue && work.some(d => d.id === overdue && d.state === 'running'))
-      return 'group-delay:' + digest([t.id, overdue]);
+      return `group-delay:${digest([t.id, overdue])}`;
     // A repair already issued at a checkpoint handles earlier failures.
     const lastReview=rows.reduce((n,d)=>d.memberId===t.leaderMemberId && reviewing(d)?Math.max(n,d.ordinal):n,-1);
     const failures = work.filter(d=>d.ordinal>lastReview && needsAttention(d)).map(d => d.id).sort();
     if (!failures.length) return;
-    return 'group-watch:' + digest([t.id, failures]);
+    return `group-watch:${digest([t.id, failures])}`;
   }
-  return 'group-review:' + digest([t.id, work.map(d => d.id).sort()]);
+  return `group-review:${digest([t.id, work.map(d => d.id).sort()])}`;
 }
 
 export function canCoordinate(state: GroupState, t: GroupTurn, d: GroupDelivery) {

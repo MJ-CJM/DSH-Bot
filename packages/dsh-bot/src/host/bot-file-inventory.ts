@@ -11,7 +11,7 @@ type Reason = UnavailableFile['reason'];
 export function topicLink(path: string): string {
   const label = path.slice(path.lastIndexOf('/') + 1, -3).replace(/[\\[\]_*~`<>!&]/gu, '\\$&');
   const url = path.split('/').map(part => encodeURIComponent(part).replace(/[!'()*]/gu,
-    c => '%' + c.charCodeAt(0).toString(16).toUpperCase())).join('/');
+    c => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)).join('/');
   return `- [${label}](${url})`;
 }
 

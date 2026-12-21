@@ -79,7 +79,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
       return input.action === 'fileLocations' ? { ok: true, value: { kind: 'fileLocations', home, files } }
         : { ok: true, value: { kind: 'models', providers: [] } };
     });
-    await click(button(app.container, t['card.more'] + ' Alpha Bot'));
+    await click(button(app.container, `${t['card.more']} Alpha Bot`));
     await click(button(app.container, t['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     expect(read).toHaveBeenCalledWith({ action: 'fileLocations', bot: { botId: 'alpha-bot', botCreatedAt: 13 } });

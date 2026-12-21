@@ -134,7 +134,7 @@ describe('owner single-task dispatch', () => {
     try {
       const p = await f.prepare();
       if (change === 'digest') p.digest = '0'.repeat(64);
-      if (change === 'directory') { await rename(f.directory, f.directory + '-old'); await mkdir(f.directory); }
+      if (change === 'directory') { await rename(f.directory, `${f.directory}-old`); await mkdir(f.directory); }
       if (change === 'provider') f.replace();
       if (change === 'reregistered') f.registerAgain();
       if (change === 'generation') f.changeGeneration();
@@ -765,7 +765,7 @@ it.each(['dynamic','once'] as const)('subtracts only selected versions in %s mod
 it('only allows a read-only preview to exceed the remaining question budget', async () => {
   const f = await unifiedFixture();
   try {
-    const text = '报告格式' + 'x'.repeat(950);
+    const text = `报告格式${'x'.repeat(950)}`;
     const op = { chatId:f.chat.id, sessionId:'clean', operationId:randomUUID(), text, op:'planChat' as const };
     const { plan } = await f.service.request(alpha, {...op, previewOnly:true});
     expect(required(plan).text.length).toBeGreaterThan(f.config.externalDispatch.maxTaskChars);
@@ -880,7 +880,7 @@ it('never stores an invisible suggestion or widens an old session, and accepts a
 
 it('restricts an ACP chat to the selected Bot name, projects once and blocks a stale selection',async()=>{
   const f=await chatFixture();
-  const id='acp:'+randomUUID(),generation='acp:fixture:'+randomUUID();
+  const id=`acp:${randomUUID()}`,generation=`acp:fixture:${randomUUID()}`;
   const program={file:'/test',stamp:'test',version:'1',valid:()=>true,fingerprint:'abc',stage:async()=>({argv:[],env:{}})};
   const bind=vi.spyOn(AcpDirectory.prototype,'bind').mockResolvedValue(undefined);
   const lookup=vi.spyOn(ProductDirectory.prototype,'get').mockImplementation((engine,option)=>engine==='acp'&&option===generation?{
@@ -912,7 +912,7 @@ it('restricts an ACP chat to the selected Bot name, projects once and blocks a s
     const send={op:'sendChat',sessionId:'clean',text:'question',operationId:randomUUID(),chatId:chat.id,engine:'acp'} as const;
     await f.service.request(alpha,send);
     await vi.waitFor(()=>expect(f.send).toHaveBeenCalledOnce());
-    expect(f.send.mock.calls[0]?.[0]).toBe('Your Bot name is '+JSON.stringify(f.bot.name)+'.\n\nquestion');
+    expect(f.send.mock.calls[0]?.[0]).toBe(`Your Bot name is ${JSON.stringify(f.bot.name)}.\n\nquestion`);
     f.finish();
     await vi.waitFor(async()=>expect((await f.list()).rows[0]).toMatchObject({executor:'acp',connectionId:id,engineName:'Offline',state:'completed',output:'fixture complete'}));
     await f.service.request(alpha,send);
@@ -978,7 +978,7 @@ it.each(['opencode','claude-code'] as const)('keeps %s on the original timeline 
 
 it.each(['qwen','goose'] as const)('closes %s after a profile-only turn and rechecks memory on process replacement',async product=>{
   const f=await chatFixture();
-  const generation=randomUUID(), id='acp:'+randomUUID();
+  const generation=randomUUID(), id=`acp:${randomUUID()}`;
   const program={file:'/fixture',stamp:'audit',version:'1',fingerprint:'abc',valid:()=>true,
     stage:async()=>({argv:[],env:{}}),verifiedProduct:product};
   const bind=vi.spyOn(AcpDirectory.prototype,'bind').mockResolvedValue(undefined);

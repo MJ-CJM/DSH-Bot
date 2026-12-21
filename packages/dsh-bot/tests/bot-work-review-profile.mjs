@@ -45,7 +45,7 @@ async function heldGroup(ctx, peer, signal) {
   for (const id of ['team-a', 'team-b']) {
     const bot = await ctx.dshBots.create({ id, name: id, template: 'minimal', model: { provider: 'dp-group', model: 'fixture' } });
     members.push({ botId: id, botCreatedAt: bot.createdAt });
-    await ctx.dshBots.memoryFor(id).save({ content: 'PRIVATE_NOTE_' + id });
+    await ctx.dshBots.memoryFor(id).save({ content: `PRIVATE_NOTE_${id}` });
   }
   const group = await groups.create({ operationId: randomUUID(), name: 'Reviewers', mode: 'natural',
     onDemand: false, members, historyConfirmed: true });
@@ -227,13 +227,13 @@ export function apply(ctx, { outputDir, endpoint, suite }) {
       // boundary with synthetic historical receipts, never by replaying a task.
       const history = [];
       for (const total of [6, 7, 32]) {
-        await wait('add-' + total);
+        await wait(`add-${total}`);
         while (history.length + 5 < total) {
           const row = { ...failed, id: randomUUID(), createdAt: failed.createdAt - 60000 - history.length };
           await domain.put(row.id, row);
           history.push(row.id);
         }
-        await save('history-' + total + '.json', { last: history.at(-1) });
+        await save(`history-${total}.json`, { last: history.at(-1) });
       }
       const unchanged = () => JSON.stringify(['external_dispatches', 'flows'].map(table =>
         [...registry.memoryKernel.domain.table(table).entries()]));

@@ -382,7 +382,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
         // Pin older form-only rows through the existing authorized history
         // window. Do not request a second transcript or replay the operation.
         const release = panel && materialsWorkspace.dispatch
-          ? mainChatState(materialsWorkspace.dispatch, { id: bot.botId, createdAt: bot.botCreatedAt }, sessionId).pin('id:' + id)
+          ? mainChatState(materialsWorkspace.dispatch, { id: bot.botId, createdAt: bot.botCreatedAt }, sessionId).pin(`id:${id}`)
           : undefined;
         let opened = false, arrived = false;
         const locate = () => {

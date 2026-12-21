@@ -106,8 +106,8 @@ export function registerResultRecall(agent: Agent, registry: DshBotRegistry) {
               await isCommittedLiveMain(registry,binding,agent)) {
             registry.memoryAdmission?.assertAllowed();
             const tools = /\p{Script=Han}/u.test(human.data.content.map(c=>c.type==='text'?c.text:'').join('')) ? zh.tools : en.tools;
-            const text = tools[pending.report?'bot_message.reportReceipt':'bot_message.progressReceipt'].replace('{bot}',()=>record.envelope.toDisplay.name)
-              .replace('{engine}',()=>record.nativeInput?.source.peerEngine ?? '') + '\n\n' + reply.content;
+            const text = `${tools[pending.report?'bot_message.reportReceipt':'bot_message.progressReceipt'].replace('{bot}',()=>record.envelope.toDisplay.name)
+              .replace('{engine}',()=>record.nativeInput?.source.peerEngine ?? '')}\n\n${reply.content}`;
             yield {type:'block-start',index:0,blockType:'text'};
             yield {type:'text-delta',index:0,text};
             yield {type:'block-end',index:0,block:{type:'text',text}};

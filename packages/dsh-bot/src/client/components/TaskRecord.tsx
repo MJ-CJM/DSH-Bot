@@ -150,7 +150,7 @@ export function TaskRecord({view,actions,root,t,name,back,close,jump,title}:Prop
               {canDetach && entry.kind!=='chat' && <option value="chat">{t('groups.tasks.chat')}</option>}
               {canDetach && entry.kind!=='pending' && <option value="pending">{t('groups.tasks.pending')}</option>}
               {book.rows.filter(x=>x.turnId===x.root&&x.root!==root&&x.kind==='new').map(x=>
-                <option key={x.root} value={'target:'+x.root}>#{x.number} {title(x.root).slice(0,45)}</option>)}
+                <option key={x.root} value={`target:${x.root}`}>#{x.number} {title(x.root).slice(0,45)}</option>)}
             </select>
             <button type="button" disabled={!choice||busy} onClick={()=>void change(entry)}>{t('groups.tasks.apply')}</button>
           </div>}
@@ -176,8 +176,8 @@ export function TaskRecord({view,actions,root,t,name,back,close,jump,title}:Prop
                 {r.degraded && <small>{t('groups.checks.degraded')}</small>}
               </div>)}
               {d.reasonCode && <small>{d.reasonCode}</small>}
-              <small>{m?.models.join(', ')||missing} · {m?.measured ? '↑ '+m.input.toLocaleString()+' ↓ '+m.output.toLocaleString()+' tokens':missing}</small>
-              <small>{t('groups.tasks.calls')} · {m ? m.tools.map(x=>x.name+' × '+x.count).join(', ')||'0' : missing}</small>
+              <small>{m?.models.join(', ')||missing} · {m?.measured ? `↑ ${m.input.toLocaleString()} ↓ ${m.output.toLocaleString()} tokens`:missing}</small>
+              <small>{t('groups.tasks.calls')} · {m ? m.tools.map(x=>`${x.name} × ${x.count}`).join(', ')||'0' : missing}</small>
               {m && <small>{t('groups.tasks.audit',{errors:m.failures,decisions:m.decisions,answers:m.answers})}</small>}
               <small>{d.id}</small>
             </details>;

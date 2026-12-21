@@ -155,7 +155,7 @@ describe('group-turn-status pure helpers', () => {
     // turnWorkerDeliveries keeps multiple steps that reuse the same childSessionId while excluding receipts/joined rows
     const reused1 = makeDelivery({ id: 'step:1', memberId: 'member:beta', ordinal: 0, childSessionId: 'shared-child', state: 'completed', outputMessageId: 'msg-1', outputSeq: 2 });
     const reused2 = makeDelivery({ id: 'group-return:2', memberId: 'member:beta', ordinal: 1, childSessionId: 'shared-child', state: 'cancelled' });
-    const receipt = makeDelivery({ id: 'group-message:' + 'a'.repeat(64), memberId: 'member:beta', ordinal: 2, reasonCode: 'message-published', state: 'completed' });
+    const receipt = makeDelivery({ id: `group-message:${'a'.repeat(64)}`, memberId: 'member:beta', ordinal: 2, reasonCode: 'message-published', state: 'completed' });
     const incomplete = { ...reused1, outputMessageId: undefined, outputSeq: undefined, state: 'failed' as const, reasonCode: 'export-approval-required' };
     expect(roundMemberSummaries(data.group, turn, [incomplete, reused2])[0]?.delivery).toBe(reused2);
     const stale = { ...incomplete, exportFlowId: 'e8c887e1-617e-4679-85c0-19bb73cd3d69', staleExportClosedAt: 123 };
@@ -211,20 +211,18 @@ async function mountWorkspace(language: 'en' | 'zh' = 'en') {
   const render = async (messages: GroupMessage[]) => {
     await act(async () => {
       root.render(
-        <>
-          {messages.map(message => (
-            <WorkspaceMessage
-              key={message.id}
-              node={{ data: { group: key, message } } as never}
-              sessionId={data.group.rootSessionId}
-              actions={actions}
-              bots={catalog}
-              executionBridge={bridge}
-              onOpenSession={async () => {}}
-              t={t}
-            />
-          ))}
-        </>,
+        messages.map(message => (
+          <WorkspaceMessage
+            key={message.id}
+            node={{ data: { group: key, message } } as never}
+            sessionId={data.group.rootSessionId}
+            actions={actions}
+            bots={catalog}
+            executionBridge={bridge}
+            onOpenSession={async () => {}}
+            t={t}
+          />
+        )),
       );
     });
   };
@@ -422,8 +420,8 @@ describe('GroupTurnExecution per-member real status & reply correlation', () => 
       };
       const asker = 'member:alpha';
       const work = (id: string, ordinal: number, botId: string, fields: Partial<GroupDelivery>) => makeDelivery({
-        id, ordinal, memberId: 'member:' + botId, bot: { botId, botCreatedAt: 1 },
-        childSessionId: 'child-' + botId, state: 'completed', ...fields,
+        id, ordinal, memberId: `member:${botId}`, bot: { botId, botCreatedAt: 1 },
+        childSessionId: `child-${botId}`, state: 'completed', ...fields,
       });
       f.data.turns = [turn];
       f.data.messages = [{ id: 'q', seq: 1, at: 1, text: '请协作', turnId: turn.id, authorKind: 'user' }];

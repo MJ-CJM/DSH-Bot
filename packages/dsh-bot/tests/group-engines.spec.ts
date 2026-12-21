@@ -45,7 +45,7 @@ function runtime(hold?: (signal: AbortSignal) => Promise<void>,product?:string, 
   const open=async()=>{
     if(inspecting)return {email:'user',model:'model',validate:async()=>{}, waitForClose:async()=>true};
     await opening();
-    const id='thread-'+opened.length;
+    const id=`thread-${opened.length}`;
     opened.push(id);
     return {id, email:'user',model:'model',validate:async()=>{},
       send:async(_text:string, signal:AbortSignal)=>{ await hold?.(signal); return {state:'completed',output:'hello'}; }, waitForClose:async()=>{closed.push(id);return wait();}};

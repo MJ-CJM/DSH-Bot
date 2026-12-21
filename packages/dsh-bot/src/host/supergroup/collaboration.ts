@@ -242,7 +242,7 @@ export class ScopedCollaboration {
   // Keep a live reference only until the attempt settles. Never retain the agent in the replay cache.
   private readonly inflight = new Map<string,CollaborationPrepared>();
   workActivity(workId:string,operationId:string){
-    const active=this.inflight.get(workId+'/'+operationId);
+    const active=this.inflight.get(`${workId}/${operationId}`);
     if(!active)return;
     return {started:!!active.recipientStarted,child:active.childId,engine:active.route?.name??'DSH'};
   }

@@ -92,8 +92,8 @@ async function run(ctx, outputDir, signal) {
   };
   const memories = async ids => Promise.all(ids.map(async id => {
     const entries = await ctx.dshBots.memoryFor(id).list();
-    assert.ok(entries.some(entry => entry.content === 'Fixture private memory for ' + id));
-    assert.ok(!entries.some(entry => ids.some(other => other !== id && entry.content === 'Fixture private memory for ' + other)));
+    assert.ok(entries.some(entry => entry.content === `Fixture private memory for ${id}`));
+    assert.ok(!entries.some(entry => ids.some(other => other !== id && entry.content === `Fixture private memory for ${other}`)));
     return contentHash(entries);
   }));
   try {
@@ -106,7 +106,7 @@ async function run(ctx, outputDir, signal) {
       const members = [];
       for (const id of ['delete-fixture-a', 'delete-fixture-b']) {
         const bot = await ctx.dshBots.create({ id, name: id, template: 'minimal', memory: { enabled: true, injectLimit: 0 } });
-        await ctx.dshBots.memoryFor(id).save({ content: 'Fixture private memory for ' + id });
+        await ctx.dshBots.memoryFor(id).save({ content: `Fixture private memory for ${id}` });
         members.push({ botId: id, botCreatedAt: bot.createdAt });
       }
       const input = { operationId: randomUUID(), name: 'Same name', mode: 'natural', members, historyConfirmed: true };

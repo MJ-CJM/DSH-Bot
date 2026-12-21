@@ -171,7 +171,7 @@ export class ExternalDispatch {
     const { materials, ...receipt } = this.visibleRow(row);
     await this.table.put(row.id, receipt);
     if (materials && row.memoryEpoch === this.flow.kernel.epoch)
-      await this.flow.kernel.domain.table('projections').put('external-context-v1-' + row.id, materials)
+      await this.flow.kernel.domain.table('projections').put(`external-context-v1-${row.id}`, materials)
         .catch(() => this.ctx.logger.warn('[dsh-bot] Context counts unavailable'));
     if (['failed', 'completed', 'stopped', 'unknown'].includes(row.state)) this.pendingTasks.get(row.id)?.finish();
   }
@@ -444,7 +444,7 @@ export class ExternalDispatch {
     // A client predating source selection only knows the bundled CLI.
     const connection = resolveEngine(this.connections,op.engine,op.source ?? 'bundled',op.option);
     if (op.engine && op.engine !== 'codex' && (!op.source || (op.op==='openChat' && (!op.inspectionId || !op.choice)) ||
-        record.tools.deny.some(k=>[op.engine,'subagent','subagent_'+op.engine?.replaceAll('-','_'),'read'].includes(k)) ||
+        record.tools.deny.some(k=>[op.engine,'subagent',`subagent_${op.engine?.replaceAll('-','_')}`,'read'].includes(k)) ||
         (op.access==='workspace-write' && !this.connections.runtime.products.supports(op.engine,'write'))))
       throw new OperationError('approval-denied');
     if (!connection) {
@@ -459,7 +459,7 @@ export class ExternalDispatch {
     const directory = await realpath(op.directory);
     const info = await stat(directory, { bigint: true });
     if (!info.isDirectory()) throw new OperationError('invalid');
-    const inode = String(info.dev) + '/' + String(info.ino);
+    const inode = `${String(info.dev)}/${String(info.ino)}`;
     if (connection.engine && op.access==='workspace-write' && directoryAccess(parent,directory)!=='writable')
       throw new OperationError('approval-denied');
     const existing = this.chat(bot, op.sessionId);
@@ -589,7 +589,7 @@ export class ExternalDispatch {
     const config = this.bots.config.externalDispatch;
     if(input.executor==='acp'&&(!input.chatId||input.group||input.receipt||input.includeRole||input.includeInstructions||input.access!=='read-only'))throw new OperationError('approval-denied');
     if (!input.chatId && input.executor!=='codex' && this.bots.botSnapshot(bot.botId, bot.botCreatedAt)?.tools.deny.some(
-      k=>[input.executor,'subagent','subagent_'+input.executor.replaceAll('-','_'),'read'].includes(k))) throw new OperationError('approval-denied');
+      k=>[input.executor,'subagent',`subagent_${input.executor.replaceAll('-','_')}`,'read'].includes(k))) throw new OperationError('approval-denied');
     if (input.access && !input.chatId && input.executor !== 'codex') throw new OperationError('invalid');
     const record = need(this.bots.botSnapshot(bot.botId, bot.botCreatedAt));
     const active = input.chatId ? need(this.chat(bot,input.sessionId)) : undefined;
@@ -597,7 +597,7 @@ export class ExternalDispatch {
       ? { ...need(resolveEngine(this.connections,active.runtime.engine,active.runtime.source,active.generation)), status:'verified' as const, provider:undefined }
       : this.connections.lookup(input.executor);
     if (input.chatId && input.executor!=='codex' && record.tools.deny.some(k=>
-      [input.executor,'subagent','subagent_'+input.executor.replaceAll('-','_'),'read',...(input.access==='workspace-write'?['write','edit']:[])].includes(k))) throw new OperationError('approval-denied');
+      [input.executor,'subagent',`subagent_${input.executor.replaceAll('-','_')}`,'read',...(input.access==='workspace-write'?['write','edit']:[])].includes(k))) throw new OperationError('approval-denied');
     if (this.closed || !config.enabled || !executionAllowed(record, input) ||
       connection.status !== 'verified' || this.main(bot) !== input.sessionId) throw new OperationError('unavailable');
     if (input.group && (input.executor !== 'codex' || input.access !== 'read-only' || input.chatId || input.messageId ||
@@ -619,7 +619,7 @@ export class ExternalDispatch {
       const delivered = grant.envelope;
       if (grant.state !== 'delivered' || !grant.grantUse || !this.flow.kernel.snapshot.grantUses.has(grant.grantUse) ||
           !delivered || delivered.outlet !== 'external-dispatch' || !sameBot(delivered.binding.bot, bot) ||
-          delivered.binding.epoch !== source.memoryEpoch || !delivered.binding.invocation.startsWith(source.sessionId + '/') ||
+          delivered.binding.epoch !== source.memoryEpoch || !delivered.binding.invocation.startsWith(`${source.sessionId}/`) ||
           delivered.binding.target.kind !== 'external' || delivered.binding.target.destination !== (source.connectionId??source.executor))
         throw new OperationError('conflict');
     }
@@ -696,7 +696,7 @@ export class ExternalDispatch {
     const { connection, text, memories, additions, versions, restoredCount, revision, epoch } = this.checked(bot, input, previewOnly);
     const access = input.chatId || input.executor === 'codex' ? input.access ?? 'read-only' : undefined;
     const chat = input.chatId ? need(this.chat(bot, input.sessionId)) : undefined;
-    if (chat && chat.inode !== String(info.dev) + '/' + String(info.ino)) throw new OperationError('conflict');
+    if (chat && chat.inode !== `${String(info.dev)}/${String(info.ino)}`) throw new OperationError('conflict');
     const payload = JSON.stringify({ group: input.group, chatId: input.chatId, round: chat?.round, receipt: input.receipt?.id, includeRole: input.includeRole, access, messageId: input.messageId, sessionId: input.sessionId, executor: input.executor, generation: connection.generation,
       directory, epoch, device: String(info.dev), inode: String(info.ino), revision, includeInstructions: input.includeInstructions, text: chat?.choice ? fingerprint(text) : text });
     const scope = fingerprint([payload, versions, chat?.policy, this.flow.kernel.epoch, chat?.generation,
@@ -753,7 +753,7 @@ export class ExternalDispatch {
         !source.output || !source.timelineCommandId || !sameBot(source.bot, bot) || source.sessionId !== sessionId ||
         this.main(bot) !== sessionId || source.memoryEpoch !== this.flow.kernel.epoch || delivery.state !== 'delivered' ||
         !envelope || envelope.outlet !== 'external-dispatch' || !sameBot(envelope.binding.bot, bot) ||
-        envelope.binding.epoch !== source.memoryEpoch || !envelope.binding.invocation.startsWith(sessionId + '/') ||
+        envelope.binding.epoch !== source.memoryEpoch || !envelope.binding.invocation.startsWith(`${sessionId}/`) ||
         envelope.binding.target.kind !== 'external' || envelope.binding.target.destination !== (source.connectionId??source.executor) ||
         !delivery.grantUse || !this.flow.kernel.snapshot.grantUses.has(delivery.grantUse))
       throw new OperationError('conflict');
@@ -898,7 +898,7 @@ export class ExternalDispatch {
         // lives in projections. Missing or retired metadata cannot enable a save.
         if (source.executor === 'acp') {
           const materials = turnMaterials.safeParse(this.flow.kernel.domain.table('projections')
-            .get('external-context-v1-' + source.id)).data;
+            .get(`external-context-v1-${source.id}`)).data;
           if (!materials?.verifiedAcp || !source.connectionId || !source.chatId || source.group)
             throw new OperationError('approval-denied');
         }
@@ -1021,7 +1021,7 @@ export class ExternalDispatch {
         if (!historical && row.state === 'review' && state === 'expired') this.reviews.delete(row.id);
         const visible = this.visibleRow(row, record);
         const metadata = visible.chatId && visible.userText && row.memoryEpoch === this.flow.kernel.epoch
-          ? turnMaterials.safeParse(this.flow.kernel.domain.table('projections').get('external-context-v1-' + row.id)).data
+          ? turnMaterials.safeParse(this.flow.kernel.domain.table('projections').get(`external-context-v1-${row.id}`)).data
           : undefined;
         rows.push({ ...visible, materials: metadata, state, progress: state === 'running' ? this.runs.get(row.id)?.progress : undefined });
       }

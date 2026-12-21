@@ -12,7 +12,7 @@ describe('native timeline diagnostics', () => {
     expect(timelineIssue(agent)).toBe('abnormal');
   });
   for (const mode of ['normal','missing','cancelled','timeout','native-timeout','limit','denied','abnormal']) {
-    it('observes ' + mode + ' without replay, editing reports or exposing text', async () => {
+    it(`observes ${mode} without replay, editing reports or exposing text`, async () => {
       const events = [{seq:1,type:'plugin:timeline/report'}];
       const agent = {session:{seq:2,snapshotEvents:() => events}} as unknown as Agent;
       const controller = new AbortController();

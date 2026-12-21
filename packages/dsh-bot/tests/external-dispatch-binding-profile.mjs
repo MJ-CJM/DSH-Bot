@@ -99,8 +99,8 @@ export function apply(ctx, config) {
         }
         const session=await openCodexThread(program,runtime,join(outputDir,'project'),ctx.dshBots.config.externalDispatch.codexModel,90000);
         try {
-          const marker='Q'+randomUUID().slice(0,8);
-          for(const prompt of ['Reply only '+marker,'Repeat just the previous marker.']){
+          const marker=`Q${randomUUID().slice(0,8)}`;
+          for(const prompt of [`Reply only ${marker}`,'Repeat just the previous marker.']){
             await session.validate();
             const reply=await session.send(prompt,stop.signal,()=>{});
             assert.equal(reply.state,'completed');
@@ -136,7 +136,7 @@ export function apply(ctx, config) {
           const list=await remote({op:'refreshConnections',target:'engine',probe:'opencode'});
           const row=list.products.find(p=>p.engine==='opencode');
           const option=row.options?.find(o=>o.auth==='cli'&&o.preferred)?.option;
-          assert.ok(option,'No verified OpenCode default: '+row.status);
+          assert.ok(option,`No verified OpenCode default: ${row.status}`);
           const base={sessionId,directory,engine:'opencode',option,source:'local',access:'read-only'};
           const {inspection}=await remote({op:'inspectChat',...base,withContext:true});
           return remote({op:'openChat',...base,choice:{history:[],memories:[]},inspectionId:inspection.inspectionId,
@@ -149,16 +149,16 @@ export function apply(ctx, config) {
         const sent=[];
         if(!oc)CodexThread.prototype.send=function(...args){sent.push(this.id);return originalSend.apply(this,args);};
         try {
-        const value='G'+randomUUID().slice(0,8);
+        const value=`G${randomUUID().slice(0,8)}`;
         for(const index of [1,2]){
-          const group=await groups.create({operationId:randomUUID(),name:'Runtime '+index,mode:'mention',historyConfirmed:true,
+          const group=await groups.create({operationId:randomUUID(),name:`Runtime ${index}`,mode:'mention',historyConfirmed:true,
             members:[bot,native].map(b=>({botId:b.id,botCreatedAt:b.createdAt}))});
           const key={groupId:group.id,groupCreatedAt:group.createdAt};
           const remoteGroup=(method,args)=>ctx.typertGateway.invoke({namespace:'dshBot.groups',method,args:{group:key,...args},peer,signal:stop.signal});
           const view=await groups.view(key);
           const send=async(once,mixed,text,expected)=>{
             const route=view.engines.find(r=>r.inherited!==once);
-            assert.ok(route?.scope,'Missing route '+JSON.stringify(view.engines));
+            assert.ok(route?.scope,`Missing route ${JSON.stringify(view.engines)}`);
             const check=await remoteGroup('inspectEngine',{scope:route.scope});
             assert.equal(check.source,'local');
             assert.equal(check.account,chat.account);
@@ -170,7 +170,7 @@ export function apply(ctx, config) {
             for(let n=0;n<480;n++){
               const current=await groups.view(key);
               const rows=current.deliveries.filter(d=>d.turnId===turn.id);
-              if(rows.some(d=>d.state==='failed'))throw Error('delivery failed '+JSON.stringify(rows.map(d=>[d.state,d.failure?.code])));
+              if(rows.some(d=>d.state==='failed'))throw Error(`delivery failed ${JSON.stringify(rows.map(d=>[d.state,d.failure?.code]))}`);
               if(rows.length===(mixed?2:1)&&rows.every(d=>d.state==='completed')){
                 const delivery=rows.find(d=>d.codex);
                 assert.equal(delivery.codex.once,once);
@@ -185,7 +185,7 @@ export function apply(ctx, config) {
                 assert.ok(thread&&!threads.has(thread));
                 threads.add(thread);
                 const output=current.messages.find(m=>m.id===delivery.outputMessageId)?.text;
-                assert.ok(output?.includes(expected),'incorrect reply '+String(output).slice(0,80));
+                assert.ok(output?.includes(expected),`incorrect reply ${String(output).slice(0,80)}`);
                 return;
               }
               await delay(250);
@@ -193,7 +193,7 @@ export function apply(ctx, config) {
             throw Error('group timeout');
           };
           if(index===1){
-            await send(false,true,'Remember marker '+value+'. Reply only with that marker.',value);
+            await send(false,true,`Remember marker ${value}. Reply only with that marker.`,value);
             if(!oc)await send(true,false,'@Helper 让 Codex 只回复 ONCE_OK','ONCE_OK');
           } else await send(false,false,'Do you see a previous random marker beginning with G? If none, reply only NONE.','NONE');
         }
@@ -311,7 +311,7 @@ async function checkRaces(ctx,invoke,sessionId,directory,ids) {
       return item;
     };
     const reload=async()=>{
-      const fibers=[...ctx.registry.values()].filter(x=>x.name==='dsh-bot-bound-'+executor).flatMap(x=>[...x.fibers]);
+      const fibers=[...ctx.registry.values()].filter(x=>x.name===`dsh-bot-bound-${executor}`).flatMap(x=>[...x.fibers]);
       assert.equal(fibers.length,1); await fibers[0].restart(); await fibers[0].await();
     };
     const draft=async()=>(await invoke({op:'prepare',executor,directory,sessionId,text:'one approved task',includeInstructions:false})).preview;

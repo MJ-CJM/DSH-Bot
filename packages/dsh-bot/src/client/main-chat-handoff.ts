@@ -33,7 +33,7 @@ export function insertNativeQuote(ctx: Context, bot: BotRecord, sessionId: strin
   if (state.phase !== 'plain' || state.attachmentIds.length || origin?.pending ||
       (state.draft && origin?.target !== 'dsh')) return false;
   // Keep the quotation visibly separate from instructions and avoid command/delegation prefixes.
-  const quote = excerpt.split(/\r?\n/).map(line => '> ' + line).join('\n');
-  input.setDraft(quote + '\n\n' + state.draft);
+  const quote = excerpt.split(/\r?\n/).map(line => `> ${line}`).join('\n');
+  input.setDraft(`${quote}\n\n${state.draft}`);
   return true;
 }

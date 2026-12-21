@@ -66,7 +66,7 @@ export function vault(config: OwnerConfig, key: BotKey) {
   }
   async function version(id: string, name: string) {
     if (!/^[0-9a-f]{64}$/.test(id)) return;
-    const raw = await read(id + '.draft');
+    const raw = await read(`${id}.draft`);
     if (hash(raw) !== id) return;
     const value = source.parse(JSON.parse(raw));
     return sameBot(value.owner, owner) && value.name === name ? value : undefined;
@@ -77,7 +77,7 @@ export function vault(config: OwnerConfig, key: BotKey) {
       return;
     }
     try {
-      const signed = z.strictObject({entry:approval,mac:z.string()}).parse(JSON.parse(await read(name + '.active')));
+      const signed = z.strictObject({entry:approval,mac:z.string()}).parse(JSON.parse(await read(`${name}.active`)));
       const entry = signed.entry;
       if (await seal(JSON.stringify(entry)) !== signed.mac) throw new Error('Invalid Skill signature');
       if (entry.name !== name || !sameBot(entry.owner, owner)) throw new Error('Invalid Skill owner');
@@ -107,14 +107,14 @@ export function vault(config: OwnerConfig, key: BotKey) {
       const session = agent.session.id;
       const raw = JSON.stringify(source.parse({ ...fields, session, call, owner }));
       const id = hash(raw);
-      await put(id + '.draft', raw);
+      await put(`${id}.draft`, raw);
       return id;
     },
     /** Not exposed as an Agent tool. The verification workflow must supply an independent receipt. */
     async activate(name: string, id: string, receipt: string) {
       const entry = approval.parse({ owner, name, version: id, receipt });
       if (!await version(id, name)) throw new Error('Skill creator or revision mismatch');
-      await put(name + '.active', JSON.stringify({entry,mac:await seal(JSON.stringify(entry),true)}));
+      await put(`${name}.active`, JSON.stringify({entry,mac:await seal(JSON.stringify(entry),true)}));
     },
   };
 }

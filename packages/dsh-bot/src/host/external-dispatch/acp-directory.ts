@@ -22,7 +22,7 @@ import type { EngineThread } from './engine-thread.js';
 
 // DSH per-record storage only accepts path-safe keys. Keep the namespace in the value.
 const storageKey = (id: string) => id.slice('acp:'.length);
-const generation = (r: AcpRecord) => 'acp:' + r.version + ':' + digest([r.id, r.revision, r.fingerprint, r.model]);
+const generation = (r: AcpRecord) => `acp:${r.version}:${digest([r.id, r.revision, r.fingerprint, r.model])}`;
 const codexHome = () => process.env.CODEX_HOME || homedir();
 const reserved = /^(dsh|codex|claude code|opencode|antigravity|acp|deveco code)$/i;
 type Problem = NonNullable<EngineDirectory['problem']>;
@@ -68,7 +68,7 @@ export class AcpDirectory {
   }
   private product(record: AcpRecord) {
     if (record.template === 'qwen') return 'qwen' as const;
-    const id = this.kernel.domain.table('projections')?.get('acp-catalog-' + record.revision);
+    const id = this.kernel.domain.table('projections')?.get(`acp-catalog-${record.revision}`);
     return catalogIds.find((item) => item === id && item !== 'qwen');
   }
   private details(record: AcpRecord) {
@@ -283,12 +283,12 @@ export class AcpDirectory {
           '\n\nReply with the work marker, one space, then the role marker. No other text.',
           signal, () => {},
         );
-        if (result.state !== 'completed' || result.output.trim() !== work + ' ' + role)
+        if (result.state !== 'completed' || result.output.trim() !== `${work} ${role}`)
           throw new ProfileError('capability');
       } else if (!probe) {
         const token = randomUUID();
         const first = await thread.send(
-          'Remember this code for the next turn and reply only with OK. Code: ' + token,
+          `Remember this code for the next turn and reply only with OK. Code: ${token}`,
           signal,
           () => {},
         );
@@ -442,7 +442,7 @@ export class AcpDirectory {
         const revision = randomUUID();
         const product = this.product(record);
         if (op.op === 'disable' && product && product !== 'qwen')
-          await this.kernel.domain.table('projections').put('acp-catalog-' + revision, product);
+          await this.kernel.domain.table('projections').put(`acp-catalog-${revision}`, product);
         await this.update(record, op.op === 'remove' ? undefined : { ...record, revision, state: 'disabled' });
         return this.list();
       }
@@ -488,7 +488,7 @@ export class AcpDirectory {
       const record: AcpRecord = {
         ...spec,
         revision: randomUUID(),
-        id: old?.id ?? 'acp:' + randomUUID(),
+        id: old?.id ?? `acp:${randomUUID()}`,
         version: program.version,
         fingerprint: program.fingerprint,
         state: 'pending',
@@ -507,7 +507,7 @@ export class AcpDirectory {
       const product = op.op === 'probe' ? op.spec.template : old && this.product(old);
       if (product && program.verifiedProduct === product) record.state = 'auth';
       if (product && product !== 'custom' && product !== 'qwen')
-        await this.kernel.domain.table('projections').put('acp-catalog-' + record.revision, product);
+        await this.kernel.domain.table('projections').put(`acp-catalog-${record.revision}`, product);
       await this.update(old, record);
       return this.list();
     });
@@ -523,7 +523,7 @@ export class AcpDirectory {
       this.stale.delete(old.revision);
       this.runtime.products.acp.delete(generation(old));
       await this.revoke(old.id);
-      await this.kernel.domain.table('projections')?.delete('acp-catalog-' + old.revision);
+      await this.kernel.domain.table('projections')?.delete(`acp-catalog-${old.revision}`);
     }
     this.bots.invalidate?.();
   }

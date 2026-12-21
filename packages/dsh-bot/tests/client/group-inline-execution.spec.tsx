@@ -499,8 +499,8 @@ it('reports the outside answer as a handoff and only the exact member publicatio
     const via = { bot: member.bot, memberId: member.memberId, name: 'Beta', presetId: member.presetId, botRevision: 1 };
     const guest = { name: 'Jarvis', bot: { botId: 'outside', botCreatedAt: 2 }, via };
     turn.guestQuestion = guest;
-    const source: GroupDelivery = { ...member, bot: guest.bot, memberId: 'guest:b', id: turn.id + ':0', state: 'running', acceptedAt: 5 };
-    member.ordinal = 1; member.id = turn.id + ':1'; member.state = 'pending';
+    const source: GroupDelivery = { ...member, bot: guest.bot, memberId: 'guest:b', id: `${turn.id}:0`, state: 'running', acceptedAt: 5 };
+    member.ordinal = 1; member.id = `${turn.id}:1`; member.state = 'pending';
     f.data.deliveries.push(source);
     const status = () => f.question('second').querySelector('[data-group-guest-status]')?.textContent;
     await f.refresh(); expect(status()).toContain('Beta 的问题已送达 Jarvis');

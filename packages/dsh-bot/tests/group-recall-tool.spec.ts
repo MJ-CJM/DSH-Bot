@@ -100,7 +100,7 @@ describe('group recall through native tool dispatch and a durable memory domain'
     const checkGroupCopies = vi.fn();
     Object.assign(required(f.registry.memoryOutlets), { label: root, checker: { checkGroupCopies } });
     f.validateRecall.mockImplementation(async (_bot, items, _signal, copies) => {
-      for (const it of items) for (const source of it.sources) copies?.set(recallSourceKey(source), 'copy-' + source.messageId);
+      for (const it of items) for (const source of it.sources) copies?.set(recallSourceKey(source), `copy-${source.messageId}`);
       return true;
     });
     expect(resultPage(await f.execute())).toEqual(page(item('one')));

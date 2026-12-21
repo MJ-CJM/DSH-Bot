@@ -107,7 +107,7 @@ export async function observeGithubCi(scope: CiScope, config: GithubCi, service:
     const prefix = position ? positionKey(position) : 'github';
     const end = `${next ? positionKey(next) : prefix}:${sweep}:done`;
     if (checkpoint === end) return;
-    const progress = `${prefix}:${sweep}:${lane ? lane + ':' : ''}`;
+    const progress = `${prefix}:${sweep}:${lane ? `${lane}:` : ''}`;
     const offsetText = checkpoint?.startsWith(progress) ? checkpoint.slice(progress.length) : '';
     const resume = /^\d+$/u.test(offsetText) ? Number(offsetText) : 0;
     const startAt = Number.isSafeInteger(resume) && resume % 32 === 0 && resume < rows.length ? resume : 0;

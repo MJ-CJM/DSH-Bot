@@ -44,7 +44,7 @@ export function PlanProgress({history,name,published,t}:{
           {s.reason && <small>{s.reason}</small>}
           {s.independent && <small>{t('plan.independent')}</small>}
           {s.reviewer && <small>{t('plan.reviewer')}　{name?.(s.reviewer)??s.reviewer}
-            {s.verification?.verdict && s.verification.version===s.version && s.state!=='stale' && ' · '+t(s.verification.verdict==='pass'?'plan.pass':'plan.fail')}</small>}
+            {s.verification?.verdict && s.verification.version===s.version && s.state!=='stale' && ` · ${t(s.verification.verdict==='pass'?'plan.pass':'plan.fail')}`}</small>}
           {s.verification?.output && <div className={styles.planText}>{published.get(s.verification.output)?.text}</div>}
           {s.output && published.get(s.output) && <div className={styles.planText}>{published.get(s.output)?.text}</div>}
           {previous.map(old=><small key={old.delivery}>{t('plan.attempt',{n:old.attempt})} · {name?.(old.to)??old.to} · {t(`plan.${old.state}`)} · {old.reason??old.version?.slice(0,12)}</small>)}

@@ -96,7 +96,7 @@ export function addSteps(plan:Plan,t:GroupTurn,specs:StepSpec[],requests:string[
     const attempt=(s.replaces??0)+1;
     const step:StepRecord={key:s.key,to:s.to,turnId:t.id,after:s.after,independent:s.independent,
       ...(s.file?{file:s.file}:{}),...(s.reviewer?{reviewer:s.reviewer}:{}),automatic,request:need(requests[i]),hash:stepHash(s),attempt,
-      delivery:'work:'+digest([t.group,row.root,s.key,attempt]),state:'waiting',inputs:[],createdAt:Date.now()};
+      delivery:`work:${digest([t.group,row.root,s.key,attempt])}`,state:'waiting',inputs:[],createdAt:Date.now()};
     plan.history.push(step); plan.latest.set(step.key,step);
   }
 }
@@ -153,7 +153,7 @@ export async function projectStep(s:StepRecord, d:GroupDelivery|undefined, lates
 }
 
 export function reviewId(step:StepRecord) {
-  return 'verify:'+digest([step.delivery,step.version,step.reviewer]);
+  return `verify:${digest([step.delivery,step.version,step.reviewer])}`;
 }
 export function reviewDigest(step:StepRecord) {
   return digest([step.hash,step.attempt,step.version,step.output,step.reviewer]);

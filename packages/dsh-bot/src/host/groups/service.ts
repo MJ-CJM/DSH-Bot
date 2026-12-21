@@ -169,11 +169,11 @@ export class Groups {
     // Only the second leg consumes group context. Prove its destination from the
     // original handoff, even if the member has since left or the worker stopped.
     const via = guest.via;
-    if (!via || row.ordinal !== 1 || call !== turn.id + ':1' || row.memberId !== via.memberId ||
+    if (!via || row.ordinal !== 1 || call !== `${turn.id}:1` || row.memberId !== via.memberId ||
         !sameBot(row.bot, via.bot) || sameBot(row.bot, guest.bot) || row.botRevision !== via.botRevision ||
         row.presetId !== via.presetId || turn.orderedMemberIds.length !== 2 || turn.orderedMemberIds[1] !== row.memberId) return false;
-    const first = this.state.table('deliveries').get(turn.id + ':0');
-    return !!first?.childSessionId && first.id === turn.id + ':0' && first.turnId === turn.id && first.ordinal === 0 &&
+    const first = this.state.table('deliveries').get(`${turn.id}:0`);
+    return !!first?.childSessionId && first.id === `${turn.id}:0` && first.turnId === turn.id && first.ordinal === 0 &&
       first.memberId === turn.orderedMemberIds[0] && first.memberId === guestDeliveryKey(guest.bot) && sameBot(first.bot, guest.bot) &&
       first.state === 'completed' && first.answeredAt !== undefined && !!first.relayAnswerFlowId && !first.outputMessageId &&
       first.childSessionId !== row.childSessionId && first.childSessionId !== group.rootSessionId && !sessions.has(first.childSessionId);

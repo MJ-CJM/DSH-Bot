@@ -10,8 +10,8 @@ import type { TaskBook } from '../lib/shared/task-records.js';
 const initial={revision:0,rows:[]};
 function fixture(texts:string[]) {
   const turns:GroupTurn[]=texts.map((_,index)=>({
-    id:'turn-'+index,group:{groupId:'group',groupCreatedAt:1},mode:'natural',state:'running',
-    operationId:'op-'+index,requestDigest:'digest',inputMessageId:'text-'+index,inputSeq:index,
+    id:`turn-${index}`,group:{groupId:'group',groupCreatedAt:1},mode:'natural',state:'running',
+    operationId:`op-${index}`,requestDigest:'digest',inputMessageId:`text-${index}`,inputSeq:index,
     revision:1,createdAt:index,updatedAt:index,schemaVersion:1,membershipRevision:1,contextThroughSeq:0,orderedMemberIds:[],
   }));
   const messages:GroupMessage[]=turns.map((t,i)=>({id:t.inputMessageId,turnId:t.id,at:i,seq:i,text:texts[i]??'',authorKind:'user'}));

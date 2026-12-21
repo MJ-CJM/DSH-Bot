@@ -56,7 +56,7 @@ export function assertSafe(kernel: MemoryKernel, owner: BotKey, content: string)
     }
   };
   check(content);
-  if (!/^\s*[{"\[]/u.test(content)) return;
+  if (!/^\s*[{"[]/u.test(content)) return;
   let data: unknown;
   try { data = JSON.parse(content); } catch { return; }
   const strings: string[] = [];

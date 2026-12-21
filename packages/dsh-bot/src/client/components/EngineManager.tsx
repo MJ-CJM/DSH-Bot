@@ -104,7 +104,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
   const env = data?.environment;
   function builtinStatus(item: EngineDirectory['builtins'][number]) {
     if (item.login === 'signedOut') return t('engine.login.signedOut');
-    if (item.status !== 'ready') return t(('engine.product.' + item.status) as 'engine.product.missing');
+    if (item.status !== 'ready') return t((`engine.product.${item.status}`) as 'engine.product.missing');
     if (item.engine !== 'codex' || !env) return t('acp.ready');
     return item.login ? t(`engine.login.${item.login}`) : t('engines.detected');
   }
@@ -158,7 +158,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
         cancel();
       }
       if (next.problem) {
-        fail(t(('acp.problem.' + next.problem) as 'acp.problem.program'));
+        fail(t((`acp.problem.${next.problem}`) as 'acp.problem.program'));
         return;
       }
       if (op.op === 'catalog') {
@@ -221,7 +221,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
     ...(off ? [] : data?.connections ?? []).map((item) => ({
       key: item.id,
       name: item.name,
-      status: t(('acp.' + item.state) as 'acp.ready'),
+      status: t((`acp.${item.state}`) as 'acp.ready'),
       target: data?.available && item.state === 'ready' ? item : undefined,
     })),
   ].filter((r) => r.name.toLowerCase().includes(search.trim().toLowerCase()));
@@ -456,7 +456,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
                 <BotEngineList picker={picker} rows={rows} selected={selected} busy={busy} details={showDetails} t={t} />
               )}
               {!picker && (
-                <div className={styles.list + ' ' + (!showingDetail ? '' : styles.hidden)}>
+                <div className={`${styles.list} ${!showingDetail ? '' : styles.hidden}`}>
                   {rows.map((r) => (
                     <button
                       type="button"
@@ -471,7 +471,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
                   ))}
                 </div>
               )}
-              <div hidden={!!picker && !showingDetail} className={styles.detail + ' ' + (showingDetail ? '' : styles.hidden)}>
+              <div hidden={!!picker && !showingDetail} className={`${styles.detail} ${showingDetail ? '' : styles.hidden}`}>
                 {!picker && <div className={styles.back}>
                   <Button
                     size="sm"
@@ -487,7 +487,7 @@ export function EngineManager({ request, picker, initial, t, onBusy }: Props) {
                 <h3 tabIndex={-1}>{name}</h3>
                 {connection && target ? (
                   <>
-                    <p>{t(('acp.' + connection.state) as 'acp.ready')}</p>
+                    <p>{t((`acp.${connection.state}`) as 'acp.ready')}</p>
                     {confirm ? (
                       <>
                         <p>{t('acp.closeHint')}</p>

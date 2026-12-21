@@ -305,8 +305,8 @@ export class Supergroup {
         // say that, and how to quote the exact text, instead of a bare approval rejection (review on #92).
         if (confirmationsOff(agent)) throw new OperationError('dispatch-scope');
         const model = need(bot.model);
-        const preview = (dict: typeof en) => dict.ui['builtin.reviewDispatch'].replace('{target}', () => bot.name + ' (' + bot.id + ')')
-          .replace('{route}', () => model.provider + '/' + model.model).replace('{text}', () => material);
+        const preview = (dict: typeof en) => dict.ui['builtin.reviewDispatch'].replace('{target}', () => `${bot.name} (${bot.id})`)
+          .replace('{route}', () => `${model.provider}/${model.model}`).replace('{text}', () => material);
         const displayReason = { en: preview(en), zh: preview(zh) };
         const outcome = await agent.ctx.get('approval')?.request({ agent, signal, toolName: 'dsh_bot_review_dispatch',
           reason: displayReason.en, displayReason });

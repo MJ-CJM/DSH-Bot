@@ -89,7 +89,7 @@ async function verifyRemovalTree(path: string, dev: bigint): Promise<void> {
 // Publish a complete sidecar without replacing an existing entry. The v1 marker
 // stays byte-identical so older clients and backups can still read it.
 async function saveVolume(path: string, proof: z.output<typeof volumeSchema>) {
-  const tmp = path + '.' + randomUUID();
+  const tmp = `${path}.${randomUUID()}`;
   const handle = await open(tmp, 'wx', 0o600);
   try {
     try {
@@ -502,7 +502,7 @@ export class BotHomes {
 }
 
 async function saveGroupOwner(path: string, owner: GroupOwner) {
-  const tmp = path + '.' + randomUUID();
+  const tmp = `${path}.${randomUUID()}`;
   const handle = await open(tmp, 'wx', 0o600);
   try {
     try {

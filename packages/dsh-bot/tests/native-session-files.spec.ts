@@ -10,7 +10,7 @@ const isolatedHome = fileURLToPath(new URL('../../../.dsh-dev/', import.meta.url
 const uuid = '22222222-3333-4444-8555-666666666666';
 const unsafe = 'Unsupported, unsafe or changed native session';
 
-async function fixture(id = 'session-' + uuid, compressed = false, text = 'private') {
+async function fixture(id = `session-${uuid}`, compressed = false, text = 'private') {
   await mkdir(isolatedHome, { recursive: true });
   const home = await mkdtemp(join(isolatedHome, 'native-session-'));
   const project = join(home, 'sessions', '--test--');
@@ -20,7 +20,7 @@ async function fixture(id = 'session-' + uuid, compressed = false, text = 'priva
   const lock = join(dir, 'session.lock');
   const recovery = join(home, 'dsh-bot-session-recovery');
   const header = { type: 'session', version: 4, id, cwd: '/test', createdAt: 123, isSeeded: false, delegationDepth: 0 };
-  const frames = [Buffer.from(JSON.stringify(header) + '\n'), Buffer.from(JSON.stringify({ type: 'event', text }) + '\n')];
+  const frames = [Buffer.from(`${JSON.stringify(header)}\n`), Buffer.from(`${JSON.stringify({ type: 'event', text })}\n`)];
   const bytes = Buffer.concat(compressed ? frames.map(frame =>
     zstdCompressSync(frame, { params: { [constants.ZSTD_c_checksumFlag]: 1 } })) : frames);
   await mkdir(dir, { recursive: true, mode: 0o700 });
@@ -35,19 +35,19 @@ async function fixture(id = 'session-' + uuid, compressed = false, text = 'priva
 
 describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('native JSONL session removal', () => {
   it('moves an exact group-root UUID without touching a similarly named sibling', async () => {
-    const f = await fixture('group-root-' + uuid, true);
-    const sibling = join(f.project, 'session-' + uuid);
+    const f = await fixture(`group-root-${uuid}`, true);
+    const sibling = join(f.project, `session-${uuid}`);
     await mkdir(sibling);
     await writeFile(join(sibling, 'untouched'), 'same uuid');
     const fp = await f.inspect();
     await f.move(fp);
     expect(await f.moved(fp)).toBe(true);
     expect(await readFile(join(sibling, 'untouched'), 'utf8')).toBe('same uuid');
-    const invalid = await fixture('group-root-session-' + uuid);
+    const invalid = await fixture(`group-root-session-${uuid}`);
     await expect(invalid.inspect()).rejects.toThrow(unsafe);
   });
   it.each([false, true])('moves exactly the reviewed directory with its POSIX lease (zstd=%s)', async compressed => {
-    const f = await fixture(compressed ? uuid : 'session-' + uuid, compressed);
+    const f = await fixture(compressed ? uuid : `session-${uuid}`, compressed);
     const key = await f.inspect();
     const dest = join(f.recovery, key, f.id);
     const original = await lstat(f.dir, { bigint: true });
@@ -68,7 +68,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
       expect((await lstat(path)).mode & 0o777).toBe(0o700);
     }
     expect(await f.moved(key)).toBe(true);
-    expect(await f.moved('../' + key)).toBe(false);
+    expect(await f.moved(`../${key}`)).toBe(false);
     await mkdir(f.dir);
     expect(await f.moved(key)).toBe(false);
   });
@@ -114,16 +114,16 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     const { path, id, home, snapshot } = f;
     for (const location of [
       undefined, { kind: 'sqlite', path }, { path }, { kind: 'jsonl' },
-      { kind: 'jsonl', path: f.dir + '/../' + id + '/' + f.name },
-      { kind: 'jsonl', path: path + '.zstd' }, { kind: 'jsonl', path: join(home, 'elsewhere', id, f.name) },
+      { kind: 'jsonl', path: `${f.dir}/../${id}/${f.name}` },
+      { kind: 'jsonl', path: `${path}.zstd` }, { kind: 'jsonl', path: join(home, 'elsewhere', id, f.name) },
     ]) {
       await expect(inspectSessionFile(home, id, { ...snapshot, location })).rejects.toThrow(unsafe);
     }
     for (const patch of [{ header: { id: uuid } }, { sizeBytes: undefined }, { sizeBytes: 1 }, { revision: null }]) {
       await expect(inspectSessionFile(home, id, { ...snapshot, ...patch })).rejects.toThrow(unsafe);
     }
-    await expect(inspectSessionFile(home, '../' + id, snapshot)).rejects.toThrow(unsafe);
-    await expect(inspectSessionFile(home + '/.', id, snapshot)).rejects.toThrow(unsafe);
+    await expect(inspectSessionFile(home, `../${id}`, snapshot)).rejects.toThrow(unsafe);
+    await expect(inspectSessionFile(`${home}/.`, id, snapshot)).rejects.toThrow(unsafe);
     expect(await readFile(path)).toEqual(f.bytes);
   });
 
@@ -157,7 +157,7 @@ describe.skipIf(process.platform !== 'darwin' && process.platform !== 'linux')('
     await mkdir(duplicate, { recursive: true });
     await expect(f.move(key)).rejects.toThrow(unsafe);
     await rename(duplicate, join(sibling, 'other'));
-    await writeFile(duplicate + '.jsonl.zstd', 'keep');
+    await writeFile(`${duplicate}.jsonl.zstd`, 'keep');
     await expect(f.move(key)).rejects.toThrow(unsafe);
     expect(await readFile(f.path)).toEqual(f.bytes);
   });

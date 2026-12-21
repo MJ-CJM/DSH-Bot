@@ -92,7 +92,7 @@ it('keeps worker history mandatory and refuses to commit before acquiring the na
 it('refuses a native collision and never exempts a prefix or stale group digest', async () => {
   const f = await fixture();
   try {
-    const fake = 'group-context-' + 'a'.repeat(64);
+    const fake = `group-context-${'a'.repeat(64)}`;
     await f.flow.inherit(fake, f.label);
     f.corpus.push({ header: { id: f.input } });
     const preview = await f.preview();
