@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
   Engine, Candidate, EngineOptions, OutboundMessage, Outbox, Outcome, Policy, Repositories, Trigger,
-} from '../../vendor/superagent/src/core/index.ts'
+} from '../../../../packages/dsh-bot/coordinator/vendor/src/core/index.ts'
 
 export const time = '2026-11-07T00:00:00.000Z'
 

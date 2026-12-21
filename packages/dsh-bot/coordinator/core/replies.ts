@@ -1,10 +1,10 @@
 /** The Engine's messages to Channels, each by the rule that allows it. */
-import { key } from './ids.ts'
-import { UserError } from './errors.ts'
-import { latestAssignment, liveTicket, ticketOutcome } from './model.ts'
-import type { ChannelRef, Ticket, Trigger } from './model.ts'
-import type { ReplyStatus } from './ports.ts'
-import { EnginePart } from './part.ts'
+import { key } from './ids.js'
+import { UserError } from './errors.js'
+import { latestAssignment, liveTicket, ticketOutcome } from './model.js'
+import type { ChannelRef, Ticket, Trigger } from './model.js'
+import type { ReplyStatus } from './ports.js'
+import { EnginePart } from './part.js'
 
 /**
  * A message for a Channel, by purpose: an Executor's acknowledgement of a person's request it works on, the answer to a
@@ -81,7 +81,7 @@ export class Replies extends EnginePart {
     const ready = !ticket || !trigger || ticket.answers?.includes(trigger.id)
     if (request.purpose === 'answer' && !ready && !existing) throw new UserError('noAnswer')
     const asker = attention?.triggerId ? this.repo.triggers.get(attention.triggerId) : undefined
-    const channel = request.purpose === 'answer' ? trigger!.channel : asker?.channel ?? (ticket ? this.sourceChannel(ticket) : undefined)
+    const channel = request.purpose === 'answer' ? trigger?.channel : asker?.channel ?? (ticket ? this.sourceChannel(ticket) : undefined)
     if (!channel) throw new UserError('noChannel')
     this.options.outbox.send({ id, channel, text: request.text, kind: 'reply', ...ticket ? { ticketId: ticket.id } : {} })
     if (request.purpose === 'answer' && ticket && trigger && ticket.answers?.includes(trigger.id)) {

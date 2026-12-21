@@ -1,13 +1,13 @@
 /** Tickets: their lifecycle from an accept to their end, their Subscriptions and their Inputs. */
-import { key } from './ids.ts'
-import { UserError } from './errors.ts'
-import { latestAssignment, latestReport, liveTicket, readUntil, runningAssignment, settled, threadKey, waitsForPerson } from './model.ts'
+import { key } from './ids.js'
+import { UserError } from './errors.js'
+import { latestAssignment, liveTicket, readUntil, runningAssignment, settled, threadKey, waitsForPerson } from './model.js'
 import type { Assignment, ChannelRef, Evaluation, Follow, Mandate, PolicyEffect, ThreadRef, Ticket, TicketEndBy, TicketInput, TicketOutcome,
-  Trigger, TriggerDisposition } from './model.ts'
-import type { AssessmentOutcome } from './ports.ts'
-import { EnginePart, type EngineOptions } from './part.ts'
-import type { Replies } from './replies.ts'
-import { canRetry } from './stage.ts'
+  Trigger, TriggerDisposition } from './model.js'
+import type { AssessmentOutcome } from './ports.js'
+import { EnginePart, type EngineOptions } from './part.js'
+import type { Replies } from './replies.js'
+import { canRetry } from './stage.js'
 
 const sameChannel = (a: ChannelRef, b: ChannelRef): boolean => JSON.stringify(a) === JSON.stringify(b)
 /** Whether an Input is a message no person wrote, such as CI's, a bot's, or the main Session's note. */
@@ -38,8 +38,11 @@ export class Tickets extends EnginePart {
     outcome: Extract<AssessmentOutcome, { kind: 'accept' }>, at: string): void {
     const { triggerIds } = evaluation
     // Fall back to the last trigger for Evals recorded before `primary` existed.
-    const primary = this.repo.triggers.get(evaluation.primary ?? triggerIds.at(-1)!)
-    const origin = { triggerId: primary?.id ?? triggerIds[0]!, triggerIds }
+    const first = triggerIds[0]
+    const primaryId = evaluation.primary ?? triggerIds.at(-1)
+    if (!first || !primaryId) throw new UserError('unknownTrigger')
+    const primary = this.repo.triggers.get(primaryId)
+    const origin = { triggerId: primary?.id ?? first, triggerIds }
     let ticket: Ticket = { id, title: outcome.title, decisionId, mandate, channels: [], assignments: [], inputs: [], undelivered: [],
       createdAt: at, updatedAt: at, origin }
     for (const triggerId of triggerIds) {
@@ -96,8 +99,12 @@ export class Tickets extends EnginePart {
     const follows = ticket.follows ?? []
     const own = follows.filter(item => item.own)
     const counted = own.length ? own : follows
-    if (!counted.length || counted.some(item => !item.closed)) return undefined
-    return counted.map(item => item.closed!).sort((a, b) => a.at.localeCompare(b.at)).at(-1)
+    let latest: Follow['closed']
+    for (const { closed } of counted) {
+      if (!closed) return undefined
+      if (!latest || closed.at.localeCompare(latest.at) >= 0) latest = closed
+    }
+    return latest
   }
   /**
    * The Trigger to attach to a ticket, once the ticket may take it.

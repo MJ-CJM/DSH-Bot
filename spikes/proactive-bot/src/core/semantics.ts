@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
-import type * as Core from '../../vendor/superagent/src/core/index.ts';
+import type * as Core from '../../../../packages/dsh-bot/coordinator/vendor/src/core/index.ts';
 
 type Settings = {
   paused: boolean;

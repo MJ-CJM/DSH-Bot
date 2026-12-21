@@ -1,6 +1,6 @@
 /** In-memory repository implementation for testing and ephemeral engine instances. */
-import { latestAssignment, type Decision, type Thread, type Ticket, type Trigger, type TriggerDisposition } from './model.ts'
-import type { Repositories } from './ports.ts'
+import { latestAssignment, type Decision, type Thread, type Ticket, type Trigger, type TriggerDisposition } from './model.js'
+import type { Repositories } from './ports.js'
 
 const clone = <T>(value: T): T => structuredClone(value)
 /**
@@ -15,10 +15,13 @@ export class MemoryRepositories implements Repositories {
   private readonly decisionRows = new Map<string, Decision>()
   atomic<T>(work: () => T): T {
     const maps: Map<string, unknown>[] = [this.triggerRows, this.dispositions, this.threadRows, this.ticketRows, this.decisionRows]
-    const snapshot = maps.map(map => new Map(map))
+    const snapshots = maps.map(map => ({ map, entries: new Map(map) }))
     try { return work() }
     catch (error) {
-      maps.forEach((map, index) => { map.clear(); for (const [id, value] of snapshot[index]!) map.set(id, value) })
+      for (const { map, entries } of snapshots) {
+        map.clear()
+        for (const [id, value] of entries) map.set(id, value)
+      }
       throw error
     }
   }

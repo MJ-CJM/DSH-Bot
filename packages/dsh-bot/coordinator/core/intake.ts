@@ -1,9 +1,9 @@
 /** Trigger ingestion, thread correlation, subscription fan-out, and evaluation queuing. */
-import { key } from './ids.ts'
-import { isoTime, liveTicket, threadKey } from './model.ts'
-import type { Ticket, Trigger } from './model.ts'
-import { EnginePart, type EngineOptions } from './part.ts'
-import type { Tickets } from './tickets.ts'
+import { key } from './ids.js'
+import { isoTime, liveTicket, primaryThread, threadKey } from './model.js'
+import type { Ticket, Trigger } from './model.js'
+import { EnginePart, type EngineOptions } from './part.js'
+import type { Tickets } from './tickets.js'
 
 export type ReceiveResult = 'stored' | 'duplicate' | 'filtered'
 
@@ -19,7 +19,7 @@ export class Intake extends EnginePart {
   receive(received: Trigger): ReceiveResult {
     // Normalize source timestamps (such as GitHub whole seconds) to canonical ISO form.
     const trigger = { ...received, at: isoTime(received.at) }
-    if (!trigger.threads.length) throw new Error('A trigger must belong to at least one thread')
+    primaryThread(trigger)
     if (this.repo.triggers.get(trigger.id)) return 'duplicate'
     const at = this.now()
     const filter = this.options.scope.scope(trigger)
@@ -46,11 +46,13 @@ export class Intake extends EnginePart {
       }
       this.repo.threads.save(thread)
     }
+    const fanout: string[] = [], context: string[] = []
     for (const [ticketId, { ticket, context: followed }] of reached) {
+      fanout.push(ticketId)
+      if (followed) context.push(ticketId)
       this.tickets.addInput(ticket, { id: key('input', ticketId, 'trigger', trigger.id), kind: 'trigger', triggerId: trigger.id, at,
         ...trigger.human ? { human: true } : {}, ...followed ? { context: true } : {} })
     }
-    const fanout = [...reached.keys()], context = fanout.filter(id => reached.get(id)!.context)
     const disposition = { fanout, ...context.length ? { context } : {}, at }
     this.repo.triggers.saveDisposition(trigger.id, disposition)
     // A person's message that no ticket decides, such as one that reached only tickets a person stopped or that follow the

@@ -1,20 +1,20 @@
 /** The domain Engine: the single entry point of the core, and the role interfaces its callers receive. */
-import { UserError } from './errors.ts'
-import { isoTime, liveTicket } from './model.ts'
-import type { ChannelRef, Decision, PolicyEffect, ThreadRef, Ticket, Trigger } from './model.ts'
-import type { Candidate, Repositories } from './ports.ts'
-import type { EngineOptions } from './part.ts'
-import { Assignments, type WorkerReport } from './assignments.ts'
-import { Evals, type Outcome } from './evals.ts'
-import { Intake, type ReceiveResult } from './intake.ts'
-import { Replies, type Reply, type ReplyRequest } from './replies.ts'
-import { Tickets } from './tickets.ts'
+import { UserError } from './errors.js'
+import { isoTime, liveTicket } from './model.js'
+import type { Decision, PolicyEffect, ThreadRef, Ticket, Trigger } from './model.js'
+import type { Candidate, Repositories } from './ports.js'
+import type { EngineOptions } from './part.js'
+import { Assignments, type WorkerReport } from './assignments.js'
+import { Evals, type Outcome } from './evals.js'
+import { Intake, type ReceiveResult } from './intake.js'
+import { Replies, type Reply, type ReplyRequest } from './replies.js'
+import { Tickets } from './tickets.js'
 
-export type { EngineOptions } from './part.ts'
-export type { WorkerReport } from './assignments.ts'
-export type { Outcome } from './evals.ts'
-export type { ReceiveResult } from './intake.ts'
-export type { Reply, ReplyRequest } from './replies.ts'
+export type { EngineOptions } from './part.js'
+export type { WorkerReport } from './assignments.js'
+export type { Outcome } from './evals.js'
+export type { ReceiveResult } from './intake.js'
+export type { Reply, ReplyRequest } from './replies.js'
 
 /**
  * Single transactional entry point for mutating Triggers, Threads, Decisions, Tickets, and Assignments.
@@ -116,7 +116,9 @@ export class Engine {
       this.tickets.attach(ticketId, trigger, note)
       this.evals.routed(triggerId, ticketId)
       this.tickets.wake(ticketId)
-      return this.repo.tickets.get(ticketId)!
+      const ticket = this.repo.tickets.get(ticketId)
+      if (!ticket) throw new UserError('unknownTicket')
+      return ticket
     })
   }
   /**

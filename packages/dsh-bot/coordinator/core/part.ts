@@ -1,8 +1,8 @@
 /** Shared base class and configuration for Engine domain parts. */
-import { UserError } from './errors.ts'
-import { followupOwners, reached, threadKey } from './model.ts'
-import type { Thread, ThreadRef, Ticket, Trigger } from './model.ts'
-import type { Assessor, AssessmentOutcome, DomainEvent, DomainEvents, Executor, Outbox, Policy, Repositories, SourceScope } from './ports.ts'
+import { UserError } from './errors.js'
+import { followupOwners, primaryThread, reached, threadKey } from './model.js'
+import type { Thread, ThreadRef, Ticket, Trigger } from './model.js'
+import type { Assessor, AssessmentOutcome, DomainEvent, DomainEvents, Executor, Outbox, Policy, Repositories, SourceScope } from './ports.js'
 
 export interface EngineOptions {
   repo: Repositories
@@ -55,7 +55,7 @@ export abstract class EnginePart {
   }
   /** Queue a Trigger on its primary Thread for the next Eval, unless it waits there already or an Eval holds it. */
   protected queueForEval(trigger: Trigger): boolean {
-    const primary = this.thread(trigger.threads[0]!)
+    const primary = this.thread(primaryThread(trigger))
     if (primary.pending.includes(trigger.id) || primary.evaluating?.triggerIds.includes(trigger.id)) return false
     primary.pending.push(trigger.id)
     this.repo.threads.save(primary)

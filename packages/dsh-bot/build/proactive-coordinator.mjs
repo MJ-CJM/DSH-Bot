@@ -1,26 +1,13 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { cp, mkdir, readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
+import { readVerifiedCore, sha256 } from './verified-core.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
-const vendor = resolve(root, 'coordinator/vendor');
 const output = resolve(root, 'lib/proactive-coordinator');
-const pin = JSON.parse(await readFile(resolve(vendor, 'pin.json'), 'utf8'));
-const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
-for (const [file, digest] of Object.entries(pin.files)) {
-  assert.ok(
-    /^(?:LICENSE$|(?:src|prompts|skills)\/[\w./-]+$)/.test(file) &&
-      !file.split('/').includes('..'),
-  );
-  assert.equal(
-    sha256(await readFile(resolve(vendor, file))),
-    digest,
-    `Pinned upstream file changed: ${file}`,
-  );
-}
+const { vendor, revision, upstreamCore, verified } = await readVerifiedCore(resolve(root, 'coordinator'));
 await mkdir(output, { recursive: true });
 const options = {
   bundle: true,
@@ -32,6 +19,19 @@ const options = {
 };
 const core = await build({
   ...options,
+  // The barrel and Store/Effects imports must resolve to one copy of each module.
+  plugins: [{
+    name: 'verified-coordinator-core',
+    setup(builder) {
+      builder.onLoad({ filter: /[\\/]core[\\/]/ }, ({ path }) => {
+        if (dirname(path) !== upstreamCore) return;
+        const contents = verified.get(path);
+        assert.ok(contents, `Unverified core import: ${path}`);
+        verified.delete(path);
+        return { contents, loader: 'ts', resolveDir: upstreamCore };
+      });
+    },
+  }],
   stdin: {
     resolveDir: vendor,
     sourcefile: 'coordinator-core.ts',
@@ -44,6 +44,7 @@ const core = await build({
   },
   outfile: resolve(output, 'core.mjs'),
 });
+assert.equal(verified.size, 0, 'Bundle did not load the complete verified core');
 const worker = await build({
   ...options,
   entryPoints: ['coordinator/main.ts'],
@@ -70,5 +71,5 @@ for (const name of ['core.mjs', 'main.mjs'])
   entryHashes[name] = sha256(await readFile(resolve(output, name)));
 await writeFile(
   resolve(output, 'provenance.json'),
-  `${JSON.stringify({ revision: pin.revision, files: entryHashes }, null, 2)}\n`,
+  `${JSON.stringify({ revision, files: entryHashes }, null, 2)}\n`,
 );

@@ -1,11 +1,11 @@
 /** What the Executor and its workers report about the Assignments that run tickets. */
-import { key } from './ids.ts'
-import { UserError } from './errors.ts'
-import { latestAssignment, liveTicket, runningAssignment } from './model.ts'
-import type { ReportState, Ticket } from './model.ts'
-import { EnginePart, type EngineOptions } from './part.ts'
-import type { Replies } from './replies.ts'
-import { automatic, type Tickets } from './tickets.ts'
+import { key } from './ids.js'
+import { UserError } from './errors.js'
+import { latestAssignment, liveTicket, runningAssignment } from './model.js'
+import type { ReportState, Ticket } from './model.js'
+import { EnginePart, type EngineOptions } from './part.js'
+import type { Replies } from './replies.js'
+import { automatic, type Tickets } from './tickets.js'
 
 /** What an Assignment reports: a worker's report, or the Executor's own (`waiting` after an idle turn, `failed` after an error). */
 export interface WorkerReport {
@@ -46,10 +46,11 @@ export class Assignments extends EnginePart {
    * longer running. Its worker reads each once its Session takes it into a step (see `read`).
    */
   delivered(ticketId: string, assignmentId: string, inputIds: string[]): void {
-    const ticket = this.running(ticketId, assignmentId)
-    if (!ticket) return
+    const active = this.running(ticketId, assignmentId)
+    if (!active) return
+    const { ticket, assignment } = active
     ticket.undelivered = ticket.undelivered.filter(id => !inputIds.includes(id)); ticket.updatedAt = this.now()
-    runningAssignment(ticket)!.deliveredAt = ticket.updatedAt
+    assignment.deliveredAt = ticket.updatedAt
     for (const input of ticket.inputs) {
       if (input.kind === 'trigger' && inputIds.includes(input.id)) { input.readAt ??= null; input.deliveredTo = assignmentId }
     }
@@ -64,13 +65,13 @@ export class Assignments extends EnginePart {
     this.repo.tickets.save(ticket)
   }
   turnEnded(ticketId: string, assignmentId: string): void {
-    const ticket = this.running(ticketId, assignmentId)
-    if (!ticket) return
-    runningAssignment(ticket)!.idleAt = this.now()
-    this.repo.tickets.save(ticket)
+    const active = this.running(ticketId, assignmentId)
+    if (!active) return
+    active.assignment.idleAt = this.now()
+    this.repo.tickets.save(active.ticket)
   }
   deliveryFailed(ticketId: string, assignmentId: string, error: string): void {
-    const ticket = this.running(ticketId, assignmentId)
+    const ticket = this.running(ticketId, assignmentId)?.ticket
     if (!ticket) return
     ticket.delivery = { error: error.slice(0, 300), at: this.now() }
     this.repo.tickets.save(ticket)
@@ -81,9 +82,9 @@ export class Assignments extends EnginePart {
    * session and flushes any waiting undelivered inputs.
    */
   interrupted(ticketId: string, assignmentId: string): void {
-    const ticket = this.running(ticketId, assignmentId)
-    const running = ticket && runningAssignment(ticket)
-    if (!ticket || !running) return
+    const active = this.running(ticketId, assignmentId)
+    if (!active) return
+    const { ticket, assignment: running } = active
     const report = running.report
     const busy = !!running.deliveredAt && !!report && running.deliveredAt >= report.at
     const settled = !!report && ['waiting', 'ready', 'blocked', 'failed'].includes(report.state) && !busy
@@ -133,8 +134,9 @@ export class Assignments extends EnginePart {
     return this.require(ticketId)
   }
   /** The ticket, while it is open and `assignmentId` runs it. */
-  private running(ticketId: string, assignmentId: string): Ticket | undefined {
+  private running(ticketId: string, assignmentId: string) {
     const ticket = this.require(ticketId)
-    return liveTicket(ticket) && runningAssignment(ticket)?.id === assignmentId ? ticket : undefined
+    const assignment = liveTicket(ticket) && runningAssignment(ticket)
+    return assignment && assignment.id === assignmentId ? { ticket, assignment } : undefined
   }
 }

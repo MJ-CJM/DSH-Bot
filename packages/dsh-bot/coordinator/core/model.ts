@@ -1,5 +1,5 @@
 /** Domain model of a proactive agent: the concepts and their invariants, independent of any source, policy, or executor. */
-import type { Reason } from './reasons.ts'
+import type { Reason } from './reasons.js'
 
 /** Actor identity in the source's own vocabulary; Policy decides which actors may originate work on that Source. */
 export interface ActorRef { source: string; id: string }
@@ -7,6 +7,13 @@ export interface ActorRef { source: string; id: string }
 export interface ThreadRef { source: string; id: string }
 /** Write-only address on a thread; the address format belongs to the source. */
 export interface ChannelRef { source: string; thread: string; address: Record<string, string> }
+
+// Stored triggers can also enter through replay, without passing intake again.
+export function primaryThread(trigger: Pick<Trigger, 'threads'>): ThreadRef {
+  const primary = trigger.threads[0]
+  if (!primary) throw new Error('A trigger must belong to at least one thread')
+  return primary
+}
 
 /** Stable key of a thread across the whole domain. */
 export const threadKey = (ref: ThreadRef): string => `${ref.source}:${ref.id}`
@@ -79,7 +86,7 @@ export function followupOwners(trigger: Pick<Trigger, 'id' | 'human' | 'threads'
   // The disposition alone rules most messages out, so a Thread or a ticket is read only for one that may have an owner.
   const returned = new Set(disposition.handbacks?.map(item => item.ticketId))
   const reached = disposition.fanout.filter(id => !returned.has(id) && !disposition.context?.includes(id))
-  if (!reached.length || records.threads.get(threadKey(trigger.threads[0]!))?.evaluating?.triggerIds.includes(trigger.id)) return []
+  if (!reached.length || records.threads.get(threadKey(primaryThread(trigger)))?.evaluating?.triggerIds.includes(trigger.id)) return []
   return reached.filter(id => {
     const ticket = records.tickets.get(id)
     return !!ticket && (liveTicket(ticket) || (ticket.ended?.by !== 'human'
