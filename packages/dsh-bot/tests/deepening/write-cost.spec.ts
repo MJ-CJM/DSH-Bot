@@ -70,9 +70,11 @@ it('keeps the median CPU cost per kernel write at 5000 ops within twice the cost
   const at500MedianCpuUs = median(early), at5000MedianCpuUs = median(late);
   const ratio = at5000MedianCpuUs / at500MedianCpuUs, dir = resolve('../../.dsh-dev/deepening/b5-rework-2');
   await mkdir(dir, { recursive: true });
-  await writeFile(resolve(dir, 'write-regression.json'), JSON.stringify({ early, late, batchSize,
+  const measurement = { early, late, batchSize,
     at500MedianCpuUs, at5000MedianCpuUs, ratio, ops: { small: small.seq, large: large.seq },
-    level: 'UNIT / thread CPU microseconds per write; public storage-domain with test-owned in-memory backend' }, null, 2));
+    level: 'UNIT / thread CPU microseconds per write; public storage-domain with test-owned in-memory backend' };
+  await writeFile(resolve(dir, 'write-regression.json'), JSON.stringify(measurement, null, 2));
+  if (process.env.CI) console.info('Memory write CPU samples', JSON.stringify(measurement));
   expect(small.seq).toBe(600);
   expect(large.seq).toBe(5100);
   expect(at500MedianCpuUs).toBeGreaterThan(0);

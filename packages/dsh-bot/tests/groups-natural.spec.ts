@@ -304,29 +304,53 @@ describe('natural group safety and bounded continuation', () => {
   }));
   it('stop cancels a durable pending handoff and a late result cannot revive it', () => withIntegrations(async f => {
     const s = await fixture(f); f.registry.config.groupConcurrentMembers = 1; const workers: ReturnType<typeof f.createAgent>[] = [];
-    let sent = false;
+    // Let the user stop win before the configured deadline, independent of filesystem latency.
+    const start = need(s.start.getMockImplementation());
+    let ready!: (input: Parameters<typeof start>[0]) => void;
+    const started = new Promise<Parameters<typeof start>[0]>(resolve => { ready = resolve; });
+    let finish!: (value: SubagentResult) => void;
+    const late = new Promise<SubagentResult>(resolve => { finish = resolve; });
     try {
-      const g = await s.createGroup(), members = (await s.groups.view(groupKey(g))).members;
-      s.setOnStart(async input => {
-        const worker = f.createAgent(input.childId); workers.push(worker);
-        worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(), isSeeded: false,
-          parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
-        // Match the native worker's injected services and policy-notice surface.
-        Object.assign(worker.value, { inject: vi.fn() });
-        await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
-        await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
-        const result = await worker.agent.ctx.tools.execute({ agent: worker.agent, name: 'group_message',
-          arguments: { action: 'send', to: need(members[1]).id, text: 'please answer', requestReply: true }, callId: ToolCallId('ask'), signal: new AbortController().signal });
-        expect(result.isError, JSON.stringify(result)).toBeFalsy(); sent = true;
-        return new Promise<SubagentResult>(() => {});
+      const g = await s.createGroup(), key = groupKey(g), members = (await s.groups.view(key)).members;
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      s.setBehavior('hold');
+      s.start.mockImplementationOnce(async input => {
+        const activation = await start(input);
+        ready(input);
+        // Simulate a provider that still produces a successful result after disposal.
+        return { ...activation, result: late };
       });
-      await s.groups.send(groupKey(g), { operationId: 'stop', text: 'start', memberIds: [need(members[0]).id], expectedMembershipRevision: 1 });
-      await vi.waitFor(() => expect(sent).toBe(true));
-      const turn = need((await s.groups.view(groupKey(g))).turns[0]);
-      await s.groups.cancel(groupKey(g), turn.id, turn.revision);
-      const v = await s.settle(g); expect(v.turns[0]?.state).toBe('cancelled'); expect(s.calls).toHaveLength(1);
-      expect(v.deliveries.filter(d => d.reasonCode !== 'message-published').every(d => d.state === 'cancelled')).toBe(true);
-    } finally { await s.close(); for (const worker of workers) worker.scope.dispose(); }
+      await s.groups.send(key, { operationId: 'stop', text: 'start', memberIds: [need(members[0]).id], expectedMembershipRevision: 1 });
+      const input = await started;
+      const worker = f.createAgent(input.childId); workers.push(worker);
+      worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(), isSeeded: false,
+        parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
+      // Match the native worker's injected services and policy-notice surface.
+      Object.assign(worker.value, { inject: vi.fn() });
+      await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
+      await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
+      const result = await worker.agent.ctx.tools.execute({ agent: worker.agent, name: 'group_message',
+        arguments: { action: 'send', to: need(members[1]).id, text: 'please answer', requestReply: true }, callId: ToolCallId('ask'), signal: new AbortController().signal });
+      expect(result.isError, JSON.stringify(result)).toBeFalsy();
+      const before = await s.groups.view(key);
+      expect(before.deliveries).toContainEqual(expect.objectContaining({ memberId: need(members[1]).id, state: 'pending' }));
+      const turn = need(before.turns[0]);
+      await s.groups.cancel(key, turn.id, turn.revision);
+      expect(input.signal.aborted).toBe(true);
+      finish(answer('too late'));
+      await vi.advanceTimersByTimeAsync(f.registry.config.groupTaskTimeoutMs + 1);
+      const v = await s.settle(g);
+      expect(v.turns[0]?.state).toBe('cancelled');
+      expect(s.calls).toHaveLength(1);
+      expect(v.messages.some(m => m.text === 'too late')).toBe(false);
+      const cancelled = v.deliveries.filter(d => d.reasonCode !== 'message-published');
+      expect(cancelled).toHaveLength(2);
+      for (const delivery of cancelled) expect(delivery).toMatchObject({ state: 'cancelled', reasonCode: 'user-task-stop' });
+    } finally {
+      vi.useRealTimers();
+      await s.close();
+      for (const worker of workers) worker.scope.dispose();
+    }
   }));
 });
 describe('native group attachment references', () => {

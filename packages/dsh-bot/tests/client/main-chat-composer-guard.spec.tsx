@@ -32,6 +32,7 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
   let state = { draft: '', phase: 'plain', attachmentIds: [] };
   const inputListeners = new Set<() => void>(), changes = new Set<() => Promise<void>>();
   const calls: DispatchOperation[] = [];
+  const previews: string[] = [];
   let loseReply = false;
   type Refusal = 'lost' | 'invalid' | 'projection' | 'sign-in' | 'projected';
   let refusal: Refusal | undefined;
@@ -55,6 +56,7 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
         const received = page.chat?.received ?? 0;
         const restrictedHistory = page.chat?.restrictedHistory;
         const needsConsent = added || (restrictedHistory && !page.chat?.contextSent);
+        if (op.previewOnly && !op.omit?.length) previews.push(op.text);
         return { ...page, plan: {
           id: (op.previewOnly ? 'draft-' : 'approved-') + op.operationId, stamp: op.operationId + page.chat?.model,
           text: added ? memory : op.text, added, received, memories: added ? [memory] : [],
@@ -123,7 +125,7 @@ async function mount(withRoute = false, delegated = true, engines?: DispatchActi
     await update();
   };
   const renderLeft = () => act(async () => { root.render(<LeftControl sessionId="main" t={k => k} />); });
-  return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, select, snapshot, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
+  return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, previews, select, snapshot, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
     input: () => requireValue(el.querySelector('textarea')) };
 }
 it('keeps the owner work card local and refreshes without a chat send or material preview',async()=>{
@@ -580,8 +582,17 @@ it('presents the exact model proposal and confirms once without a standing grant
   expect(app.calls.filter(op => op.op !== 'list')).toEqual([{ op: 'confirm', id: review.id, digest: review.digest }]);
 });
 
-async function waitForMatch(app: App) {
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+async function waitForPreview(app: App, occurrence = 1) {
+  // The debounce is followed by an async fingerprint and a host response.
+  // Wait for this draft's full preview, including when the same text is restored.
+  const text = app.input().value;
+  await act(async () => {
+    await vi.waitFor(() => expect(app.previews.filter(value => value === text)).toHaveLength(occurrence));
+  });
+}
+
+async function waitForMatch(app: App, occurrence = 1) {
+  await waitForPreview(app, occurrence);
   expect(app.el.textContent).toContain('materials.confirm');
 }
 
@@ -633,14 +644,14 @@ it('skips an individual item only for this send and supports restoring the match
   await click(button(app.el,'materials.omit'));
   expect(app.el.textContent).not.toContain('Selected memory for report');
   await click(button(app.el,'materials.restore'));
-  await waitForMatch(app);
+  await waitForMatch(app, 2);
   await click(button(app.el,'materials.omit'));
   await enter(app);
   await act(async () => { await vi.waitFor(() => expect(app.calls.some(op => op.op === 'sendChat')).toBe(true)); });
   expect(app.input().value).toBe('');
   expect(app.calls.filter(op => op.op === 'sendChat')).toMatchObject([{omit:['selected']}]);
   await fill(app.input(), 'report');
-  await waitForMatch(app);
+  await waitForMatch(app, 3);
 });
 
 it('keeps prior memories out of the composer before fast Enter and never includes a new match silently', async () => {
@@ -672,7 +683,7 @@ it('requires confirmation for the first six restricted exchanges, then keeps the
   await app.patchChat({ contextSent:true, round:1 });
   await fill(app.input(), 'ordinary next');
   expect(app.el.textContent).not.toContain('materials.heldHistory');
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+  await waitForPreview(app);
   expect(app.el.textContent).not.toMatch(/materials\.(raw|heldHistory|sendHistory|confirm)/);
   await click(button(app.el,'materials.session'));
   expect(app.el.textContent).toContain('materials.heldHistory');
@@ -690,7 +701,7 @@ it('requires an updated preview after a scope change and shows retained sources 
   const app = await mount();
   await app.patchChat({ dynamic:true, memoryCount:2, reviewRequired:true, received:1, contextSent:true });
   await fill(app.input(), 'ordinary continuation');
-  await act(async () => { await new Promise(resolve => setTimeout(resolve, 360)); });
+  await waitForPreview(app);
   expect(app.el.textContent).not.toContain('materials.raw');
   await app.patchChat({ model:'different' });
   await click(button(app.el,'engine.send'));
