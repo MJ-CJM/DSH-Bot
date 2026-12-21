@@ -104,7 +104,19 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
     expect(errors).toEqual([]);
     return view;
   };
-  return { get domain() { return domain; }, setOnStart(fn: NonNullable<typeof onStart>) { onStart = fn; }, get groups() { return groups; }, createGroup, settle, calls, resolveCallConfig, create, resume, flush, rename, roots, workspaces, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
+  const activatePeer = async (input: Parameters<NonNullable<typeof onStart>>[0], scopes: Array<{ dispose(): void }>) => {
+    const worker = f.createAgent(input.childId);
+    scopes.push(worker.scope);
+    worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(),
+      isSeeded: false, parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
+    Object.assign(worker.value, { inject: vi.fn() });
+    await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
+    await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
+    worker.agent.session.append('turn/start', { turn: 0 });
+    worker.agent.session.append('step/start', { turn: 0, step: 0 });
+    return worker.agent;
+  };
+  return { activatePeer, get domain() { return domain; }, setOnStart(fn: NonNullable<typeof onStart>) { onStart = fn; }, get groups() { return groups; }, createGroup, settle, calls, resolveCallConfig, create, resume, flush, rename, roots, workspaces, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
     async seedUncertain(turnId: string) {
       const t = domain.table('turns').get(turnId); if (!t) throw new Error();
       await domain.table('turns').put(t.id,{...t,state:'running'});
@@ -175,6 +187,104 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       expect(s.calls.at(-1)?.preset).toBe('bot-alpha');
       await expect(s.groups.send(groupKey(g), { operationId: 'bad-ref', text: 'x', replyTo: 'foreign', expectedMembershipRevision: 1 })).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
     } finally { await s.close(); }
+  }));
+  it.each(['on-demand', 'saved', 'mention', 'minimum-context'])('owner peer collaboration supports two native request/return cycles (%s)', route => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      f.registry.config.groupMaxContinuations = 4;
+      if (route === 'minimum-context') f.registry.config.groupContextMaxBytes = 1024;
+      const g = await s.groups.create({ operationId: 'peers', name: 'Peers', mode: 'natural', onDemand: true,
+        members: [beta, alpha], memberRoles: [{ bot: alpha, role: 'forecast' }], historyConfirmed: true });
+      const key = groupKey(g), { members } = await s.groups.view(key);
+      const a = need(members.find(m => m.bot.botId === 'alpha')).id;
+      const b = need(members.find(m => m.bot.botId === 'beta')).id;
+      const preferred = route === 'saved' || route === 'mention' ? { kind: 'member' as const, memberId: route === 'saved' ? a : b } : undefined;
+      if (preferred) await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: preferred });
+      const text = route === 'saved' ? 'Verify the estimate' : route === 'mention' ? '@alpha Verify the estimate' : 'Review the forecast';
+      const questions = [text, 'Check the subtotal', 'Subtotal is 42', 'Recheck 42 including tax', 'Total is 45'];
+      s.setOnStart(async (input, index) => {
+        const agent = await s.activatePeer(input, scopes);
+        expect(isOwnedGroupTool(agent, 'group_message')).toBe(true);
+        if (index === 2 || index === 4) {
+          // Let the sender finish to exercise resumption after both replies.
+          await vi.waitFor(async () => expect((await s.groups.view(key)).deliveries.filter(d =>
+            d.memberId === a && d.state === 'completed')).toHaveLength(index / 2), { timeout: 3000 });
+          return answer(need(questions[index]));
+        }
+        if (index === 5) return answer('Final total 45');
+        expect([1, 3]).toContain(index);
+        const result = await agent.ctx.tools.execute({ agent, name: 'group_message',
+          arguments: { action: 'send', to: b, kind: 'request', text: need(questions[index]), requestReply: true },
+          callId: ToolCallId(`ask-beta-${index}`), signal: new AbortController().signal });
+        expect(result.isError, JSON.stringify(result)).toBeFalsy();
+        return answer(`Checking estimate ${index}`);
+      });
+      const turn = await s.groups.sendOwner(key, { operationId: 'two-checks', text, expectedReplyMode: preferred,
+        expectedMembershipRevision: g.membershipRevision });
+      const v = await s.settle(g);
+      expect(turn.orderedMemberIds).toEqual([a]);
+      expect(turn.leaderMemberId).toBeUndefined();
+      expect(turn.routing?.reason).toBe(route === 'saved' ? 'preference' : route === 'mention' ? 'mention' : 'role-match');
+      expect(v.group.replyMode).toEqual(preferred);
+      expect(v.turns).toMatchObject([{ state: 'idle', continuationAllowance: 4, automaticExecutions: 4 }]);
+      expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha', 'bot-beta', 'bot-alpha', 'bot-beta', 'bot-alpha']);
+      expect(v.messages.filter(m => m.authorKind === 'user').map(m => m.text)).toEqual([text]);
+      expect(v.messages.filter(m => m.text === 'Final total 45')).toHaveLength(1);
+      expect(v.deliveries.filter(d => d.id.startsWith('group-return:'))).toHaveLength(2);
+      expect(v.deliveries.some(d => /^group-(?:summary|handoff):/u.test(d.id))).toBe(false);
+      expect(s.calls.map(c => JSON.parse(need(c.prompt.split('\n').at(-1))).question)).toEqual(questions);
+      for (const { prompt } of s.calls) {
+        expect(Buffer.byteLength(prompt)).toBeLessThanOrEqual(f.registry.config.groupContextMaxBytes);
+        const instructions = prompt.slice(0, prompt.lastIndexOf('\n'));
+        expect(instructions).toContain('group_message');
+        expect(instructions).toContain('requestReply');
+        expect(instructions).not.toMatch(/reply ONLY with one line|Each member can be called once|Do not also call group_message/u);
+      }
+    } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+  it.each(['plain', 'everyone', 'saved-all'])('owner peer collaboration keeps both native recipients eligible to ask peers (%s)', route => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'all', name: 'Peers', mode: 'natural', onDemand: route !== 'plain',
+        members: [alpha, beta], historyConfirmed: true });
+      const key = groupKey(g);
+      const preferred = route === 'saved-all' ? { kind: 'all' as const } : undefined;
+      if (preferred) await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: preferred });
+      s.setOnStart(async input => {
+        const agent = await s.activatePeer(input, scopes);
+        expect(isOwnedGroupTool(agent, 'group_message')).toBe(true);
+        expect(need(input.request.prompt[0]).text).toContain('requestReply');
+        return answer('Reviewed');
+      });
+      const text = route === 'everyone' ? '@everyone Review the estimate' : 'Review the estimate';
+      await s.groups.sendOwner(key, { operationId: 'all-peers', text, expectedReplyMode: preferred,
+        expectedMembershipRevision: g.membershipRevision });
+      const v = await s.settle(g);
+      expect(s.calls.map(c => c.preset).sort()).toEqual(['bot-alpha', 'bot-beta']);
+      expect(v.turns).toMatchObject([{ state: 'idle', automaticExecutions: 0 }]);
+    } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+  it('owner peer collaboration respects a denied group_message even when a member writes a handoff', () => withIntegrations(async f => {
+    const s = await fixture(f), scopes: Array<{ dispose(): void }> = [];
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      need(f.bots.get('alpha')).tools.deny.push('group_message');
+      const g = await s.createGroup();
+      s.setOnStart(async input => {
+        const agent = await s.activatePeer(input, scopes);
+        expect(isOwnedGroupTool(agent, 'group_message')).toBe(false);
+        expect(need(input.request.prompt[0]).text).not.toMatch(/requestReply|group_message action=send|@Exact Member Name/u);
+        return answer('@beta: Verify the estimate');
+      });
+      await s.groups.sendOwner(groupKey(g), { operationId: 'denied-peer', text: '@alpha Verify the estimate',
+        expectedMembershipRevision: g.membershipRevision });
+      const v = await s.settle(g);
+      expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha']);
+      expect(v.deliveries).toHaveLength(1);
+      expect(v.turns[0]?.automaticExecutions).toBe(0);
+    } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
   it.each(['normal', 'blocked', 'blocked-compat'])('A asks B through the registered tool, B replies, A resumes, without a user impersonation or deadlock (%s)', mode => withIntegrations(async f => {
     // The three activations share a deadline across durable writes. Test the handoff without expiring it mid-flight.

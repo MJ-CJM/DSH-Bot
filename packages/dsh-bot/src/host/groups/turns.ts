@@ -18,7 +18,7 @@ import { hasExplicitBotAddress, isAddressedQuestion, isGroupDelegation, matchGro
 import { resolveGroupMentions } from '../../shared/group-mentions.js';
 import { sameBot } from '../../shared/identity.js';
 import { guestDeliveryKey, guestPrompt } from './guest-question.js';
-import { groupContext, groupParticipantLabel, selectOnDemand } from './routing.js';
+import { groupContext, groupParticipantLabel, memberPhase, selectOnDemand } from './routing.js';
 
 import { blocks, textOf, terminal } from './model.js';
 import { settledConcurrentState } from './concurrent.js';
@@ -412,7 +412,7 @@ export class GroupTurns {
             Boolean(turn.memoryStatusOnly),
             undefined,
             g.playbook,
-            mentionHandoff && (codex.has(m.id) || !leaderMemberId) ? 'handoff' : leaderMemberId ? 'lead' : undefined,
+            memberPhase(turn, g, codex.has(m.id), bot.tools.deny) ?? (leaderMemberId ? 'lead' : undefined),
             discussion && discussionInstructions(discussion, 0, false),
           );
         }

@@ -290,6 +290,8 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   const active = members.filter(member => member.enabled);
   const chosenLeader = active.find(member => member.id === activeLeader && !view.unavailableMemberIds.includes(member.id));
+  const replyMode = view.group.replyMode;
+  const overridesLeader = chosenLeader && replyMode && (replyMode.kind !== 'member' || replyMode.memberId !== chosenLeader.id);
   const canSaveGroupToTown = Boolean(actions.saveToTown && !view.group.supergroup && !view.group.archived && active.length >= 2);
   const saveGroupToTown = () => {
     if (!actions.saveToTown) return;
@@ -432,6 +434,9 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               {t('groups.supervision')}
             </label>
             <p className={styles.modeHint}>{t('groups.supervisionHint')}</p>
+            {overridesLeader && <p className={styles.modeHint} role="status" data-group-leader-reply-hint="">
+              {t('groups.leaderReplyOverride', { rule: t('groups.replyPicker.default', { rule: t('groups.leader') }) })}
+            </p>}
           </>}
           {activeMode === 'leader' ? <label className={styles.collaborationField}>
             <span>{t('groups.leaderLabel')}</span>

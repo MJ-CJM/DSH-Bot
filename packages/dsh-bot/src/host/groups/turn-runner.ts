@@ -39,7 +39,7 @@ import { ReasoningEffortId, createUserMessage } from '@deepseek-ai/dsh-llm';
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent';
 import type { GroupDelivery, GroupTurn, GroupSpeaker } from '../../shared/groups.js';
 import { OperationError, need, digest } from '../common/operations.js';
-import { groupContext, groupParticipantLabel } from './routing.js';
+import { groupContext, groupParticipantLabel, memberPhase } from './routing.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
 
 import { blocks, textOf, terminal } from './model.js';
@@ -313,10 +313,9 @@ export class GroupTurnRunner {
           outputId: reports.find(m => m.id === row.outputMessageId)?.id })),
           ...(reviewing(d) ? { supervision: { watch: watching(d), delay: delayed(d),
             slots: Math.max(0, remaining(t, this.state.deliveries(t.id)) - 1 - (currentPlan ? reservedSteps(t, currentPlan.latest) : 0)) } } : {}) }
-      : t.mentionHandoff && (d.id.startsWith('group-handoff:') || (!d.automatic && (d.codex || !t.leaderMemberId)))
-        ? 'handoff' as const
-      : !t.leaderMemberId ? undefined
-      : reviewingStep ? 'verify' as const : t.leaderMemberId === d.memberId ? supervise ? 'coordinate' as const : 'lead' as const : supervise ? 'supervised-assignment' as const : 'assignment' as const;
+      : memberPhase(t, g, !!d.codex, bot.tools.deny, d) ?? (!t.leaderMemberId ? undefined
+        : reviewingStep ? 'verify' as const : t.leaderMemberId === d.memberId ? supervise ? 'coordinate' as const : 'lead' as const
+        : supervise ? 'supervised-assignment' as const : 'assignment' as const);
     const context = groupContext(
       g.name,
       bot.name,

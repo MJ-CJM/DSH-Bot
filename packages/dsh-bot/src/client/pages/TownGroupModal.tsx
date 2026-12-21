@@ -7,6 +7,7 @@ import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { hasCredential } from '../../shared/secrets.js';
 import { previewTownTemplate, type TownGroupCard, type TownGroupPreview } from '../../shared/town.js';
+import { townLeaderRole } from '../../shared/town-leader.js';
 import { BotAvatar } from '../components/BotAvatar.js';
 import { Modal } from '../components/Modal.js';
 import dialogStyles from '../styles/bots.module.css';
@@ -178,12 +179,13 @@ export function TownGroupModal({
   };
 
   const prep = language === 'en' ? (card.prep?.en ?? card.prep?.zh) : card.prep?.zh;
+  const leaderRole = townLeaderRole(card);
 
   return (
     <Modal title={`${card.id} · ${card.name[language]}`} busy={busy} onClose={onClose} t={t}>
       <div className={`${dialogStyles.editorBody} ${styles.modalStack}`} data-town-group-modal={card.id}>
         <div className={styles.badges}>
-          <span className={styles.badge}>{t(`groups.${card.mode}`)}</span>
+          <span className={styles.badge}>{t(leaderRole ? 'groups.leader' : `groups.${card.mode}`)}</span>
           <span className={styles.badge}>{t('town.membersCount', { count: card.roles.length })}</span>
           <span className={styles.badge}>{t(`town.readiness.${card.readiness}`)}</span>
         </div>
@@ -235,6 +237,7 @@ export function TownGroupModal({
                       />
                       <div className={styles.cardTitleBlock}>
                         <strong>{slot.role}</strong>
+                        {slot.roleId === leaderRole && <span className={styles.badge}>{t('groups.supervision')}</span>}
                         <span className={styles.districtCount}>
                           {draft?.mode === 'reuse' ? t(`town.slotMatch.${slot.match === 'create' ? 'manual' : slot.match}`) : t('town.slotMatch.create')}
                         </span>
