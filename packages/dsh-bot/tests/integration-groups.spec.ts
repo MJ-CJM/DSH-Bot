@@ -2205,7 +2205,7 @@ describe('member management — durable intent, exact audience and safe removal'
     } finally { await s.close(); }
   }));
 
-  it('handles multi-revision private memories and same-turn deduplicated save without export-blocked failure', async () => {
+  it.each(['default', 'deadline'] as const)('handles multi-revision private memories and same-turn deduplicated save without export-blocked failure (%s)', async scenario => {
     const x = await flowFixture();
     x.current.set('beta', beta.botCreatedAt);
     try {
@@ -2213,6 +2213,9 @@ describe('member management — durable intent, exact audience and safe removal'
         const s = await fixture(f);
         try {
           Object.assign(f.registry, x.registry());
+          // Protocol 2 counts queueing and durable writes against the task deadline.
+          // Exercise export policy with the shipping default and test late replies separately.
+          f.registry.config.groupTaskTimeoutMs = Config({ dataDir: f.root, seedExamples: false }).groupTaskTimeoutMs;
           const { id } = await x.f.alpha.save({ content: 'Loop transformer prior notes' });
           await x.f.alpha.update(id, { tags: ['ml'] });
           await x.f.alpha.save({ content: 'Loop transformer prior notes', tags: ['ml', 'revised'] });
@@ -2239,6 +2242,7 @@ describe('member management — durable intent, exact audience and safe removal'
             operationId: 'turn-revised-hold', text: '@alpha 你们谁以前了解 loop transformer ？',
             expectedMembershipRevision: strictGroup.membershipRevision,
           });
+          await s.groups.waitForTurn(strictTurn.id);
           const strictView = await s.settle(strictGroup);
           const strictDelivery = need(strictView.deliveries.find(d => d.turnId === strictTurn.id));
           expect(strictDelivery.reasonCode).toBe('export-approval-required');
@@ -2254,7 +2258,9 @@ describe('member management — durable intent, exact audience and safe removal'
             members: [alpha, beta], autoAllowExport: true, historyConfirmed: true,
           });
           const autoKey = groupKey(autoGroup);
-          s.start.mockImplementationOnce(async ({ childId }) => {
+          if (scenario === 'deadline') f.registry.config.groupTaskTimeoutMs = 1000;
+          let lateReason: unknown;
+          s.start.mockImplementationOnce(async ({ childId, signal }) => {
             const sessionId = need(childId);
             const mockOwner = { session: { id: sessionId } } as unknown as Agent;
             const tools = createMemoryTools(
@@ -2275,12 +2281,16 @@ describe('member management — durable intent, exact audience and safe removal'
                 }
               },
             );
-            const signal = new AbortController().signal;
             const exec = { agent: mockOwner, signal, callId: 'c1', name: 'bot_memory_list', rootCallId: 'c1', parent: undefined } as never;
             const listTool = need(tools.find(tool => tool.name === 'bot_memory_list'));
             const saveTool = need(tools.find(tool => tool.name === 'bot_memory_save'));
             await listTool.execute({}, exec);
             await saveTool.execute({ content: 'Loop transformer prior notes', pinned: true }, exec);
+            if (scenario === 'deadline') {
+              // Simulate an activation that returns success after cancellation.
+              if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+              lateReason = signal.reason;
+            }
             return {
               childId: sessionId,
               result: Promise.resolve({ output: [{ type: 'text', text: 'REVISED_SAME_TURN_AUTO_REPLY' }], stopReason: 'completed' }),
@@ -2291,9 +2301,19 @@ describe('member management — durable intent, exact audience and safe removal'
             operationId: 'turn-revised-auto', text: '@alpha 你们谁以前了解 loop transformer ？',
             expectedMembershipRevision: autoGroup.membershipRevision,
           });
+          await s.groups.waitForTurn(autoTurn.id);
           const autoView = await s.settle(autoGroup);
           const autoDelivery = need(autoView.deliveries.find(d => d.turnId === autoTurn.id));
-          expect(autoDelivery.state).toBe('completed');
+          expect(autoTurn.protocol).toBe(2);
+          if (scenario === 'deadline') {
+            expect(lateReason).toBe('configured-timeout');
+            expect(autoDelivery).toMatchObject({ state: 'cancelled', reasonCode: 'configured-timeout' });
+            expect(autoDelivery.outputMessageId).toBeUndefined();
+            expect(autoView.exportPendingCount ?? 0).toBe(0);
+            expect(autoView.messages.some(m => m.text === 'REVISED_SAME_TURN_AUTO_REPLY')).toBe(false);
+            return;
+          }
+          expect(autoDelivery.state, autoDelivery.reasonCode).toBe('completed');
           expect(autoDelivery.reasonCode).toBeUndefined();
           expect(autoView.exportPendingCount ?? 0).toBe(0);
           expect(autoView.messages.some(m => m.text === 'REVISED_SAME_TURN_AUTO_REPLY')).toBe(true);

@@ -10,7 +10,7 @@ import { bot } from './helpers.js';
 async function renderDialog(
   initial: Partial<DispatchPage>,
   onRefresh: (op: DispatchOperation, current: DispatchPage) => DispatchPage,
-  run: (mount: HTMLElement, calls: DispatchOperation[]) => Promise<void>,
+  run: (mount: HTMLElement, calls: DispatchOperation[], store: MainChatState, closed: () => boolean) => Promise<void>,
 ) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let page: DispatchPage = {
@@ -31,12 +31,13 @@ async function renderDialog(
     allow: async () => {},
     request: async (_owner: { botId: string; botCreatedAt: number }, op: DispatchOperation) => {
       calls.push(op);
-      if (op.op === 'refreshConnections' || op.op === 'inspectChat') page = onRefresh(op, page);
+      if (op.op === 'refreshConnections' || op.op === 'inspectChat' || op.op === 'openChat') page = onRefresh(op, page);
       return structuredClone(page);
     },
   };
   const record = bot({ id: 'codex-bot', name: 'Codex Bot', defaultCwd: '/project' });
   const store = new MainChatState(actions, { botId: record.id, botCreatedAt: record.createdAt }, 'main');
+  const onClose = vi.fn();
   function Harness() {
     const state = useMainChatState(store);
     return state.page ? (
@@ -47,7 +48,7 @@ async function renderDialog(
         store={store}
         page={state.page}
         failed={state.failed}
-        onClose={() => {}}
+        onClose={onClose}
         t={(key) => String(key)}
       />
     ) : null;
@@ -56,7 +57,7 @@ async function renderDialog(
   const root = createRoot(mount);
   try {
     await act(async () => { root.render(<Harness />); });
-    await run(mount, calls);
+    await run(mount, calls, store, () => onClose.mock.calls.length > 0);
   } finally {
     await act(async () => root.unmount());
     mount.remove();
@@ -70,6 +71,50 @@ function findButton(mount: HTMLElement, label: string) {
 }
 
 describe('MainChatEngine Codex diagnostics', () => {
+  it.each(['success', 'conflict'] as const)('waits for the switch result before reporting a changed binding (%s)', async outcome => {
+    await renderDialog(
+      { chatAvailable: true, runtimes: [{ source: 'local', version: '0.172.0', location: '…/bin/codex' }],
+        products: [{ engine: 'antigravity', status: 'missing', project: false, write: false, group: false }] },
+      (op, page) => {
+        if (op.op === 'inspectChat') return { ...page, inspection: {
+          account: 'client', model: 'test', directory: op.directory, sources: [], inspectionId: 'verified',
+        } };
+        if (op.op === 'openChat') return { ...page, preference: {
+          id: 'new-chat', directory: op.directory, bot: { botId: 'codex-bot', botCreatedAt: 1 },
+        } };
+        return page;
+      },
+      async (mount, calls, store, closed) => {
+        await act(async () => { findButton(mount, 'Codex')[0]?.click(); });
+        await act(async () => { findButton(mount, 'engine.verify')[0]?.click(); });
+        // The store publishes the new preference before the dialog receives its acknowledgement.
+        const request = store.request;
+        let finish!: () => void;
+        const pending = new Promise<void>(resolve => { finish = resolve; });
+        vi.spyOn(store, 'request').mockImplementation(async (op, background) => {
+          const result = await request(op, background);
+          if (op.op === 'openChat') {
+            await pending;
+            if (outcome === 'conflict') throw new Error('Binding changed');
+          }
+          return result;
+        });
+        await act(async () => { findButton(mount, 'engine.useCodex')[0]?.click(); });
+        expect(calls.filter(op => op.op === 'openChat')).toHaveLength(1);
+        expect(store.get().page?.preference?.id).toBe('new-chat');
+        expect(findButton(mount, 'engine.useCodex')[0]?.disabled).toBe(true);
+        expect(closed()).toBe(false);
+        expect(mount.textContent).not.toContain('engine.bindError');
+        await act(async () => { finish(); });
+        expect(closed()).toBe(outcome === 'success');
+        if (outcome === 'conflict') {
+          expect(mount.textContent).toContain('engine.bindError');
+          expect(findButton(mount, 'engine.verify')[0]?.disabled).toBe(true);
+        }
+      },
+    );
+  });
+
   it('surfaces runtime codexDiagnostic even when runtimes is an empty array', async () => {
     const diagnostic = { host: '0.3.0-rc.5', reason: 'unreviewed' as const };
     await renderDialog(

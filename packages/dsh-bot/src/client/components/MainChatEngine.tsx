@@ -478,7 +478,9 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
           </>}
         </section>
       </div>
-      {(error || failed || stale) && (
+      {/* A switch publishes its new preference before apply() closes the dialog.
+          Keep stale controls locked, but let the pending request report its own result. */}
+      {(error || failed || (stale && !busy)) && (
         <p role="alert" className={styles.errorBanner}>{t(error ?? 'engine.bindError')}</p>
       )}
     </div>
