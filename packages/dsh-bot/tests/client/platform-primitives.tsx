@@ -30,6 +30,8 @@ export const IconCloseOutlineRegular = Icon;
 export const IconEllipsisOutlineRegular = Icon;
 export const IconMoreHorizontalOutlineRegular = Icon;
 export const IconDataOutlineRegular = Icon;
+export const FileTypeIcon = Icon;
+export const IconChevronRightOutlineRegular = Icon;
 export const IconChevronDownOutlineRegular = Icon;
 export const IconFolderOpenOutlineRegular = Icon;
 export const IconPaperclipOutlineRegular = Icon;
@@ -42,6 +44,7 @@ export const IconDownloadOutlineRegular = Icon;
 export const IconPaperPlaneOutlineRegular = Icon;
 export const IconGaugeOutlineRegular = Icon;
 export const IconDatabaseOutlineRegular = Icon;
+export const IconStopFillRegular = Icon;
 export function StateDot({ state, className }: { state: string; size?: number; className?: string }) {
   return <span aria-hidden="true" data-state-dot={state} className={className} />;
 }
@@ -105,12 +108,22 @@ export function Checkbox({ checked, onChange, label, disabled }: { checked: bool
 export function SegmentedTabs({ items, value, onChange, label }: { items: readonly { value: string; label: ReactNode; id: string; panelId: string }[]; value: string; onChange(value: string): void; label: string }) {
   return <div role="tablist" aria-label={label}>{items.map(item => <button type="button" role="tab" key={item.value} id={item.id} aria-controls={item.panelId} aria-selected={item.value === value} onClick={() => onChange(item.value)}>{item.label}</button>)}</div>;
 }
+export function SegmentedControl<Value extends string>({ id, value, options, onChange, label, disabled, className }: {
+  id: string; value: Value; options: readonly { value: Value; label: string; disabled?: boolean; title?: string }[];
+  onChange(next: Value): void; label: string; disabled?: boolean; className?: string;
+}) {
+  return <div role="tablist" aria-label={label} className={className}>{options.map(option => (
+    <button type="button" role="tab" key={option.value} id={`${id}-${option.value}`} aria-selected={option.value === value}
+      tabIndex={option.value === value ? 0 : -1} aria-controls={`${id}-${option.value}-panel`}
+      disabled={disabled || option.disabled} title={option.title} onClick={() => { if (option.value !== value) onChange(option.value); }}>{option.label}</button>
+  ))}</div>;
+}
 export function Modal({ open, title, onClose, children, className }: { open: boolean; title: string; onClose(): void; children?: ReactNode; className?: string; headless?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     if (!open) return;
     const previous = document.activeElement;
-    (dialog.current?.querySelector<HTMLElement>('[data-modal-autofocus], input:not(:disabled), textarea:not(:disabled), button:not(:disabled)') ?? dialog.current)?.focus();
+    (dialog.current?.querySelector<HTMLElement>('[data-modal-autofocus]') ?? dialog.current?.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled), button:not(:disabled)') ?? dialog.current)?.focus();
     return () => { if (previous instanceof HTMLElement && previous.isConnected) previous.focus(); };
   }, [open]);
   return open ? <dialog open ref={dialog} className={className} aria-modal="true" aria-label={title} onCancel={event => { event.preventDefault(); onClose(); }} onKeyDown={event => {

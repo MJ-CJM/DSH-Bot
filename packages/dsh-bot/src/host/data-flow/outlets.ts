@@ -1,3 +1,4 @@
+import { guardExport } from '../owned-skills/privacy.js';
 import type { GroupPermit } from '../groups/cleanup-admission.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -80,8 +81,9 @@ export class ManagedOutlets {
     if (!labels.length) throw new Error('Unknown session lineage');
     return mergeLabels(...labels);
   }
-  draft(outlet: Outlet, bot: BotKey, sessionId: string, call: string, target: EgressTarget, content: string): FlowEnvelope {
-    const label = this.label(sessionId), ids = [...new Set(label.sourceVersions)];
+  draft(outlet: Outlet, bot: BotKey, sessionId: string, call: string, target: EgressTarget, content: string, extraVersions: string[] = []): FlowEnvelope {
+    guardExport(this.kernel, bot, target, content);
+    const label = extraVersions.length ? mergeLabels(this.label(sessionId), new MemoryLineage(this.kernel).label(extraVersions)) : this.label(sessionId), ids = [...new Set(label.sourceVersions)];
     const committed = new MemoryLineage(this.kernel).versions(ids);
     const sourceRefs = ids.flatMap(id => committed.get(id)?.sourceRefs ?? []);
     return flowEnvelopeSchema.parse({ outlet, content, label, binding: {
@@ -128,7 +130,7 @@ export class ManagedOutlets {
       }
       if (target.kind === 'bot') {
         // Show a Bot target and plain text blocks readably; the grant still binds the exact serialized payload.
-        return dictionary.tools['dataFlow.export.approval']
+        return dictionary.tools[envelope.outlet === 'delegate-input' ? 'dataFlow.delegate.approval' : 'dataFlow.export.approval']
           .replace('{target}', () => target.bot.botId).replace('{content}', () => readableExport(envelope.content));
       }
       return dictionary.tools['dataFlow.export.approval']

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { randomUUID } from 'node:crypto';
 import type { AutoSharePolicy, QuotaCharge } from '../../shared/data-flow.js';
 import { autoSharePolicySchema } from '../../shared/data-flow.js';
-import type { BotKey } from '../../shared/identity.js';
+import { sameBot, type BotKey } from '../../shared/identity.js';
 import type { Commit, MemoryKernel } from './op-log.js';
 import { nextDayBoundary } from './context.js';
 import { nativeIngressCapability } from './trusted-ingress.js';
@@ -70,16 +70,20 @@ export class AutoShareQuota {
     return this.kernel.transact(() => {
       const old = this.kernel.domain.table('ops').get(opId);
       if (old) {
-        const { seq: _seq, payloadRefs: _refs, receiptRefs: _receipts, ...command } = old;
-        const proposed = build();
-        return { ...proposed, owner, quotaCharge: command.quotaCharge };
+        // Only a prior charged acceptance by this exact Bot generation can
+        // reuse its charge. The kernel compares the entire operation and payload.
+        if (old.kind !== 'accept' || !old.quotaCharge || !old.owner || !sameBot(old.owner, owner))
+          throw new Error('Memory opId reused outside its automatic sharing operation');
+      } else {
+        if (policyRevision !== this.kernel.policyRevision) throw new Error('Automatic sharing policy changed');
+        if (this.kernel.snapshot.retired.has(JSON.stringify(owner))) throw new Error('Bot shard retired');
       }
-      if (policyRevision !== this.kernel.policyRevision) throw new Error('Automatic sharing policy changed');
-      if (this.kernel.snapshot.retired.has(JSON.stringify(owner))) throw new Error('Bot shard retired');
-      const command = build();
-      if (command.opId !== opId || command.kind !== 'accept' || command.versions?.length !== 1 ||
-        command.versions[0]?.scope !== 'shared') throw new Error('Automatic quota requires one shared accept operation');
-      return { ...command, owner, quotaCharge: this.charge(owner.botId) };
+      const command = { ...build() };
+      if (command.opId !== opId || (command.owner && !sameBot(command.owner, owner)))
+        throw new Error('Memory opId reused with a different operation or owner');
+      if (command.kind !== 'accept' || command.versions?.length !== 1 || command.versions[0]?.scope !== 'shared')
+        throw new Error('Automatic quota requires one shared accept operation');
+      return { ...command, owner, quotaCharge: old?.quotaCharge ?? this.charge(owner.botId) };
     });
   }
 }

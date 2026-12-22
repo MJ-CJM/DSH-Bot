@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { forgetSelectionSchema, forgetPreviewSchema, forgetChoiceSchema, cleanupStatusSchema,
   rootInstructionsSchema } from './memory-forget.js';
 import { botIdSchema, memoryIdSchema } from './ids.js';
+import { workQuery, workSummary } from './work-status.js';
 import { botKeySchema } from './identity.js';
 import { activityListResultSchema, activitySessionIdSchema, activitySessionSchema } from './activity.js';
 export type { ActivityRecord, ActivitySession, ActivityListResult } from './activity.js';
@@ -31,6 +32,7 @@ export const botStatusSchema = z.strictObject({
   mainSessionId: z.string().min(1).optional(),
   boundMainSessionId: z.string().min(1).optional(),
   mainSessionState: z.enum(['ready', 'unavailable']).optional(),
+  memoryBlock: z.enum(['pending', 'legacy-proof']).optional(),
   warnings: z.array(z.enum(['avatar/invalid'])).optional(),
   preset: z.strictObject({ state: z.enum(['ok', 'broken', 'missing']), reason: z.string().optional() }),
   /** A role description proposed in chat whose save was not approved (process-local; cleared by any role save). */
@@ -150,7 +152,9 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'bot/unavailable': Record<string, never>;
     'bot/home-removal-blocked': Record<string, never>;
     'bot/home-removal-review': { path: string; token: string };
-    'bot/home-cleanup-failed': { recoveryPath?: string };
+    'bot/home-cleanup-failed': { recoveryPath?: string; sessionCleanupFailed?: boolean };
+    'bot/session-removal-blocked': Record<string, never>;
+    'bot/session-cleanup-failed': Record<string, never>;
     'memory/not-found': Record<string, never>;
     'memory/too-large': Record<string, never>;
     'memory/rejected': Record<string, never>;
@@ -213,6 +217,9 @@ export const dshBotRemoteSpec = {
     'dshBot/status': { ...owner, parameters: [], result: codec('BotStatus[]', z.array(botStatusSchema)) },
     'dshBot/get': { ...owner, parameters: [id], result: bot },
     'dshBot/installBuiltin': { ...owner, parameters: [parameter('input', 'InstallBuiltin', installBuiltinSchema)], result: bot },
+    'dshBot/workStatus': {
+      ...owner, parameters:[parameter('query','WorkQuery',workQuery)],result:codec('WorkSummary[]',z.array(workSummary)),
+    },
     'dshBot/teamUsage': {
       ...owner, parameters: [parameter('requestId', 'string', z.string().min(1)), parameter('sessionId', 'string', z.string().min(1)),
         parameter('language', 'string', z.enum(['zh', 'en']))], result: codec('string', z.string()),

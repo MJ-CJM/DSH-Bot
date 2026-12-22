@@ -14,6 +14,7 @@ import ToolRuntime from '@deepseek-ai/dsh-tools';
 import ApprovalService from '@deepseek-ai/dsh-user-approval';
 import { botCreateSchema, botSchema } from '../src/shared/schema.js';
 import { openIntegrationStores } from '../src/host/common/integration-stores.js';
+import { GroupWorkspaces, resolveUserCwd } from '../src/host/home.js';
 import { Notifications, type NotificationPort } from '../src/host/notifications/service.js';
 import { Connectors } from '../src/host/connectors/service.js';
 export const alpha = { botId: 'alpha', botCreatedAt: 1 };
@@ -55,6 +56,9 @@ async function setup(ctx: Context, root: string, port?: NotificationPort, option
       }),
     ]),
   );
+  // The fixture contains both DSH state and user projects. Only the former is managed.
+  const dshHome = join(root, 'host');
+  const groupWorkspaces = new GroupWorkspaces(dshHome);
   const registry = {
     async get(id: string) {
       const b = bots.get(id);
@@ -63,6 +67,12 @@ async function setup(ctx: Context, root: string, port?: NotificationPort, option
     },
     presetBot(id: string) {
       return need(bots.get(id));
+    },
+    resolveUserCwd(path: string) {
+      return resolveUserCwd(path, { dshHome, dataDir: join(root, 'data') });
+    },
+    ensureGroupWorkspace(groupId: string, groupName?: string) {
+      return groupWorkspaces.ensure(groupId, groupName);
     },
   } as Context['dshBots'];
   const stores = await openIntegrationStores(ctx);

@@ -76,11 +76,11 @@ describe('teammate exchange during an unrelated private stop', () => {
     const args = JSON.stringify({ action: 'send', to: 'plugin', mode: 'ask', content: 'hello', title: 'extra' });
     const parsed = messageToolInputSchema.safeParse(JSON.parse(args));
     if (parsed.success) throw new Error('Expected invalid message parameters');
-    const diagnostic = 'Error: ' + parsed.error.message;
+    const diagnostic = `Error: ${parsed.error.message}`;
     expect(knownExchangeFailure('bot_message', args, diagnostic)).toBe(true);
-    expect(knownExchangeFailure('bot_message', args, diagnostic + ' extra text')).toBe(false);
+    expect(knownExchangeFailure('bot_message', args, `${diagnostic} extra text`)).toBe(false);
     expect(knownExchangeFailure('bot_message', '{}', diagnostic)).toBe(false);
-    expect(knownExchangeFailure('bot_delegate', '{}', 'Error: ' + EXCHANGE_FAILED)).toBe(true);
-    expect(knownExchangeFailure('other', '{}', 'Error: ' + EXCHANGE_FAILED)).toBe(false);
+    expect(knownExchangeFailure('bot_delegate', '{}', `Error: ${EXCHANGE_FAILED}`)).toBe(true);
+    expect(knownExchangeFailure('other', '{}', `Error: ${EXCHANGE_FAILED}`)).toBe(false);
   });
 });

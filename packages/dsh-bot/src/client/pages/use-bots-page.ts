@@ -4,7 +4,8 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { absoluteDirectorySchema, homeRemovalReviewSchema, type BotCreateInput, type BotPatch } from '../../shared/schema.js';
 import { botSessionRows, sortBotEntries } from '../activity-view.js';
 import type { BotDetailRequest } from '../detail-state.js';
-import { requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
+import { RESTART_REQUIRED_CODE, requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
+import { hasOperationCode } from '../../shared/operation-errors.js';
 
 import type { Dialog, BotsPageProps } from './bots-page-types.js';
 import type { GroupActions } from '../groups-state.js';
@@ -63,6 +64,22 @@ export function useBotsPage({
   }, [pageState]);
   const section = tab === 'management' ? pageState.section : tab;
   const groupList = useSyncExternalStore(groups?.catalog.subscribe ?? noSubscribe, groups?.catalog.getSnapshot ?? noGroups);
+  // The two Remotes register independently. After the Bot directory connects,
+  // give a cold group list one read-only recovery, never replaying a command.
+  const retriedInitialGroups = useRef(false);
+  useLayoutEffect(() => {
+    if (!groups || retriedInitialGroups.current || !snapshot.loaded || snapshot.error ||
+        groupList.loaded || !groupList.error || groupList.groups.length || groups.catalog.isRefreshing?.() ||
+        groups.catalog.getSnapshot() !== groupList || requiresRestart(groupList.error)) return;
+    const { code } = groupList.error;
+    if (code && code !== RESTART_REQUIRED_CODE && !hasOperationCode(groupList.error, 'unavailable') &&
+        !['gateway/service-unavailable', 'gateway/context-unavailable', 'gateway/invocation-unavailable',
+          'gateway/lookup-unavailable', 'gateway/method-unavailable'].includes(code)) return;
+    retriedInitialGroups.current = true;
+    // Keep the gateway's consecutive withdrawal count for the restart hint.
+    if (code !== RESTART_REQUIRED_CODE) groups.catalog.reset({ groups: [] });
+    void groups.catalog.refresh();
+  }, [groups, groupList, snapshot.loaded, snapshot.error]);
   const groupRequest = useSyncExternalStore(groups?.selection.subscribe ?? noSubscribe, groups?.selection.getSnapshot ?? noRequest);
   const [selectedId, setSelectedId] = useState<string>();
   const [selectedCreatedAt, setSelectedCreatedAt] = useState<number>();
@@ -94,6 +111,7 @@ export function useBotsPage({
   const ready = !snapshot.error && !snapshot.loading && selected?.status?.preset.state === 'ok';
   const [memoryCount, setMemoryCount] = useState<{ count?: number; failed?: boolean; code?: string }>({});
   const [countAttempt, setCountAttempt] = useState(0);
+  const [deleteSession, setDeleteSession] = useState(true);
   const [deleteMemories, setDeleteMemories] = useState(true);
   const [deleteHome, setDeleteHome] = useState(false);
   const [dialog, setDialog] = useState<Dialog | undefined>(() => {
@@ -279,7 +297,10 @@ export function useBotsPage({
       await action();
       if (alive()) {
         if (errorKey === 'errors.delete') setShowDetail(false);
-        if (successKey) setToast({ text: t(successKey), error: false });
+        if (successKey) {
+          const note = errorKey === 'errors.delete' && deleteSession ? ` ${t('delete.sessionRelease')}` : '';
+          setToast({ text: t(successKey) + note, error: false });
+        }
         setDialog(undefined);
       }
     } catch (error: unknown) {
@@ -287,16 +308,25 @@ export function useBotsPage({
         const deleteCode = errorKey === 'errors.delete' && typeof error === 'object' && error !== null && 'code' in error
           ? error.code : undefined;
         const details = deleteCode && error && typeof error === 'object' && 'details' in error ? error.details : undefined;
-        if (deleteCode === 'bot/home-cleanup-failed') {
+        if (deleteCode === 'bot/session-cleanup-failed') {
+          setShowDetail(false);
+          setDialog(undefined);
+          setToast({ text: t('delete.sessionCleanupFailed'), error: true });
+        } else if (dialog?.kind === 'delete' && deleteCode === 'bot/session-removal-blocked') {
+          setDialog(current => current === dialog ? { ...dialog, sessionBlocked: true } : current);
+        } else if (deleteCode === 'bot/home-cleanup-failed') {
           const recovery = absoluteDirectorySchema.safeParse(details && typeof details === 'object' && 'recoveryPath' in details ? details.recoveryPath : undefined);
           setDialog(undefined);
-          setToast({ text: t('delete.homeCleanupFailed'), error: true, recoveryPath: recovery.success ? recovery.data : undefined });
+          const both = details && typeof details === 'object' && 'sessionCleanupFailed' in details && details.sessionCleanupFailed === true;
+          const text = [t('delete.homeCleanupFailed'), ...(both ? [t('delete.sessionCleanupFailed')] : [])].join(' ');
+          setToast({ text, error: true, recoveryPath: recovery.success ? recovery.data : undefined });
         } else if (dialog?.kind === 'delete' && (deleteCode === 'bot/home-removal-blocked' || deleteCode === 'bot/home-removal-review')) {
           const review = homeRemovalReviewSchema.safeParse(deleteCode === 'bot/home-removal-review' ? details : undefined);
           const homeReview = review.success ? review.data : 'blocked';
-          setDialog(current => current === dialog ? { ...dialog, homeReview } : current);
+          setDialog(current => current === dialog ? { ...dialog, sessionBlocked: false, homeReview } : current);
         } else {
-          if (dialog?.kind === 'delete' && dialog.homeReview) setDialog(current => current === dialog ? { ...dialog, homeReview: undefined } : current);
+          if (dialog?.kind === 'delete' && (dialog.homeReview || dialog.sessionBlocked))
+            setDialog(current => current === dialog ? { kind: 'delete', bot: dialog.bot } : current);
           setToast({ text: `${t(errorKey)} ${detail(error)}`.trim(), error: true });
         }
       }
@@ -351,6 +381,7 @@ export function useBotsPage({
     setDialog(next);
     setToast(undefined);
     if (next.kind === 'delete') {
+      setDeleteSession(true);
       setDeleteMemories(true);
       setDeleteHome(false);
     }
@@ -411,6 +442,8 @@ export function useBotsPage({
     ready,
     memoryCount,
     setCountAttempt,
+    deleteSession,
+    setDeleteSession,
     deleteMemories,
     setDeleteMemories,
     deleteHome,

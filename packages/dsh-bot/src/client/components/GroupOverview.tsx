@@ -1,3 +1,5 @@
+import { executorNames } from '../../shared/external-dispatch.js';
+import { GroupCodingTask } from './GroupCodingTask.js';
 import { TeamRecipes } from './TeamRecipes.js';
 import { MemberRemovalDialog } from './MemberRemovalDialog.js';
 import { InlineRosterManagement, memberEditingReason, rosterMemberName } from './RosterManagement.js';
@@ -52,6 +54,32 @@ function MemberEditAction({ view, onEdit, disabled, t }: { view: GroupView; onEd
   </div>;
 }
 
+function useMemberProfile(actions: GroupActions | undefined, onOpen: ((bot: BotRecord) => void) | undefined,
+  groupId: string, createdAt: number, active = true) {
+  const request = useRef<{ groupId: string; createdAt: number; attempt: number }>();
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    setFailed(false);
+    if (!active) return;
+    request.current = { groupId, createdAt, attempt: 0 };
+    return () => { request.current = undefined; };
+  }, [groupId, createdAt, active]);
+  const open = async (bot: BotRecord) => {
+    const scope = request.current;
+    if (!onOpen || !scope || !active || scope.groupId !== groupId || scope.createdAt !== createdAt) return;
+    const attempt = ++scope.attempt;
+    const currentRequest = () => request.current === scope && attempt === scope.attempt;
+    setFailed(false);
+    try {
+      const current = actions?.readMemberProfile ? await actions.readMemberProfile(bot) : bot;
+      if (currentRequest()) onOpen(current);
+    } catch {
+      if (currentRequest()) setFailed(true);
+    }
+  };
+  return { open, failed };
+}
+
 /** Compact roster in the details sidebar. Opening this list never starts a member. */
 export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, openBotLabel, t }: {
   summary: GroupSummary;
@@ -66,6 +94,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
   const [memberMenu, setMemberMenu] = useState<string>();
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
   const { id, createdAt } = summary.group;
+  const profile = useMemberProfile(actions, onOpenBot, id, createdAt);
   const [owned, setOwned] = useState<{ id: string; createdAt: number; source: ReturnType<GroupActions['createView']> }>();
   useEffect(() => {
     const source = actions.createView({ groupId: id, groupCreatedAt: createdAt });
@@ -88,6 +117,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
     {onEdit && canEditMembers(view) && <MemberEditAction view={view} onEdit={onEdit} disabled={Boolean(snapshot?.error)} t={t} />}
     {(restart || snapshot?.error) && <p role="alert">{t(restart ? 'errors.restartRequired' : 'groups.disconnected')}{!restart && <> <button className={styles.compactMemberRetry} type="button" onClick={() => { void catalog?.refresh(); }}>{t('bots.refresh')}</button></>}</p>}
     {members.length === 0 && <p>{t('navigation.memberCount', { count: 0 })}</p>}
+    {profile.failed && <p role="alert">{t('errors.detailMissing')}</p>}
     {editingReason && <p role="status">{t(editingReason)}</p>}
     {members.map(member => {
       const bot = bots.find(row => row.id === member.bot.botId && row.createdAt === member.bot.botCreatedAt);
@@ -97,7 +127,8 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
       const unavailable = !bot || view.unavailableMemberIds.includes(member.id);
       const delivery = latestMemberDelivery(view, member.id, row => row.bot.botId === member.bot.botId && row.bot.botCreatedAt === member.bot.botCreatedAt);
       const model = groupMemberModel(view.group, member, bot);
-      const modelText = model.selection ? `${model.selection.provider} / ${model.selection.model}` : bot ? t(model.source) : t('groups.unavailable');
+      const route = view.engines?.find(r => r.memberId === member.id && r.inherited);
+      const modelText = route ? route.engineName ?? executorNames[route.engine ?? 'codex'] : model.selection ? `${model.selection.provider} / ${model.selection.model}` : bot ? t(model.source) : t('groups.unavailable');
       const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
       const state = unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : delivery ? t(`groups.${delivery.state}`) : t('groups.ready');
@@ -106,12 +137,12 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
         <BotAvatar size={32} bot={bot ?? { id: member.bot.botId, avatar: speaker?.avatar, avatarColor: speaker?.avatarColor, avatarVariant: speaker?.avatarVariant }} />
         <div className={styles.compactMemberBody}>
           <div className={styles.compactMemberHeading}>
-            {bot && onOpenBot ? <button type="button" className={styles.compactMemberLink} title={navigationLabel} aria-label={navigationLabel} onClick={() => onOpenBot(bot)}><strong className={styles.compactMemberLinkLabel}>{name}</strong><span className={styles.compactMemberArrow} aria-hidden="true">↗</span></button> : <strong className={styles.compactMemberName} title={name}>{name}</strong>}
+            {bot && onOpenBot ? <button type="button" className={styles.compactMemberLink} title={navigationLabel} aria-label={navigationLabel} onClick={() => { void profile.open(bot); }}><strong className={styles.compactMemberLinkLabel}>{name}</strong><span className={styles.compactMemberArrow} aria-hidden="true">↗</span></button> : <strong className={styles.compactMemberName} title={name}>{name}</strong>}
             <span className={styles.compactMemberState} title={state}>{state}</span>
           </div>
           {assignedRole && <p className={styles.compactMemberAssignedRole} data-group-member-role={member.id} title={`${t('groups.collaboration.memberRoleBadge')}: ${assignedRole}`}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description) && <p className={styles.compactMemberRole} title={description}>{description}</p>}
-          <p className={styles.compactMemberModel} title={`${t('groups.model')}: ${modelText}${model.selection ? ` · ${t(model.source)}` : ''}`} data-group-member-model-source={model.selection || bot ? model.source : undefined}>
+          <p className={styles.compactMemberModel} title={`${t('groups.model')}: ${modelText}${!route && model.selection ? ` · ${t(model.source)}` : ''}`} data-group-member-model-source={model.selection || bot ? model.source : undefined}>
             <span className={styles.compactMemberModelValue}>{t('groups.model')}: {modelText}</span>{model.selection && <span className={styles.compactMemberModelSource}>{t(model.source)}</span>}
           </p>
         </div>
@@ -180,20 +211,26 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const [townSavedKey, setTownSavedKey] = useState<string>();
   const currentGroupKey = `${groupId}:${groupCreatedAt}`;
   const townSaved = townSavedKey === currentGroupKey;
-  const committedMode = view?.group.mode ?? 'natural';
+  const committedLeader = view?.members.find(row => view.group.leader && sameBot(row.bot, view.group.leader) && row.removedAt === undefined)?.id ?? '';
+  const committedMode = view?.group.leader ? 'leader' : view?.group.mode ?? 'natural';
+  const committedSupervision = view?.group.supervision ?? false;
   const committedOnDemand = view?.group.onDemand ?? false;
   const committedPlaybook = view?.group.playbook ?? '';
   const committedStarter = view?.group.starterPrompt ?? '';
-  const collabBaselineKey = `${currentGroupKey}:${committedMode}:${committedOnDemand}:${committedPlaybook}\u0000${committedStarter}`;
+  const collabBaselineKey = `${currentGroupKey}:${committedMode}:${committedLeader}:${committedSupervision}:${committedOnDemand}:${committedPlaybook}\u0000${committedStarter}`;
   const [collabDraft, setCollabDraft] = useState<{
     base: string;
-    mode: GroupRecord['mode'];
+    mode: GroupRecord['mode'] | 'leader';
+    leaderId: string;
+    supervision: boolean;
     onDemand: boolean;
     playbook: string;
     starterPrompt: string;
   }>();
   const [collabSavedKey, setCollabSavedKey] = useState<string>();
   const activeMode = collabDraft?.base === collabBaselineKey ? collabDraft.mode : committedMode;
+  const activeSupervision = collabDraft?.base === collabBaselineKey ? collabDraft.supervision : committedSupervision;
+  const activeLeader = collabDraft?.base === collabBaselineKey ? collabDraft.leaderId : committedLeader;
   const activeOnDemand = collabDraft?.base === collabBaselineKey ? collabDraft.onDemand : committedOnDemand;
   const activePlaybook = collabDraft?.base === collabBaselineKey ? collabDraft.playbook : committedPlaybook;
   const activeStarter = collabDraft?.base === collabBaselineKey ? collabDraft.starterPrompt : committedStarter;
@@ -206,7 +243,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     view &&
       !view.group.archived &&
       !view.group.supergroup &&
-      (activeMode !== committedMode ||
+      (activeMode !== committedMode || (activeMode === 'leader' && (activeLeader !== committedLeader || activeSupervision !== committedSupervision)) ||
         (activeMode === 'natural' && activeOnDemand !== committedOnDemand) ||
         trimmedPlaybook !== committedPlaybook ||
         trimmedStarter !== committedStarter),
@@ -252,6 +289,9 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const editingReason = memberEditingReason(view);
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   const active = members.filter(member => member.enabled);
+  const chosenLeader = active.find(member => member.id === activeLeader && !view.unavailableMemberIds.includes(member.id));
+  const replyMode = view.group.replyMode;
+  const overridesLeader = chosenLeader && replyMode && (replyMode.kind !== 'member' || replyMode.memberId !== chosenLeader.id);
   const canSaveGroupToTown = Boolean(actions.saveToTown && !view.group.supergroup && !view.group.archived && active.length >= 2);
   const saveGroupToTown = () => {
     if (!actions.saveToTown) return;
@@ -303,7 +343,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       <GroupAvatar size={48} members={members} bots={bots} label={view.group.name} />
       <div className={styles.overviewIdentity}>
         <h3>{view.group.name}</h3>
-        <p>{t('navigation.memberCount', { count: members.length })} · {t(`groups.${view.group.mode}`)}</p>
+        <p>{t('navigation.memberCount', { count: members.length })} · {t(view.group.leader ? 'groups.leader' : `groups.${view.group.mode}`)}</p>
       </div>
       <div className={styles.overviewActions}>
         <Button variant="primary" disabled={busy} onClick={() => { void open(); }}>{t('groups.open')}</Button>
@@ -352,7 +392,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       ) : (
         <section className={styles.collaborationSettings} data-group-collaboration-settings="" aria-label={t('groups.view.rules')}>
           <h4 className={styles.collaborationHeader}>{t('groups.view.rules')}</h4>
-          <p className={styles.modeHint} data-group-routing-hint="">{t('groups.rules.routingHint')}</p>
+          {activeMode !== 'leader' && <p className={styles.modeHint} data-group-routing-hint="">{t('groups.rules.routingHint')}</p>}
           <label className={styles.collaborationField}>
             <span>{t('groups.mode')}</span>
             <select
@@ -361,10 +401,11 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               value={activeMode}
               disabled={busy || view.group.archived || view.group.state !== 'ready'}
               onChange={(event) => {
-                const nextMode = event.currentTarget.value as GroupRecord['mode'];
+                const nextMode = event.currentTarget.value as GroupRecord['mode'] | 'leader';
                 setCollabSavedKey(undefined);
                 setCollabDraft({
-                  base: collabBaselineKey,
+                  base: collabBaselineKey, supervision: activeSupervision,
+                  leaderId: activeLeader,
                   mode: nextMode,
                   onDemand: nextMode === 'natural'
                     ? (activeMode === 'natural' ? activeOnDemand : (view.group.onDemand ?? true))
@@ -377,10 +418,42 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               <option value="natural">{t('groups.natural')}</option>
               <option value="mention">{t('groups.mention')}</option>
               <option value="round-robin">{t('groups.round-robin')}</option>
+              <option value="leader">{t('groups.leader')}</option>
             </select>
           </label>
           <p className={styles.modeHint} data-group-mode-hint="">{t(`groups.modeHint.${activeMode}`)}</p>
-          {activeMode === 'natural' ? (
+          {activeMode === 'leader' && <>
+            <label className={styles.onDemandToggle}>
+              <input type="checkbox" data-group-settings-supervision="" checked={activeSupervision}
+                disabled={busy || view.group.archived || view.group.state !== 'ready'}
+                onChange={event => {
+                  setCollabSavedKey(undefined);
+                  setCollabDraft({ base: collabBaselineKey, mode: 'leader', leaderId: activeLeader, supervision: event.target.checked,
+                    onDemand: activeOnDemand, playbook: activePlaybook, starterPrompt: activeStarter });
+                }} />
+              {t('groups.supervision')}
+            </label>
+            <p className={styles.modeHint}>{t('groups.supervisionHint')}</p>
+            {overridesLeader && <p className={styles.modeHint} role="status" data-group-leader-reply-hint="">
+              {t('groups.leaderReplyOverride', { rule: t('groups.replyPicker.default', { rule: t('groups.leader') }) })}
+            </p>}
+          </>}
+          {activeMode === 'leader' ? <label className={styles.collaborationField}>
+            <span>{t('groups.leaderLabel')}</span>
+            <select className={`${styles.collaborationControl} ${styles.collaborationSelect}`} data-group-settings-leader=""
+              disabled={busy || view.group.archived || view.group.state !== 'ready'} value={chosenLeader?.id ?? ''}
+              onChange={event => {
+                setCollabSavedKey(undefined);
+                setCollabDraft({ base: collabBaselineKey, supervision: activeSupervision, mode: 'leader', leaderId: event.currentTarget.value,
+                  onDemand: activeOnDemand, playbook: activePlaybook, starterPrompt: activeStarter });
+              }}>
+              <option value="" disabled>{t('groups.leaderChoose')}</option>
+              {active.map(member => <option key={member.id} value={member.id} disabled={view.unavailableMemberIds.includes(member.id)}>
+                {rosterMemberName(view, member.bot, bots)}
+              </option>)}
+            </select>
+            {committedMode === 'leader' && !chosenLeader && <span role="alert">{t('groups.leaderUnavailable')}</span>}
+          </label> : activeMode === 'natural' ? (
             <>
               <label className={styles.onDemandToggle}>
                 <input
@@ -392,7 +465,8 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                     const nextOnDemand = event.currentTarget.checked;
                     setCollabSavedKey(undefined);
                     setCollabDraft({
-                      base: collabBaselineKey,
+                      base: collabBaselineKey, supervision: activeSupervision,
+                      leaderId: activeLeader,
                       mode: activeMode,
                       onDemand: nextOnDemand,
                       playbook: activePlaybook,
@@ -420,7 +494,8 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                 setCollabSavedKey(undefined);
                 const nextValue = event.currentTarget.value;
                 setCollabDraft({
-                  base: collabBaselineKey,
+                  base: collabBaselineKey, supervision: activeSupervision,
+                  leaderId: activeLeader,
                   mode: activeMode,
                   onDemand: activeOnDemand,
                   playbook: nextValue,
@@ -446,7 +521,8 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                 setCollabSavedKey(undefined);
                 const nextValue = event.currentTarget.value;
                 setCollabDraft({
-                  base: collabBaselineKey,
+                  base: collabBaselineKey, supervision: activeSupervision,
+                  leaderId: activeLeader,
                   mode: activeMode,
                   onDemand: activeOnDemand,
                   playbook: activePlaybook,
@@ -461,10 +537,10 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               variant="primary"
               size="sm"
               data-group-collaboration-save=""
-              disabled={busy || restart || view.group.archived || view.group.state !== 'ready' || !collabDirty || playbookOverLimit || starterOverLimit}
+              disabled={busy || restart || view.group.archived || view.group.state !== 'ready' || !collabDirty || (activeMode === 'leader' && !chosenLeader) || playbookOverLimit || starterOverLimit}
               onClick={() => {
                 const savedOnDemand = activeMode === 'natural' ? activeOnDemand : committedOnDemand;
-                const nextBaselineKey = `${currentGroupKey}:${activeMode}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
+                const nextBaselineKey = `${currentGroupKey}:${activeMode}:${activeMode === 'leader' ? activeLeader : ''}:${activeMode === 'leader' && activeSupervision}:${savedOnDemand}:${trimmedPlaybook}\u0000${trimmedStarter}`;
                 setBusy(true);
                 setError(false);
                 setCollabSavedKey(undefined);
@@ -474,7 +550,8 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
                     expectedRevision: view.group.revision,
                     expectedMembershipRevision: view.group.membershipRevision,
                     name: view.group.name,
-                    mode: activeMode,
+                    mode: activeMode === 'leader' ? 'natural' : activeMode,
+                    ...(activeMode === 'leader' ? { leader: chosenLeader?.bot, supervision: activeSupervision } : view.group.leader ? { leader: null } : {}),
                     ...(activeMode === 'natural' ? { onDemand: activeOnDemand } : {}),
                     members: members.map(member => member.bot),
                     playbook: trimmedPlaybook ? trimmedPlaybook : null,
@@ -608,6 +685,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
   const members = view.members.filter(member => member.removedAt === undefined).sort((a, b) => a.order - b.order);
   const [menu, setMenu] = useState<string>();
   const [removing, setRemoving] = useState<GroupMember>();
+  const profile = useMemberProfile(actions, onOpenBot, view.group.id, view.group.createdAt, active);
   const memberMenuTrigger = useRef<HTMLButtonElement | null>(null);
   const [asking, setAsking] = useState<string>();
   const [askError, setAskError] = useState<string>();
@@ -647,6 +725,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
     }
   };
   return <section className={styles.memberOverview} aria-label={t('groups.members')}>
+    {profile.failed && <p role="alert">{t('errors.detailMissing')}</p>}
     {editingReason && <p role="status">{t(editingReason)}</p>}
     {removing && actions && <MemberRemovalDialog view={view} member={removing} bots={bots} actions={actions} onClose={() => setRemoving(undefined)} t={t} />}
     {members.map(member => {
@@ -656,6 +735,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
       const unavailable = !bot || view.unavailableMemberIds.includes(member.id);
       const delivery = latestMemberDelivery(view, member.id);
       const model = groupMemberModel(view.group, member, bot);
+      const route = view.engines?.find(r => r.memberId === member.id && r.inherited);
       const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
       const hasDescription = description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description);
@@ -677,7 +757,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
           {assignedRole && <p className={styles.memberAssignedRole} data-group-member-role={member.id}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {hasDescription && <p className={styles.memberOverviewDescription}>{description}</p>}
           <p className={styles.memberOverviewMeta}>
-            {model.selection ? `${model.selection.provider} / ${model.selection.model} · ${t(model.source)}` : t(model.source)}
+            {route ? route.engineName ?? executorNames[route.engine ?? 'codex'] : model.selection ? `${model.selection.provider} / ${model.selection.model} · ${t(model.source)}` : t(model.source)}
           </p>
           {asking === member.id && <p role="status">{t('groups.loading')}</p>}
           {askError === member.id && <p role="alert">{t('groups.askFailed')}</p>}
@@ -690,7 +770,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
               setMenu(undefined);
               memberMenuTrigger.current?.focus({ preventScroll: true });
               if (id === 'remove') setRemoving(member);
-              else if (id === 'profile' && bot) onOpenBot?.(bot);
+              else if (id === 'profile' && bot) void profile.open(bot);
               else if (id === 'execution' && delivery?.childSessionId) executionBridge?.open(delivery.childSessionId as string);
               else if (id === 'ask' && bot) void ask(bot, member.id);
             }} />
@@ -725,6 +805,7 @@ export function GroupActivityView({ view, bots, actions, onOpenRun, executionBri
     target?.scrollIntoView?.({ block: 'nearest' });
   }, [active, focus, hasFocusedTurn]);
   return <section ref={container} className={styles.activityOverview} aria-label={t('groups.view.activity')} data-group-activity-focus={focus?.turnId}>
+    {active && actions.dispatch && !view.group.supergroup && <GroupCodingTask key={JSON.stringify([view.group.id,view.group.membershipRevision])} view={view} bots={bots} actions={actions.dispatch} t={t} />}
     {turns.length === 0 && <p>{t('groups.noActivity')}</p>}
     {turns.map(turn => {
       const participants = groupTurnParticipants(view, turn, bots);

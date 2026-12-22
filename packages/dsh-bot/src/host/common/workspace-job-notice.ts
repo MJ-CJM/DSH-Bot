@@ -30,12 +30,12 @@ function renderedNotice(agent: HistorySubject, message: UserMessage, job: Sessio
   const summary = boundContextSummary(`${job.kind} ${job.label} ${status}`);
   if (!isDeepStrictEqual(message.source, { kind: 'tool-jobs', form: 'notice', summary })) return false;
   const label = job.label.trimStart().split('\n');
-  const title = boundContextSummary(label.length > 1 ? label[0] + '…' : label[0] ?? '');
+  const title = boundContextSummary(label.length > 1 ? `${label[0]}…` : label[0] ?? '');
   const head = `background job ${job.jobId} (${job.kind}: ${title}) finished ${status}.`;
   const [block] = message.content;
   if (message.content.length !== 1 || block?.type !== 'text') return false;
-  if (block.text === head + ' Read its output with job_output.' || block.text === head + ' No new output.') return true;
-  const prefix = head + ' Output:\n';
+  if (block.text === `${head} Read its output with job_output.` || block.text === `${head} No new output.`) return true;
+  const prefix = `${head} Output:\n`;
   if (!block.text.startsWith(prefix)) return false;
 
   return matchesRetainedOutput(agent, job, block.text.slice(prefix.length));
@@ -62,7 +62,7 @@ function matchesRetainedOutput(agent: HistorySubject, job: SessionEvent<'job/set
     const separator = out && !out.endsWith('\n') ? '\n' : '';
     const length = out.length + err.length + (err ? separator.length + '[stderr]\n'.length : 0);
     if (length === expected.length || length === expected.length + 1) {
-      const rendered = out + (err ? separator + '[stderr]\n' + err : '');
+      const rendered = out + (err ? `${separator}[stderr]\n${err}` : '');
       if (rendered.replace(/\n$/, '') === expected) return true;
     }
     if (chunk.channel === 'stderr') errStart += chunk.text.length;

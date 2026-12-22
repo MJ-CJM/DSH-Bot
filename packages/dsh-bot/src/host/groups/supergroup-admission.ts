@@ -19,6 +19,7 @@ export interface SupergroupAuthority {
   groupInput?: { root: Agent; group: GroupKey; messageId: string; seq: number; digest: string; originMainMessageId: string };
   owner: BotKey;
   readers: readonly BotKey[];
+  dispatchTarget?: BotKey;
   expiresAt: number;
   maxRequests?: number;
   /** Shared work budget. Called outside the Groups queue to avoid lock inversion. */
@@ -52,6 +53,9 @@ export async function validateSupergroupAuthority(state: GroupState, authority: 
       state.ctx.agents.get(SessionId(authority.origin.session.id)) !== authority.origin ||
       !authority.readers.length || new Set(authority.readers.map(key => key.botId)).size !== authority.readers.length ||
       !authority.readers.some(key => sameBot(key, authority.owner))) throw new OperationError('approval-denied');
+  const target = authority.dispatchTarget;
+  if (target && (authority.readers.length !== 2 || sameBot(authority.owner, target) ||
+      !authority.readers.some(key => sameBot(key, target)))) throw new OperationError('approval-denied');
   if (group && JSON.stringify(group.supergroup) !== JSON.stringify(supergroupMetadata(authority)))
     throw new OperationError('approval-denied');
   await authority.check();

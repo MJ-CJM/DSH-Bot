@@ -77,7 +77,14 @@ export function verifyUpstream() {
     name: string; version: string; private: boolean; license: string; exports: unknown
     dependencies: Record<string, string>; devDependencies: Record<string, string>
   }
-  const vendor = join(root, spikePath, 'vendor/superagent')
+  const vendor = join(root, 'packages/dsh-bot/coordinator/vendor')
+  const pin = JSON.parse(readFileSync(join(vendor, 'pin.json'), 'utf8')) as {
+    revision: string; files: Record<string, string>
+  }
+  if (pin.revision !== commit) throw new Error('Vendored revision differs from the PB00 baseline')
+  if (hash(join(root, spikePath, 'vendor/superagent/LICENSE')) !== hash(join(vendor, 'LICENSE'))) {
+    throw new Error('PB00 license differs from the vendored license')
+  }
   const vendoredFiles = ['LICENSE', ...readdirSync(join(vendor, 'src/core')).sort().map(file => `src/core/${file}`)]
   const core = staticClosure(source, 'src/core/index.ts')
   if (vendoredFiles.length !== core.files.length + 1 || core.files.some(file => !vendoredFiles.includes(file))) {
@@ -86,6 +93,7 @@ export function verifyUpstream() {
   const hashes = Object.fromEntries(vendoredFiles.map(file => {
     const actual = hash(join(vendor, file))
     if (actual !== hash(join(source, file))) throw new Error(`Vendored source changed: ${file}`)
+    if (actual !== pin.files[file]) throw new Error(`Vendored hash mismatch: ${file}`)
     return [file, actual]
   }))
   return {

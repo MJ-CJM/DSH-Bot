@@ -52,13 +52,13 @@ it('separates the relay member’s own worker input from the private main during
     const envelope = { outlet: 'group-input' as const, content: 'relay prompt',
       label: { ...label, groupCopies: [randomUUID()], restrictions: ['no-egress' as const] },
       binding: { userScope: f.kernel.scope.scope.id, bot: alpha, target: { kind: 'bot' as const, bot: alpha },
-        invocation: row.inputFlowSessionId + '/' + row.id, payloadVersion: randomUUID(), epoch: f.kernel.epoch,
+        invocation: `${row.inputFlowSessionId}/${row.id}`, payloadVersion: randomUUID(), epoch: f.kernel.epoch,
         policyRevision: f.kernel.policyRevision, sourceVersions: [], sourceRefs: [] } };
     const put = (value: typeof envelope) => f.kernel.domain.table('flows').put(row.inputFlowId,
       { id: row.inputFlowId, state: 'delivered', envelope: value });
     await put(envelope);
     expect(owner()).toEqual(alpha);
-    await put({ ...envelope, binding: { ...envelope.binding, invocation: row.inputFlowSessionId + '/turn:0' } });
+    await put({ ...envelope, binding: { ...envelope.binding, invocation: `${row.inputFlowSessionId}/turn:0` } });
     expect(owner()).toBeUndefined();
     await put(envelope);
     Object.assign(row, { childSessionId: id });

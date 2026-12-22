@@ -30,7 +30,7 @@ export function apply(ctx, config) {
         yield { type: 'finish', reason: { kind: 'stop' } };
       }
     }
-    const wait = async check => { for (let n = 0; n < 1000; n++) { const v = await check(); if (v) return v; await delay(30); } throw Error('Timed out: '+phase); };
+    const wait = async check => { for (let n = 0; n < 1000; n++) { const v = await check(); if (v) return v; await delay(30); } throw Error(`Timed out: ${phase}`); };
     const run = (async () => {
       await ctx.loader.await(); await ctx.dshBots.waitUntilReady();
       releases.push(ctx.llm.registerAdapter(['dp-export'], new Adapter()));
@@ -50,7 +50,7 @@ export function apply(ctx, config) {
       for (const id of ['export-alpha', 'export-beta', 'export-gamma', 'export-delta', 'export-epsilon', 'export-zeta']) {
         const bot = await ctx.dshBots.create({ id, name: id, template: 'minimal', model: { provider: 'dp-export', model: 'fixture' } });
         keys.push({ botId: id, botCreatedAt: bot.createdAt });
-        await ctx.dshBots.memoryFor(id).save({ content: 'PRIVATE_SOURCE_'+id });
+        await ctx.dshBots.memoryFor(id).save({ content: `PRIVATE_SOURCE_${id}` });
       }
       const make = async (name, count = 2) => {
         phase = name;

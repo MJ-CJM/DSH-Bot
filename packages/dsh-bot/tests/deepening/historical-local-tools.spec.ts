@@ -44,7 +44,7 @@ describe('historical local results after an unrelated memory stop', () => {
     const text = 'Updated todo list: 2 pending, 1 in progress, 1 completed.';
     expect(check('todo_write', { todos }, text)).toBe(true);
     expect(check('todo_write', { todos: todos.slice(1) }, text)).toBe(false);
-    expect(check('todo_write', { todos }, text + 'extra')).toBe(false);
+    expect(check('todo_write', { todos }, `${text}extra`)).toBe(false);
     expect(check('todo_write', { todos }, text, true)).toBe(false);
     expect(check('unknown_tool', { todos }, text)).toBe(false);
   });
@@ -72,7 +72,7 @@ describe('historical local results after an unrelated memory stop', () => {
     const missing = "Error: Bot 'deep' was not found";
     expect(check('bot_manage', byName, missing, true)).toBe(true);
     expect(check('bot_manage', byName, missing)).toBe(false);
-    expect(check('bot_manage', byName, missing + ' extra', true)).toBe(false);
+    expect(check('bot_manage', byName, `${missing} extra`, true)).toBe(false);
     expect(check('bot_manage', { ...byName, id: 'other' }, missing, true)).toBe(false);
     expect(check('bot_manage', { ...byName, action: 'update', input: { name: 'Deep' } }, missing, true)).toBe(false);
   });
@@ -92,7 +92,7 @@ describe('historical local results after an unrelated memory stop', () => {
     expect(check('bot_manage', { ...get, id: 'beta' }, render('get'))).toBe(false);
     expect(check('bot_manage', { ...update, id: 'beta' }, denied, true)).toBe(false);
     expect(check('bot_manage', update, denied)).toBe(false);
-    expect(check('bot_manage', update, denied + ' extra', true)).toBe(false);
+    expect(check('bot_manage', update, `${denied} extra`, true)).toBe(false);
     expect(check('bot_manage', update, 'Error: the user rejected tool "bot_delegate"', true)).toBe(false);
     expect(check('bot_manage', get, 'Bot get completed.\n{')).toBe(false);
   });

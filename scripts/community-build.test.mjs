@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { copyFile, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { win32 } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
@@ -34,6 +34,10 @@ posixTest('pnpm wrapper contains version-manager data, state and temp files with
 
 test('Host stamping works in a checkout containing Chinese, spaces and percent signs', async () => fixture(async (directory) => {
   await mkdir(`${directory}/build`);
+  await symlink(`${root}packages/dsh-bot/node_modules`, `${directory}/node_modules`, process.platform === 'win32' ? 'junction' : 'dir');
+  await mkdir(`${directory}/lib/host/external-dispatch`, { recursive: true });
+  const wire = 'host/external-dispatch/wire.js';
+  await writeFile(`${directory}/lib/${wire}`, "export { randomUUID } from 'node:crypto';\n");
   await mkdir(`${directory}/lib/shared`, { recursive: true });
   for (const file of ['host-versions.mjs', 'manifest-path.mjs'])
     await copyFile(`${root}packages/dsh-bot/build/${file}`, `${directory}/build/${file}`);
@@ -42,7 +46,11 @@ test('Host stamping works in a checkout containing Chinese, spaces and percent s
   await writeFile(`${directory}/lib/shared/version.js`, "export const version = '1.2.3';\n");
   execFileSync(process.execPath, [`${directory}/build/host-versions.mjs`]);
   const manifest = JSON.parse(await readFile(`${directory}/lib/module-manifest.json`, 'utf8'));
-  assert.deepEqual(Object.keys(manifest.files), ['shared/version.js']);
+  assert.deepEqual(Object.keys(manifest.files).sort(), [wire, 'shared/version.js']);
+  const transport = await readFile(`${directory}/lib/${wire}`, 'utf8');
+  assert.ok(transport.includes(await readFile(`${directory}/node_modules/@deepseek-ai/dsh-sdk-protocol/LICENSE`, 'utf8')));
+  assert.match(transport, /DSH_BOT_MODULE_VERSION = '1\.2\.3'/);
+  assert.equal(manifest.files[wire], createHash('sha256').update(transport).digest('hex'));
   assert.match(await readFile(`${directory}/lib/shared/version.js`, 'utf8'), /DSH_BOT_MODULE_VERSION = '1\.2\.3'/);
 }));
 

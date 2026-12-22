@@ -51,6 +51,15 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 const groupDeletionSchema = z.strictObject({
   group: groupKeySchema, revision: z.number().int().positive(), rootSessionId: z.string().min(1), complete: z.boolean(),
+  // Missing only for legacy, archive-only receipts. Never promote such a
+  // receipt into permission to move a native log on upgrade.
+  native: z.union([
+    z.strictObject({ state: z.literal('absent') }),
+    z.strictObject({
+      state: z.enum(['pending', 'removed']), fingerprint: z.string().regex(/^[0-9a-f]{64}$/),
+      sessionCreatedAt: z.number().int().nonnegative(), cwd: z.string().min(1),
+    }),
+  ]).optional(),
 });
 export type GroupDeletion = z.infer<typeof groupDeletionSchema>;
 export const groupsDomain = defineDomain({
@@ -58,6 +67,11 @@ export const groupsDomain = defineDomain({
   version: 1,
   tables: {
     groups: domainTable(groupRecordSchema),
+    // Rotating the ID also invalidates receipts issued before a revocation.
+    engine_access: domainTable(z.strictObject({
+      group: groupKeySchema, id: z.uuid(),
+      grant: z.strictObject({ binding: z.string().length(64), write: z.boolean(), instructions: z.boolean() }).optional(),
+    })),
     // Intent precedes multi-table membership writes; unknown intents are never replayed.
     member_edits: domainTable(z.strictObject({
       group: groupKeySchema, operationId: resourceId, requestDigest: z.string().length(64),

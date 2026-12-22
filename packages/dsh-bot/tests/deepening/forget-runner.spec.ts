@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ForgetPreviews } from '../../src/host/memory/forget-preview.js';
 import { ForgetRunner, type ForgetIO } from '../../src/host/memory/forget-runner.js';
+import { verifyLegacySaveSource } from '../../src/host/memory/legacy-forget-proof.js';
 import { v2Fixture } from './v2-fixtures.js';
 import { deferred } from '../fixtures/registry.js';
 const inventory = async () => ({ sessionIds: ['alpha-session'], historyNodes: 1, summaries: 0,
   copies: 3, pendingMessages: 0, conservative: false, rootInstructions: false, stamp: 1 });
-const io = (): ForgetIO => ({ drain: vi.fn(async () => {}), history: vi.fn(async () => []),
+const io = (): ForgetIO => ({ drain: vi.fn(async () => {}), captureHeads: vi.fn(async () => []), history: vi.fn(async () => []),
   copies: vi.fn(async () => {}), verifyInventory: vi.fn(async () => []) });
 describe('I18 durable two-level forgetting with explicit audited test seams', () => {
   it('announces the exact stop target before I/O and publishes the tombstone and settled job together', async () => {
@@ -62,6 +63,72 @@ describe('I18 durable two-level forgetting with explicit audited test seams', ()
       expect(f.kernel.snapshot.forgotten.has(row.id)).toBe(true);
       expect(await stopping).toBe(1);
     } finally { release.resolve(); await f.close(); }
+  });
+
+  it('refuses legacy retries without rewriting history or removing copies, including after reopening', async () => {
+    const f = await v2Fixture();
+    try {
+      const row = await f.alpha.save({ content: 'LEGACY_FORGET_CANARY' });
+      const deps = io(), previews = new ForgetPreviews(f.kernel, inventory);
+      const runner = new ForgetRunner(f.kernel, previews, deps);
+      const preview = await previews.create({ memoryId: row.id, mode: 'version' });
+      const stopped = await runner.choose({ previewRevision: preview.previewRevision, choice: 'stop' });
+      const jobs = f.kernel.domain.table('forget_jobs'), legacy = jobs.get(stopped.id);
+      if (!legacy) throw new Error('Missing legacy job fixture');
+      const { blockedHeads: _heads, pendingInbox: _inbox, ...legacyFields } = legacy;
+      await jobs.put(stopped.id, { ...legacyFields, choice: 'clean' });
+      await runner.close();
+      await f.reopen();
+      const cold = new ForgetRunner(f.kernel, new ForgetPreviews(f.kernel, inventory), deps);
+      await cold.recover();
+      expect(await cold.resume(stopped.id)).toMatchObject({
+        phase: 'blocked', stopped: true, strong: false, reasons: ['inventory', 'legacy-proof'],
+      });
+      for (const operation of [deps.drain, deps.history, deps.copies, deps.verifyInventory])
+        expect(operation).not.toHaveBeenCalled();
+      expect(f.kernel.blocked).toBe(true);
+      expect(f.kernel.snapshot.forgotten.has(row.id)).toBe(true);
+    } finally { await f.close(); }
+  });
+
+  it('validates an original native save without restoring its payload or advancing a stopped legacy job', async () => {
+    const f = await v2Fixture();
+    try {
+      const row = await f.alpha.save({ content: 'LEGACY_TOOL_CONTENT' }, { by: 'model', sessionId: 'alpha-session', at: 1 });
+      const deps = io(), previews = new ForgetPreviews(f.kernel, inventory);
+      const runner = new ForgetRunner(f.kernel, previews, deps);
+      const preview = await previews.create({ memoryId: row.id, mode: 'version' });
+      const result = await runner.choose({ previewRevision: preview.previewRevision, choice: 'stop' });
+      const jobs = f.kernel.domain.table('forget_jobs'), saved = jobs.get(result.id);
+      if (!saved) throw Error('Missing fixture job');
+      const { blockedHeads: _heads, pendingInbox: _inbox, ...legacy } = saved;
+      await jobs.put(result.id, legacy);
+      const source = {
+        header: { id: 'alpha-session', isSeeded: false, agentPreset: 'bot-alpha' },
+        events: [
+          { seq: 1, type: 'tool/call', data: { turn: 1, step: 1, callId: 'save', name: 'bot_memory_save',
+            arguments: JSON.stringify({ content: 'LEGACY_TOOL_CONTENT' }) } },
+          { seq: 2, type: 'tool/result', data: { turn: 1, step: 1,
+            message: { toolCallId: 'save', content: [{ type: 'text', text: JSON.stringify({ id: row.id, deduplicated: false }) }] } } },
+        ],
+      } as unknown as NonNullable<Awaited<ReturnType<Parameters<typeof verifyLegacySaveSource>[3]>>>;
+      await expect(verifyLegacySaveSource(f.kernel, legacy, 'bot-', async () => source)).resolves.toBe(true);
+      await expect(verifyLegacySaveSource(f.kernel, legacy, 'bot-', async () => ({
+        ...source, header: { ...source.header, isSeeded: true },
+      }))).resolves.toBe(false);
+      deps.inspectLegacy = async job => ({
+        sourceVerified: await verifyLegacySaveSource(f.kernel, job, 'bot-', async () => source),
+        pendingInbox: true,
+      });
+      expect(await runner.resume(result.id)).toMatchObject({
+        phase: 'stopped', strong: false, reasons: ['legacy-proof', 'inbox'], legacySourceVerified: true,
+      });
+      expect(jobs.get(result.id)).toEqual(legacy);
+      expect(f.kernel.domain.table('payloads').size).toBe(0);
+      expect(f.kernel.blocked).toBe(true);
+      expect(deps.history).not.toHaveBeenCalled();
+      expect(deps.copies).not.toHaveBeenCalled();
+    } finally { await f.close(); }
   });
 
   it('stop choice commits a tombstone, excludes payloads, and never claims strong verification', async () => {

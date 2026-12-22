@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
@@ -47,22 +48,23 @@ it('captures, previews and explicitly applies a mapped recipe, and rejects unsup
   } finally { await act(async () => root.unmount()); }
 });
 
-it('rejects oversized recipe imports locally, retains the JSON draft and still exposes saved recipes after a capture refusal', async () => {
+it.each([6, 16])('rejects recipe imports exceeding the %i-member limit locally and retains the draft and saved recipes', async limit => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const data = view();
+  data.memberLimit = limit;
   const recipe: TeamRecipe = { format: 'dsh-bot-team', version: 1, name: 'Saved team', mode: 'natural', onDemand: false,
     roles: data.members.map((member, index) => ({ id: `role-${index}`, role: member.bot.botId, preferredBotId: member.bot.botId, template: 'standard' })) };
   const remote = { teamList: vi.fn(async () => ({ ok: true, value: [{ id: 'saved', recipe }] })),
     teamCapture: vi.fn(async () => ({ ok: false, error: { code: 'dsh-bot/member-limit' } })), teamPreview: vi.fn() };
   const actions = { remote: () => remote } as unknown as GroupActions;
   const element = document.createElement('div'), root = createRoot(element);
-  const large = JSON.stringify({ ...recipe, roles: Array.from({ length: 7 }, (_, index) => ({ ...recipe.roles[0], id: `role-${index}` })) });
+  const large = JSON.stringify({ ...recipe, roles: Array.from({ length: limit + 1 }, (_, index) => ({ ...recipe.roles[0], id: `role-${index}` })) });
   try {
     await act(async () => root.render(<TeamRecipes view={data} actions={actions} onSaved={async () => {}} onClose={() => {}} t={t} />));
     expect(element.textContent).toContain('Saved team');
     await fill(element.querySelector('textarea') as HTMLTextAreaElement, large);
     await click(button(element, en.ui['teams.preview']));
-    expect(element.querySelector('[role="alert"]')?.textContent).toBe(t('groups.memberLimitFailed', { limit: 6 }));
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe(t('groups.memberLimitFailed', { limit }));
     expect((element.querySelector('textarea') as HTMLTextAreaElement).value).toBe(large);
     expect(remote.teamPreview).not.toHaveBeenCalled();
   } finally { await act(async () => root.unmount()); }
@@ -72,8 +74,8 @@ it('rejects oversized recipe imports locally, retains the JSON draft and still e
 it('reviews actual recipe additions and removals before a single explicit audience confirmation', async () => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const data = view();
-  const guest = { ...bots[1]!, id: 'guest', name: 'Jarvis', createdAt: 33 };
-  const keys = [data.members[0]!.bot, { botId: guest.id, botCreatedAt: guest.createdAt }];
+  const guest = { ...required(bots[1]), id: 'guest', name: 'Jarvis', createdAt: 33 };
+  const keys = [required(data.members[0]).bot, { botId: guest.id, botCreatedAt: guest.createdAt }];
   const recipe: TeamRecipe = { format: 'dsh-bot-team', version: 1, name: 'Replacement', mode: 'natural', onDemand: true,
     roles: keys.map((key, index) => ({ id: `role-${index}`, role: key.botId, preferredBotId: key.botId, template: 'standard' })) };
   const preview = { recipe, roles: keys.map((key, index) => ({ roleId: `role-${index}`, bot: key,

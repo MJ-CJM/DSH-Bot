@@ -1,7 +1,8 @@
 import { spawn } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { hostname } from 'node:os';
 import { describe, expect, it } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import Storage from '@deepseek-ai/dsh-storage';
@@ -12,6 +13,31 @@ import { acquireMemoryOwner } from '../../src/host/memory/owner-lease.js';
 import { v2Fixture } from './v2-fixtures.js';
 
 describe('I13 owner lifecycle', () => {
+  it('accepts a renamed machine only with exact release receipts and still checks the newest writer', async () => {
+    const f = await v2Fixture();
+    try {
+      const path = join(f.root, 'renamed');
+      const first = await acquireMemoryOwner(path);
+      await first.close();
+      const second = await acquireMemoryOwner(path);
+      await second.close();
+      for (const file of ['owner.json', `after-${first.token}.json`]) {
+        const record = JSON.parse(await readFile(join(path, file), 'utf8'));
+        await writeFile(join(path, file), JSON.stringify({ ...record, host: `previous-${hostname()}` }));
+      }
+      const release = join(path, `released-${second.token}`);
+      await writeFile(release, first.token);
+      await expect(acquireMemoryOwner(path)).rejects.toThrow('identity unknown');
+      await rm(release);
+      await expect(acquireMemoryOwner(path)).rejects.toThrow('identity unknown');
+      await writeFile(release, second.token);
+      const next = await acquireMemoryOwner(path);
+      try {
+        next.assertOwner();
+        await expect(acquireMemoryOwner(path)).rejects.toThrow('alive');
+      } finally { await next.close(); }
+    } finally { await f.close(); }
+  });
   it('refuses a live writer in another process and reacquires after clean release', async () => {
     const f = await v2Fixture();
     try {

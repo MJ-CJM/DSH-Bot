@@ -27,6 +27,8 @@ export const supergroupWorkSchema = z.strictObject({
   configDigest: z.string(), readers: z.array(botKeySchema).min(1).max(65),
   createdAt: z.number(), updatedAt: z.number(), expiresAt: z.number(),
   group: groupKeySchema.optional(), turnIds: z.array(z.string()),
+  dispatchTarget: botKeySchema.optional(),
+  leaderTeam: z.array(botKeySchema).min(1).max(16).optional(),
   state: z.enum(['creating', 'running', 'completed', 'partial', 'cancelled', 'unknown']),
   collaboration: z.strictObject({ requests: z.number().int().nonnegative(), operations: z.array(z.strictObject({
     id: z.string(), digest: z.string(), target: botKeySchema,
@@ -44,8 +46,17 @@ export const supergroupWorkSchema = z.strictObject({
 export const supergroupViewSchema = z.strictObject({ work: supergroupWorkSchema, group: groupViewSchema.optional() });
 export const supergroupSessionInputSchema = z.strictObject({ sessionId: z.string().min(1), messageId: z.string().min(1) });
 export const supergroupCancelInputSchema = z.strictObject({ workId: z.string().min(1), expectedRevision: z.number().int().positive() });
-export const supergroupSettingsSchema = z.strictObject({ enabled: z.boolean() });
-export const supergroupConfigureSchema = z.strictObject({ enabled: z.boolean(), expectedEnabled: z.boolean() });
+export const leaderDispatchSchema = z.strictObject({
+  leader: botKeySchema,
+  members: z.array(botKeySchema).min(1).max(64),
+}).refine(({ leader, members }) => members.every(member => member.botId !== leader.botId) &&
+  new Set(members.map(member => member.botId)).size === members.length);
+export type LeaderDispatch = z.output<typeof leaderDispatchSchema>;
+export const supergroupSettingsSchema = z.strictObject({ enabled: z.boolean(), leaderDispatch: leaderDispatchSchema.optional() });
+export const supergroupConfigureSchema = z.strictObject({
+  enabled: z.boolean(), expectedEnabled: z.boolean(),
+  leaderDispatch: z.strictObject({ expected: leaderDispatchSchema.nullable(), value: leaderDispatchSchema.nullable() }).optional(),
+});
 export type SupergroupWork = z.output<typeof supergroupWorkSchema>;
 export type SupergroupExpert = z.output<typeof supergroupExpertSchema>;
 export type SupergroupWorkView = z.output<typeof supergroupViewSchema>;

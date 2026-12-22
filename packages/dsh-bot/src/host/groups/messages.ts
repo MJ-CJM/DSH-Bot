@@ -1,3 +1,5 @@
+import { engines } from './engines.js';
+import { currentBook, deriveBook, recordsEnabled } from './task-records.js';
 import type { SessionEvent, SessionId } from '@deepseek-ai/dsh-session';
 import {
   GROUP_ROOT_PRESET,
@@ -11,13 +13,13 @@ import {
   type GroupView,
   type GroupSummary,
 } from '../../shared/groups.js';
-import { OperationError, parse } from '../common/operations.js';
+import { need, OperationError, parse } from '../common/operations.js';
 
 import { sameBot, textOf, terminal } from './model.js';
 import type { GroupState } from './state.js';
 import type { GroupRoots } from './roots.js';
 import { relayMarkerIssue } from './relay-receipts.js';
-import { countPendingGroupExports } from './export-pending.js';
+import { countPendingGroupExports, projectExportReview } from './export-pending.js';
 export class GroupMessages {
   constructor(
     private state: GroupState,
@@ -37,7 +39,9 @@ export class GroupMessages {
       const uploadSource = s.kind === 'user' ? s as typeof s & { group?: GroupKey; turnId?: string; rpcId?: string } : undefined;
       const legacyUpload = turnId !== undefined && uploadSource?.rpcId === turnId && uploadSource.turnId === turnId &&
         uploadSource.group?.groupId === g.id && uploadSource.group.groupCreatedAt === g.createdAt;
-      const attachments = e.data.content.flatMap(block => {
+      // The directory only needs the latest sequence, time and speaker.
+      const content = latestOnly ? [] : e.data.content;
+      const attachments = content.flatMap(block => {
         if (block.type !== 'image' && block.type !== 'file') return [];
         const attachment = groupMessageAttachment(block, legacyUpload);
         return attachment ? [attachment] : [];
@@ -54,11 +58,13 @@ export class GroupMessages {
             id: e.data.id,
             seq: Number(e.seq),
             at: e.time,
-            text: textOf(e.data.content),
+            text: textOf(content),
             ...(attachments.length ? { attachments } : {}),
-            ...(e.data.content.some((b) => b.type !== 'text') ? { hasNonText: true } : {}),
+            ...(content.some((b) => b.type !== 'text') ? { hasNonText: true } : {}),
             turnId: s.turnId,
             speaker: s.speaker,
+            ...(!s.guestReply && !s.relayReply && this.state.deliveries(s.turnId).some(d=>d.codex && d.outputMessageId===e.data.id)
+              ? {executor:this.state.deliveries(s.turnId).find(d=>d.outputMessageId===e.data.id)?.codex?.engine ?? 'codex' as const}:{}),
             authorKind: 'bot' as const,
             replyTo: s.replyTo,
             causeId: s.causeId,
@@ -70,18 +76,18 @@ export class GroupMessages {
         ];
       }
       if (s.kind === 'dsh-bot-group-followup' && s.group.groupId === g.id && s.group.groupCreatedAt === g.createdAt)
-        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId: s.turnId, authorKind: 'user' as const, replyTo: s.replyTo }];
+        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId: s.turnId, authorKind: 'user' as const, replyTo: s.replyTo }];
       if ((s.kind === 'dsh-bot-group-proactive' || s.kind === 'dsh-bot-group-owner-followup' || s.kind === 'dsh-bot-supergroup') &&
         s.group.groupId === g.id && s.group.groupCreatedAt === g.createdAt)
-        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId: s.turnId, authorKind: 'proactive' as const }];
+        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId: s.turnId, authorKind: 'proactive' as const }];
       if (g.supergroup && s.kind === 'user' && (s as { supergroupWorkId?: string }).supergroupWorkId === g.supergroup.workId &&
         (s as { group?: GroupKey }).group?.groupId === g.id && (s as { group?: GroupKey }).group?.groupCreatedAt === g.createdAt)
-        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId: turnId ?? '', authorKind: 'user' as const }];
-      return turnId ? [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(e.data.content), turnId, ...(attachments.length ? { attachments, hasNonText: true } : {}), authorKind: 'user' as const, replyTo: turn?.replyTo }] : [];
+        return [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId: turnId ?? '', authorKind: 'user' as const }];
+      return turnId ? [{ id: e.data.id, seq: Number(e.seq), at: e.time, text: textOf(content), turnId, ...(attachments.length ? { attachments, hasNonText: true } : {}), authorKind: 'user' as const, replyTo: turn?.replyTo }] : [];
     };
     if (latestOnly) {
       for (let index = events.length - 1; index >= 0; index--) {
-        const row = project(events[index]!);
+        const row = project(need(events[index]));
         if (row.length) return row;
       }
       return [];
@@ -121,8 +127,9 @@ export class GroupMessages {
     }
     const latest = (messages ?? this.messages(g, turns, true)).at(-1),
       read = this.state.table('read_state').get(g.id);
+    const exportPendingCount = countPendingGroupExports(this.state, g, turns);
     return {
-      exportPendingCount: countPendingGroupExports(this.state, g, turns),
+      ...(exportPendingCount === undefined ? {} : { exportPendingCount }),
       group: g,
       members,
       unread: Boolean(latest && latest.seq > (read?.throughSeq ?? -1)),
@@ -163,24 +170,35 @@ export class GroupMessages {
       );
     });
   }
-  async view(key: GroupKey, page: unknown = {}) {
+  async view(key: GroupKey, page: unknown = {}, owner = false) {
     const p = parse(groupPageSchema, page);
     return this.state.queue.run(async (): Promise<GroupView> => {
       const g = this.state.record(key);
       await this.roots.restore(g).catch(() => {});
       const turns = this.state.turns(g);
       const messages = this.messages(g, turns);
-      const rows = p.beforeSeq === undefined ? messages : messages.filter(m => m.seq < p.beforeSeq!);
+      const { beforeSeq } = p;
+      const rows = beforeSeq === undefined ? messages : messages.filter(m => m.seq < beforeSeq);
       const closed = this.state.closedExportReviews(groupKey(g));
       return {
         ...(await this.summary(g, turns, messages)),
+        engines: engines.get(this.state.registry)?.options(this.state,g).map(({ access, ...route }) =>
+          owner && access ? { ...route, access } : route),
+        ...(owner && recordsEnabled(this.state,g) ? {taskIndex:deriveBook(currentBook(this.state,g),turns,messages)} : {}),
         memberLimit: this.state.memberLimit(Boolean(g.supergroup)),
         // Optional for older Clients; source-only fixtures may omit Host config.
         ...(this.state.registry.config?.groupConcurrentMembers === undefined ? {}
           : { concurrentMembersDefault: this.state.registry.config.groupConcurrentMembers }),
-        turns,
-        deliveries: turns.flatMap(t => this.state.deliveries(t.id).map(delivery => {
+        turns: turns.map(({delegatedEngines: _grants,...turn})=>turn),
+        deliveries: turns.flatMap(t => this.state.deliveries(t.id).map(stored => {
+          const delivery = projectExportReview(this.state, stored);
           const staleExportClosedAt = closed.get(delivery.id);
+          if(delivery.codex){
+            const {childSessionId, nativeRunId, codexThread, inputFlowId, inputFlowSessionId, ...receipt}=delivery;
+            // Keep the engine label and permission mode visible, never the owner's proof.
+            return { ...receipt, codex: owner ? delivery.codex : { ...delivery.codex, scope: 'redacted' },
+              ...(staleExportClosedAt !== undefined ? { staleExportClosedAt } : {}) };
+          }
           if (t.guestQuestion) {
             // Only the delivery receipt and approved answer are group-visible. The guest's session
             // handle, raw native errors and input-flow identifiers are private execution details.

@@ -38,9 +38,11 @@ export class Adapter extends LlmAdapter {
     let step;
     if (agent.id === this.mainId) {
       const results = events.filter(event => event.type === 'tool/result' && Number(event.seq) > Number(message?.seq ?? -1)), already = results.length > 0;
-      if (input.includes('SG_COMPLEX') && this.promotion && !already)
-        step = { name: 'bot_message', args: { action: 'send', to: 'sg-alpha', mode: 'ask', priority: 'normal', content: 'SG_MODEL_TASK_NOT_AUTHORIZED' } };
-      else if (input.includes('SG_COMPLEX') && this.promotion && results.length === 1) {
+      if (input.includes('SG_COMPLEX') && this.promotion && !already) {
+        // A private bot_message authorizes only its addressee. Start a shared
+        // collaboration through the native delegate before promoting it.
+        step = { name: 'bot_delegate', args: { targetBotId: 'sg-alpha', title: 'Review proposal', task: 'SG_MODEL_TASK_NOT_AUTHORIZED' } };
+      } else if (input.includes('SG_COMPLEX') && this.promotion && results.length === 1) {
         this.directWork = await this.ctx.dshBots.supergroup.forSession({ sessionId: agent.id, messageId: message.data.id });
         assert.ok(this.directWork?.work && !this.directWork.group && this.directWork.work.collaboration.requests === 2,
           'a real direct exchange precedes the group in the same human task');
@@ -114,7 +116,9 @@ export function apply(ctx, config) {
           model: { provider: 'dp-b6b', model: 'fixture' }, memory: { enabled: true, injectLimit: 20 } });
         await ctx.dshBots.memoryFor(id).save({ content: `SG_PRIVATE_MEMORY_CANARY_${id}`, pinned: true });
       }
-      const opened = await ctx.dshBots.openConversation('sg-owner'); adapter.mainId = opened.sessionId;
+      const owner = await ctx.dshBots.get('sg-owner');
+      const opened = await ctx.dshBots.openConversationExact({ botId: owner.id, botCreatedAt: owner.createdAt });
+      adapter.mainId = opened.sessionId;
       const main = ctx.agents.get(adapter.mainId); assert.ok(main);
       const groups = ctx.get('dshBotGroups'); assert.ok(groups);
       if (config.phase === 'crash') adapter.onGamma = async gamma => {
@@ -139,7 +143,8 @@ export function apply(ctx, config) {
       assert.ok(main.session.snapshotEvents().some(event => event.type === 'tool/result' && JSON.stringify(event.data).includes('SG_EXPERT_RESULT')),
         'Checked expert result must return through original native tool result');
       assert.equal(view.work.originSessionId, main.id);
-      assert.equal(view.group.group.cwd, main.session.header.cwd);
+      assert.notEqual(view.group.group.cwd, main.session.header.cwd);
+      assert.equal(resolve(view.group.group.cwd, '..'), resolve(ctx.dshBots.config.dataDir, 'groups'));
       assert.ok(adapter.peerSent && adapter.invited);
       assert.ok(adapter.calls.filter(call => call.sessionId !== main.id).every(call => !call.privateParentSeen));
       assert.ok(adapter.calls.some(call => call.sessionId === main.id && call.privateMemorySeen), 'the memory canary really entered the main context');
@@ -200,7 +205,7 @@ export function apply(ctx, config) {
       await wait(() => adapter.stopGates.length > 0);
       const stopInput = main.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
       const inflight = await service.forSession({ sessionId: main.id, messageId: stopInput.data.id });
-      assert.ok(inflight?.group && inflight.group.deliveries.some(row => row.state === 'running'), 'a real group worker is in flight before stop');
+      assert.ok(inflight?.group?.deliveries.some(row => row.state === 'running'), 'a real group worker is in flight before stop');
       try { await service.cancel(inflight.work.id, inflight.work.revision); }
       catch (error) {
         if (error?.code !== 'dsh-bot/conflict') throw error;

@@ -1,3 +1,4 @@
+import { build } from 'esbuild';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
@@ -10,6 +11,14 @@ const { version } = JSON.parse(await readFile(new URL('package.json', root)));
 const entry = await readFile(new URL('index.js', lib), 'utf8');
 assert.ok(entry.includes(`VERSION = '${version}'`), 'Bootstrap/manifest version mismatch');
 assert.ok((await readFile(new URL('shared/version.js', lib), 'utf8')).includes(`'${version}'`));
+// Bundle the SDK wire only; never resolve a transitive dependency from a user profile.
+const transport = resolve(libPath, 'host/external-dispatch/wire.js');
+const license = await readFile(new URL('../node_modules/@deepseek-ai/dsh-sdk-protocol/LICENSE', import.meta.url), 'utf8');
+const bundled = await build({ entryPoints: [transport], bundle: true, platform: 'node', format: 'esm',
+  write: false, metafile: true, banner: { js: `/*!\n${license}\n*/` } });
+for (const out of Object.values(bundled.metafile.outputs))
+  assert.ok(out.imports.every(dep => dep.path.startsWith('node:')), 'unexpected SDK runtime dependency');
+await writeFile(transport, bundled.outputFiles[0].contents);
 const files = {};
 async function visit(dir) {
   for (const item of await readdir(dir, { withFileTypes: true })) {

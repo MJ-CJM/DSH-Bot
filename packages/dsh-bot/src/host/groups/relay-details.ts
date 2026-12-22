@@ -26,11 +26,12 @@ function receiptScope(state: GroupState, request: Extract<RelayDetailsRequest, {
       ref?.messageId !== request.nativeId || ref.sessionId !== request.sessionId || (incoming ? e.toSessionId : e.fromSessionId) !== request.sessionId ||
       state.registry.mainSessions?.boundSessionId(viewer.botId, viewer.botCreatedAt) !== request.sessionId) return unavailable();
   const groups = Array.from(state.table('groups').entries(), ([, g]) => g).filter(g => g.rootSessionId === e.origin.sessionId);
-  if (groups.length !== 1) return unavailable();
-  const group = state.record(groupKey(groups[0]!));
+  if (groups.length !== 1 || !groups[0]) return unavailable();
+  const group = state.record(groupKey(groups[0]));
   const matches = state.turns(group).filter(t => t.inputMessageId === e.origin.userMessageId && t.operationId === ex.operationId && relayWorkId(t) === ex.workId);
-  if (matches.length !== 1) return unavailable();
-  const turn = matches[0]!, guest = turn.guestQuestion, via = guest?.via;
+  const [turn] = matches;
+  if (!turn || matches.length !== 1) return unavailable();
+  const guest = turn.guestQuestion, via = guest?.via;
   if (!guest || !via || !sameBot(e.origin.bot, via.bot) ||
       !sameBot(e.from, ex.phase === 'request' ? via.bot : guest.bot) ||
       !sameBot(e.to, ex.phase === 'request' ? guest.bot : via.bot)) return unavailable();
@@ -63,7 +64,7 @@ function reportPart(state: GroupState, turn: GroupTurn, member: GroupDelivery | 
     const e = row.envelope;
     if (!e || row.id !== id || row.state !== 'delivered' || e.outlet !== 'group-result' || !sameBot(e.binding.bot, member.bot) ||
         (row.grantUse && flow.kernel.domain.table('ops').get(id)?.grantUse !== row.grantUse) ||
-        e.binding.invocation !== member.childSessionId + '/' + member.id + ':result' ||
+        e.binding.invocation !== `${member.childSessionId}/${member.id}:result` ||
         e.binding.target.kind !== 'group' || e.binding.target.groupId !== turn.group.groupId ||
         e.binding.target.groupCreatedAt !== turn.group.groupCreatedAt) continue;
     const message = JSON.parse(e.content) as UserMessage, source = message.source;
@@ -94,7 +95,7 @@ export async function readRelayDetails(state: GroupState, raw: RelayDetailsReque
   await Promise.all([state.bot(initial.bot), state.bot(initial.via.bot)]);
   signal?.throwIfAborted(); state.check();
   const { group, turn, viewer, phase } = scope();
-  const first = need(state.table('deliveries').get(turn.id + ':0')), member = state.table('deliveries').get(turn.id + ':1');
+  const first = need(state.table('deliveries').get(`${turn.id}:0`)), member = state.table('deliveries').get(`${turn.id}:1`);
   const guest = need(turn.guestQuestion), via = assertRelayHistory(state, group, turn, first, member);
   const flow = need(outlets(state.registry)), groupTarget = audience(state, group);
   flow.kernel.assertReadable(); flow.kernel.assertOwnership();
@@ -102,7 +103,7 @@ export async function readRelayDetails(state: GroupState, raw: RelayDetailsReque
   const inputId = need(turn.inputFlowId), input = flow.get(inputId), e = need(input.envelope);
   flow.checker.checkGroupCopies([inputId], groupTarget);
   if (input.id !== inputId || e.outlet !== 'group-input' ||
-      e.binding.invocation !== need(turn.inputFlowSessionId) + '/' + turn.id) return unavailable();
+      e.binding.invocation !== `${need(turn.inputFlowSessionId)}/${turn.id}`) return unavailable();
   const message = JSON.parse(e.content) as UserMessage;
   const origin = message.source as { kind: string; turnId?: string; group?: GroupTurn['group'] };
   if (message.id !== turn.inputMessageId || origin.kind !== 'user' || origin.turnId !== turn.id ||

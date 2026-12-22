@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { randomUUID } from 'node:crypto';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Context } from '@deepseek-ai/cordis';
@@ -77,7 +78,7 @@ async function setup() {
           const record = await alpha.save({ content: `Unrelated memory ${randomUUID()}` });
           const previews = new ForgetPreviews(memory.kernel, async () => ({ sessionIds, historyNodes: sessionIds.length,
             summaries: 0, copies: 0, pendingMessages: 0, conservative: true, rootInstructions: false, stamp: 1 }));
-          const runner = new ForgetRunner(memory.kernel, previews, { drain: async () => {}, history: async () => [],
+          const runner = new ForgetRunner(memory.kernel, previews, { drain: async () => {}, captureHeads: async () => [], history: async () => [],
             copies: async () => {}, verifyInventory: async () => [] });
           try {
             const preview = await previews.create({ memoryId: record.id, mode: 'version' });
@@ -97,9 +98,9 @@ describe('group recall through native tool dispatch and a durable memory domain'
   it('tracks only the verified publications of an unlabelled ordinary group and rechecks their exact reader', () => withSetup(async f => {
     const root = vi.fn(() => { throw new Error('Unknown session lineage'); });
     const checkGroupCopies = vi.fn();
-    Object.assign(f.registry.memoryOutlets!, { label: root, checker: { checkGroupCopies } });
+    Object.assign(required(f.registry.memoryOutlets), { label: root, checker: { checkGroupCopies } });
     f.validateRecall.mockImplementation(async (_bot, items, _signal, copies) => {
-      for (const it of items) for (const source of it.sources) copies?.set(recallSourceKey(source), 'copy-' + source.messageId);
+      for (const it of items) for (const source of it.sources) copies?.set(recallSourceKey(source), `copy-${source.messageId}`);
       return true;
     });
     expect(resultPage(await f.execute())).toEqual(page(item('one')));

@@ -55,8 +55,16 @@ it('displays the effective directory and the distinct original workspace, and pr
 it.each([
   ['/work/Project A/', 'Project A'],
   [String.raw`/work/back\slash`, String.raw`back\slash`],
-  [String.raw`C:\work\Project B` + '\\', 'Project B'],
+  [`${String.raw`C:\work\Project B`}\\`, 'Project B'],
   [String.raw`\\server\share\project`, 'project'],
+  ['/Users/tester/.dsh/dsh-bot/bots/architect/home', 'architect/home'],
+  ['/Users/tester/.DSH/DSH-Bot/Bots/architect/Home', 'architect/Home'],
+  ['/Users/tester/.dsh/dsh-bot/bots/bot-1234abcd5678ef901234/home', 'bot-1234abcd5678ef901234/home'],
+  [String.raw`C:\Users\tester\.dsh\dsh-bot\bots\coder\home`, 'coder/home'],
+  [String.raw`C:\Users\tester\.DSH\DSH-Bot\Bots\coder\Home`, 'coder/Home'],
+  ['/Users/tester/work/my-app/home', 'home'],
+  ['/Users/tester/.dsh/dsh-bot/groups/team-alpha-1234567890ab', 'team-alpha-1234567890ab'],
+  ['/Users/tester/.dsh/dsh-bot/bots', 'bots'],
   ['/', '/'],
   ['C:\\', 'C:\\'],
 ])('keeps the full path %s accessible while displaying %s in the toolbar', async (cwd, label) => {
@@ -78,6 +86,54 @@ it.each([
   expect(menu.textContent).not.toContain(en.ui['chat.originalWorkspace']);
 });
 
+it('filters managed internal workspaces of other Bots and groups from the directory switcher while keeping own original workspace', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const cwd = '/user/project';
+  const ownOriginal = '/Users/me/.dsh/dsh-bot/bots/alpha-bot/home';
+  const otherBotHome = '/Users/me/.dsh/dsh-bot/bots/beta-bot/home';
+  const otherBotDeep = '/Users/me/.dsh/dsh-bot/bots/beta-bot/home/nested/deep';
+  const otherGroupDir = '/Users/me/.dsh/dsh-bot/groups/team-1234567890ab';
+  const otherGroupDeep = '/tmp/custom-home/dsh-bot/groups/team-1234567890ab/nested/deep';
+  const internalStoragesDeep = '/Users/me/.dsh/storages/nested/deep';
+  const internalUpperDeep = '/Users/me/.DSH/credentials/sub';
+  const botFilesDeep = '/tmp/custom-home/dsh-bot/bot-files/alpha/sub/dir';
+  const sharedBots = '/Users/me/.dsh/dsh-bot/bots';
+  const userProject = '/Users/me/work/app';
+  const userRepoNamedDshBot = '/Users/me/work/DSH-Bot/packages/dsh-bot';
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  disposers.push(async () => { await act(async () => root.unmount()); container.remove(); });
+  await act(async () => root.render(<ConversationDirectoryPicker
+    cwd={cwd}
+    original={ownOriginal}
+    ownerWorkspace
+    workspaces={[
+      { workspaceId: 'own', path: ownOriginal },
+      { workspaceId: 'other-bot', path: otherBotHome },
+      { workspaceId: 'other-bot-deep', path: otherBotDeep },
+      { workspaceId: 'other-group', path: otherGroupDir },
+      { workspaceId: 'other-group-deep', path: otherGroupDeep },
+      { workspaceId: 'storages-deep', path: internalStoragesDeep },
+      { workspaceId: 'upper-dsh', path: internalUpperDeep },
+      { workspaceId: 'bot-files-deep', path: botFilesDeep },
+      { workspaceId: 'shared', path: sharedBots },
+      { workspaceId: 'user', path: userProject },
+      { workspaceId: 'user-dsh-bot-repo', path: userRepoNamedDshBot },
+    ]}
+    canPickDirectory={false}
+    onChoose={vi.fn()}
+    t={key => (en.ui as Record<string, string>)[key] ?? key}
+  />));
+  const trigger = container.querySelector('button');
+  assert.ok(trigger);
+  await act(async () => { trigger.click(); });
+  const menu = document.querySelector('[role="menu"]');
+  assert.ok(menu);
+  const items = [...menu.querySelectorAll('[role="menuitem"]')].map(el => el.textContent);
+  expect(items).toEqual([en.ui['chat.useCurrentDirectory'], ownOriginal, userProject, userRepoNamedDshBot]);
+});
+
 it('changes only the selected session and ignores a cancelled or superseded directory picker', async () => {
   const app = await mountClient(); disposers.push(app.dispose);
   const dock = app.core.entries('conversation.input.dock').map(row => row.options.id);
@@ -89,16 +145,19 @@ it('changes only the selected session and ignores a cancelled or superseded dire
   const remote = app.ctx.get('remote.dshBot.capabilities');
   assert.ok(remote, 'capabilities remote is mounted');
   const request = vi.spyOn(remote, 'request').mockResolvedValue({ ok: true, value: { kind: 'workingDirectory', sessionId: id, cwd: target } });
+  // The mounted work overview may poll its independent, read-only summary.
+  const operations = () => request.mock.calls.map(([input]) => input).filter(input =>
+    !input || typeof input !== 'object' || !('action' in input) || input.action !== 'dispatchSummary');
   const signal = new AbortController().signal;
   await actions.setDirectory(owner, id, previous, null, signal);
-  expect(request).not.toHaveBeenCalled();
+  expect(operations()).toEqual([]);
   let resolve!: (path: string) => void;
   app.pickDirectory.mockImplementationOnce(() => new Promise<string>(r => { resolve = r; }));
   const waiting = actions.setDirectory(owner, id, previous, null, signal);
   app.ctx.layout.beginNavigation(); resolve(target); await waiting;
-  expect(request).not.toHaveBeenCalled();
+  expect(operations()).toEqual([]);
   await actions.setDirectory(owner, id, previous, target, signal);
-  expect(request).toHaveBeenCalledExactlyOnceWith({ action: 'setWorkingDirectory', bot: owner, sessionId: id, expectedCwd: previous, path: target, allowWorkspaceWrite: true });
+  expect(operations()).toEqual([{ action: 'setWorkingDirectory', bot: owner, sessionId: id, expectedCwd: previous, path: target, allowWorkspaceWrite: true }]);
   expect((app.ctx.sessions as unknown as ISessions).refreshProjections).toHaveBeenCalledExactlyOnceWith(id);
   expect(app.createWorkspace).not.toHaveBeenCalled();
   expect(app.createSession).not.toHaveBeenCalled();

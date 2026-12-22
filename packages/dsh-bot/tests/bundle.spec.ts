@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import type {} from '@deepseek-ai/dsh-jobs';
 import { readFileSync, statSync } from 'node:fs';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -133,10 +134,10 @@ describe('built bundle contract', () => {
       requests.push(id);
       if (id === '@deepseek-ai/dsh-client-ui-primitives') return primitives;
       if (id === '@deepseek-ai/dsh-client-ui-input-trigger/client') return inputTrigger;
-      if (!['@deepseek-ai/cordis', 'react', 'react/jsx-runtime', 'zod'].includes(id)) throw new Error(`Unexpected platform import: ${id}`);
+      if (!['@deepseek-ai/cordis', 'react', 'react-dom', 'react/jsx-runtime', 'zod'].includes(id)) throw new Error(`Unexpected platform import: ${id}`);
       return require(id);
     });
-    expect([...new Set(requests)].sort()).toEqual(['@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-input-trigger/client', '@deepseek-ai/dsh-client-ui-primitives', 'react', 'react/jsx-runtime', 'zod']);
+    expect([...new Set(requests)].sort()).toEqual(['@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-input-trigger/client', '@deepseek-ai/dsh-client-ui-primitives', 'react', 'react-dom', 'react/jsx-runtime', 'zod']);
     expect(plugin?.inject).toEqual(['slots', 'locale', 'remote', 'uiWorkspace', 'workspaces', 'sessions', 'layout']);
     expect(typeof plugin?.apply).toBe('function');
   });
@@ -181,11 +182,11 @@ describe('built bundle contract', () => {
     // Brand artwork uses the approved repository asset's fixed colors. UI
     // styles still use theme tokens; no other source may introduce literals.
     const asset = readFileSync(fileURLToPath(new URL('../assets/logo.svg', import.meta.url)), 'utf8');
-    const palette = new Set([...asset.matchAll(/fill="(#[\da-f]{6})"/gi)].map(match => match[1]!.toLowerCase()));
+    const palette = new Set([...asset.matchAll(/fill="(#[\da-f]{6})"/gi)].map(match => required(match[1]).toLowerCase()));
     const map = new SourceMap(payload);
     for (const match of source.matchAll(/#[\da-f]{6}\b/gi)) {
       const prefix = source.slice(0, match.index), lines = prefix.split('\n');
-      const entry = map.findEntry(lines.length - 1, lines.at(-1)!.length);
+      const entry = map.findEntry(lines.length - 1, required(lines.at(-1)).length);
       expect('originalSource' in entry && entry.originalSource).toMatch(/src\/client\/components\/BrandMark\.tsx$/);
       expect(palette.has(match[0].toLowerCase())).toBe(true);
     }
@@ -209,18 +210,21 @@ describe('built bundle contract', () => {
       expect(Object.keys(dictionary).sort()).toEqual([
         'bot_context.notAttached',
         'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.approvalOff', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.guidance', 'bot_delegate.scopedGuidance', 'bot_delegate.selfGuidance',
+        'bot_dispatch_agent.description', 'bot_dispatch_agent.project',
         'bot_follow_up.approval', 'bot_follow_up.description', 'bot_follow_up.guidance',
         'bot_group_recall.description', 'bot_group_recall.guidance',
-        'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.delete',
+        'bot_harmony_verify.action', 'bot_harmony_verify.description', 'bot_harmony_verify.leader', 'bot_harmony_verify.workerWorkspace',
+        'bot_manage.approval.combined', 'bot_manage.approval.create', 'bot_manage.approval.defaultCwdPreview', 'bot_manage.approval.delete',
         'bot_manage.approval.deleteMemories', 'bot_manage.approval.keepMemories', 'bot_manage.approval.personaPreview',
         'bot_manage.approval.selfDelete', 'bot_manage.approval.selfUpdate', 'bot_manage.approval.update',
-        'bot_memory.confirm.approval', 'bot_message.answersNotSent', 'bot_message.approval', 'bot_message.approvalOffNotice', 'bot_message.approvalOffReply', 'bot_message.approvalOffSend', 'bot_message.description', 'bot_message.dispatchScope', 'bot_message.exchangeClosed', 'bot_message.exchangeTimedOut', 'bot_message.failedError', 'bot_message.failedModel', 'bot_message.failedStopped', 'bot_message.fullAccessDispatchGuidance', 'bot_message.fullAccessGuidance', 'bot_message.interruptWarning', 'bot_message.peerGuidance', 'bot_message.queryProgress', 'bot_message.queryResult',
-        'bot_message.recall.ambiguous', 'bot_message.recall.closed', 'bot_message.recall.failed', 'bot_message.recall.missing', 'bot_message.recall.pending', 'bot_message.recall.unknown', 'bot_message.scopedFailed', 'bot_message.scopedGuidance', 'bot_message.scopedNotSent', 'bot_message.scopedStatusUnavailable', 'bot_message.tooLarge', 'bot_notify.approval', 'bot_notify.description',
+        'bot_memory.confirm.approval', 'bot_message.answersNotSent', 'bot_message.approval', 'bot_message.approvalOffNotice', 'bot_message.approvalOffReply', 'bot_message.approvalOffSend', 'bot_message.description', 'bot_message.dispatchScope', 'bot_message.engineFailed', 'bot_message.engineReview', 'bot_message.engineScope', 'bot_message.exchangeClosed', 'bot_message.exchangeTimedOut', 'bot_message.failedError', 'bot_message.failedModel', 'bot_message.failedStopped', 'bot_message.fullAccessDispatchGuidance', 'bot_message.fullAccessGuidance', 'bot_message.interruptWarning', 'bot_message.peerGuidance', 'bot_message.progressEvidence', 'bot_message.progressReceipt', 'bot_message.queryProgress', 'bot_message.queryResult',
+        'bot_message.recall.ambiguous', 'bot_message.recall.closed', 'bot_message.recall.failed', 'bot_message.recall.missing', 'bot_message.recall.pending', 'bot_message.recall.unknown', 'bot_message.reportReceipt', 'bot_message.reportScope', 'bot_message.requestReport', 'bot_message.scopedFailed', 'bot_message.scopedGuidance', 'bot_message.scopedNotSent', 'bot_message.scopedStatusUnavailable', 'bot_message.tooLarge', 'bot_notify.approval', 'bot_notify.description',
         'bot_supergroup.collaborationGuidance', 'bot_supergroup.collaborationRevoked', 'bot_supergroup.description', 'bot_supergroup.identity', 'bot_supergroup.instructions',
         'bot_supergroup.messageDraftInstructions', 'bot_supergroup.messageEmptyReply', 'bot_supergroup.messageFailed', 'bot_supergroup.messageNotified', 'bot_supergroup.messageReceiverInstructions',
         'bot_supergroup.scope', 'bot_supergroup.taskQuestion', 'bot_supergroup.textToolBoundary', 'bot_supergroup.unadmittedInput',
-        'dataFlow.export.approval', 'dataFlow.message.approval', 'group_message.approvalGuidance', 'group_message.description', 'group_message.expertGuidance', 'list_agents.scopedGuidance', 'schedule.guidance', 'subagent.callerGuidance', 'subagent.rootGuidance', 'subagent.workspaceGuidance', 'workspace.grantGuidance',
-      ]);
+        'dataFlow.delegate.approval', 'dataFlow.export.approval', 'dataFlow.message.approval', 'group_message.approvalGuidance', 'group_message.description', 'group_message.expertGuidance', 'group_message.leader', 'group_message.plan', 'group_message.planHeld', 'group_message.planRejected', 'group_message.record', 'list_agents.scopedGuidance', 'schedule.guidance', 'subagent.callerGuidance', 'subagent.rootGuidance', 'subagent.workspaceGuidance', 'workspace.grantGuidance',
+        'bot_supergroup.assignmentDraft', 'bot_supergroup.assignmentWorker', 'bot_supergroup.assignmentWorkspace', 'bot_supergroup.dispatchMaterialUnapproved', 'bot_supergroup.dispatchMemberUnavailable', 'bot_supergroup.dispatchRecipientUnconfirmed', 'bot_supergroup.dispatchTaskUnconfirmed', 'bot_supergroup.leaderDispatchInstructions', 'bot_supergroup.leaderWorkspace', 'bot_supergroup.retainedHistoryToolRestriction', 'bot_supergroup.teamGoalUnconfirmed', 'bot_supergroup.workspaceToolBoundary',
+      ].sort());
       for (const value of Object.values(dictionary)) expect(value.trim()).not.toBe('');
     }
     for (const key of Object.keys(en.tools) as Array<keyof typeof en.tools>) {
@@ -334,12 +338,12 @@ describe('built bundle contract', () => {
       const fork = ctx.plugin(plugin);
       await fork.await();
       expect(fork.state).toBe(2);
-      expect(assembly?.events.entries().map(d => d.kind).sort() ?? []).toEqual(mode === 'native' ? ['dsh-bot-group', 'dsh-bot-message', 'dsh-bot-onboarding-notice', 'supergroup-work'] : []);
+      expect(assembly?.events.entries().map(d => d.kind).sort() ?? []).toEqual(mode === 'native' ? ['bot-codex-dispatch', 'bot-work-status', 'dsh-bot-group', 'dsh-bot-main-turn', 'dsh-bot-message', 'dsh-bot-onboarding-notice', 'supergroup-work'] : []);
       const resources = [...(mode === 'missing-slot' ? [] : ['conversation.chat.turnTail']), ...(mode === 'native' ?
-        ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
+        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         // The group composer's '/' menu drops its cached native command catalog on change.
-        []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity',
-        'conversation.input.left:dsh-bot-conversation-workspace', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
+        []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity', 'conversation.input.dock:dsh-bot-main-engine-route',
+        'conversation.input.left:dsh-bot-conversation-workspace', 'conversation.input.left:dsh-bot-main-engine', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
         'plugins.bundle.config:dsh-botgroup',
         'remote.automation', 'remote.capabilities', 'remote.collaboration', 'remote.dshBot', 'remote.groups', 'remote.messaging', 'remote.p34', 'remote.permission', 'remote.proactive', 'remote.schedule', 'remote.subagents', 'remote.supergroup',
         'remote.town', 'remote.workspace', 'schedule.changed', 'shell.overlay',
@@ -354,7 +358,7 @@ describe('built bundle contract', () => {
         'dshBot.collaboration/board', 'dshBot.collaboration/createTask', 'dshBot.collaboration/ensure', 'dshBot.collaboration/updateTask',
         'dshBot.connectors/applyIdle', 'dshBot.connectors/catalog', 'dshBot.connectors/importLegacy', 'dshBot.connectors/saveAssignment',
           'dshBot.connectors/saveDefinition',
-        'dshBot.groups/setConcurrency', 'dshBot.groups/setWorkingDirectory',
+        'dshBot.groups/inspectEngine', 'dshBot.groups/revokeEngineAccess', 'dshBot.groups/setEngineAccess', 'dshBot.groups/setConcurrency', 'dshBot.groups/setReplyMode', 'dshBot.groups/setWorkingDirectory', 'dshBot.groups/taskDetails', 'dshBot.groups/adjustTask',
         'dshBot.groups/getExportApprovalSettings', 'dshBot.groups/setExportApproval',
         'dshBot.groups/getRelayDetails', 'dshBot.groups/reviewExport', 'dshBot.groups/decideExport', 'dshBot.groups/discardExport', 'dshBot.groups/closeStaleExports', 'dshBot.groups/revokeExport', 'dshBot.groups/revokeRelayApproval', 'dshBot.groups/teamList', 'dshBot.groups/teamCapture', 'dshBot.groups/teamSave', 'dshBot.groups/teamRemove', 'dshBot.groups/teamPreview', 'dshBot.groups/teamApply', 'dshBot.groups/teamApplyMembers', 'dshBot.groups/editMembers', 'dshBot.groups/getMemberEditResult',
         'dshBot.groups/archive', 'dshBot.groups/cancel', 'dshBot.groups/continueTurn', 'dshBot.groups/create', 'dshBot.groups/deleteGroup', 'dshBot.groups/edit', 'dshBot.groups/list', 'dshBot.groups/markRead',
@@ -372,7 +376,7 @@ describe('built bundle contract', () => {
           'dshBot.proactive/pause', 'dshBot.proactive/revokeSource',
           'dshBot.proactive/adjustSuggestion','dshBot.proactive/botSuggestions','dshBot.proactive/responsibilities','dshBot.proactive/changeResponsibility','dshBot.proactive/workHistory','dshBot.proactive/workspaceReview','dshBot.proactive/feedbackOverview','dshBot.proactive/feedbackContexts','dshBot.proactive/feedbackWorkflow','dshBot.proactive/feedbackCandidate','dshBot.proactive/feedbackHistory','dshBot.proactive/forgetSource',
         'dshBot/catalogInfo', 'dshBot/create', 'dshBot/createForChat', 'dshBot/startOnboarding', 'dshBot/retryOnboarding', 'dshBot/onboardingStatus', 'dshBot/delete', 'dshBot/duplicate', 'dshBot/ensureBotsWorkspace', 'dshBot/ensureHome', 'dshBot/get',
-          'dshBot/installBuiltin', 'dshBot/teamUsage', 'dshBot/list', 'dshBot/openConversation', 'dshBot/openConversationExact', 'dshBot/resolveWorkspaceBlank', 'dshBot/status', 'dshBot/update', 'dshBot/dismissUnsavedRole', 'dshBot/watch',
+          'dshBot/installBuiltin', 'dshBot/teamUsage', 'dshBot/workStatus', 'dshBot/list', 'dshBot/openConversation', 'dshBot/openConversationExact', 'dshBot/resolveWorkspaceBlank', 'dshBot/status', 'dshBot/update', 'dshBot/dismissUnsavedRole', 'dshBot/watch',
         'schedule/catalog', 'schedule/delete', 'schedule/history', 'schedule/list', 'schedule/update',
         'dshBot.memory/previewForget', 'dshBot.memory/chooseForget', 'dshBot.memory/cleanupStatuses',
         'dshBot.memory/retryCleanup', 'dshBot.memory/rootInstructions',
@@ -392,13 +396,13 @@ describe('built bundle contract', () => {
       expect(assembly?.events.entries() ?? []).toEqual([]);
       // Failed optional renderer registration must also roll back its slot.
       const rolledBack = mode === 'registration-failure' ?
-        ['conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
-        mode === 'missing-registry' ? ['conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
+        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
+        mode === 'missing-registry' ? ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
       expect(releases.sort()).toEqual([...resources, ...rolledBack,
-        // Execution, unavailable Bot mains and other Bot conversations (#92 one entry) have separate scoped composers.
-        'conversation.composer', 'conversation.composer', 'conversation.composer',
-        // Bot badge, first-chat guidance and group badge each own a header slot.
-        'conversation.session.header.utilities', 'conversation.session.header.utilities',
+        // The unified engine adds a scoped input alongside execution, unavailable mains and existing Bot composers.
+        'conversation.composer', 'conversation.composer', 'conversation.composer', 'conversation.composer',
+        // Bot badge, first-chat guidance, previous Codex history and group badge own header slots.
+        'conversation.session.header.utilities', 'conversation.session.header.utilities', 'conversation.session.header.utilities',
         'sidebar.session.row.leading', 'sidebar.session.row.hover'].sort());
     } finally {
       await ctx.fiber.dispose();

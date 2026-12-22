@@ -50,7 +50,7 @@ it.each([false, true])('reopens only the delivered relay parts for their approve
     const receipt = (phase: 'request' | 'reply', incoming: boolean) => {
       const id = scopedMessageId(workId, turn.operationId, phase);
       const from = phase === 'request' ? sender : guest, to = phase === 'request' ? guest : sender;
-      const native = { sessionId: to.botId, messageId: phase + '-in' }, outgoing = { sessionId: from.botId, messageId: phase + '-out' };
+      const native = { sessionId: to.botId, messageId: `${phase}-in` }, outgoing = { sessionId: from.botId, messageId: `${phase}-out` };
       receipts.set(id, { delivery: 'delivered', execution: { workId, operationId: turn.operationId, phase },
         envelope: { id, content: groupRelayMarker(phase), from, to, origin: { bot: sender, sessionId: 'root', userMessageId: input.id }, fromSessionId: from.botId, toSessionId: to.botId },
         nativeRef: native, outgoingRef: outgoing });
@@ -79,8 +79,8 @@ it.each([false, true])('reopens only the delivered relay parts for their approve
     async function publish(d: GroupDelivery, text: string) {
       const source = { kind: 'dsh-bot-group', group: key, turnId: turn.id, replyTo: input.id, causeId: turn.id,
         memberId: d.memberId, stopReason: 'completed', speaker: { bot: d.bot }, ...(d === first ? { guestReply: true } : { relayReply: true }) };
-      const draft = x.flow.draft('group-result', d.bot, need(d.childSessionId), d.id + ':result',
-        d === first ? { kind: 'bot', bot: sender } : target, JSON.stringify({ id: d.id + '-output', source, content: [{ type: 'text', text }] }));
+      const draft = x.flow.draft('group-result', d.bot, need(d.childSessionId), `${d.id}:result`,
+        d === first ? { kind: 'bot', bot: sender } : target, JSON.stringify({ id: `${d.id}-output`, source, content: [{ type: 'text', text }] }));
       d.state = 'running';
       state.workers.set(need(d.childSessionId), { turnId: turn.id, deliveryId: d.id, childId: need(d.childSessionId),
         rootId: group.rootSessionId, presetId: d.bot.botId, guestQuestion: true, audience: target.members });
@@ -104,7 +104,7 @@ it.each([false, true])('reopens only the delivered relay parts for their approve
     member.acceptedAt = 3;
     await x.flow.inherit(child.childId, need(x.flow.get(id).envelope).label);
     await publish(member, 'PUBLISHED REPORT');
-    member.outputMessageId = member.id + '-output'; member.outputSeq = 4;
+    member.outputMessageId = `${member.id}-output`; member.outputSeq = 4;
     state.roots.clear();
     await x.reopen();
     Object.assign(state.registry, x.registry());

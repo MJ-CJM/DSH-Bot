@@ -1,3 +1,5 @@
+import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
+import { ownsHarmonyTool } from '../extensions/harmony/harmony-tool.js';
 import { nativeRegistry, workspaceRoot, type RootService } from './workspace-root-registry.js';
 import { registeredTool } from './tool-definition.js';
 import { requiresScopedExchange } from '../memory/exchange-lease.js';
@@ -17,8 +19,8 @@ import { getBotBinding } from './agent-binding.js';
 import { ownsNativeTool } from './native-policy.js';
 import { WORKSPACE_CHILD_FIELDS } from './native-tools.js';
 
-export const localBotTools = new Set(['bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
-  'bot_message', 'bot_delegate', 'bot_notify', 'bot_follow_up', 'bot_group_recall', 'bot_supergroup']);
+export const localBotTools = new Set(['bot_task_status', 'bot_knowledge_check', 'bot_memory_save', 'bot_memory_search', 'bot_memory_list', 'bot_memory_forget',
+  'bot_dispatch_agent', 'bot_message', 'bot_delegate', 'bot_notify', 'bot_follow_up', 'bot_group_recall', 'bot_supergroup']);
 
 function catalogFilter(agent: Agent, registry: DshBotRegistry, owner = getBotBinding(agent)) {
   const denied = owner && registry.botSnapshot?.(owner.botId, owner.botCreatedAt)?.tools.deny;
@@ -26,9 +28,10 @@ function catalogFilter(agent: Agent, registry: DshBotRegistry, owner = getBotBin
   const memory = registry.memoryAdmission?.toolFilterDuringCleanup?.(agent);
   return (name: string) => {
     if (!owner || denied?.includes(name) || memory && !memory(name) || !registeredTool(agent, name)) return false;
+    if (name === 'bot_dispatch_agent') return ownsWorkerCapability(agent, name);
     if (scoped && name === 'bot_delegate' && !registry.config.supergroup.enabled) return false;
     if (name === 'subagent') return ownsNativeTool(agent, name) && registry.memoryAdmission?.offersWorkspaceSubagent?.(agent) === true;
-    return localBotTools.has(name) || isOwnedGroupTool(agent, name) || ownsNativeTool(agent, name) || !!connectorDestination(agent, name);
+    return localBotTools.has(name) || ownsHarmonyTool(agent, name) || isOwnedGroupTool(agent, name) || ownsNativeTool(agent, name) || !!connectorDestination(agent, name);
   };
 }
 

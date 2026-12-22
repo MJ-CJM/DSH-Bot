@@ -6,7 +6,6 @@ import type { FollowUpGroupAbandonRequest, FollowUpGroupChoiceRequest, FollowUpG
 import type {
 	FollowUpAction, FollowUpGroupWatchProposal, FollowUpIngest, FollowUpPageRequest, FollowUpPolicyChange, FollowUpWatchCreate, FollowUpWatchUpdate, Subject,
 } from "../../shared/proactive/follow-up.js";
-import { SessionId } from "@deepseek-ai/dsh-session";
 import { judgeMethodAnswer } from "./method-evaluation.js";
 import type { FeedbackCandidate } from "../../shared/proactive/feedback.js";
 import type { MethodRunReceipt } from "../../shared/proactive/method-evaluation.js";

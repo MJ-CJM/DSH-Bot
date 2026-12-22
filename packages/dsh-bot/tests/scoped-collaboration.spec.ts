@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { expect, test, vi } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -14,6 +15,7 @@ import { ScopedCollaboration, getScopedCollaborationBinding, protectScopedCollab
   isScopedCollaborationInput, type CollaborationScope } from '../src/host/supergroup/collaboration.js';
 import { registerDelegateTool } from '../src/host/delegate/tool.js';
 import { registerWorkerCapability } from '../src/host/groups/worker-capabilities.js';
+import { SUPERGROUP_MEMBER_LIMIT } from '../src/shared/group-limits.js';
 
 function fixture() {
   const controller = new AbortController();
@@ -57,7 +59,7 @@ function fixture() {
   const service = new ScopedCollaboration(ctx, registry, hooks);
   Object.assign(childContext, { get: (name: string) => name === 'dshBotCollaboration' ? service : undefined });
   return { service, hooks, scope, controller, owner, registry, provider, ctx, startActivation, dispose, listeners,
-    projectScoped, finishScoped, child: () => child!, binding: () => bindingDuringStart, toolGuard: () => toolGuard! };
+    projectScoped, finishScoped, child: () => required(child), binding: () => bindingDuringStart, toolGuard: () => required(toolGuard) };
 }
 
 test('draft and reply children consume the reserved task without forwarding a native directory change', async () => {
@@ -89,7 +91,7 @@ test('draft and reply children consume the reserved task without forwarding a na
 });
 
 test('draft and reply accept only the exact native relay from the reserved parent', async () => {
-  const f = fixture(), initial = f.startActivation.getMockImplementation()!;
+  const f = fixture(), initial = required(f.startActivation.getMockImplementation());
   Object.assign(f.provider, { continuable: true, prepareContinuable: undefined });
   const parent = SessionId(f.owner.session.id);
   const subagents = { namesOf: (sender: Agent) => ({ self: sender === f.owner ? 'lead/helper' : 'other' }) };
@@ -101,7 +103,7 @@ test('draft and reply accept only the exact native relay from the reserved paren
     const source = { kind: 'agent-message', form: 'relay', senderSessionId: parent } as const;
     const content = [{ type: 'text' as const, text: 'Agent lead/helper sent a message: ' }, ...prompt];
     const task = createUserMessage({ source, content });
-    const submit = (input: UserMessage) => f.listeners.get('agent/pre-step')!({ messages: [input] },
+    const submit = (input: UserMessage) => required(f.listeners.get('agent/pre-step'))({ messages: [input] },
       async () => ({ kind: 'enter', messages: [input] }));
     for (const invalid of [
       { ...task, source: { ...source, senderSessionId: SessionId('unrelated') } },
@@ -133,7 +135,7 @@ test('automatic execution uses exact Host input, not caller private arguments, a
   const prepared = await f.service.prepare(f.owner, 'beta', 'call-1', args, f.controller.signal);
   const result = await f.service.execute(prepared, args, f.controller.signal);
   expect(result).toMatchObject({ workId: 'work', operationId: 'operation', status: 'completed', result: 'Checked clean answer' });
-  const draft = f.startActivation.mock.calls[0]![0], spec = f.startActivation.mock.calls[1]![0];
+  const draft = required(f.startActivation.mock.calls[0])[0], spec = required(f.startActivation.mock.calls[1])[0];
   expect(draft).toMatchObject({ request: { agentPreset: 'bot-alpha' } });
   expect(JSON.parse((draft.request.prompt[0] as { text: string }).text)).toMatchObject({
     kind: 'dsh-bot-message-draft', userTask: f.scope.text, sender: { id: 'alpha' }, recipient: { id: 'beta' } });
@@ -196,7 +198,7 @@ test('scope rejection after the work receipt records a blocked operation instead
 
 test('a checked child cannot write a prepared operation for an ancestor route', async () => {
   const f = fixture();
-  const initial = f.startActivation.getMockImplementation()!;
+  const initial = required(f.startActivation.getMockImplementation());
   f.startActivation.mockImplementation(async spec => {
     const activation = await initial(spec);
     if (getScopedCollaborationBinding(f.child())?.phase === 'draft') return activation;
@@ -233,7 +235,7 @@ test('task member budget limits expert chain depth without changing the ordinary
   const f = fixture();
   f.registry.config.supergroup.maxMembers = 2;
   f.scope.readers = [...f.scope.readers, { botId: 'gamma', botCreatedAt: 1 }];
-  const initial = f.startActivation.getMockImplementation()!;
+  const initial = required(f.startActivation.getMockImplementation());
   f.startActivation.mockImplementation(async spec => {
     const activation = await initial(spec);
     if (getScopedCollaborationBinding(f.child())?.phase === 'draft') return activation;
@@ -249,13 +251,14 @@ test('task member budget limits expert chain depth without changing the ordinary
   await f.service.close();
 });
 
-test('a retained legacy member setting cannot advertise native collaboration depth beyond six participants', async () => {
+test('a retained legacy member setting cannot advertise native collaboration depth beyond the roster ceiling', async () => {
   const f = fixture();
   try {
     f.registry.config.supergroup.maxMembers = 16;
-    f.scope.readers = ['alpha', 'beta', 'gamma', 'delta', 'epsilon', 'zeta', 'eta'].map(botId => ({ botId, botCreatedAt: botId === 'beta' ? 2 : 1 }));
+    const readers = ['alpha', 'beta', ...Array.from({ length: SUPERGROUP_MEMBER_LIMIT - 1 }, (_, index) => `extra-${index}`)];
+    f.scope.readers = readers.map(botId => ({ botId, botCreatedAt: botId === 'beta' ? 2 : 1 }));
     const prepared = await f.service.prepare(f.owner, 'beta', 'legacy-depth', {}, f.controller.signal);
-    expect(prepared.maxDepth).toBe(5);
+    expect(prepared.maxDepth).toBe(SUPERGROUP_MEMBER_LIMIT - 1);
     expect(f.registry.config.supergroup.maxMembers).toBe(16);
     expect(f.registry.config.groupMaxDepth).toBe(1);
   } finally { await f.service.close(); }
@@ -278,7 +281,7 @@ test('an independently approved ask cannot send a scoped child through legacy de
     let nestedOutcome: Awaited<ReturnType<Context['tools']['execute']>> | undefined;
     let childAgent: Agent | undefined;
     const startActivation = vi.fn(async (spec: SubagentActivationSpec) => {
-      const id = spec.childId!;
+      const id = required(spec.childId);
       const session = Session.create(id, undefined, { version: 4, id, createdAt: Date.now(), isSeeded: false,
         parentSession: spec.request.parent.session.id, agentPreset: spec.request.agentPreset, origin: 'subagent', delegationDepth: 1 });
       const value = { id, session, ctx: ownerContext };
@@ -310,7 +313,7 @@ test('an independently approved ask cannot send a scoped child through legacy de
     const prepared = await service.prepare(f.owner, 'beta', 'outer', {}, f.controller.signal);
     await service.execute(prepared, {}, f.controller.signal);
     expect(approvals).toHaveBeenCalledOnce();
-    expect(childAgent!.session.snapshotEvents().some(event => event.type === 'approval/decided' && event.data.outcome === 'allowed-once')).toBe(true);
+    expect(required(childAgent).session.snapshotEvents().some(event => event.type === 'approval/decided' && event.data.outcome === 'allowed-once')).toBe(true);
     expect(nestedOutcome?.isError).toBe(true);
     expect(JSON.stringify(nestedOutcome)).toContain('only checked Bot collaboration');
     expect(startActivation).toHaveBeenCalledTimes(2);
@@ -341,7 +344,7 @@ test('three separate works can ask each other through serialized acceptance with
   const keys = ids.map((botId, index) => ({ botId, botCreatedAt: index + 1 }));
   const roots = ids.map((id, index) => {
     const agent = { session: { id: `main-${id}`, header: {} } } as Agent;
-    bindings.set(agent, keys[index]!);
+    bindings.set(agent, required(keys[index]));
     return agent;
   });
   const targetTails = new Map<string, Promise<unknown>>();
@@ -359,13 +362,13 @@ test('three separate works can ask each other through serialized acceptance with
   const firstAccepted = new Promise<void>(accept => { releaseFirst = accept; });
   const startActivation = async (spec: SubagentActivationSpec) => {
     starts++;
-    const targetId = spec.request.agentPreset!.slice(4), key = keys[ids.indexOf(targetId)]!;
+    const targetId = required(spec.request.agentPreset).slice(4), key = required(keys[ids.indexOf(targetId)]);
     const parentDepth = spec.request.parent.session.header.delegationDepth ?? 0;
     expect(spec.request.maxDepth).toBe(2);
-    expect(parentDepth + 1).toBeLessThanOrEqual(spec.request.maxDepth!);
+    expect(parentDepth + 1).toBeLessThanOrEqual(required(spec.request.maxDepth));
     const childContext = { effect: (setup: () => () => void) => setup(), on: () => () => {},
       tools: { guard: () => () => {} }, get: (name: string) => name === 'dshBotCollaboration' ? service : undefined };
-    const child = { ctx: childContext, session: { id: spec.childId!, header: { parentSession: spec.request.parent.session.id,
+    const child = { ctx: childContext, session: { id: required(spec.childId), header: { parentSession: spec.request.parent.session.id,
       agentPreset: spec.request.agentPreset, delegationDepth: parentDepth + 1 } } } as unknown as Agent;
     bindings.set(child, key);
     protectScopedCollaboration(child, key, 'startup');
@@ -377,7 +380,7 @@ test('three separate works can ask each other through serialized acceptance with
       if (draft) return { stopReason: 'completed', output: [{ type: 'text', text: 'A clean question from the sender' }] };
       if (parentDepth === 0) {
         await firstAccepted;
-        const next = ids[(ids.indexOf(targetId) + 1) % ids.length]!;
+        const next = required(ids[(ids.indexOf(targetId) + 1) % ids.length]);
         const args = { content: 'A specific question from the clean task' };
         const prepared = await service.prepare(child, next, 'nested', args, controller.signal);
         const value = await service.execute(prepared, args, controller.signal);
@@ -385,7 +388,7 @@ test('three separate works can ask each other through serialized acceptance with
       }
       return { stopReason: 'completed', output: [{ type: 'text', text: 'Checked expert answer' }] };
     });
-    return { childId: spec.childId!, result: Promise.race([work, aborted]), dispose: async () => { nativeAbort.abort(); } };
+    return { childId: required(spec.childId), result: Promise.race([work, aborted]), dispose: async () => { nativeAbort.abort(); } };
   };
   const ctx = { get: (name: string) => name === 'dshBotMessaging' ? { exclusiveTarget, projectScoped: async () => ({ messageId: 'shown' }), finishScoped: async () => {} } : undefined,
     subagents: { startActivation, getProvider: () => ({ inheritsParentContext: false, prepareContinuable() {},
@@ -394,14 +397,14 @@ test('three separate works can ask each other through serialized acceptance with
     authorize: async (agent, _target, callId) => {
       const origin = getScopedCollaborationBinding(agent)?.scope.origin ?? agent;
       return { workId: `work-${origin.session.id}`, operationId: `${agent.session.id}/${callId}`, origin,
-        messageId: `human-${origin.session.id}`, text: 'A current user task', owner: bindings.get(origin)!, readers: keys,
+        messageId: `human-${origin.session.id}`, text: 'A current user task', owner: required(bindings.get(origin)), readers: keys,
         expiresAt: Date.now() + 300000, signal: controller.signal, check: async () => { controller.signal.throwIfAborted(); } };
     }, reserve: async () => {}, finish: async () => {},
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const results = await Promise.race([Promise.all(roots.map(async (owner, index) => {
-      const prepared = await service.prepare(owner, ids[(index + 1) % ids.length]!, 'root', {}, controller.signal);
+      const prepared = await service.prepare(owner, required(ids[(index + 1) % ids.length]), 'root', {}, controller.signal);
       return service.execute(prepared, {}, controller.signal);
     })), new Promise<never>((_accept, reject) => { timer = setTimeout(() => reject(new Error('Cross-work target queue deadlock')), 1000); })]);
     expect(results.map(result => result.status)).toEqual(['completed', 'completed', 'completed']);
@@ -425,7 +428,7 @@ test('revocation after admission and a disabled mode are rechecked before dispat
 test('exact scoped child input and tool restriction are enforced during native startup', async () => {
   const f = fixture();
   let inputChecks: Promise<unknown>[] = [];
-  const initial = f.startActivation.getMockImplementation()!;
+  const initial = required(f.startActivation.getMockImplementation());
   f.startActivation.mockImplementation(async spec => {
     const activation = await initial(spec);
     const child = f.child();
@@ -444,7 +447,7 @@ test('exact scoped child input and tool restriction are enforced during native s
     for (const name of ['read', 'bash', 'bot_memory_search', 'send_message', 'run_code'])
       expect(f.toolGuard()({ agent: child, name })).toContain('only checked Bot collaboration');
     expect(f.toolGuard()({ agent: child, name: 'bot_message', parent: {} })).toBeDefined();
-    await f.listeners.get('agent/request')!({}, async () => ({}));
+    await required(f.listeners.get('agent/request'))({}, async () => ({}));
     return activation;
   });
   const prepared = await f.service.prepare(f.owner, 'beta', 'call-1', {}, f.controller.signal);
@@ -457,11 +460,11 @@ test('exact scoped child input and tool restriction are enforced during native s
 
 
 test('a drafting budget failure returns its exact code and no request is displayed as sent', async () => {
-  const f = fixture(), initial = f.startActivation.getMockImplementation()!;
+  const f = fixture(), initial = required(f.startActivation.getMockImplementation());
   f.hooks.reserve.mockRejectedValue(Object.assign(new Error('DSH-Bot: budget-exhausted'), { code: 'dsh-bot/budget-exhausted' }));
   f.startActivation.mockImplementation(async spec => {
     const activation = await initial(spec);
-    await expect(f.listeners.get('agent/request')!({}, async () => ({}))).rejects.toThrow('budget-exhausted');
+    await expect(required(f.listeners.get('agent/request'))({}, async () => ({}))).rejects.toThrow('budget-exhausted');
     return { ...activation, result: Promise.resolve({ stopReason: 'error', output: [] }) };
   });
   try {
@@ -475,7 +478,7 @@ test('a drafting budget failure returns its exact code and no request is display
 });
 
 test('an empty recipient reply is an explicit failure and visible diagnostic, never completed success', async () => {
-  const f = fixture(), initial = f.startActivation.getMockImplementation()!;
+  const f = fixture(), initial = required(f.startActivation.getMockImplementation());
   f.startActivation.mockImplementation(async spec => {
     const activation = await initial(spec);
     return JSON.parse((spec.request.prompt[0] as { text: string }).text).kind === 'dsh-bot-message-draft' ? activation
@@ -504,7 +507,7 @@ test('missing visible Messaging service rejects before minting work authority or
 
 
 test('final public prompt assembly hides local native tools and preserves other assembly fields', async () => {
-  const f = fixture(), initial = f.startActivation.getMockImplementation()!;
+  const f = fixture(), initial = required(f.startActivation.getMockImplementation());
   const observed: { phase: string | undefined; names: string[] }[] = [];
   f.startActivation.mockImplementation(async spec => {
     const activation = await initial(spec);
@@ -544,8 +547,8 @@ test('notify sends a visible notice without running the recipient or inventing a
     expect(result.result).toBeTruthy();
     expect(result).not.toHaveProperty('replyMessageId');
     expect(f.startActivation).toHaveBeenCalledOnce();
-    expect(f.startActivation.mock.calls[0]![0].request.agentPreset).toBe('bot-alpha');
-    expect(JSON.parse((f.startActivation.mock.calls[0]![0].request.prompt[0] as { text: string }).text)).toMatchObject({
+    expect(required(f.startActivation.mock.calls[0])[0].request.agentPreset).toBe('bot-alpha');
+    expect(JSON.parse((required(f.startActivation.mock.calls[0])[0].request.prompt[0] as { text: string }).text)).toMatchObject({
       kind: 'dsh-bot-message-draft', mode: 'notify' });
     expect(f.projectScoped).toHaveBeenCalledOnce();
     expect(f.projectScoped).toHaveBeenCalledWith(expect.objectContaining({ kind: 'request', mode: 'notify', content: result.actualRequest }));
@@ -556,7 +559,7 @@ test('notify sends a visible notice without running the recipient or inventing a
 
 
 test('reply assembly without initialized tools preserves its public shape without crashing', async () => {
-  const f = fixture(), initial = f.startActivation.getMockImplementation()!;
+  const f = fixture(), initial = required(f.startActivation.getMockImplementation());
   const observed: { phase: string | undefined; same: boolean; tools?: unknown }[] = [];
   f.startActivation.mockImplementation(async spec => {
     const activation = await initial(spec);
@@ -575,4 +578,38 @@ test('reply assembly without initialized tools preserves its public shape withou
     await f.service.execute(prepared, {}, f.controller.signal);
     expect(observed).toEqual([{ phase: 'draft', same: false, tools: [] }, { phase: 'reply', same: true }]);
   } finally { await f.service.close(); }
+});
+
+test.each(['codex','opencode'])('one scoped %s reply with a verified progress receipt and no native fallback', async engine => {
+  const {peerEngines} = await import('../src/host/external-dispatch/peer.js');
+  const f = fixture();
+  f.scope.workId = 'peer:exchange';
+  f.scope.text = '进度如何？';
+  const bot = {botId:'beta',botCreatedAt:2};
+  const preference = {bot,engine,id:'first'};
+  const kernel = {epoch:1,policyRevision:2,domain:{table:()=>({get:()=>preference})}};
+  const flow = {kernel,inherit:vi.fn(async()=>{}),draft:()=>({label:{}}),checker:{check:()=>{}},
+    admit:async()=> 'ticket',dispatch:async(_id:string,fn:()=>unknown)=>fn()};
+  Object.assign(f.registry,{memoryKernel:kernel,memoryOutlets:flow});
+  Object.assign(f.registry.config,{messagingEnabled:true});
+  Object.assign(f.ctx.get('dshBotMessaging') ?? {},{peerResult:async()=>({status:'completed',content:'secret old report'})});
+  const run = vi.fn(async (input: {prompt:string;start():void})=>{
+    input.start();
+    return {text:'verified peer reply',usage:{totalTokens:10}};
+  });
+  peerEngines.set(f.registry.config,{run} as never);
+  const args = {topic:'progress',content:'PRIVATE_UNAUTHORIZED'};
+  const prepared = await f.service.prepare(f.owner,'beta','peer-call',args,f.controller.signal);
+  const invoke = ()=>f.service.execute(prepared,args,f.controller.signal);
+  const [value,again] = await Promise.all([invoke(),invoke()]);
+  expect(again).toEqual(value);
+  expect(value).toMatchObject({status:'completed',result:'verified peer reply',engine:engine==='codex'?'Codex':'OpenCode'});
+  expect(run).toHaveBeenCalledOnce();
+  const prompt = run.mock.calls.at(0)?.[0].prompt;
+  expect(prompt).toContain('"previousSharedExchange":"completed"');
+  expect(prompt).not.toMatch(/PRIVATE_UNAUTHORIZED|secret old report/u);
+  expect(f.startActivation).not.toHaveBeenCalled();
+  expect(f.projectScoped).toHaveBeenCalledTimes(2);
+  expect(f.projectScoped).toHaveBeenLastCalledWith(expect.objectContaining({peerEngine:value.engine,peerUsage:{totalTokens:10}}));
+  await f.service.close();
 });

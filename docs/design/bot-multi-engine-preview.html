@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>研究员 · 执行引擎交互稿</title>
+<style>
+:root{color-scheme:light dark;--bg:var(--dsw-alias-bg-base,Canvas);--ink:var(--dsw-alias-label-primary,CanvasText);--sub:var(--dsw-alias-label-secondary,color-mix(in srgb,var(--ink) 64%,var(--bg)));--blue:var(--dsw-alias-state-business-primary,light-dark(#2157bb,#acc7ff));--green:var(--dsw-alias-state-success-primary,light-dark(#13705c,#81dac3));--amber:var(--dsw-alias-state-warn-label,light-dark(#995506,#f3be77));--line:color-mix(in srgb,var(--ink) 13%,var(--bg));--soft:color-mix(in srgb,var(--ink) 4%,var(--bg));--pale:color-mix(in srgb,var(--blue) 8%,var(--bg));--shade:color-mix(in srgb,var(--ink) 7%,transparent)}
+*{box-sizing:border-box}
+body{font:14px/1.64 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--soft);color:var(--ink);margin:0}
+main{max-width:1168px;margin:auto;padding:24px 32px 18px}
+h1,h2,p,dd,dl{margin:0}
+h1{font-size:clamp(23px,3vw,32px);letter-spacing:-.04em;line-height:1.4;margin:6px 0}
+h2{font-size:16px}
+button,select,input{font:inherit;color:inherit;accent-color:var(--blue)}
+button,select{border:1px solid var(--line);border-radius:9px;background:var(--bg);cursor:pointer;padding:7px 13px;transition:background .12s}
+button:hover:not(:disabled){background:var(--pale);color:var(--blue)}
+button:disabled{opacity:.48;cursor:default}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--blue);outline-offset:3px}
+.primary{background:var(--ink);color:var(--bg);border-color:transparent;font-weight:560}
+.primary:hover:not(:disabled){color:var(--bg);background:var(--blue)}
+.row,header,nav,.person,.bar,.tools,footer{display:flex;align-items:center;gap:10px}
+header,.bar,footer,.tools{justify-content:space-between}
+header{align-items:flex-start}
+.eyebrow,small,.sub,dt{color:var(--sub);font-size:13px;font-weight:400}
+.eyebrow{letter-spacing:.08em;font-size:12px;font-weight:600;color:var(--blue)}
+nav{margin:16px 0 11px;gap:4px;flex-wrap:wrap}
+nav button{padding:6px 15px;background:transparent;border-color:transparent;color:var(--sub)}
+nav button[aria-pressed=true]{background:var(--bg);border-color:var(--line);color:var(--ink);font-weight:550;box-shadow:0 1px 3px var(--shade)}
+.shell{display:grid;grid-template-columns:minmax(0,1fr) 385px;box-shadow:0 10px 35px var(--shade);border:1px solid var(--line);border-radius:18px;background:var(--bg);overflow:hidden}
+.chat{display:flex;flex-direction:column;min-width:0}
+.bar{border-bottom:1px solid var(--line);min-height:62px;padding:14px 24px}
+.face{display:inline-grid;place-items:center;border-radius:12px;width:34px;height:34px;flex:none;background:var(--pale);color:var(--blue);font-weight:660}
+.other{color:var(--green);background:color-mix(in srgb,var(--green) 10%,var(--bg))}
+.pill{background:var(--soft);font-weight:450;font-size:12px;padding:3px 9px;border-radius:7px;color:var(--sub)}
+.messages{padding:30px clamp(20px,4vw,52px);flex:1;min-height:340px;font-size:15px}
+.user{background:var(--pale);border-radius:17px 17px 5px 17px;padding:10px 16px;max-width:88%;width:fit-content;margin:0 0 23px auto}
+.person{margin-bottom:7px}
+.answer p{margin:0 0 5px 44px}
+.answer{margin:0 0 22px}
+.answer details{font-size:13px;color:var(--sub);margin-left:44px}
+summary{cursor:pointer}
+.divider{display:flex;align-items:center;text-align:center;gap:15px;color:var(--sub);font-size:12px;margin:23px 0}
+.divider:before,.divider:after{content:"";height:1px;flex:1;background:var(--line)}
+.compose{margin:10px 24px 23px;border:1px solid var(--line);border-radius:18px;padding:15px 15px 13px;box-shadow:0 3px 13px var(--shade)}
+.draft{margin:0 5px 21px}
+.tools{flex-wrap:wrap;gap:8px;font-size:13px}
+.tools .row{flex-wrap:wrap;gap:8px}
+.tools .engine{background:var(--soft);padding:6px 9px;border-color:transparent;font-weight:540}
+aside{border-left:1px solid var(--line);padding:0 23px 24px;display:flex;flex-direction:column;min-width:0}
+aside .bar{margin:0 -23px 17px;padding:14px 23px}
+.choices{display:grid;gap:4px}
+.choice{display:flex;align-items:center;text-align:left;gap:12px;padding:8px 11px;line-height:1.45;border-color:transparent;border-radius:11px}
+.choice[aria-pressed=true]{background:var(--pale);border-color:color-mix(in srgb,var(--blue) 20%,var(--bg))}
+.choice[aria-pressed=true]:after{content:"✓";margin-left:auto;color:var(--blue);font-weight:700}
+.choice b{font-weight:580}
+.choice small{display:block;font-size:12px}
+.choice em{font-size:11px;font-style:normal;color:var(--blue);margin-left:8px}
+.icon{display:flex;justify-content:center;align-items:center;width:32px;height:32px;flex:none;font-size:16px;border:1px solid var(--line);background:var(--bg);border-radius:9px;font-family:ui-monospace,monospace;font-weight:600}
+dl{display:grid;grid-template-columns:73px minmax(0,1fr);gap:10px;font-size:13px;margin:16px 0;padding:16px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+dd{overflow-wrap:anywhere}
+label{display:flex;align-items:flex-start;gap:7px;margin:0 0 8px;font-size:13px}
+input{margin:4px 0 0}
+.fact{color:var(--green)}
+.warning{color:var(--amber)}
+.note{background:var(--soft);border-radius:11px;margin:12px 0 18px;padding:12px 13px;font-size:13px}
+.space{flex:1;min-height:8px}
+aside .primary{width:100%}
+footer{align-items:flex-start;margin:18px 4px;color:var(--sub);font-size:13px}
+footer p{max-width:760px}
+footer button,header button{white-space:nowrap;padding:5px 11px;font-size:13px}
+.card{border:1px solid var(--line);padding:18px;border-radius:13px;margin:0 0 19px 44px}
+.card p{margin-top:6px}
+@media(max-width:900px){main{padding:26px 18px}.shell{grid-template-columns:minmax(0,1fr) 340px}.messages{padding:23px 18px}.bar{padding:12px 17px}.compose{margin:10px 14px 16px}.answer p,.answer details,.card{margin-left:0}}
+@media(max-width:750px){.shell{grid-template-columns:1fr}aside{border-left:0;border-top:1px solid var(--line)}main{padding:20px 12px}nav button{padding:5px 8px}.messages{min-height:0}.choices{grid-template-columns:1fr 1fr}.choice{padding:7px;gap:6px}.choice .icon{display:none}.choice em{display:none}aside .bar{min-height:50px}.user{max-width:96%}.bar{gap:4px;flex-wrap:wrap}header{gap:0}header button{padding:4px 7px}.sub{font-size:12px}}
+@media(min-width:751px) and (max-height:935px){.choice{padding:5px 10px}.bar{min-height:54px}dl{gap:7px;margin:12px 0;padding:11px 0}.note{margin:9px 0 13px;padding:10px 12px}aside .bar{margin-bottom:12px}aside{padding-bottom:19px}}
+@media(max-width:750px){header{position:relative}header button{position:absolute;right:0;top:0}h1{margin:17px 0 7px;text-wrap:balance}footer{flex-wrap:wrap}.tools .row{gap:5px}.tools .engine{padding:5px 7px}.tools .primary{margin-left:auto}.choices small{line-height:1.6}}
+</style>
+</head>
+<body>
+<main>
+<header><div><div class="eyebrow">DSH-BOT　/　交互提案</div><h1>换执行引擎，继续和研究员聊</h1><p class="sub">以下使用模拟连接和回复。所有操作仅在此页面演示。</p></div><button id="theme">切换主题</button></header>
+<nav aria-label="预览场景"><button data-page="0">私聊切换</button><button data-page="1">普通群聊</button><button data-page="2">单次派工</button></nav>
+<div class="shell">
+<section class="chat" aria-label="会话预览">
+<div id="top" class="bar"></div><div id="timeline" class="messages" aria-live="polite"></div><div id="composer" class="compose"></div>
+</section>
+<aside id="panel" aria-label="核对窗口展开预览"></aside>
+</div>
+<footer><p id="guide"></p><button id="reset">重新演示</button></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const products=[
+ {name:'DSH',glyph:'D',label:'原生模型',source:'DSH 本机配置',model:'glm-5.3-flash',rights:'沿用 DSH 权限'},
+ {name:'Codex',glyph:'>_',label:'本机 · 可读写项目',source:'本机 CLI · 0.172.0',model:'OpenAI / 已核对模型',rights:'项目只读 · 分页示例'},
+ {name:'Claude Code',glyph:'C',label:'本机 · 已配置 API 身份',source:'本机 CLI · Agent SDK',model:'Anthropic / 示例模型',rights:'仅对话 · 不访问项目'},
+ {name:'OpenCode',glyph:'O',label:'本机 · 可选服务商',source:'本机 CLI · 2.x · ACP',model:'示例服务商 / 示例模型',rights:'仅对话 · 不访问项目'}
+]
+const state=()=>({page:0,active:1,pick:3,turns:[],granted:false,shared:false,affected:false,switched:false,override:false,approved:false,provider:false,dispatched:false,sent:false,groupSent:false})
+let s=state()
+const item=(k,v)=>'<dt>'+k+'</dt><dd>'+v+'</dd>'
+const badge=(word,other=false)=>'<span class="face '+(other?'other':'')+'">'+word+'</span>'
+const say=(who,engine,body,detail)=>'<div class="answer"><div class="person">'+badge(who[0],who!=='研究员')+'<b>'+who+'</b><span class="pill">'+engine+'</span></div><p>'+body+'</p><details><summary>执行详情</summary>'+detail+'</details></div>'
+const check=(key,label)=>'<label><input type="checkbox" data-check="'+key+'" '+(s[key]?'checked':'')+'>'+label+'</label>'
+const button=(key,title,disabled=false,style='primary')=>'<button class="'+style+'" data-act="'+key+'" '+(disabled?'disabled':'')+'>'+title+'</button>'
+const panelTitle=(name,note)=>'<div class="bar"><h2>'+name+'</h2><small>'+note+'</small></div>'
+const send=(text,options,key,title,disabled)=>'<div class="draft">'+text+'</div><div class="tools"><div class="row">'+options+'</div>'+button(key,title,disabled)+'</div>'
+function render(){
+ const a=products[s.active],p=products[s.pick],g=s.override?products[0]:a
+ document.querySelectorAll('[data-page]').forEach(el=>el.setAttribute('aria-pressed',String(+el.dataset.page===s.page)))
+ let title,tag,chat,composer,panel,guide
+ if(s.page===0){
+  const blocked=s.affected&&s.pick!==0, activeBlocked=s.affected&&s.active!==0
+  title='研究员'; tag='主会话'
+  chat='<div class="user">我们刚才讨论的分页问题，关键点是什么？</div>'+say('研究员','Codex','最后一页不满一整页时，也要把它算进去。','本机 Codex · 此轮只讨论方案，未修改文件。')
+  chat+=s.turns.join('')
+  if(s.switched&&!s.sent)chat+='<div class="divider">已切换到 '+a.name+' · 待带入 1 轮</div>'
+  if(activeBlocked)chat+='<div class="note warning">当前连接身份发生变化，发送已暂停。草稿已保留。</div>'
+  composer=send(s.sent?'<span class="sub">给研究员发消息…</span>':'接着说，给我一个边界例子。',button('jump','执行引擎 · '+a.name+' ⌄',false,'engine')+'<span class="sub">'+a.rights+'</span>','send','发送示例',s.sent||activeBlocked)
+  panel=panelTitle('执行引擎','核对窗口展开预览')+'<div class="choices">'+products.map((e,i)=>'<button class="choice" data-pick="'+i+'" aria-pressed="'+(s.pick===i)+'"><span class="icon">'+e.glyph+'</span><span><b>'+e.name+'</b>'+(s.active===i?'<em>当前</em>':'')+'<small>'+e.label+'</small></span></button>').join('')+'</div>'
+  panel+='<dl>'+item('运行来源',p.source)+item('模型',p.model)+item('访问范围',p.rights)+ item('资料',s.pick===0?'带回所选 1 轮问答':'角色 · 工作指令 · '+(s.active===s.pick?'当前上下文'+(s.granted?' · 1 条偏好':''):'已选 1 轮问答'))+'</dl>'
+  if(s.pick!==0){
+   if(s.pick!==s.active)panel+=check('shared','本次连接允许使用已选的 1 条研究偏好')
+   panel+=check('affected','模拟外部身份变更')
+  }
+  panel+='<div class="note '+(blocked?'warning':'')+'">'+(blocked?'无法核实当前身份。先重新核对，或选择 DSH。不会发送任何资料。':s.pick===s.active?'正在使用此引擎。可以发送示例，或查看普通群聊。':'切换将关闭旧线程。'+(s.pick===0?'下一条消息带回已选进展。':'下一条消息才带入资料。'+(s.shared?'仅使用已选的 1 条记忆。':'不共享长期记忆。')))+'</div><div class="space"></div>'+button('switch',s.pick===s.active?'当前使用 '+a.name:'切换到 '+p.name,blocked||s.pick===s.active)
+  guide='试试选 OpenCode 并确认切换，再点「发送示例」。原回复保留 Codex 来源。右栏用于同时展示核对窗口，实际产品沿用输入栏弹窗。'
+ }else if(s.page===1){
+  title='分页核对群';tag='普通群 · 2 位成员'
+  const blocked=!s.override&&s.affected&&s.active!==0, needs=g!==products[0]
+  chat='<div class="divider">成员按各自的执行引擎回复</div>'
+  if(s.groupSent)chat+='<div class="user">@研究员 @总管 Bot 帮我核对分页方案。</div>'+say('研究员',g.name,'建议分别覆盖空集合、刚好一页、跨页和不足一页。','只使用本群可见资料 · 未带入私聊')+say('总管 Bot','DSH','我会把这四类用例整理进验收清单。','原生 DSH 成员 · 独立回复')
+  else chat+='<div class="note '+(blocked?'warning':'')+'">'+(blocked?'研究员的引擎需要重新核对。两位成员均未收到消息。':'本群使用独立上下文。只有这里可见的消息才会发给被点名的成员。')+'</div>'
+  composer=send(s.groupSent?'已收到 2 条回复':'@研究员 @总管 Bot 帮我核对分页方案。','<span class="pill">研究员 · '+g.name+'</span><span class="pill">总管 · DSH</span>','group','发送示例',blocked||(needs&&!s.approved)||s.groupSent)
+  panel=panelTitle('本次群消息','发送前核对')+'<dl>'+item('研究员',g.name+(s.override?' · 群模型覆盖':' · 跟随 Bot'))+item('总管 Bot','DSH · 跟随 Bot')+item('带入资料','本群可见消息，不含私人记忆')+item('项目','本次不访问项目')+'</dl>'+check('override','指定本群使用 DSH 模型')+(needs&&!blocked?check('approved','确认本群使用 '+g.name+'，仅在本群有效'):'')+'<div class="note">更改群模型只影响本群。研究员的私聊仍使用 '+a.name+'。</div><div class="space"></div>'+button('back','返回研究员私聊',false,'')
+  guide='在私聊中切换引擎，再查看研究员的群内路由。取消或启用群模型覆盖，比较发送前的成员标签。'
+ }else{
+  title='总管 Bot';tag='主会话 · DSH'
+  chat='<div class="user">让 OpenCode 只读检查分页逻辑。</div><div class="card"><h2>检查分页逻辑　<span class="pill">OpenCode</span></h2><p class="sub">分页示例　·　仅本次　·　项目只读</p><p class="'+(s.provider?'fact':'warning')+'">'+(s.dispatched?'已完成 · 仅一次执行':s.provider?'已核对 DSH 官方 ACP 提供方':'尚未配置官方 ACP 提供方')+'</p><p>'+button('dispatch',s.dispatched?'已回传':'确认派工',!s.provider||s.dispatched)+'</p></div>'
+  if(s.dispatched)chat+=say('总管 Bot','DSH','OpenCode 发现最后不足一页时会少算一页，未修改文件。','本次派工已结束，当前引擎仍为 DSH。')
+  composer='<div class="draft sub">给总管 Bot 发消息…</div><span class="pill">执行引擎 · DSH</span>'
+  panel=panelTitle('单次委派','原消息卡片')+'<dl>'+item('当前引擎','DSH')+item('本次任务','OpenCode · 独立会话')+item('委派权限','<span class="fact">总管 Bot 已获准委派</span>')+item('任务来源','DSH 官方 ACP 扩展')+item('主会话','不受此扩展影响')+'</dl>'+check('provider','模拟已配置且通过只读验收的官方扩展')+'<div class="note">即使本机 OpenCode 能持续对话，使用本入口仍需单独核对派工提供方。确认后结果回到原消息。</div>'
+  guide='这是另一位使用 DSH 的 Bot。勾选模拟扩展后可以确认派工。此操作不会切换研究员或总管 Bot 的执行引擎。'
+ }
+ $('top').innerHTML='<div class="row">'+badge(title[0],s.page!==0)+'<h2>'+title+'</h2></div><span class="pill">'+tag+'</span>'
+ $('timeline').innerHTML=chat;$('composer').innerHTML=composer;$('panel').innerHTML=panel;$('guide').textContent=guide
+}
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return
+ if(b.id==='theme'){const root=document.documentElement;const scheme=root.style.colorScheme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');root.style.colorScheme=scheme==='dark'?'light':'dark';return}
+ if(b.id==='reset')s=state()
+ if(b.hasAttribute('data-page'))s.page=+b.dataset.page
+ if(b.hasAttribute('data-pick')){s.pick=+b.dataset.pick;s.shared=false}
+ switch(b.dataset.act){
+ case 'jump':$('panel').scrollIntoView({block:'nearest'});$('panel').querySelector('[aria-pressed=true]').focus();return
+ case 'switch':s.granted=s.pick!==0&&s.shared;s.active=s.pick;s.switched=true;s.sent=false;s.groupSent=false;s.approved=false;s.shared=false;break
+ case 'send':{
+  const a=products[s.active]
+  if(s.switched)s.turns.push('<div class="divider">已切换到 '+a.name+' · 已交接 1 轮</div>')
+  s.turns.push('<div class="user">接着说，给我一个边界例子。</div>'+say('研究员',a.name,'比如 11 条记录，每页 10 条。第 2 页只有 1 条，页数仍然是 2。',a.source+' · '+a.rights+' · '+(s.switched?'已带入选定问答 1 轮':'本轮沿用当前上下文')+(s.granted?' · 已选偏好 1 条':'')))
+  s.sent=true;break
+ }
+ case 'group':s.groupSent=true;break
+ case 'dispatch':s.dispatched=true;break
+ case 'back':s.page=0;break
+ }
+ render()
+ if(b.hasAttribute('data-pick'))document.querySelector('[data-pick="'+s.pick+'"]').focus({preventScroll:true})
+})
+document.addEventListener('change',e=>{
+ const key=e.target.dataset.check;if(!key)return
+ s[key]=e.target.checked
+ if(key==='override'||key==='affected'){s.approved=false;s.groupSent=false}
+ if(key==='provider')s.dispatched=false
+ render()
+ document.querySelector('[data-check="'+key+'"]')?.focus({preventScroll:true})
+})
+render()
+</script>
+</body>
+</html>

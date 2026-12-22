@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { readFileSync } from 'node:fs';
 import { act, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -108,7 +109,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     expect(hasFieldLabel(t('manage.provider'))).toBe(false);
     expect(hasFieldLabel(t('manage.modelId'))).toBe(false);
 
-    await click(customToggle!);
+    await click(required(customToggle));
     expect(customToggle?.checked).toBe(true);
     expect(field(app.container, t('manage.provider'))).toBeTruthy();
     expect(field(app.container, t('manage.modelId'))).toBeTruthy();
@@ -129,9 +130,9 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     expect((field(app.container, t('manage.provider')) as HTMLInputElement).value).toBe('legacy');
     expect((field(app.container, t('manage.modelId')) as HTMLInputElement).value).toBe('private-v1');
 
-    const modelSelect = [...app.container.querySelectorAll('select')].find((select) =>
+    const modelSelect = required([...app.container.querySelectorAll('select')].find((select) =>
       [...select.options].some((opt) => opt.textContent === 'Small Model'),
-    )!;
+    ));
     await fill(modelSelect, JSON.stringify(['mock', 'small']));
     expect(app.container.querySelector<HTMLInputElement>('[data-bot-custom-model-toggle]')?.checked).toBe(false);
     expect(hasFieldLabel(t('manage.provider'))).toBe(false);
@@ -145,7 +146,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     await click(button(app.container, en.ui['detail.settings']));
 
     // Editor renders directly with zero intermediate Edit button inside the profile panel
-    const profilePanel = app.container.querySelector('[data-bot-profile-editor]')!;
+    const profilePanel = required(app.container.querySelector('[data-bot-profile-editor]'));
     expect(profilePanel).toBeTruthy();
     expect(profilePanel.querySelector('form')).toBeTruthy();
     expect([...profilePanel.querySelectorAll('button')].some((b) => b.textContent === en.ui['card.edit'])).toBe(false);
@@ -183,7 +184,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     await openProfile(app);
     await click(button(app.container, en.ui['detail.settings']));
 
-    const profilePanel = app.container.querySelector('[data-bot-profile-editor]')!;
+    const profilePanel = required(app.container.querySelector('[data-bot-profile-editor]'));
     const desc = () => field(profilePanel, en.ui['editor.description']) as HTMLTextAreaElement;
     const providerInput = () => field(profilePanel, en.ui['manage.provider']) as HTMLInputElement;
     const modelInput = () => field(profilePanel, en.ui['manage.modelId']) as HTMLInputElement;
@@ -231,7 +232,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     await openProfile(app);
     await click(button(app.container, en.ui['detail.settings']));
 
-    const profilePanel = app.container.querySelector('[data-bot-profile-editor]')!;
+    const profilePanel = required(app.container.querySelector('[data-bot-profile-editor]'));
     const desc = () => field(profilePanel, en.ui['editor.description']) as HTMLTextAreaElement;
     const providerInput = () => field(profilePanel, en.ui['manage.provider']) as HTMLInputElement;
     const modelInput = () => field(profilePanel, en.ui['manage.modelId']) as HTMLInputElement;
@@ -366,16 +367,16 @@ describe('Direct running-member Supplement affordance', () => {
     await vi.waitFor(() => expect(app.container.querySelector('[data-group-running-supplement]')).toBeTruthy());
 
     // Collapsed direct pill works in 1 click without opening Execution details or overflow menu
-    const directPill = app.container.querySelector<HTMLButtonElement>('[data-group-running-supplement] [data-group-supplement-action="del-1"]')!;
+    const directPill = required(app.container.querySelector<HTMLButtonElement>('[data-group-running-supplement] [data-group-supplement-action="del-1"]'));
     expect(directPill.textContent).toContain(t('groups.supplementMember', { name: 'Architect' }));
     await click(directPill);
     expect(actions.draft(data.group.rootSessionId).followup).toEqual({ turnId: 'turn-running', deliveryId: 'del-1' });
     expect(document.activeElement).toBe(app.container.querySelector('textarea'));
 
     // Expanding shows the direct action on the running execution row and hides the collapsed bar
-    await click(app.container.querySelector<HTMLButtonElement>('[data-group-turn] > button[aria-expanded]')!);
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-group-turn] > button[aria-expanded]')));
     expect(app.container.querySelector('[data-group-running-supplement]')).toBeNull();
-    const rowButton = app.container.querySelector<HTMLButtonElement>('[data-group-execution-card="del-1"] [data-group-supplement-action="del-1"]')!;
+    const rowButton = required(app.container.querySelector<HTMLButtonElement>('[data-group-execution-card="del-1"] [data-group-supplement-action="del-1"]'));
     expect(rowButton.textContent).toBe(t('groups.supplementShort'));
   });
 });
@@ -407,7 +408,7 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
 
     // Mode descriptions and onDemand placement beneath mode
     const modeSelect = field(app.container, t('groups.mode')) as HTMLSelectElement;
-    const onDemandField = app.container.querySelector('[data-group-ondemand-field]')!;
+    const onDemandField = required(app.container.querySelector('[data-group-ondemand-field]'));
     expect(modeSelect.compareDocumentPosition(onDemandField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(app.container.querySelector('[data-group-mode-hint]')?.textContent).toBe(t('groups.modeHint.natural'));
 
@@ -481,7 +482,7 @@ describe('RosterManagement SearchField & Move down', () => {
       bot({ id: 'gamma', name: 'Gamma' }),
       bot({ id: 'delta', name: 'Delta' }),
     ];
-    data.members.push({ ...data.members[0]!, id: 'member:gamma', bot: { botId: 'gamma', botCreatedAt: 1 }, order: 2 });
+    data.members.push({ ...required(data.members[0]), id: 'member:gamma', bot: { botId: 'gamma', botCreatedAt: 1 }, order: 2 });
     const editMembers = vi.fn(async (_key: unknown, input: { operationId: string; members: Array<{ botId: string }> }) => ({
       ok: true as const,
       value: { operationId: input.operationId, status: 'saved' as const, group: data.group },
@@ -495,10 +496,10 @@ describe('RosterManagement SearchField & Move down', () => {
     const app = await mountNode(<RosterManagement initial={data} actions={actions} bots={records} onClose={() => {}} t={t} />);
     const search = app.container.querySelector<HTMLInputElement>('input[type="search"]');
     expect(search).toBeTruthy();
-    await fill(search!, 'Delta');
+    await fill(required(search), 'Delta');
     expect(app.container.textContent).toContain('Delta');
     await click(button(app.container, en.ui['detail.clearSearch']));
-    expect(search!.value).toBe('');
+    expect(required(search).value).toBe('');
 
     const moveDownAlpha = button(app.container, `${en.ui['groups.moveDown']} Alpha`);
     const moveDownGamma = button(app.container, `${en.ui['groups.moveDown']} Gamma`);
@@ -524,7 +525,7 @@ describe('BotsRightTab direct chat trigger & BotsPage CTA hierarchy', () => {
     // BotsRightTab exposes a direct single-click Chat trigger button
     await app.unmountPage();
     const tab = await app.mountRightTab();
-    const directChat = tab.querySelector<HTMLButtonElement>('[data-bot-open-chat="alpha-bot"]')!;
+    const directChat = required(tab.querySelector<HTMLButtonElement>('[data-bot-open-chat="alpha-bot"]'));
     expect(directChat).toBeTruthy();
     expect(directChat.textContent).toBe(en.ui['rightTab.openChat']);
     await click(directChat);
@@ -560,9 +561,9 @@ describe('BotsRightTab direct chat trigger & BotsPage CTA hierarchy', () => {
     }
 
     const app = await mountNode(<ControlledBotList />);
-    const listbox = app.container.querySelector<HTMLElement>('[role="listbox"]')!;
-    const alphaOption = app.container.querySelector<HTMLButtonElement>('[role="option"][data-bot-id="alpha"]')!;
-    const betaChatButton = app.container.querySelector<HTMLButtonElement>('[data-bot-open-chat="beta"]')!;
+    const listbox = required(app.container.querySelector<HTMLElement>('[role="listbox"]'));
+    const alphaOption = required(app.container.querySelector<HTMLButtonElement>('[role="option"][data-bot-id="alpha"]'));
+    const betaChatButton = required(app.container.querySelector<HTMLButtonElement>('[data-bot-open-chat="beta"]'));
 
     expect(alphaOption.getAttribute('aria-selected')).toBe('true');
 

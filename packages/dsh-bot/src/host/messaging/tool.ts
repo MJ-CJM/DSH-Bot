@@ -1,9 +1,12 @@
+import { expectProgressReply } from './result-recall.js';
+import { workRuntime } from '../work-status.js';
+import { peerRoute } from '../external-dispatch/peer.js';
 import { requiresScopedExchange, EXCHANGE_FAILED } from '../memory/exchange-lease.js';
 import { addressedPeerTask } from '../supergroup/peer-task.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { registerWorkerCapability } from '../groups/worker-capabilities.js';
 import { defineTool, type ToolExecution } from '@deepseek-ai/dsh-tools';
-import { messageToolInputSchema, type MessageToolInput } from '../../shared/messaging.js';
+import { messageToolInputSchema, retainedHistoryMessageInput, type MessageToolInput } from '../../shared/messaging.js';
 import { digest, OperationError } from '../common/operations.js';
 import { getBotBinding } from '../bot-context.js';
 import { invocation } from './safety.js';
@@ -61,7 +64,9 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
       if (requiresScopedExchange(registry.memoryKernel) && input.action === 'send') throw new Error(EXCHANGE_FAILED);
       throw error;
     });
-    return { botId: bot.id, botCreatedAt: bot.createdAt, revision: bot.updatedAt };
+    const recipient = {botId:bot.id,botCreatedAt:bot.createdAt};
+    const route = input.action === 'query' || input.action === 'send' && input.mode === 'ask' ? peerRoute(registry,recipient) : undefined;
+    return { ...recipient, revision: bot.updatedAt, route };
   };
   return ctx.effect(() => {
     const off = ctx.on('tools/pre-execute', async (exec, next) => {
@@ -72,7 +77,8 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
       const targets = typeof target === 'string' ? [] : [{ botId: target.botId, botCreatedAt: target.botCreatedAt }];
       if (requiresScopedExchange(registry.memoryKernel) && input.action === 'send') scopedOnly.add(exec);
       proposals.set(exec, { digest: await stamp(input, exec, target), targets });
-      if (input.action === 'list' || input.action === 'result' || input.action === 'query') return decision;
+      if (input.action === 'list' || input.action === 'result' || input.action === 'query' ||
+          registry.memoryAdmission?.restrictsHistory && retainedHistoryMessageInput(input)) return decision;
       // Checked collaborative execution or exact managed egress handles the ordinary data permission.
       // Return the upstream decision unchanged so host policy can still require a native approval.
       const ordinary = input.action === 'reply' || input.priority === 'normal';
@@ -111,7 +117,7 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
       name: 'bot_message', description: en.tools['bot_message.description'],
       parameters: {
         action: { type: 'string', required: true, enum: ['list', 'send', 'reply', 'result', 'query'] },
-        topic: { type: 'string', enum: ['capabilities', 'progress', 'previous-result'] },
+        topic: { type: 'string', enum: ['capabilities', 'progress', 'previous-result', 'runtime', 'tasks', 'team-overview', 'report'] },
         to: { type: 'string' }, content: { type: 'string' }, mode: { type: 'string', enum: ['ask', 'notify'] },
         priority: { type: 'string', enum: ['normal', 'interrupt'] }, replyTo: { type: 'string' }, requestId: { type: 'string' },
         sharePrivate: { type: 'boolean' }, inReplyToContext: { type: 'string' }, answerIds: { type: 'array', items: { type: 'string' } },
@@ -122,11 +128,45 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
       async execute(_args, exec) {
         const input = await read(exec), target = await scope(input);
         if (proposals.get(exec)?.digest !== await stamp(input, exec, target)) throw new OperationError('conflict');
+        const external = typeof target !== 'string' ? target.route : undefined;
+        if (registry.memoryAdmission?.restrictsHistory && input.action !== 'list') {
+          const retained = retainedHistoryMessageInput(input), supergroup = registry.supergroup;
+          if (retained?.action !== 'send' || !supergroup || getScopedCollaborationBinding(agent))
+            throw new OperationError('approval-denied');
+          // The proposed message body is never sent. The native dispatch service projects
+          // only the task that the user addressed to this exact recipient in the current turn.
+          const result = await supergroup.dispatchAddressedMessage(agent, retained.to, exec.signal);
+          return JSON.parse(JSON.stringify(result));
+        }
         const humanId = input.action === 'query' ? current().provenance(agent).userMessageId : undefined;
         if (input.action === 'query') {
           if (!humanId) throw new OperationError('approval-denied');
-          const found = await current().resolveQuery(agent, input);
-          if (found) return { ...found };
+          if (['runtime','tasks','progress','team-overview'].includes(input.topic)) {
+            if(typeof target==='string' || agent.session.header.parentSession || registry.memoryKernel?.blocked)
+              throw new OperationError('approval-denied');
+            // Model callers never inherit the owner's cross-session visibility.
+            if(input.topic==='team-overview')return {scope:'directory',items:registry.directorySnapshot().map(({id,name})=>({id,name}))} as {scope:string;items:{id:string;name:string}[]};
+            const {out}=workRuntime(ctx,registry,{botId:target.botId,botCreatedAt:target.botCreatedAt});
+            const runtime={name:out.name,engine:out.engine,selected:out.selected??null,lastUsed:out.last??null};
+            if(input.topic==='runtime')return runtime;
+            const peer=await current().peerResult(agent,input.to,undefined,true);
+            const summary={...runtime,scope:'shared-only',lastExchange:peer.status,globalStatus:'unknown'};
+            return summary;
+          }
+          if (input.topic==='report') {
+            const message=agent.session.snapshotEvents().findLast(e=>e.type==='user/message'&&e.data.id===humanId);
+            const body=message?.type==='user/message' && message.data.source.kind==='user'?
+              message.data.content.map(b=>b.type==='text'?b.text:'').join(''):'';
+            if(!/汇报|报告|主动说明|status report|brief me/iu.test(body) || typeof target==='string' ||
+              /不要|不想|无需|不用|拒绝|禁止|不许|别让|do not|don't|never/iu.test(body.replace('不要重复派工','').replace('Do not repeat the task.','')) ||
+              registry.directorySnapshot().filter(b=>body.includes(b.name)||body.includes(b.id)).length!==1 ||
+              !registry.directorySnapshot().some(b=>b.id===target.botId && (body.includes(b.name)||body.includes(b.id))))
+              throw new OperationError('approval-denied');
+          } else {
+            const found = await current().resolveQuery(agent, input);
+            if (found) return { ...found };
+            if (external) return {status:'missing'};
+          }
         }
         if (input.action === 'result') return { ...await current().peerResult(agent, input.to, input.requestId) };
         if (input.action === 'list') {
@@ -136,18 +176,25 @@ export function registerMessageTool(agent: Agent, safety: MessagingSafety): () =
         }
         const collaboration = ctx.get('dshBotCollaboration');
         try {
-          const prepared = input.action === 'send' && input.priority === 'normal' && !input.sharePrivate
+          const prepared = (input.action === 'send' && input.priority === 'normal' && !input.sharePrivate) ||
+            (input.action === 'query' && input.topic === 'report')
             ? await collaboration?.preparePeer(agent, input.to, invocation(agent, exec), input, exec.signal) : undefined;
           if (prepared) {
-            if (!collaboration) throw new OperationError('unavailable');
+            if (!collaboration || (prepared.mode === 'ask' && prepared.route?.stamp !== external?.stamp))
+              throw new OperationError('conflict');
             const value = await collaboration.execute(prepared, input, exec.signal);
             if (requiresScopedExchange(registry.memoryKernel) && value.status !== 'completed') throw new Error(EXCHANGE_FAILED);
+            if (external && prepared.progress && value.status === 'completed' && value.requestMessageId && !agent.session.header.parentSession)
+              expectProgressReply(agent,prepared.scope.messageId,exec.callId,prepared.target.botId,value.requestMessageId,prepared.report);
             return { ...value };
           }
         } catch (error) {
           if (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel)) throw new Error(localTools()['bot_message.scopedFailed']);
+          if (external && !(error instanceof HarnessError) && !exec.signal.aborted)
+            throw new HarnessError(localTools()['bot_message.engineFailed'].replace('{engine}',()=>external.name), 'automation/peer-engine');
           throw exchangeEnded(error, input.action === 'send' ? input.to : '');
         }
+        if (external) throw new HarnessError(localTools()['bot_message.engineScope'].replace('{engine}',()=>external.name), 'automation/dispatch-scope');
         // No worker was prepared. This invocation never dispatched, so a
         // status lookup would be both misleading and outside the scoped tool.
         if (scopedOnly.has(exec) || requiresScopedExchange(registry.memoryKernel))

@@ -1,0 +1,232 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>研究员 · Codex 来源与派工预览</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --paper:var(--dsw-alias-bg-base,Canvas);
+  --ink:var(--dsw-alias-label-primary,CanvasText);
+  --muted:var(--dsw-alias-label-secondary,color-mix(in srgb,var(--ink) 65%,var(--paper)));
+  --accent:var(--dsw-alias-state-business-primary,light-dark(#2153ae,#9ebfff));
+  --good:var(--dsw-alias-state-success-primary,light-dark(#116850,#75ddbe));
+  --warn:var(--dsw-alias-state-warn-label,light-dark(#90470b,#f4bd81));
+  --line:color-mix(in srgb,var(--ink) 12%,var(--paper));
+  --soft:color-mix(in srgb,var(--ink) 4%,var(--paper));
+  --wash:color-mix(in srgb,var(--accent) 8%,var(--paper));
+  --shadow:color-mix(in srgb,var(--ink) 8%,transparent);
+}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:14px/1.62 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--soft)}
+main{max-width:1136px;margin:auto;padding:36px 28px}
+button,select{color:inherit;background:transparent;border:0;font:inherit;cursor:pointer;border-radius:8px;padding:7px 12px;line-height:1.5}
+button:hover:not(:disabled){background:var(--wash);color:var(--accent)}
+button:disabled{cursor:default;opacity:.52}
+button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+button.primary{background:var(--ink);color:var(--paper);font-weight:550;padding:10px 16px}
+button.primary:hover:not(:disabled){background:var(--accent);color:var(--paper)}
+button.border,select{border:1px solid var(--line);background:var(--paper)}
+header,.row,footer,.identity,.segment,.actions{display:flex;align-items:center;gap:10px}
+header,.spread,footer{justify-content:space-between}
+.segment{background:var(--soft);padding:3px;border-radius:10px;gap:2px}
+.segment button{flex:1;white-space:nowrap;padding:5px 13px;color:var(--muted)}
+.segment [aria-pressed=true]{background:var(--paper);color:var(--ink);box-shadow:0 1px 4px var(--shadow);font-weight:600}
+h1,h2,p,dl,dd{margin:0}
+h1{font-size:clamp(20px,3vw,30px);letter-spacing:-.03em;line-height:1.35;margin-top:6px;text-wrap:balance}
+h2{font-size:17px}
+.eyebrow{color:var(--accent);font-weight:650;letter-spacing:.09em;font-size:12px}
+.muted,dt,small,footer{color:var(--muted);font-size:13px}
+.scenarios{display:flex;flex-wrap:wrap;gap:7px;margin:24px 0 14px}
+.scenarios button{border:1px solid var(--line);background:var(--paper);font-size:13px}
+.scenarios button[aria-pressed=true]{color:var(--accent);border-color:currentColor;background:var(--wash);font-weight:600}
+.window{border:1px solid var(--line);box-shadow:0 6px 24px var(--shadow);display:grid;grid-template-columns:minmax(0,1fr) 370px;background:var(--paper);border-radius:18px;overflow:hidden}
+article{display:flex;flex-direction:column;min-height:505px}
+article>header{padding:17px 22px;border-bottom:1px solid var(--line)}
+.avatar{display:grid;place-items:center;font-size:14px;font-weight:650;background:var(--wash);color:var(--accent);width:34px;height:34px;border-radius:12px;flex-shrink:0}
+.identity strong{font-size:15px}
+.room{flex:1;display:flex;flex-direction:column;gap:25px;padding:35px clamp(18px,4vw,54px);justify-content:center}
+.bubble{padding:12px 16px;background:var(--wash);border-radius:16px 16px 4px;align-self:flex-end;max-width:90%}
+#reply{margin:9px 0 0 44px;max-width:440px;font-size:15px}
+.tag{font-size:12px;color:var(--muted);padding:2px 7px;background:var(--soft);border-radius:6px}
+.composer{margin:0 22px 22px;padding:15px 15px 10px;border:1px solid var(--line);border-radius:16px;box-shadow:0 2px 9px var(--shadow)}
+.composer .muted{padding:0 4px 15px}
+.actions{gap:4px;flex-wrap:wrap}
+.actions button{padding:6px 9px;font-size:13px}
+.actions [aria-pressed=true]{color:var(--accent);background:var(--wash)}
+.actions span{margin-left:auto;font-size:12px;color:var(--muted)}
+aside{padding:23px;border-left:1px solid var(--line);display:flex;flex-direction:column;gap:17px}
+.status{font-size:12px;font-weight:550;color:var(--good);display:inline-flex;align-items:center;gap:6px}
+.status:before{content:"";width:7px;height:7px;background:currentColor;border-radius:50%}
+.warning{color:var(--warn)}
+dl{display:grid;grid-template-columns:90px 1fr;align-items:baseline;gap:12px 6px;border-block:1px solid var(--line);padding:16px 0}
+dd{overflow-wrap:anywhere}
+dd select{width:100%;min-width:0;padding:5px 7px;font-size:13px}
+.panel-foot{margin-top:auto;display:grid;gap:10px}
+#notice{font-size:13px;background:var(--soft);border-radius:10px;padding:13px}
+#guide{margin-top:20px;display:grid;grid-template-columns:120px 1fr;gap:16px;font-size:14px;padding:0 3px}
+#guide b{color:var(--accent)}
+footer{border-top:1px solid var(--line);margin-top:22px;padding-top:14px;flex-wrap:wrap}
+[hidden]{display:none!important}
+@media(max-width:830px){
+ main{padding:20px 15px}.window{grid-template-columns:minmax(0,1fr)}
+ article{min-height:auto}aside{border-left:0;border-top:1px solid var(--line);padding:18px}
+ article>header{padding:14px}.room{padding:22px 16px;gap:17px}.composer{margin:0 14px 14px}
+ #guide{grid-template-columns:1fr;gap:3px}.segment button{font-size:13px;padding:5px 10px}
+ header{flex-wrap:wrap}.scenarios{margin-top:16px}select{font-size:12px}.actions span{display:none}
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div><p class="eyebrow">DSH-BOT　/　方案预览</p><h1>用 Codex 聊天，或把任务交给它</h1></div>
+    <select aria-label="预览主题" id="theme"><option value="light dark">跟随系统</option><option value="light">亮色</option><option value="dark">暗色</option></select>
+  </header>
+  <nav class="scenarios" aria-label="模拟环境">
+    <button data-env="local">仅本机 CLI</button>
+    <button data-env="both">本机和扩展均可用</button>
+    <button data-env="addon">仅官方扩展</button>
+    <button data-env="changed">已选程序发生变化</button>
+    <button data-env="none">都不可用</button>
+  </nav>
+  <div class="window">
+    <article>
+      <header>
+        <div class="identity"><span class="avatar" id="avatar">研</span><strong id="subject">研究员</strong></div>
+        <div class="segment" aria-label="会话示例"><button data-room="single">单聊</button><button data-room="group">普通群</button></div>
+      </header>
+      <div class="room" aria-live="polite">
+        <div class="bubble" id="question"></div>
+        <div><div class="identity"><span class="avatar">研</span><strong>研究员</strong><span class="tag" id="badge"></span></div>
+        <p id="reply"></p></div>
+      </div>
+      <div class="composer">
+        <p class="muted" id="placeholder"></p>
+        <div class="actions">
+          <button data-panel="engine">执行引擎</button><button data-panel="job">派个任务</button><span>分页示例 · 只读</span>
+        </div>
+      </div>
+    </article>
+    <aside aria-label="设置示例">
+      <div class="row spread"><h2 id="title"></h2><span class="status" id="status"></span></div>
+      <div class="segment" id="engines"><button data-target="dsh">DSH</button><button data-target="codex">Codex</button></div>
+      <dl id="fields"></dl>
+      <p id="notice" aria-live="polite"></p>
+      <div class="panel-foot"><button id="confirm" class="primary"></button><button id="back" class="border">返回执行引擎</button></div>
+    </aside>
+  </div>
+  <div id="guide"><b>试试看</b><p id="hint"></p></div>
+  <footer><span>交互示意 · 账号、版本与对话均为示例，不会启动程序或发送消息。</span><button id="reset">重置预览 ↺</button></footer>
+</main>
+<script>
+const $=id=>document.getElementById(id)
+const set=(id,value)=>{$(id).textContent=value}
+const mark=(key,value)=>document.querySelectorAll('[data-'+key+']').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset[key]===value)))
+const row=(key,value)=>{
+  const a=document.createElement('dt'),b=document.createElement('dd')
+  a.textContent=key;b.textContent=value;$('fields').append(a,b)
+}
+let env,room,panel,active,target,verified,blocked,job,groupReady,source,bound,pending
+const sources={local:'本机 · 0.172.0',addon:'扩展附带 · 0.153.4'}
+function chooseSource(){
+  row('运行来源','')
+  const select=document.createElement('select')
+  select.setAttribute('aria-label','选择运行来源')
+  for(const [key,name] of Object.entries(sources))select.add(new Option(name,key))
+  select.value=source
+  select.onchange=()=>{
+    source=select.value;verified=active==='codex'&&!blocked&&source===bound;pending=!verified
+    render();$('fields').querySelector('select').focus()
+  }
+  $('fields').lastChild.append(select)
+}
+function reset(mode){
+  env=mode;room='single';panel='engine';target='codex';blocked=mode==='changed'
+  source=bound=mode==='addon'?'addon':'local';pending=false
+  active=['addon','none'].includes(mode)?'dsh':'codex'
+  verified=active==='codex'&&!blocked;job=0;groupReady=false;render()
+}
+function render(){
+  const addon=['both','changed','addon'].includes(env),group=room==='group'
+  const task=panel==='job',native=target==='dsh',use=active==='codex'
+  const pause=use&&blocked,awaitGroup=group&&use&&!groupReady
+  mark('env',env);mark('room',room);mark('panel',panel);mark('target',target)
+  set('subject',group?'分页验收群':'研究员');set('avatar',group?'群':'研')
+  set('question',(group?'@研究员 ':'')+'为什么 11 条记录，每页 5 条，会漏掉最后一页？')
+  set('badge',pause?'等待重新核对':awaitGroup?'等待本群授权':use?'Codex':'DSH')
+  set('reply',pause?'这条草稿还没有发送。原来的 Codex 程序已变化，请重新核对。':
+    awaitGroup?'这条群消息尚未发送。需要单独确认本群的项目和权限。':
+    '整除只算出了两个完整页，最后一条记录被漏掉了。向上取整后共 3 页，前两页各 5 条，最后一页 1 条。')
+  set('placeholder',group?'发消息，@ 选择成员':'给研究员发消息…')
+  document.querySelector('[data-panel="job"]').hidden=group
+  document.querySelector('[data-panel="engine"]').textContent=group?'查看成员引擎':'执行引擎'
+  $('engines').hidden=task||group;$('back').hidden=!task
+  $('confirm').disabled=false;$('fields').replaceChildren()
+  function state(label,warn=false){set('status',label);$('status').classList.toggle('warning',warn)}
+  if(task){
+    set('title','派个任务')
+    state(!addon?'需要扩展':job===2?'已回传':'可派工',!addon)
+    row('执行器','Codex');row('官方扩展',addon?'DSH 0.3.0-rc.2':'未安装')
+    row('委派权限','研究员 · 已允许');row('项目','分页示例 · 只读')
+    row('任务正文','独立核对 pages(11, 5) 的结果。')
+    set('notice',!addon?'此任务需要 DSH 官方 Codex 扩展。安装后再试，或回到研究员继续使用本机 Codex。':
+      job===2?'已回传 · pages(11, 5) = 3。结果保留在任务记录中。':
+      job===1?'只发送上面的任务正文，不附带私聊记录或私人记忆。确认后执行一次。':'这次任务独立执行，研究员的执行引擎保持不变。')
+    set('confirm',job===1?'确认派工':job===2?'完成':'预览派工');$('confirm').disabled=!addon
+  }else if(group){
+    set('title','研究员 · 普通群')
+    state(pause?'等待核对':awaitGroup?'待授权':'跟随成员',pause||awaitGroup)
+    row('执行引擎',use?'Codex':'DSH');row('群模型','跟随各 Bot 配置')
+    row('工作目录','分页示例 · 只读');row('私聊和记忆','不带入')
+    if(use&&!pause){row('来源',sources[bound]);row('账号 / 模型','示例账号 · gpt-6-astra')}
+    set('notice',pause?'本群没有自动改用 DSH。请先到研究员的执行引擎重新核对。':
+      use?'本群使用独立线程。只会发送研究员可见的群聊内容和已授权的角色资料。':'当前普通群跟随研究员使用 DSH。在单聊更换执行引擎后，再回到这里查看变化。')
+    set('confirm',awaitGroup&&!pause?'只读发送':'返回研究员单聊')
+  }else if(native){
+    set('title','执行引擎');state(use?'可切换':'当前使用')
+    row('模型','glm-5.3-flash');row('带回进展','不引用旧问答')
+    set('notice',use?'切回后关闭 Codex 线程。历史仍在原处，未选中的内容不会交给 DSH。':'下一条消息由研究员的 DSH 模型回答。')
+    set('confirm','使用 DSH');$('confirm').disabled=!use
+  }else{
+    set('title','执行引擎')
+    const current=verified&&use&&!pending
+    state(env==='none'?'未找到程序':verified?(current?'当前使用':'已核对'):'待核对',!verified)
+    if(addon&&env!=='addon')chooseSource()
+    else row('运行来源',env==='none'?'未找到':sources[source])
+    row('工作目录','分页示例 · 只读')
+    if(verified){row('账号','示例账号');row('模型','gpt-6-astra')}
+    row('角色说明','研究员 · 已选择');row('资料','0 轮对话、0 条记忆')
+    set('notice',blocked&&!verified?'原本机程序已变化，旧授权已失效。草稿仍在，重新核对并确认后才能继续。':
+      env==='none'?'未找到可用的 Codex CLI。请检查本机安装或配置可信路径。DSH 仍可正常使用。':
+      pending&&verified?'确认后开启新上下文，原线程关闭。旧写权限、资料授权和草稿不会自动转交。':
+      source==='addon'?'此来源由官方扩展提供。卸载扩展后，需另选本机 Codex 才能继续。':
+      current?'研究员正通过本机 Codex 回复。普通群跟随该选择，首次使用时单独授权。':'核对账号、项目与文件权限后再切换。切换本身不发送资料。')
+    set('confirm',env==='none'?'返回 DSH':!verified?'核对 Codex 连接':current?'重新核对':'确认使用 Codex')
+  }
+  set('hint',group?'回到单聊切换引擎，再检查普通群如何跟随。这里没有额外的群派工面板。':
+    ({local:'打开「派个任务」。即使官方扩展未安装，研究员仍可用本机 Codex 直接回复。',both:'试着独立派一次任务，或打开普通群，看看研究员如何在群里使用单独的线程。',addon:'核对连接后确认使用扩展附带的 Codex。两步都不会自动发出原草稿。',changed:'原连接已暂停。官方派工仍可用，但不会接管未发送的消息。',none:'可以继续使用 DSH，或选择上方其他环境，比较两个入口的可用性。'})[env])
+}
+document.querySelectorAll('[data-env]').forEach(b=>b.onclick=()=>reset(b.dataset.env))
+document.querySelectorAll('[data-room]').forEach(b=>b.onclick=()=>{room=b.dataset.room;panel='engine';target=active;job=0;render()})
+document.querySelectorAll('[data-panel]').forEach(b=>b.onclick=()=>{panel=b.dataset.panel;target=active;job=0;render()})
+document.querySelectorAll('[data-target]').forEach(b=>b.onclick=()=>{target=b.dataset.target;render()})
+$('back').onclick=()=>{panel='engine';target=active;job=0;render()}
+$('confirm').onclick=()=>{
+  if(panel==='job'){if(job===2){$('back').click();return}job++}
+  else if(room==='group'){
+    if(active==='codex'&&!groupReady&&!blocked)groupReady=true
+    else{room='single';target=active}
+  }else if(target==='dsh'||env==='none'){target=active='dsh';verified=false;groupReady=false;pending=false}
+  else if(!verified||active==='codex'&&!pending){verified=true;pending=true}
+  else{active='codex';bound=source;pending=false;blocked=false;groupReady=false}
+  render()
+}
+$('theme').onchange=e=>document.documentElement.style.colorScheme=e.target.value
+$('reset').onclick=()=>reset('local')
+reset('local')
+</script>
+</body>
+</html>

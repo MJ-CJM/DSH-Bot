@@ -14,11 +14,12 @@ import { requireValue } from './test-required.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 
-const bots = Array.from({ length: 9 }, (_, index) => ({ ...requireValue(fixtureBots[0]), id: `bot-${index}`, name: `Bot ${index}` }));
+const bots = Array.from({ length: 17 }, (_, index) => ({ ...requireValue(fixtureBots[0]), id: `bot-${index}`, name: `Bot ${index}` }));
 const translate = (language: 'en' | 'zh') => ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
   (language === 'en' ? en : zh).ui[key].replace(/\{(\w+)\}/g, (_match, name) => String(params?.[name] ?? `{${name}}`))) as PropsLocale<'dsh-bot'>['t'];
 function legacyGroup() {
   const data = view();
+  data.memberLimit = 6;
   data.members = bots.slice(0, 8).map((bot, order) => ({ ...requireValue(data.members[0]), id: `member:${bot.id}`,
     bot: { botId: bot.id, botCreatedAt: bot.createdAt }, order, enabled: order !== 0,
     ...(order === 7 ? { removedAt: 1 } : {}),
@@ -26,7 +27,7 @@ function legacyGroup() {
   return data;
 }
 
-it.each(['en', 'zh'] as const)('%s caps selection at six, permits deselection and preserves all fields after a Host limit rejection', async language => {
+it.each(['en', 'zh'] as const)('%s caps selection at 16, permits deselection and preserves all fields after a Host limit rejection', async language => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const element = document.createElement('div'), root = createRoot(element), t = translate(language);
   document.body.append(element);
@@ -35,21 +36,21 @@ it.each(['en', 'zh'] as const)('%s caps selection at six, permits deselection an
     await act(async () => root.render(<GroupEditor bots={bots} onSave={onSave} onCancel={() => {}} t={t} />));
     const memberChecks = () => [...element.querySelectorAll<HTMLInputElement>('fieldset:first-of-type input[type="checkbox"]')];
     for (const check of memberChecks().slice(0, GROUP_MEMBER_LIMIT)) await click(check);
-    expect(memberChecks().filter(check => check.checked)).toHaveLength(6);
+    expect(memberChecks().filter(check => check.checked)).toHaveLength(16);
     expect(memberChecks().filter(check => !check.checked).every(check => check.disabled)).toBe(true);
     expect(memberChecks().filter(check => check.checked).every(check => !check.disabled)).toBe(true);
     await click(requireValue(memberChecks()[0]));
-    expect(memberChecks()[6]?.disabled).toBe(false);
-    await click(requireValue(memberChecks()[6]));
+    expect(memberChecks()[16]?.disabled).toBe(false);
+    await click(requireValue(memberChecks()[16]));
     await fill(element.querySelector('input') as HTMLInputElement, 'My retained draft');
     // A new group needs no history consent (review 2026-12-02 U1).
     expect(element.querySelector('input[required]')).toBeNull();
     expect(button(element, t('groups.createSubmit')).disabled).toBe(false);
     await click(button(element, t('groups.createSubmit')));
     expect(onSave).toHaveBeenCalledTimes(1);
-    expect(element.querySelector('[role="alert"]')?.textContent).toBe(t('groups.memberLimitFailed', { limit: 6 }));
+    expect(element.querySelector('[role="alert"]')?.textContent).toBe(t('groups.memberLimitFailed', { limit: 16 }));
     expect((element.querySelector('input') as HTMLInputElement).value).toBe('My retained draft');
-    expect(memberChecks().filter(check => check.checked)).toHaveLength(6);
+    expect(memberChecks().filter(check => check.checked)).toHaveLength(16);
     await click(requireValue(memberChecks()[1]));
     await click(button(element, t('groups.createSubmit')));
     expect(onSave).toHaveBeenCalledTimes(2);
@@ -116,7 +117,7 @@ it('reveals and focuses the editor once, without stealing focus on a same-group 
     await render();
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: 'start' });
     expect(document.activeElement).toBe(element.querySelector('fieldset input:not(:disabled)'));
-    const checkbox = element.querySelectorAll<HTMLInputElement>('fieldset input')[1]!;
+    const checkbox = requireValue(element.querySelectorAll<HTMLInputElement>('fieldset input')[1]);
     checkbox.focus(); await render();
     expect(document.activeElement).toBe(checkbox);
     expect(scroll).toHaveBeenCalledTimes(1);

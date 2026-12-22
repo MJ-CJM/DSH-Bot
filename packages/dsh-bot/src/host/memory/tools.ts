@@ -39,10 +39,10 @@ const listOutput = {
 
 /** Definitions bind both the trusted Bot service and the owning Agent, never model arguments. */
 export function createMemoryTools(memory: BotMemoryService, owner: Agent, observed: (rows: MemoryRecord[]) => Promise<void> = async () => {},
-  policy: 'standard' | 'shared-first' | 'own-work' = 'standard', onSaved?: (result: { id: string; deduplicated: boolean }) => Promise<void>) {
+  policy: 'standard' | 'private' | 'shared-first' | 'own-work' = 'standard', onSaved?: (result: { id: string; deduplicated: boolean }) => Promise<void>) {
   const sharedOnly = (includePrivate?: boolean) => policy === 'shared-first' ? includePrivate !== true :
     policy === 'own-work' && includePrivate === false;
-  const sourceChoice: Record<string, { type: 'boolean'; description: string }> = policy !== 'standard' ? { includePrivate: { type: 'boolean',
+  const sourceChoice: Record<string, { type: 'boolean'; description: string }> = policy !== 'standard' && policy !== 'private' ? { includePrivate: { type: 'boolean',
     description: policy === 'own-work' ? "This question is about your own work. Includes your own readable private records by default. Set false to use published shared facts only." :
       "Only set true when the answer needs this Bot's own saved knowledge or experience. Private sources may require approval before sharing." } } : {};
   const authorize = (exec: ToolRunContext) => {
@@ -53,7 +53,8 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
     defineTool({
       name: 'bot_memory_save',
       description:
-        'Save explicit user preferences or durable facts for this Bot. Do not save one-off information, secrets, or API keys.',
+        'Save explicit user preferences or durable facts for this Bot. Facts (kind=fact) await owner confirmation before recall. ' +
+        'Do not save one-off information, secrets, or API keys.',
       parameters: {
         content: {
           type: 'string',
@@ -92,7 +93,7 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
     }),
     defineTool({
       name: 'bot_memory_search',
-      description: policy === 'shared-first' ? 'Search published shared facts relevant to the question. Prefer the supplied material first.' :
+      description: policy === 'private' ? 'Search this Bot’s own private memories.' : policy === 'shared-first' ? 'Search published shared facts relevant to the question. Prefer the supplied material first.' :
         "Search this Bot's private memories and published user-shared facts before asking the user again.",
       parameters: {
         ...sourceChoice,
@@ -108,7 +109,7 @@ export function createMemoryTools(memory: BotMemoryService, owner: Agent, observ
     }),
     defineTool({
       name: 'bot_memory_list',
-      description: policy === 'shared-first' ? "List published shared facts. An empty shared list says nothing about this Bot's private memory." :
+      description: policy === 'private' ? 'List this Bot’s own private memories.' : policy === 'shared-first' ? "List published shared facts. An empty shared list says nothing about this Bot's private memory." :
         "List this Bot's private memories and published shared facts; candidates and conflicts are excluded.",
       parameters: {
         ...sourceChoice,

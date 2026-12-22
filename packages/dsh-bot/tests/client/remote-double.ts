@@ -1,3 +1,4 @@
+import { required } from '../fixtures/required.js';
 import type { WorkspaceMethods, ReferenceMemoryMethods } from "../../src/shared/workspace-contract.js";
 import type { GroupMethods } from "../../src/shared/groups-contract.js";
 import type { GroupView, GroupSummary } from "../../src/shared/groups.js";
@@ -304,6 +305,18 @@ export function remoteDouble(initial: BotRecord[] = []) {
       if (!group || key.groupId !== group.id || key.groupCreatedAt !== group.createdAt) throw new Error('No group fixture');
       return { ok: true, value: { sessionId: group.rootSessionId, cwd: path } };
     }),
+    setEngineAccess: vi.fn<GroupMethods['setEngineAccess']>(),
+    revokeEngineAccess: vi.fn<GroupMethods['revokeEngineAccess']>(),
+    inspectEngine: vi.fn<GroupMethods['inspectEngine']>(),
+    setReplyMode: vi.fn<GroupMethods['setReplyMode']>(async (key, input) => {
+      const current = data.groupView?.group;
+      if (!current || key.groupId !== current.id || key.groupCreatedAt !== current.createdAt || input.expectedRevision !== current.revision)
+        throw new Error('Group revision conflict');
+      const group = { ...current, replyMode: input.replyMode ?? undefined, revision: current.revision + 1 };
+      if (data.groupView) data.groupView = { ...data.groupView, group };
+      data.groups = data.groups.map(row => row.group.id === group.id && row.group.createdAt === group.createdAt ? { ...row, group } : row);
+      return { ok: true, value: group };
+    }),
     setConcurrency: vi.fn<GroupMethods['setConcurrency']>(async (key, input) => {
       const current = data.groupView?.group;
       if (!current || key.groupId !== current.id || key.groupCreatedAt !== current.createdAt) throw new Error('No matching group fixture');
@@ -385,7 +398,7 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			return { ok: true, value: created };
 		}),
 		previewGroup: vi.fn<TownRemoteMethods["previewGroup"]>(async (input) => {
-			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? findBuiltInTownGroup(input.cardId)!;
+			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? required(findBuiltInTownGroup(input.cardId));
 			return {
 				ok: true,
 				value: {
@@ -434,7 +447,7 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			};
 		}),
 		assembleGroup: vi.fn<TownRemoteMethods["assembleGroup"]>(async (input) => {
-			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? findBuiltInTownGroup(input.cardId)!;
+			const card = data.townCustom.groups.find((g) => g.id === input.cardId) ?? required(findBuiltInTownGroup(input.cardId));
 			const createdAt = Date.now();
 			const group = {
 				id: `group-${input.cardId.toLowerCase()}`,

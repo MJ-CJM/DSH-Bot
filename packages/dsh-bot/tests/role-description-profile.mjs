@@ -10,12 +10,20 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm';
 
 export const name = 'role-description-fixture';
-export const inject = ['loader', 'llm', 'agents', 'dshBots', 'sessionController', 'sessions'];
+export const inject = ['loader', 'llm', 'agents', 'dshBots', 'sessionController', 'sessions', 'dshBotMemory'];
 
 export const INTRO = '帮你整理周报';
 export const PROPOSED = '你是 REA，研究助理。回答前先核对来源，并注明出处。';
 export const ADDED = '每周五整理一次本周进展。';
 export const DISMISSED = 'A proposal the user dismisses.';
+const WORK_RULE = '交付调研报告时，在结论后列出复核依据。';
+const RETAINED_RULE = '日结时单独列出仍待核实的事项。';
+
+// The last system message is effective even on a route that preserves older system headers in history.
+function effectiveSystem(request) {
+  const { messages, system } = JSON.parse(request);
+  return JSON.stringify(messages.findLast(message => message.role === 'system')?.content ?? system ?? '');
+}
 
 /** Answers every turn with one short line and keeps each request for inspection. */
 class ScriptedAdapter extends LlmAdapter {
@@ -23,7 +31,7 @@ class ScriptedAdapter extends LlmAdapter {
   async listModels(provider) { return [{ provider, id: 'fixture', name: 'Synthetic role fixture' }]; }
   async resolveModel(provider, id) { return { provider, id, name: 'Synthetic role fixture' }; }
   async *stream(options) {
-    this.requests.push(JSON.stringify({ system: options.system, systemPrompt: options.systemPrompt, messages: options.messages }));
+    this.requests.push(JSON.stringify({ sessionId: options.sessionId, system: options.system, messages: options.messages }));
     yield { type: 'block-start', index: 0, blockType: 'text' };
     yield { type: 'text-delta', index: 0, text: '你好。' };
     yield { type: 'block-end', index: 0, block: { type: 'text', text: '你好。' } };
@@ -51,18 +59,49 @@ export function apply(ctx, config) {
     let phase = 'startup';
     void (async () => {
       await ctx.loader.await(); await ctx.dshBots.waitUntilReady();
+      if (await asked('cold-start')) {
+        const saved = await ctx.dshBots.get('rea'), old = await ctx.dshBots.get('legacy-files');
+        const file = (record, path) => ctx.dshBots.botFiles({ botId: record.id, botCreatedAt: record.createdAt }, { op: 'read', path });
+        const soul = await file(saved, 'SOUL.md');
+        assert.equal(soul.file.content, `${PROPOSED}\n${ADDED}`);
+        assert.equal((await file(saved, 'memory/archive/Weekly.md')).file.content, 'First window draft');
+        assert.equal((await file(old, 'SOUL.md')).file.content, 'Legacy role');
+        assert.equal((await file(saved, 'AGENTS.md')).file.workInstructions, RETAINED_RULE);
+        const renamed = await ctx.dshBots.update(saved.id, { name: 'REA renamed', expectedCreatedAt: saved.createdAt, expectedUpdatedAt: saved.updatedAt });
+        const instructions = (await file(renamed, 'AGENTS.md')).file;
+        assert.ok(instructions.content.includes('REA renamed'));
+        assert.equal(instructions.workInstructions, RETAINED_RULE);
+        const main = await ctx.dshBots.openConversation(saved.id);
+        const restored = await ctx.sessionController.resolveAgent(main.sessionId);
+        if ('error' in restored) throw restored.error;
+        restored.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Resume this chat' }] }));
+        await restored.agent.whenIdle();
+        assert.equal(adapter.requests.length, 1);
+        assert.ok(adapter.requests[0].includes(ADDED));
+        assert.ok(effectiveSystem(adapter.requests[0]).includes(RETAINED_RULE));
+        assert.ok(!effectiveSystem(adapter.requests[0]).includes(WORK_RULE));
+        assert.ok(!adapter.requests[0].includes('FileMemoryFixture9973'));
+        await save('cold-result', { status: 'PASS', sessionId: main.sessionId, root: soul.root });
+        console.log('B4_WEB_READY');
+        return;
+      }
+      const legacy = await ctx.dshBots.create({ id: 'legacy-files', name: 'Legacy', persona: { prefix: 'Legacy role' } });
       const bot = await ctx.dshBots.create({ id: 'rea', name: 'REA', description: INTRO, model: { provider: 'dp-loopback', model: 'fixture' } });
       const { sessionId } = await ctx.dshBots.openConversation('rea');
       const resolved = await ctx.sessionController.resolveAgent(sessionId);
       if ('error' in resolved) throw resolved.error;
       const agent = resolved.agent;
-      const prompt = async value => { agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: value }] })); await agent.whenIdle(); };
+      const prompt = async (value, target = agent) => {
+        target.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: value }] }));
+        await target.whenIdle();
+      };
       await prompt('你好');
       assert.equal(await ctx.sessions.flush(agent.session), true);
       const key = { id: bot.id, createdAt: bot.createdAt };
       ctx.dshBots.noteUnsavedRole(key, PROPOSED);
       ok('a chat proposal that was not approved is reported with the Bot status', (await unsaved())?.prefix === PROPOSED);
-      await save('ready', { sessionId, createdAt: bot.createdAt });
+      await save('ready', { sessionId, createdAt: bot.createdAt, legacyCreatedAt: legacy.createdAt,
+        workRule: WORK_RULE, retainedRule: RETAINED_RULE });
       console.log('B4_WEB_READY');
 
       phase = 'save';
@@ -88,11 +127,60 @@ export function apply(ctx, config) {
         (await ctx.dshBots.get('rea')).persona.prefix === saved.persona.prefix);
       await save('dismissed', {});
 
+      phase = 'custom-instructions';
+      const nextSystem = async (value, target = agent, expectedSessionId = sessionId) => {
+        const first = adapter.requests.length;
+        await prompt(value, target);
+        const requests = adapter.requests.slice(first);
+        assert.equal(requests.length, 1, 'expected exactly one model request for this turn');
+        assert.equal(JSON.parse(requests[0]).sessionId, expectedSessionId, 'the same main chat submitted the turn');
+        return effectiveSystem(requests[0]);
+      };
+      await wait(() => asked('work-saved'), 'browser saves work instructions');
+      const mainSystem = await nextSystem('整理今天的进展。');
+      ok('the next model request in the already-open main chat contains the saved work instructions and role',
+        mainSystem.includes(WORK_RULE) && mainSystem.includes(ADDED));
+      const otherMain = await ctx.dshBots.openConversation(legacy.id);
+      assert.notEqual(otherMain.sessionId, sessionId);
+      const other = await ctx.sessionController.resolveAgent(otherMain.sessionId);
+      if ('error' in other) throw other.error;
+      const otherSystem = await nextSystem('整理今天的进展。', other.agent, otherMain.sessionId);
+      ok('a second Bot sharing the workspace receives only its own instructions',
+        otherSystem.includes('Legacy role') && !otherSystem.includes(WORK_RULE));
+      await save('work-active', {});
+      await wait(() => asked('work-cleared'), 'browser clears work instructions');
+      const clearedSystem = await nextSystem('再整理一次今天的进展。');
+      ok('clearing work instructions removes them from the next effective system prompt and preserves the role',
+        !clearedSystem.includes(WORK_RULE) && clearedSystem.includes(ADDED));
+      await save('work-inactive', {});
+
       phase = 'screenshots';
       await wait(() => asked('propose-shots'), 'browser asks for the screenshot proposal');
       ctx.dshBots.noteUnsavedRole(key, PROPOSED);
       await save('proposed-shots', {});
       await wait(() => asked('done'), 'browser finishes');
+      phase = 'file-memory';
+      const owner = { botId: bot.id, botCreatedAt: bot.createdAt };
+      const files = op => ctx.dshBots.botFiles(owner, op);
+      const sentinel = 'FileMemoryFixture9973';
+      const note = (await files({ op: 'create', path: 'memory/notes/Fixture.md' })).file;
+      const savedNote = (await files({ op: 'write', path: note.path, content: sentinel, hash: note.hash, revision: note.revision })).file;
+      await prompt('Review my work preferences');
+      ok('a free note is absent from the next model request', !adapter.requests.at(-1).includes(sentinel));
+      const linked = await files({ op: 'promote', path: note.path, hash: savedNote.hash, revision: savedNote.revision });
+      const reference = await readFile(join(linked.root, note.path), 'utf8');
+      ok('Finder explains how to open the saved fact without storing its content in the note',
+        reference.startsWith(`dsh-memory:${linked.facts[0].id}\n`) && reference.includes('在 DSH 打开此主题') && !reference.includes(sentinel));
+      const count = adapter.requests.length;
+      await prompt('Review my work preferences again');
+      ok('the next model request receives the explicitly promoted private fact', adapter.requests.length > count && adapter.requests.at(-1).includes(sentinel));
+      const preview = await ctx.dshBotMemory.previewForget(bot.id, { memoryId: linked.facts[0].id, mode: 'related' });
+      const receipt = await ctx.dshBotMemory.chooseForget({ previewRevision: preview.previewRevision, choice: 'clean' });
+      ok('forget committed and cleared the topic reference', receipt.stopped && (await readFile(join(linked.root, note.path), 'utf8')) === '');
+      const next = adapter.requests.length;
+      await prompt('What should I review next?');
+      ok('after forgetting, subsequent requests omit the fact or admission blocks the turn', !adapter.requests.slice(next).some(text => text.includes(sentinel)));
+      await save('forget-receipt', { strong: receipt.strong, phase: receipt.phase, reasons: receipt.reasons, modelCallsAfter: adapter.requests.length - next });
       await save('result', { status: 'PASS', checks, modelRequests: adapter.requests.length });
     })().catch(async error => {
       if (lifetime.signal.aborted) return;

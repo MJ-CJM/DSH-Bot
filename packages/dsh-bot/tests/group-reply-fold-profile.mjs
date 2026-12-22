@@ -24,7 +24,7 @@ export function apply(ctx, config) {
         const n = (counter.get(name) ?? 0) + 1;
         counter.set(name, n);
         if (name === 'reader-late') {
-          const gate = resolve(config.outputDir, 'release-' + n);
+          const gate = resolve(config.outputDir, `release-${n}`);
           while (!existsSync(gate)) {
             lifetime.signal.throwIfAborted();
             await delay(30, undefined, { signal: options.signal });
@@ -32,8 +32,8 @@ export function apply(ctx, config) {
         }
         const text = name === 'reader-short' ? '已就绪。' : [
           '【迁移准备】',
-          '**结论**：' + name + '-' + n + ' 已核对本轮目标，等待验收数据。',
-          ...Array.from({ length: 34 }, (_, i) => name + '-' + n + ' 阅读锚点 ' + (i + 1) + '。核对步骤、版本和责任人后，记录本项的验收结果。'),
+          `**结论**：${name}-${n} 已核对本轮目标，等待验收数据。`,
+          ...Array.from({ length: 34 }, (_, i) => `${name}-${n} 阅读锚点 ${i + 1}。核对步骤、版本和责任人后，记录本项的验收结果。`),
         ].join('\n\n');
         yield { type: 'block-start', index: 0, blockType: 'text' };
         yield { type: 'text-delta', index: 0, text };

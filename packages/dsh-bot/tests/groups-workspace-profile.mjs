@@ -51,6 +51,14 @@ export function apply(ctx, config) {
       const activate = async () => {
         productFork = ctx.plugin(product, productConfig); await productFork.await();
         const registry = await wait(() => ctx.get('dshBots')); await registry.waitUntilReady();
+        // A reloaded service can exist while the previous strict Remote is still
+        // withdrawn. Wait for this activation to export it before the first open.
+        const automation = await wait(() => ctx.get('dshBotAutomation'));
+        await wait(async () => {
+          const { state } = await automation.status();
+          assert.ok(state !== 'failed' && state !== 'stopping', 'Host startup failed');
+          return state === 'ready';
+        });
         const groups = await wait(() => ctx.get('dshBotGroups')); await wait(() => registry.mainSessions);
         return { registry, groups };
       };
@@ -82,10 +90,13 @@ export function apply(ctx, config) {
       ]);
       assert.deepEqual(opened, again); assert.equal(opened.sessionId, group.rootSessionId);
       assert.equal(beforeRoot.session.snapshotEvents().filter(e => e.type === 'turn/start').length, 1, 'Open repeated native setup');
-      const botsWorkspace = await registry.ensureBotsWorkspace(); assert.equal(group.cwd, botsWorkspace.path); assert.equal(opened.workspaceId, botsWorkspace.workspaceId);
+      const botsWorkspace = await registry.ensureBotsWorkspace();
+      assert.notEqual(group.cwd, botsWorkspace.path);
+      assert.notEqual(opened.workspaceId, botsWorkspace.workspaceId);
+      assert.equal(ctx.workspaceRegistry.get(opened.workspaceId).path, group.cwd);
       assert.ok(ctx.workspaceRegistry.get(opened.workspaceId).sessionIds.includes(group.rootSessionId));
       const resolved = await ctx.sessionController.resolveAgent(opened.sessionId); assert.equal(resolved.agent, beforeRoot);
-      await wait(async () => (await groups.view(key(group))).turns.find(t => t.id === turn.id)?.state === 'completed');
+      await wait(async () => (await groups.view(key(group))).turns.find(t => t.id === turn.id)?.state === 'idle');
       const firstView = await groups.view(key(group)); assert.equal(firstView.messages.length, 3);
       const legacyOpened = await invoke('open', { group: key(legacy) }); assert.equal(ctx.workspaceRegistry.get(legacyOpened.workspaceId).path, legacyCwd);
       await assert.rejects(() => invoke('open', { group: key(group), workspaceId: 'forged' }));
@@ -110,7 +121,7 @@ export function apply(ctx, config) {
       adapter.expectFile = true;
       const file = await ctx.fileUploads.upload(controller, { data: Buffer.from('Workspace group native file').toString('base64'), name: 'workspace-input.txt' }, lifetime.signal);
       const next = await invoke('send', { group: key(group), input: { operationId: 'workspace-borrowed', text: '', fileReceiptIds: [file.receiptId], expectedMembershipRevision: 1 } });
-      await wait(async () => (await groups.view(key(group))).turns.find(t => t.id === next.id)?.state === 'completed');
+      await wait(async () => (await groups.view(key(group))).turns.find(t => t.id === next.id)?.state === 'idle');
       const finalView = await groups.view(key(group));
       assert.equal(finalView.messages.find(m => m.id === next.inputMessageId).attachments[0].attachment.attachmentId, file.file.attachmentId);
       await mark('archive-borrowed'); const currentLegacy = (await groups.view(key(legacy))).group;
@@ -124,7 +135,7 @@ export function apply(ctx, config) {
       }
       assert.equal(adapter.calls.length, before); assert.equal(controller.session.snapshotEvents().some(e => e.type === 'assistant/message'), false);
       await save('final-view', finalView); await save('adapter', { count: adapter.calls.length, calls: adapter.calls, rootRequests: 0, realModelRequests: 0 });
-      await save('result', { status: 'PASS', newRootInBotsWorkspace: true, emptyRootNativeNonblank: true, setupFabricatedUsers: 0, outerNativeContextSuppressed: true, legacyCwdAndWorkspaceRetained: true, repeatedOpenSameIds: true,
+      await save('result', { status: 'PASS', newRootInDedicatedGroupWorkspace: true, emptyRootNativeNonblank: true, setupFabricatedUsers: 0, outerNativeContextSuppressed: true, legacyCwdAndWorkspaceRetained: true, repeatedOpenSameIds: true,
         concurrentOpenSendCompleted: true, controllerFirstBorrowed: true, borrowedFileSendCompleted: true, archivedBorrowedNotDisposed: true,
         unloadBorrowedNotDisposed: true, unloadedNativeRootPromptBlocked: true, rootModelRequests: 0, syntheticModelRequests: adapter.calls.length, realModelRequests: 0 });
       console.log('GROUP_WORKSPACE_DONE');

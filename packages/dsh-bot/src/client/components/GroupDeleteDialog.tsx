@@ -44,7 +44,9 @@ export function GroupDeleteDialog({ group, actions, section = 'groups', onClose,
   }, [running, error]);
   const callbacks = useRef({ onDeleted, onClose });
   callbacks.current = { onDeleted, onClose };
-  const reason = group.supergroup ? 'groups.deleteManaged' : restart ? 'errors.restartRequired' : changed ? 'groups.deleteChanged'
+  // A partial deletion can remove the group from the refreshed list while the native session still needs review.
+  const reason = group.supergroup ? 'groups.deleteManaged' : restart ? 'errors.restartRequired'
+    : error === 'groups.deleteRecovery' || error === 'groups.deleteUnconfirmed' ? error : changed ? 'groups.deleteChanged'
     : running ? 'groups.deleteBusy' : list.error ? 'groups.disconnected' : error;
   const recheck = async () => {
     if (submitting.current) return;
@@ -88,7 +90,10 @@ export function GroupDeleteDialog({ group, actions, section = 'groups', onClose,
   return <Modal title={t('groups.deleteTitle', { name: group.name })} busy={busy} onClose={onClose} t={t}>
     <div className={styles.editorBody}>
       {list.groups.some(row => row.group.name === group.name && row.group.id !== group.id) && <p>{group.id}</p>}
-      {group.supergroup ? null : <p>{t('groups.deleteImpact')}</p>}
+      {!group.supergroup && <>
+        <p>{t('groups.deleteImpact')}</p>
+        <p className={styles.warning}>{t('groups.deleteRecoveryCopy')}</p>
+      </>}
       {reason && <p role="alert">{t(reason)}{(reason === 'groups.deleteBusy' || reason === 'groups.disconnected') && <> <Button variant="ghost" size="sm" disabled={busy} onClick={() => void recheck()}>{t('bots.refresh')}</Button></>}</p>}
     </div>
     <footer className={styles.dialogFooter}>

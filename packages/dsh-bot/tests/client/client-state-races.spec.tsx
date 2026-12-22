@@ -742,15 +742,15 @@ describe('Area 3: All 7 SettingsNavigation draft guards', () => {
     const swappedPreview = {
       recipe,
       roles: [
-        { roleId: 'role-0', bot: twoMembers[0]!.bot, match: 'preferred', capabilityMatch: true, candidates: records.map(r => ({ bot: { botId: r.id, botCreatedAt: r.createdAt }, name: r.name, template: 'standard' })) },
+        { roleId: 'role-0', bot: requireValue(twoMembers[0]).bot, match: 'preferred', capabilityMatch: true, candidates: records.map(r => ({ bot: { botId: r.id, botCreatedAt: r.createdAt }, name: r.name, template: 'standard' })) },
         { roleId: 'role-1', bot: { botId: gamma.id, botCreatedAt: gamma.createdAt }, match: 'preferred', capabilityMatch: true, candidates: records.map(r => ({ bot: { botId: r.id, botCreatedAt: r.createdAt }, name: r.name, template: 'standard' })) },
       ],
     };
     const restoredPreview = {
       recipe,
       roles: [
-        swappedPreview.roles[0]!,
-        { ...swappedPreview.roles[1]!, bot: twoMembers[1]!.bot },
+        requireValue(swappedPreview.roles[0]),
+        { ...requireValue(swappedPreview.roles[1]), bot: requireValue(twoMembers[1]).bot },
       ],
     };
     const teamPreview = vi.fn().mockResolvedValueOnce({ ok: true, value: swappedPreview }).mockResolvedValueOnce({ ok: true, value: restoredPreview });
@@ -780,7 +780,7 @@ describe('Area 3: All 7 SettingsNavigation draft guards', () => {
     // Restore role-1 back to beta so memberDraft becomes false.
     const roleSelect = requireValue(tMount.element.querySelector<HTMLSelectElement>('select[aria-label="Peer"]'));
     await act(async () => {
-      roleSelect.value = JSON.stringify(twoMembers[1]!.bot);
+      roleSelect.value = JSON.stringify(requireValue(twoMembers[1]).bot);
       roleSelect.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await click(requireValue(tMount.element.querySelector<HTMLButtonElement>('[data-team-parent-leave]')));

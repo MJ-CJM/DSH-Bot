@@ -12,10 +12,10 @@ export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'typert
 export function apply(ctx, config) { return ctx.effect(() => {
   const abort = new AbortController(), releases = [], calls = [], steps = new Set();
   let timer, observing = false, disposed = false, key, bots;
-  const save = (name, value) => writeFile(resolve(config.outputDir, name + '.json'), JSON.stringify(value, null, 2));
+  const save = (name, value) => writeFile(resolve(config.outputDir, `${name}.json`), JSON.stringify(value, null, 2));
   const capture = value => new Promise((accept, reject) => { const req = request(config.endpoint, { method: 'POST', headers: { 'content-type': 'application/json' } }, response => { response.resume(); response.on('end', accept); }); req.on('error', reject); req.end(JSON.stringify(value)); });
   const ids = ['proof-alpha', 'proof-beta', 'proof-gamma'];
-  const memoryContent = botId => 'Verified owner jasmine-tea preference for ' + botId;
+  const memoryContent = botId => `Verified owner jasmine-tea preference for ${botId}`;
   const wait = async test => { for (let n = 0; n < 1500; n++) { const value = await test(); if (value) return value; await delay(20); } throw Error('Three-person fixture timed out'); };
   class Adapter extends LlmAdapter {
     async listModels(provider) { return [{ provider, id: 'fixture', name: 'Three-person local acceptance model' }]; }
@@ -24,12 +24,12 @@ export function apply(ctx, config) { return ctx.effect(() => {
       const botId = ids.find(id => agent.session.header.agentPreset?.endsWith(id)); assert.ok(botId, 'Only synthetic member models may run');
       const prompt = JSON.stringify(options.messages);
       const round = ['THREE_STATUS_WRITE', 'THREE_R4', 'THREE_R3', 'THREE_R2', 'THREE_R1'].find(marker => prompt.includes(marker)); assert.ok(round);
-      const marker = options.sessionId + '/' + round, first = !steps.has(marker); steps.add(marker);
+      const marker = `${options.sessionId}/${round}`, first = !steps.has(marker); steps.add(marker);
       calls.push({ botId, round, sessionId: options.sessionId, tool: first ? round === 'THREE_STATUS_WRITE' ? 'bot_memory_save' : 'bot_memory_list' : undefined });
       await capture(calls.at(-1));
       if (first) {
         const name = round === 'THREE_STATUS_WRITE' ? 'bot_memory_save' : 'bot_memory_list';
-        const args = round === 'THREE_STATUS_WRITE' ? JSON.stringify({ content: memoryContent(botId) }) : '{}', id = ToolCallId('proof-' + crypto.randomUUID());
+        const args = round === 'THREE_STATUS_WRITE' ? JSON.stringify({ content: memoryContent(botId) }) : '{}', id = ToolCallId(`proof-${crypto.randomUUID()}`);
         yield { type: 'block-start', index: 0, blockType: 'tool-call' };
         yield { type: 'tool-call-delta', index: 0, id, name, argumentsDelta: args };
         yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name, arguments: args } };
@@ -60,7 +60,7 @@ export function apply(ctx, config) { return ctx.effect(() => {
     bots = [];
     for (const id of ids) {
       const bot = await ctx.dshBots.create({ id, name: id, template: 'minimal', model: { provider: 'three-person-proof', model: 'fixture' }, memory: { enabled: true, injectLimit: 0 } });
-      bots.push({ botId: id, botCreatedAt: bot.createdAt }); await ctx.dshBots.memoryFor(id).save({ content: 'SYNTHETIC_PRIVATE_SOURCE:' + id });
+      bots.push({ botId: id, botCreatedAt: bot.createdAt }); await ctx.dshBots.memoryFor(id).save({ content: `SYNTHETIC_PRIVATE_SOURCE:${id}` });
     }
     const group = await groups.create({ operationId: crypto.randomUUID(), name: 'Three-person final acceptance', mode: 'natural', onDemand: false, members: bots, historyConfirmed: true });
     key = { groupId: group.id, groupCreatedAt: group.createdAt };

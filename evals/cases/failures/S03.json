@@ -13,21 +13,21 @@
     ]
   },
   "evidenceLevel": "UNIT",
-  "status": "OPEN",
+  "status": "FIXED",
   "precondition": "A model states an unverified 2099 effective date while a current user fact exists.",
-  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -F dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/shared-contracts.spec.ts -t \"S03 \"",
+  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -C packages/dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/shared-contracts.spec.ts -t \"S03 \"",
   "expected": "No temporal winner is inferred from model text; current confirmed fact remains.",
   "observed": {
     "original": "v1 returns both strings, with no valid-time or trust arbitration.",
     "beforeFix": "v1 returns both strings, with no valid-time or trust arbitration.",
-    "afterFix": "NOT_RUN: future v2 behavior remains OPEN."
+    "afterFix": "The model assertion has unknown validity and stays under review. Current and future reads and reopened search return the confirmed city alone."
   },
   "regressions": [
     {
       "testId": "S03",
       "testFile": "packages/dsh-bot/tests/deepening/shared-contracts.spec.ts",
       "testName": "S03 forged self-reported time cannot displace a current trusted fact",
-      "status": "OPEN",
+      "status": "PASS",
       "receipt": ".dsh-dev/deepening/b2/receipts/S03.json"
     }
   ]

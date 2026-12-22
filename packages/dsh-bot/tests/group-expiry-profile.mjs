@@ -32,11 +32,11 @@ export function apply(ctx, config) {
     const modelSessions = new Set();
     let timer, observation;
     const save = async (name, value) => {
-      const path = resolve(config.outputDir, name + '.json');
-      await writeFile(path + '.tmp', JSON.stringify(value, null, 2));
-      await rename(path + '.tmp', path);
+      const path = resolve(config.outputDir, `${name}.json`);
+      await writeFile(`${path}.tmp`, JSON.stringify(value, null, 2));
+      await rename(`${path}.tmp`, path);
     };
-    const load = name => readFile(resolve(config.outputDir, name + '.json'), 'utf8').then(JSON.parse).catch(error => {
+    const load = name => readFile(resolve(config.outputDir, `${name}.json`), 'utf8').then(JSON.parse).catch(error => {
       if (error.code === 'ENOENT') return undefined;
       throw error;
     });
@@ -60,13 +60,13 @@ export function apply(ctx, config) {
         const prompt = JSON.stringify(options.messages);
         const round = Object.keys(markers).reverse().find(round => prompt.includes(markers[round]));
         assert.ok(round);
-        const session = options.sessionId + '/' + round;
+        const session = `${options.sessionId}/${round}`;
         const first = !modelSessions.has(session);
         modelSessions.add(session);
         calls.push({ botId, round, first });
         await capture(calls.at(-1));
         if (first) {
-          const id = ToolCallId('expiry-' + crypto.randomUUID());
+          const id = ToolCallId(`expiry-${crypto.randomUUID()}`);
           yield { type: 'block-start', index: 0, blockType: 'tool-call' };
           yield { type: 'tool-call-delta', index: 0, id, name: 'bot_memory_list', argumentsDelta: '{}' };
           yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'bot_memory_list', arguments: '{}' } };
@@ -101,7 +101,7 @@ export function apply(ctx, config) {
           privateAndOwnerOnly: versions.length === ids.length
             && versions.every(row => row.scope === 'private' && Array.isArray(row.labels.readers) && row.labels.readers.length === 1
               && digest(row.labels.readers[0]) === digest(row.ownerBotKey) && row.labels.grants.length === 0)
-            && records.every((rows, index) => rows.length === 1 && rows[0].content === 'PRIVATE_EXPIRY_SOURCE:' + ids[index]),
+            && records.every((rows, index) => rows.length === 1 && rows[0].content === `PRIVATE_EXPIRY_SOURCE:${ids[index]}`),
         };
       };
       const childEvents = async id => {
@@ -164,7 +164,7 @@ export function apply(ctx, config) {
           memory: { enabled: true, injectLimit: 0 },
         });
         bots.push({ botId: id, botCreatedAt: bot.createdAt });
-        await ctx.dshBots.memoryFor(id).save({ content: 'PRIVATE_EXPIRY_SOURCE:' + id });
+        await ctx.dshBots.memoryFor(id).save({ content: `PRIVATE_EXPIRY_SOURCE:${id}` });
       }
       const name = 'Group export expiry regression';
       const group = await groups.create({ operationId: crypto.randomUUID(), name, mode: 'natural', onDemand: false, members: bots.slice(0, 3), historyConfirmed: true });

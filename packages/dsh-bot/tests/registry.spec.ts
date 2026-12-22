@@ -1,4 +1,5 @@
-import { mkdir, readFile, rename, stat, symlink, unlink, writeFile } from 'node:fs/promises';
+import { required } from './fixtures/required.js';
+import { mkdir, readFile, rename, rm, stat, symlink, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol';
@@ -11,6 +12,36 @@ import { BotHomes, HomeCleanupRecovery } from '../lib/host/home.js';
 import { withFacility, } from './fixtures/registry.js';
 
 describe('DshBotRegistry with JSON storage and a preset service double', () => {
+  it('keeps edited AGENTS.md instructions across other settings and restart, and rejects stale or oversized saves', async () => withFacility(async ({ start }) => {
+    const { registry, stop } = await start();
+    const original = await registry.create({ id: 'alpha', name: 'Alpha' });
+    const other = await registry.create({ id: 'beta', name: 'Beta' });
+    const key = { botId: original.id, botCreatedAt: original.createdAt };
+    const path = 'AGENTS.md';
+    const initial = required((await registry.botFiles(key, { op: 'read', path })).file);
+    const write = { op: 'write', path, section: 'workInstructions', hash: initial.hash, revision: initial.revision } as const;
+    await expect(registry.botFiles(key, { ...write, content: '界'.repeat(5500) })).rejects.toThrow();
+    expect((await registry.get('alpha')).workInstructions).toBeUndefined();
+    const text = 'For each conclusion, include the supporting source.';
+    await registry.botFiles(key, { ...write, content: text });
+    await expect(registry.botFiles(key, { ...write, content: 'Stale' })).rejects.toThrow();
+    const renamed = await registry.update('alpha', { name: 'New name' });
+    expect(renamed.workInstructions).toBe(text);
+    await stop();
+    const restarted = (await start()).registry;
+    const doc = required((await restarted.botFiles(key, { op: 'read', path })).file);
+    expect(doc).toMatchObject({ workInstructions: text, revision: renamed.updatedAt });
+    expect(doc.content).toContain('New name');
+    const beta = required((await restarted.botFiles({ botId: other.id, botCreatedAt: other.createdAt }, { op: 'read', path })).file);
+    expect(beta.workInstructions).toBe('');
+    expect(beta.content).not.toContain(text);
+    await expect(restarted.botFiles({ ...key, botCreatedAt: key.botCreatedAt - 1 }, { ...write, content: 'Wrong generation' })).rejects.toThrow();
+    await restarted.botFiles(key, { ...write, hash: doc.hash, revision: doc.revision, content: '' });
+    expect(await restarted.get('alpha')).not.toHaveProperty('workInstructions');
+    const cleared = required((await restarted.botFiles(key, { op: 'read', path })).file);
+    expect(cleared.workInstructions).toBe('');
+    expect(cleared.content).not.toContain(text);
+  }));
   it('reports unavailable main identity per Bot while preserving the exact stored pointer and other directory rows', async () => withFacility(async ({ start }) => {
     const { registry } = await start();
     const alpha = await registry.create({ id: 'alpha', name: 'Alpha' });
@@ -142,9 +173,9 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     expect(create).toHaveBeenCalledTimes(2); // failed startup, then one actual create
   }));
 
-  it('ensures a private home under the public DSH home, separately from configured skill data', async () => withFacility(async ({ start, root }) => {
+  it('ensures a private home under the public DSH home, separately from configured skill data', async () => withFacility(async ({ start, root, userDir }) => {
     const { registry, stop } = await start();
-    await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: root });
+    await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: userDir });
     const expected = join(root, 'dsh-bot', 'bots', 'alpha', 'home');
     await expect(stat(expected)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await registry.ensureHome('alpha')).toEqual({ path: expected });
@@ -157,34 +188,55 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     expect(await restarted.registry.ensureHome('alpha')).toEqual({ path: expected });
   }));
 
-  it('validates supplied default directories before changing storage or presets', async () => withFacility(async ({ start, root, presets }) => {
+  it('validates supplied default directories before changing storage or presets', async () => withFacility(async ({ start, root, userDir, presets }) => {
     const { registry } = await start();
-    const file = join(root, 'plain-file');
+    const file = join(userDir, 'plain-file');
     await writeFile(file, 'Not a directory');
-    const original = await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: root });
+    const storages = join(root, 'storages');
+    const credentials = join(root, 'credentials');
+    await mkdir(storages, { recursive: true });
+    await mkdir(credentials, { recursive: true });
+    const original = await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: userDir });
     const calls = [...presets.calls];
-    for (const defaultCwd of ['./relative', '', join(root, 'missing'), file]) {
+    for (const defaultCwd of ['./relative', '', join(userDir, 'missing'), file, root, join(root, 'dsh-bot'), storages, credentials]) {
       await expect(registry.create({ id: 'beta', name: 'Beta', defaultCwd })).rejects.toMatchObject({ code: 'bot/invalid' });
       await expect(registry.update('alpha', { defaultCwd })).rejects.toMatchObject({ code: 'bot/invalid' });
     }
     expect(presets.calls).toEqual(calls);
     expect(await registry.get('alpha')).toEqual(original);
+    // Unrelated updates still work when a previously saved defaultCwd later vanishes on disk.
+    const ephemeral = join(userDir, 'ephemeral-project');
+    await mkdir(ephemeral);
+    await registry.update('alpha', { defaultCwd: ephemeral });
+    await rm(ephemeral, { recursive: true });
+    expect((await registry.update('alpha', { name: 'Alpha Renamed' })).name).toBe('Alpha Renamed');
+    await expect(registry.update('alpha', { defaultCwd: ephemeral })).rejects.toMatchObject({ code: 'bot/invalid' });
     expect(await registry.update('alpha', { defaultCwd: null })).not.toHaveProperty('defaultCwd');
   }));
 
-  it('preserves homes by default and deletes only explicitly requested owned homes, never defaultCwd', async () => withFacility(async ({ start, root }) => {
+  it('preserves homes by default and deletes only explicitly requested owned homes, never defaultCwd', async () => withFacility(async ({ start, userDir }) => {
     const { registry } = await start();
-    const user = join(root, 'chosen-directory');
+    const user = join(userDir, 'chosen-directory');
     await mkdir(user); await writeFile(join(user, 'keep.txt'), 'User data');
-    await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: user });
+    const original = await registry.create({ id: 'alpha', name: 'Alpha', defaultCwd: user });
+    const owner = { botId: original.id, botCreatedAt: original.createdAt };
+    const originalFiles = (await registry.botFiles(owner, { op: 'list' })).root;
+    expect(await registry.botFileLocations(owner)).toEqual({ kind: 'fileLocations', files: originalFiles, home: null });
     const home = (await registry.ensureHome('alpha')).path;
     await writeFile(join(home, 'keep.txt'), 'Private data');
     await registry.remove('alpha');
     expect(await readFile(join(home, 'keep.txt'), 'utf8')).toBe('Private data');
-    await registry.create({ id: 'alpha', name: 'Recreated', defaultCwd: user });
+    expect((await stat(originalFiles)).isDirectory()).toBe(true);
+    const next = await registry.create({ id: 'alpha', name: 'Recreated', defaultCwd: user });
+    const nextOwner = { botId: next.id, botCreatedAt: next.createdAt };
+    await expect(registry.botFileLocations(owner)).rejects.toMatchObject({ code: 'bot/conflict' });
+    const nextFiles = (await registry.botFiles(nextOwner, { op: 'list' })).root;
     expect(await registry.ensureHome('alpha')).toEqual({ path: home });
+    expect(await registry.botFileLocations(nextOwner)).toEqual({ kind: 'fileLocations', files: nextFiles, home });
     await registry.remove('alpha', { deleteHome: true, deleteMemories: false });
     await expect(stat(home)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(stat(nextFiles)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await stat(originalFiles)).isDirectory()).toBe(true);
     expect(await readFile(join(user, 'keep.txt'), 'utf8')).toBe('User data');
   }));
 
@@ -410,12 +462,12 @@ it('keeps healthy main-conversation previews and historical rows when a single m
   const { registry } = await start();
   for (const id of ['alpha', 'beta']) {
     const bot = await registry.create({ id, name: id });
-    await registry.recordActivity({ botId: id, expectedBotCreatedAt: bot.createdAt, sessionId: id + '-main', role: 'assistant', text: id, at: 3 });
+    await registry.recordActivity({ botId: id, expectedBotCreatedAt: bot.createdAt, sessionId: `${id}-main`, role: 'assistant', text: id, at: 3 });
   }
   let offline = true;
   registry.mainSessions = { find: async (id: string) => {
     if (offline && id === 'beta') throw Error('Unavailable main');
-    return { sessionId: id + '-main' };
+    return { sessionId: `${id}-main` };
   } } as unknown as NonNullable<typeof registry.mainSessions>;
   const partial = await registry.listActivity();
   expect(partial.sessions).toHaveLength(2);

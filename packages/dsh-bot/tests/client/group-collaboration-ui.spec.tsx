@@ -181,7 +181,7 @@ describe('Manual group creation & settings collaboration UI', () => {
   it('GroupOverview exposes 5 unified tabs, saves mode+onDemand+playbook+starter in one edit, supports inline roster roles, and keeps settings clean', async () => {
     const t = makeT('zh');
     let current: GroupView = view();
-    current.group = { ...current.group, mode: 'natural', onDemand: true, playbook: 'Old playbook', starterPrompt: 'Old starter' };
+    current.group = { ...current.group, mode: 'natural', onDemand: true, replyMode: { kind: 'all' }, playbook: 'Old playbook', starterPrompt: 'Old starter' };
     const ctx = new Context();
     cleanups.push(() => ctx.fiber.dispose());
 
@@ -201,6 +201,9 @@ describe('Manual group creation & settings collaboration UI', () => {
               : {}),
         revision: current.group.revision + 1,
       };
+      if (input.leader) record.leader = input.leader;
+      if (input.supervision!==undefined) record.supervision=input.supervision;
+      if (input.leader === null) delete record.leader;
       if (input.playbook === null) delete record.playbook;
       if (input.starterPrompt === null) delete record.starterPrompt;
       current = { ...current, group: record };
@@ -325,6 +328,31 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(current.group.playbook).toBeUndefined();
     expect(current.group.starterPrompt).toBeUndefined();
 
+    const routing = app.container.querySelector('[data-group-settings-mode]') as HTMLSelectElement;
+    await fill(routing, 'leader');
+    const overrideHint = () => app.container.querySelector('[data-group-leader-reply-hint]');
+    expect(overrideHint()).toBeNull();
+    expect(saveBtn.disabled).toBe(true);
+    const leader = app.container.querySelector('[data-group-settings-leader]') as HTMLSelectElement;
+    const selectedLeader = current.members[1];
+    if (!selectedLeader) throw new Error('Missing second member');
+    await fill(leader, selectedLeader.id);
+    expect(overrideHint()?.textContent).toContain(t('groups.replyPicker.default', { rule: t('groups.leader') }));
+    const supervision=app.container.querySelector('[data-group-settings-supervision]') as HTMLInputElement;
+    expect(supervision.checked).toBe(false);
+    await click(supervision);
+    await click(saveBtn);
+    await vi.waitFor(() => expect(current.group.leader).toEqual(selectedLeader.bot));
+    expect(edit.mock.calls[2]?.[1]).toMatchObject({ mode: 'natural', leader: selectedLeader.bot, supervision:true });
+    await vi.waitFor(() => expect(saveBtn.disabled).toBe(true));
+    expect(current.group.replyMode).toEqual({ kind: 'all' });
+    expect(overrideHint()).not.toBeNull();
+    await fill(routing, 'natural');
+    expect(overrideHint()).toBeNull();
+    await click(saveBtn);
+    await vi.waitFor(() => expect(current.group.leader).toBeUndefined());
+    expect(edit.mock.calls[3]?.[1].leader).toBeNull();
+
     // Settings tab has no duplicate mode row, shows Group info, Team & town, and Danger zone.
     await click(button(app.container, t('groups.view.settings')));
     const infoTerms = [...app.container.querySelectorAll('[data-group-settings-info] dt')].map((dt) => dt.textContent?.trim());
@@ -333,6 +361,27 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(app.container.querySelector('[data-group-settings-danger]')).not.toBeNull();
     expect(app.container.querySelector('[data-group-archive]')).not.toBeNull();
     expect(app.container.querySelector('[data-group-delete]')).not.toBeNull();
+  });
+
+  it.each([
+    [undefined, false],
+    [{ kind: 'member', memberId: 'member:alpha' }, false],
+    [{ kind: 'member', memberId: 'member:beta' }, true],
+    [{ kind: 'mentions' }, true],
+  ] as const)('only warns when the saved recipient overrides the selected leader (%j)', async (replyMode, conflict) => {
+    const t = makeT('en');
+    const current = view();
+    current.group = { ...current.group, mode: 'natural', leader: current.members[0]?.bot, replyMode };
+    const ctx = new Context();
+    cleanups.push(() => ctx.fiber.dispose());
+    ctx.provide('remote.dshBot.groups', {
+      view: async () => ({ ok: true, value: current }),
+    } as unknown as GroupMethods);
+    const app = await mountNode(<GroupOverview summary={current} actions={createGroupActions(ctx, {})} bots={fixtureBots} section="rules" t={t} />);
+    await vi.waitFor(() => expect(app.container.querySelector('[data-group-settings-leader]')).not.toBeNull());
+    const hint = app.container.querySelector('[data-group-leader-reply-hint]');
+    if (conflict) expect(hint?.textContent).toContain(t('groups.replyPicker.default', { rule: t('groups.leader') }));
+    else expect(hint).toBeNull();
   });
 
   it('keeps a lasting withdrawal ahead of a failed rules save and pauses saving while the draft stays editable', async () => {

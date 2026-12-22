@@ -1,8 +1,21 @@
+import { inputFor } from './codex-main-chat.js';
+import { sessionStatusStore } from './session-status.js';
+import { registerWorkCards,type WorkActions } from './work-status.js';
+import { resolveWork } from '../shared/work-status.js';
+import { locateReceipt, revealForm } from './receipt-locator.js';
+import { proactiveStatusSchema } from '../shared/proactive/protocol.js';
+import { invalidateMainChats, mainChatState, onReceiptInvalidated, watchMainChatInvalidations } from './main-chat-state.js';
+import { insertNativeQuote } from './main-chat-handoff.js';
+import { dispatchOwner } from './model-catalog-state.js';
+import { registerCodexMainChat } from './codex-main-chat.js';
+import { registerMainChatTimeline } from './main-chat-timeline.js';
+import { registerDispatchChatCard } from './dispatch-chat.js';
 import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
 import type { BotKey } from '../shared/identity.js';
 import { CAPABILITIES_REMOTE, capabilityResult } from '../shared/capabilities-contract.js';
-import { createModelCatalog } from './model-catalog-state.js';
+import { refreshMainChats } from './main-chat-state.js';
+import { createModelCatalog, readDispatchSummary, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles, requestEngines } from './model-catalog-state.js';
 import { sharedPollingScheduler } from './polling-scheduler.js';
 import { createBackgroundActions } from './background-work-state.js';
 import NATIVE_SUBAGENTS_REMOTE from '@deepseek-ai/dsh-subagent/remote';
@@ -152,15 +165,31 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const town = createTownActions(ctx, config, async () => {
     await Promise.all([catalog.refresh(), activity.refresh(), baseGroups.catalog.refresh()]);
   }, () => (t('activity.locale').startsWith('zh') ? 'zh' : 'en'));
-  const groups = { ...baseGroups, followUp,
+  const groups = {
+    ...baseGroups,
+    catalog: {
+      ...baseGroups.catalog,
+      refresh: async () => {
+        await Promise.all([baseGroups.catalog.refresh(), catalog.refresh(), activity.refresh()]);
+      },
+    },
+    followUp,
+    dispatch: undefined as NonNullable<BotsPageInjected['materialsWorkspace']>['dispatch'],
     async saveToTown(group: GroupKey) {
       await town.captureGroup({ group });
+    },
+    async readMemberProfile(bot: BotRecord) {
+      const current = unwrap(await remote().get(bot.id));
+      if (!active || current.id !== bot.id || current.createdAt !== bot.createdAt)
+        throw new Error(t('errors.detailMissing'));
+      return current;
     },
     canAddBot(bot: BotRecord) {
       return catalog.getSnapshot().entries.some(entry => entry.bot.id === bot.id && entry.bot.createdAt === bot.createdAt && entry.status?.preset.state === 'ok');
     },
     returnAfterDeletion(group: GroupKey, rootSessionId: string, section: 'groups' | 'recent') {
       if (!active) return;
+      refreshNativeList();
       if (pageNavigation.group?.id === group.groupId && pageNavigation.group.createdAt === group.groupCreatedAt) delete pageNavigation.group;
       const currentPanel = ctx.layout.panelInfo?.getSnapshot().activePanelId;
       if (currentPanel) return;
@@ -188,6 +217,34 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     'dsh-bot: action lifetime',
   );
+  // The first native list may predate Host recovery of a released main.
+  // Refresh metadata only. Never open, retain or dispose a session here.
+  function refreshNativeList() {
+    if (active) void sessions.refresh().catch(() => {
+      // A list read cannot undo a committed deletion. Leave retries to DSH.
+    });
+  }
+  ctx.effect(() => {
+    let done = false;
+    let offList: (() => void) | undefined;
+    const reconcile = () => {
+      if (done || !active) return;
+      const bots = catalog.getSnapshot();
+      if (!bots.loaded || bots.error) return;
+      const list = sessions.list.getSnapshot();
+      if (list.phase === 'pending') {
+        offList ??= sessions.list.subscribe(reconcile);
+        return;
+      }
+      done = true;
+      offList?.();
+      offList = undefined;
+      if (list.ids.length) queueMicrotask(refreshNativeList);
+    };
+    const offBots = catalog.watch?.(reconcile);
+    reconcile();
+    return () => { offBots?.(); offList?.(); };
+  }, 'dsh-bot: reconcile native session list after Host startup');
   const remote = (): DshBotRemoteMethods => {
     const service = ctx.get('remote.dshBot');
     if (!active || !service) throw new Error(t('errors.unavailable'));
@@ -200,11 +257,12 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   };
   const mutate = async (operation: () => Promise<RemoteResult<unknown>>) => {
     const result = await operation();
-    if (!result.ok && result.error.code === 'bot/home-cleanup-failed') {
+    if (!result.ok && (result.error.code === 'bot/home-cleanup-failed' || result.error.code === 'bot/session-cleanup-failed')) {
       // The Host deletion has committed even though cleanup failed. Reflect
       // the authoritative catalog, then report the incomplete cleanup clearly.
       await Promise.all([catalog.refresh(), activity.refresh()]);
-      throw Object.assign(new Error(t('delete.homeCleanupFailed')), { code: result.error.code, details: result.error.details });
+      const message = t(result.error.code === 'bot/session-cleanup-failed' ? 'delete.sessionCleanupFailed' : 'delete.homeCleanupFailed');
+      throw Object.assign(new Error(message), { code: result.error.code, details: result.error.details });
     }
     unwrap(result);
     // A successful commit must not reuse a read begun before that commit.
@@ -229,7 +287,10 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     }
   };
   const executionBridge = registerWorkspaceGroups(ctx, groups, catalog, openSession, models,
-    bot => openBot(bot.id), (bot, prompt, signal) => askBot(bot, prompt, signal));
+    bot => {
+      const current = catalog.getSnapshot().entries.find(entry => entry.bot.id === bot.id);
+      if (current?.bot.createdAt === bot.createdAt) openBot(bot.id);
+    }, (bot, prompt, signal) => askBot(bot, prompt, signal));
   registerOnboardingNotice(ctx);
   const openExactMain = async (id: string, createdAt: number) => {
     const main = unwrap(await remote().openConversationExact({ botId: id, botCreatedAt: createdAt }));
@@ -296,14 +357,62 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     if (!bot || bot.createdAt !== target.owner.botCreatedAt) throw new Error(t('taskSupport.failed'));
     await openSession(target.originSessionId, () => taskFocus.set(target));
   };
-  const supergroupSettings = await registerSupergroupSettings(ctx);
+  const supergroupSettings = await registerSupergroupSettings(ctx, catalog);
+  let clearLocation: (() => void) | undefined;
+  ctx.effect(() => () => clearLocation?.(), 'dsh-bot: pending work navigation');
   const page: BotsPageInjected = {
     taskSupport,
     openPendingTask,
     pendingWork: createPendingWorkSource(ctx, catalog, followUp, {
+      ownerWork: proactiveWork,
+      suggestions: async (owner, cursor) => unwrap(await proactiveRemote().activityPage({ owner, collection: 'suggestions', ...(cursor ? { cursor } : {}) })),
+      openSuggestion: (owner, id) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target: { kind: 'suggestion', id } }),
+      status: async () => proactiveStatusSchema.parse(unwrap(await proactiveRemote().status())).state,
+      dispatch: request => readDispatchSummary(ctx, request),
+      watchInvalidation: onReceiptInvalidated,
+      async openReceipt({ receipt }, signal) {
+        if (!receipt || !active || signal?.aborted) return;
+        clearLocation?.();
+        const { bot, sessionId, id, historical } = receipt;
+        const panel = !receipt.chat && !receipt.messageId && !historical;
+        const surface = panel ? 'panel' : 'conversation';
+        if (locateReceipt(bot, sessionId, id, surface)) return;
+        const mounted = () => ctx.get('sidebarRight')?.mounted.getSnapshot();
+        if (mounted() !== sessionId) ctx.uiWorkspace.openSession(sessionId as SessionId);
+        // Pin older form-only rows through the existing authorized history
+        // window. Do not request a second transcript or replay the operation.
+        const release = panel && materialsWorkspace.dispatch
+          ? mainChatState(materialsWorkspace.dispatch, { id: bot.botId, createdAt: bot.botCreatedAt }, sessionId).pin(`id:${id}`)
+          : undefined;
+        let opened = false, arrived = false;
+        const locate = () => {
+          if (!active || !catalog.getSnapshot().entries.some(({ bot: b }) =>
+            b.id === bot.botId && b.createdAt === bot.botCreatedAt)) return true;
+          if (arrived && mounted() !== sessionId) return true;
+          if (mounted() === sessionId) {
+            arrived = true;
+            if (panel && !revealForm(bot, sessionId) && !opened) {
+              opened = true;
+              botPanel.open(bot.botId, 'tasks');
+            }
+          }
+          return locateReceipt(bot, sessionId, id, surface);
+        };
+        if (locate()) { release?.(); return; }
+        // The originating page may unmount during navigation. Keep a single
+        // bounded observer for the destination, disposed on supersession.
+        const observer = new MutationObserver(() => { if (locate()) clear(); });
+        const timeout = setTimeout(() => clear(), config.pollIntervalMs);
+        const clear = () => {
+          observer.disconnect(); clearTimeout(timeout); release?.();
+          if (clearLocation === clear) clearLocation = undefined;
+        };
+        clearLocation = clear;
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'inert'] });
+      },
       work: async (owner, cursor) => unwrap(await proactiveRemote().activityPage({ owner, collection: 'work', ...(cursor ? { cursor } : {}) })),
       openSession: id => openSession(id),
-      openBot: (owner, id) => detail.open(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work',
+      openBot: (owner, id) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work',
         ...(id ? { target: { kind: 'work', id } } : {}) }),
     }, config),
     proactiveWork,
@@ -366,6 +475,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     }), memoryRemote, openSession, groupRecall),
     onRefresh: refresh,
     getCatalogSnapshot: catalog.getSnapshot,
+    isCatalogRefreshing: catalog.isRefreshing,
     getPreferredWorkspace: () => preferredWorkspace,
     onPollInterval: (value) => {
       const interval = Config({ pollIntervalMs: value }).pollIntervalMs;
@@ -417,8 +527,11 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     onUpdate: (id, patch) => mutate(() => remote().update(id, patch)),
     onDuplicate: (id, newId) => mutate(() => remote().duplicate(id, newId)),
-    onDelete: (id, deleteMemories, deleteHome, expected, reviewedHome) => mutate(() => remote().delete(id, { deleteMemories, deleteHome,
-      expectedCreatedAt: expected.createdAt, expectedUpdatedAt: expected.updatedAt, ...(reviewedHome && { reviewedHome }) })),
+    onReadFileLocations: owner => readBotFileLocations(ctx, owner),
+    onDelete: async (id, options) => {
+      await mutate(() => remote().delete(id, options));
+      if (options.deleteSession) refreshNativeList();
+    },
     onEnsureHome: async (id) => unwrap(await remote().ensureHome(id)).path,
     onEnsureBotsWorkspace: async () => unwrap(await remote().ensureBotsWorkspace()).path,
     onPickDirectory:
@@ -481,17 +594,63 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       await openSession(originSessionId);
     },
   });
-  const botPanel = registerBotPanel(ctx, {
-    hooks: { catalog },
-    proactiveWork,
-    followUp,
-    workMaterials,
-    messages: page.messages,
-    onOpenSession: (id) => openSession(id),
-    onStart: ({ botId, botCreatedAt }) => startExact({ id: botId, createdAt: botCreatedAt }),
-    onOpenMemory: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'memory' }),
-    onOpenSettings: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt }),
-    onOpenWork: (owner, target) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target }),
+  ctx.effect(watchMainChatInvalidations, 'dsh-bot: retire external results across windows');
+  const workStatus:WorkActions={
+    read:async query=>{
+      const rows=unwrap(await remote().workStatus(query));
+      const native=sessionStatusStore(ctx)?.getSnapshot();
+      for(const row of rows){
+        if(!row.main||query.topic==='runtime')continue;
+        if(!native){row.partial=true;continue;}
+        const pending=native.get(row.main)?.pendingInteraction;
+        if(pending){
+          const item=row.items.find(i=>i.session===row.main && i.kind==='chat' && i.engine==='DSH');
+          const state=pending==='question'?'input':'approval';
+          if(item)item.state=state;
+          else row.items.push({kind:'chat',engine:'DSH',session:row.main,state});
+        }
+      }
+      return rows;
+    },
+    open:id=>openSession(id),
+    draft:(id,text)=>{
+      const input=inputFor(ctx,id);
+      const current=input?.state.getSnapshot();
+      if(!input||!current||current.draft||current.attachmentIds.length||current.phase!=='plain')return false;
+      input.setDraft(text);return true;
+    },
+    watch:refresh=>ctx.effect(()=>sharedPollingScheduler(ctx,config).register({polling:true,refresh:async()=>{await refresh();return undefined;}}),'dsh-bot: visible work status'),
+  };
+  const materialsWorkspace: NonNullable<BotsPageInjected['materialsWorkspace']> = {
+    dispatch: {
+      workStatus,
+      workQuery:text=>resolveWork(text,catalog.getSnapshot().entries.map(e=>e.bot)),
+      request: (owner, op) => requestDispatch(ctx, owner, op),
+      engines: async op=>{
+        const result=await requestEngines(ctx,op);
+        if(op.op!=='list'&&op.op!=='catalog'&&!result.problem)refreshMainChats();
+        return result;
+      },
+      owner: (session, anchor) => dispatchOwner(ctx, session, anchor),
+      insertQuote: (bot, session, excerpt) => {
+        if (!catalog.getSnapshot().entries.some(row => row.bot.id === bot.id &&
+          row.bot.createdAt === bot.createdAt && row.status?.mainSessionId === session)) return false;
+        return insertNativeQuote(ctx, bot, session, excerpt);
+      },
+      allow: async (bot, allowedExecutors) => { await mutate(() => remote().update(bot.id, {
+        expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt, allowedExecutors,
+      })); invalidateMainChats(); },
+      pickDirectory: page.onPickDirectory,
+      watch: refresh => ctx.effect(() => sharedPollingScheduler(ctx, config).register({
+        polling: true, refresh: async () => { await refresh(); return undefined; },
+      }), 'dsh-bot: external dispatch receipts'),
+    },
+    read: owner => readBotWorkspace(ctx, owner),
+    files: (owner, operation) => requestBotFiles(ctx, owner, operation),
+    watchFiles: refresh => ctx.effect(() => sharedPollingScheduler(ctx, config).register({
+      polling: true, refresh: async () => { await refresh(); return undefined; },
+    }), 'dsh-bot: authorized memory file view'),
+    work: workMaterials,
     // Only persona.prefix changes; the version check refuses to overwrite a newer edit.
     onSaveRole: async (bot, prefix, seenUnsavedAt) => {
       try {
@@ -512,9 +671,37 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       }
     },
     onDismissUnsavedRole: ({ botId }, at) => mutate(() => remote().dismissUnsavedRole(botId, at)),
+  };
+  groups.dispatch = materialsWorkspace.dispatch;
+  page.materialsWorkspace = materialsWorkspace;
+  if (materialsWorkspace.dispatch) {
+    registerWorkCards(ctx,catalog,workStatus);
+    registerDispatchChatCard(ctx, catalog, materialsWorkspace.dispatch);
+    registerCodexMainChat(ctx, catalog, materialsWorkspace.dispatch);
+    registerMainChatTimeline(ctx, catalog, materialsWorkspace.dispatch);
+  }
+  const botPanel = registerBotPanel(ctx, {
+    pendingWork: page.pendingWork,
+    hooks: { catalog },
+    proactiveWork,
+    followUp,
+    workMaterials,
+    materialsWorkspace,
+    onOpenSkills: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'capabilities' }),
+    messages: page.messages,
+    onOpenSession: (id) => openSession(id),
+    onStart: ({ botId, botCreatedAt }) => startExact({ id: botId, createdAt: botCreatedAt }),
+    onOpenMemory: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'memory' }),
+    onOpenSettings: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt }),
+    onOpenWork: (owner, target) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target }),
+    onSaveRole: materialsWorkspace.onSaveRole,
+    onDismissUnsavedRole: materialsWorkspace.onDismissUnsavedRole,
   });
   const openBot = (id: string, section?: BotPanelSection) => {
-    if (active && !botPanel.open(id, section)) showBotPage(id);
+    if (active && !botPanel.open(id, section)) {
+      const bot = catalog.getSnapshot().entries.find(entry => entry.bot.id === id)?.bot;
+      showBotPage(id, { botCreatedAt: bot?.createdAt, ...(section === 'materials' ? { section } : {}) });
+    }
   };
   registerBotMainGuard(ctx, catalog, showBotPage, bot => startExact(bot));
   const askBot = async (bot: Pick<BotRecord, 'id' | 'createdAt'>, prompt: string, signal?: AbortSignal) => {
@@ -731,6 +918,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   ctx.effect(() => ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action', id: 'dsh-bot-sessions', order: 20, locale: namespace,
     inject: (): BotSessionsSidebarInjected => ({
+      workStatus,
       hooks: {
         catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe },
         activity,

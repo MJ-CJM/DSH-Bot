@@ -1,3 +1,8 @@
+import { planInput } from '../../shared/task-plan.js';
+import { refreshPlan, scopedProgress } from './task-plan.js';
+import { canCoordinate, supervised } from './supervision.js';
+import { recordsEnabled, refineTask } from './task-records.js';
+import { taskKind, taskKinds } from '../../shared/task-records.js';
 import { registeredTool } from '../data-flow/tool-definition.js';
 import { registerGroupUsage } from './tally-usage.js';
 import { installWorkerApproval, workerApprovalMatches } from './worker-approval.js';
@@ -6,14 +11,14 @@ import { sameBot, type BotKey } from '../../shared/identity.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
-import { OperationError, digest } from '../common/operations.js';
+import { OperationError, digest, need } from '../common/operations.js';
 import { nativeRelayContent } from '../common/subagent-activation.js';
 import { GROUP_ROOT_SESSION_PREFIX, type GroupModelSelection } from '../../shared/groups.js';
 import type { GroupState } from './state.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { checkSupergroup, reserveSupergroupRequest } from './supergroup-admission.js';
 import { executionWorkerMode, protectWorkerCapabilities, registerWorkerCapability, type GroupWorkerMode } from './worker-capabilities.js';
-export interface WorkerBinding { turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
+export interface WorkerBinding { planRejected?:boolean; turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
 const bindings = new WeakMap<Agent, WorkerBinding>();
 const modes = new WeakMap<WorkerBinding, { mode: GroupWorkerMode; state: GroupState }>();
 export const workerReservations = new Map<string, WorkerBinding>();
@@ -69,7 +74,8 @@ export function protectGroupWorker(agent: Agent) {
     if (name !== 'web_search' && name !== 'web_fetch') return true;
     const registry = liveMemberState(agent)?.state.registry;
     return !registry?.memoryKernel?.snapshot.forgotten.size || registry.memoryAdmission?.offersToolDuringCleanup(agent, name) === true;
-  });
+  }, name => !getGroupWorkerBinding(agent)?.deliveryId.startsWith('verify:') ||
+    ['read','read_image','glob','grep','bot_knowledge_check','bot_task_status'].includes(name));
 }
 function activateWorkerMode(agent: Agent, binding: WorkerBinding, mode: GroupWorkerMode, state: GroupState) {
   modes.set(binding, { mode, state });
@@ -156,21 +162,66 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
         await reserveSupergroupRequest(state, group);
         return next();
       }, { prepend: true }), 'dsh-bot: supergroup native request budget');
-      if (bot.tools.deny.includes('group_message')) { activateWorkerMode(agent, binding, mode, state); return; }
+      const planning=supervised(state,turn) && recordsEnabled(state,group);
+      if (planning && !bot.tools.deny.includes('bot_task_status')) {
+        agent.ctx.effect(()=>registerWorkerCapability(agent,defineTool({
+          name:'bot_task_status', description:'Read current task phases, prerequisite versions and blockers in your scope. Read only. Never poll.',
+          parameters:{},
+          output:{schema:{type:'object',additionalProperties:true},render:(_a,v)=>[{type:'text',text:JSON.stringify(v)}]},
+          async execute(_args,exec) {
+            return state.queue.run(async()=>{
+              if (exec.agent!==agent || exec.parent!==undefined || !isLiveGroupWorker(agent) ||
+                binding.agent!==agent || state.workers.get(binding.childId)!==binding ||
+                state.record(turn.group).membershipRevision!==turn.membershipRevision) throw new OperationError('approval-denied');
+              const d=need(state.table('deliveries').get(binding.deliveryId));
+              if (d.turnId!==turn.id || d.memberId!==delivery.memberId || d.state!=='running') throw new OperationError('approval-denied');
+              const plan=await refreshPlan(state,turn);
+              exec.signal.throwIfAborted();
+              if (plan.history.some(s=>state.table('turns').get(s.turnId)?.membershipRevision!==turn.membershipRevision))
+                throw new OperationError('approval-denied');
+              return JSON.parse(JSON.stringify({steps:scopedProgress(plan,d.memberId,d.memberId===turn.leaderMemberId)}));
+            });
+          },
+        })));
+      }
+      if (turn.leaderMemberId && !canCoordinate(state, turn, delivery)) {
+        activateWorkerMode(agent, binding, mode, state);
+        return;
+      }
+      if (bot.tools.deny.includes('group_message') || binding.deliveryId.startsWith('group-handoff:') ||
+          binding.deliveryId.startsWith('group-summary:')) { activateWorkerMode(agent, binding, mode, state); return; }
       bindings.set(agent, binding);
       const live = () => binding.agent === agent && !state.stopped && state.workers.get(agent.session.id) === binding &&
         !state.cancelledTurns.has(binding.turnId) && Boolean(binding.isActive?.());
+      const recorder = Boolean(delivery.ordinal === 0 && turn.leaderMemberId && recordsEnabled(state,group) && !turn.replyTo &&
+        !turn.proactive && !turn.ownerFollowUp && live());
       const definition = defineTool({
         name: 'group_message',
-        description: `${en.tools['group_message.description']}${group?.supergroup ? `\n${en.tools['group_message.expertGuidance']}` : ''}`,
-        parameters: { action: { type: 'string', required: true, enum: ['send', 'skip', ...(group?.supergroup ? ['request-expert'] : [])] },
+        description: turn.leaderMemberId ? (supervised(state, turn)
+          ? en.tools['group_message.plan']
+          : en.tools['group_message.leader']) + (recorder ? en.tools['group_message.record'] : '') : `${en.tools['group_message.description']}${group?.supergroup ? `\n${en.tools['group_message.expertGuidance']}` : ''}`,
+        parameters: { action: { type: 'string', required: true, enum: turn.leaderMemberId ? (['send',...(planning?['plan']:[]),...(recorder?['classify-task']:[])]) : ['send', 'skip', ...(group?.supergroup ? ['request-expert'] : [])] },
+          ...(recorder ? {intent:{type:'string' as const,enum:[...taskKinds]}} : {}),
           botId: { type: 'string', description: 'Exact botId from the authorized expert directory; used with action=request-expert.' },
           question: { type: 'string', description: 'Specific task question for that expert, up to 8192 characters; used with action=request-expert.' },
-          to: { type: 'string' }, targets: { type: 'array', items: { type: 'string' } }, kind: { type: 'string', enum: ['request', 'progress'] }, text: { type: 'string' }, replyTo: { type: 'string' }, requestReply: { type: 'boolean' } },
+          to: { type: 'string' }, targets: { type: 'array', items: { type: 'string' } }, kind: { type: 'string', enum: turn.leaderMemberId ? ['request'] : ['request', 'progress'] }, text: { type: 'string' }, replyTo: { type: 'string' }, requestReply: { type: 'boolean' } },
         output: { schema: { type: 'object', additionalProperties: true }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
         async execute(_args, exec) {
           exec.signal.throwIfAborted();
           if (exec.agent !== agent || exec.parent !== undefined || !live() || !isOwnedGroupTool(agent, exec.name)) throw new OperationError('approval-denied');
+          if (planning && _args.action==='plan') {
+            binding.planRejected=true;
+            const args=z.strictObject({action:z.literal('plan'),text:z.string().max(65536)}).parse(exec.arguments);
+            const specs=planInput.parse(JSON.parse(args.text));
+            const result=await runner.submitPlan(agent,binding,specs,exec.callId,exec.signal);
+            binding.planRejected=false;
+            return JSON.parse(JSON.stringify(result));
+          }
+          if (recorder && _args.action==='classify-task') {
+            const request=z.strictObject({action:z.literal('classify-task'),intent:taskKind}).parse(exec.arguments);
+            return refineTask(state,group,turn.id,request.intent,live);
+          }
+          if (binding.planRejected) throw new Error('Correct the rejected plan before dispatch.');
           return JSON.parse(JSON.stringify(await runner.groupMessage(agent, binding, groupToolInput.parse(exec.arguments), JSON.stringify([
             agent.session.snapshotEvents().findLast(e => e.type === 'step/start' || e.type === 'turn/start')?.seq,
             exec.rootCallId, exec.callId]), exec.signal)));

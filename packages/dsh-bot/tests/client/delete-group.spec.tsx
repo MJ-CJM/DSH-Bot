@@ -64,6 +64,11 @@ it.each(['en', 'zh'] as const)('deletes only the approved archived group through
   expect(dialog().textContent).toContain(target.name);
   expect(dialog().textContent).toContain(target.id);
   expect(dialog().textContent).toContain(copy['groups.deleteImpact']);
+  expect(dialog().textContent).toContain(copy['groups.deleteRecoveryCopy']);
+  expect(dialog().textContent).toMatch(/DSH 原生主会话|native DSH main session/);
+  expect(dialog().textContent).toMatch(/恢复副本|recovery copy/i);
+  expect(dialog().textContent).not.toMatch(/归档|archiv/i);
+  expect(dialog().querySelector('input[type=checkbox], [role=checkbox]')).toBeNull();
   await click(button(dialog(), copy['actions.cancel']));
   expect(app.remote.groups.deleteGroup).not.toHaveBeenCalled();
   const key = conversationKey('group', target.id, target.createdAt), other = conversationKey('group', 'group:other', target.createdAt);
@@ -72,11 +77,34 @@ it.each(['en', 'zh'] as const)('deletes only the approved archived group through
   await openDelete(copy['groups.delete']);
   await click(button(dialog(), copy['groups.delete']));
   expect(app.remote.groups.deleteGroup).toHaveBeenCalledExactlyOnceWith(groupKey(target), target.revision);
+  expect(app.remote.groups.archive).not.toHaveBeenCalled();
+  expect(app.remote.methods.delete).not.toHaveBeenCalled();
   expect(app.container.querySelector('[data-directory-id="group:one"]')).toBeNull();
   expect(app.remote.data.groups.map(row => row.group.id)).toEqual(['group:other']);
   expect(recentPreferences.has(key)).toBe(false);
   expect(recentPreferences.get(other)?.pinned).toBe(true);
   expect(readDirectoryWindow(sessionStorage, location.pathname, 'selection').selected).toBeUndefined();
+});
+
+it.each(['en', 'zh'] as const)('keeps the native session warning when the group disappears after a partial deletion (%s)', async lang => {
+  const copy = (lang === 'en' ? en : zh).ui;
+  await mount(lang);
+  await click(button(app.container, copy['chat.recent']));
+  await openDelete(copy['groups.delete']);
+  app.remote.groups.deleteGroup.mockImplementationOnce(async key => {
+    app.remote.data.groups = app.remote.data.groups.filter(row => row.group.id !== key.groupId);
+    throw Object.assign(new Error('Synthetic private details'), { code: 'dsh-bot/recovery-needed' });
+  });
+  await click(button(dialog(), copy['groups.delete']));
+  expect(app.container.querySelector('[data-directory-id="group:one"]')).toBeNull();
+  expect(dialog().querySelector('[role=alert]')?.textContent).toBe(copy['groups.deleteRecovery']);
+  expect(dialog().textContent).not.toContain(copy['groups.deleteChanged']);
+  expect(dialog().textContent).not.toContain('Synthetic private details');
+  expect(dialog().textContent).not.toMatch(/归档|archiv/i);
+  expect(button(dialog(), copy['groups.delete']).disabled).toBe(true);
+  expect(app.remote.groups.deleteGroup).toHaveBeenCalledExactlyOnceWith(groupKey(target), target.revision);
+  expect(app.remote.groups.archive).not.toHaveBeenCalled();
+  expect(app.remote.methods.delete).not.toHaveBeenCalled();
 });
 
 it('invalidates an open consent after a revision change or a replacement with the same ID', async () => {
@@ -115,5 +143,7 @@ it('explains active groups, managed groups and a late Host refusal without retry
   await act(async () => actions.catalog.refresh());
   await openDelete(en.ui['groups.delete']);
   expect(dialog().textContent).toContain(en.ui['groups.deleteManaged']);
+  expect(dialog().textContent).not.toContain(en.ui['groups.deleteImpact']);
+  expect(dialog().textContent).not.toContain(en.ui['groups.deleteRecoveryCopy']);
   expect(button(dialog(), en.ui['groups.delete']).disabled).toBe(true);
 });

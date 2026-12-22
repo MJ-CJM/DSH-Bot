@@ -1,0 +1,310 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; form-action 'none'; base-uri 'none'">
+<meta name="color-scheme" content="light dark">
+<title>研究员 · Bot 主聊设计示意</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --dsw-alias-bg-base: Canvas;
+  --dsw-alias-label-primary: CanvasText;
+  --dsw-alias-label-secondary: color-mix(in srgb, CanvasText 68%, Canvas);
+  --dsw-alias-bg-layer-1: color-mix(in srgb, CanvasText 4%, Canvas);
+  --dsw-alias-bg-layer-2: color-mix(in srgb, CanvasText 8%, Canvas);
+  --dsw-alias-border-l2: color-mix(in srgb, CanvasText 22%, Canvas);
+  --dsw-alias-border-l3: color-mix(in srgb, CanvasText 12%, Canvas);
+  --dsw-alias-state-business-primary: LinkText;
+  font: 15px/1.6 -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base);
+}
+* { box-sizing: border-box }
+html, body { margin: 0; height: 100% }
+button, textarea, select, input { font: inherit; color: inherit }
+button, summary, input[type=checkbox] { cursor: pointer }
+button { border: 0; background: transparent; padding: .38rem .65rem; border-radius: .45rem }
+button:hover, summary:hover { background: var(--dsw-alias-bg-layer-2) }
+button:disabled { opacity: .42; cursor: default }
+:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px }
+[hidden] { display: none !important }
+.viewport { height: 100%; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr) }
+header { min-height: 3.6rem; display: flex; align-items: center; padding: .5rem clamp(.9rem, 3vw, 2.4rem); gap: .65rem; border-bottom: 1px solid var(--dsw-alias-border-l3) }
+.breadcrumb, .quiet, .source, time, dt, .footnote { color: var(--dsw-alias-label-secondary) }
+.breadcrumb { font-size: .87rem }
+header h1 { font-size: 1rem; margin: 0; font-weight: 650 }
+.spacer { flex: 1 }
+#info-toggle { font-size: .85rem }
+.stage { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 20rem); min-height: 0 }
+.stage:has(aside[hidden]) { grid-template-columns: minmax(0, 1fr) }
+.chat { min-height: 0; min-width: 0; display: grid; grid-template-rows: minmax(0, 1fr) auto }
+.history-scroll { overflow: auto; min-height: 0; scrollbar-gutter: stable both-edges }
+.thread { width: min(100% - 2rem, 46rem); margin-inline: auto; padding: clamp(1.8rem, 7vh, 4.8rem) 0 1.5rem }
+.message { margin: 0 0 1.8rem; min-width: 0 }
+.outgoing { margin-left: auto; width: fit-content; max-width: min(85%, 37rem); border-radius: 1.05rem 1.05rem .28rem 1.05rem; background: var(--dsw-alias-bg-layer-2); padding: .65rem 1rem }
+.byline { display: flex; align-items: center; gap: .55rem; margin-bottom: .45rem; font-size: .9rem }
+.avatar { display: inline-grid; flex: none; place-items: center; width: 1.7rem; height: 1.7rem; border-radius: .5rem; background: var(--dsw-alias-bg-layer-2); font-weight: 700; font-size: .85rem }
+.source, time { font-size: .78rem }
+.message p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere }
+.switch-marker { margin: 0 0 1.7rem; text-align: center; font-size: .8rem; color: var(--dsw-alias-label-secondary) }
+.composer-area { width: min(100% - 2rem, 46rem); margin: 0 auto; padding: .6rem 0 max(.65rem, env(safe-area-inset-bottom)) }
+.composer { padding: .65rem .8rem .55rem; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l2); border-radius: 1rem }
+.composer:focus-within { border-color: var(--dsw-alias-label-secondary) }
+textarea { width: 100%; min-height: 3rem; max-height: 8rem; resize: vertical; background: transparent; border: 0; padding: .2rem; display: block }
+textarea:focus-visible { outline-offset: 0; outline-width: 1px }
+.toolbar { display: flex; align-items: center; gap: .3rem }
+#engine { font-size: .83rem; padding: .25rem .45rem; border: 1px solid var(--dsw-alias-border-l3) }
+#engine::after { content: "⌄"; margin-left: .5em }
+#scope { font-size: .79rem; color: var(--dsw-alias-label-secondary); text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.primary { background: var(--dsw-alias-label-primary); color: var(--dsw-alias-bg-base); font-weight: 600 }
+.primary:hover:not(:disabled) { background: var(--dsw-alias-label-secondary) }
+.footnote { margin: .5rem .2rem 0; font-size: .74rem }
+aside { border-left: 1px solid var(--dsw-alias-border-l3); padding: 1.5rem 1.1rem; overflow: auto; background: var(--dsw-alias-bg-layer-1) }
+aside h2, dialog h2 { margin: 0; font-size: 1.12rem }
+.profile { display: flex; align-items: center; gap: .65rem }
+.profile .avatar { width: 2.4rem; height: 2.4rem; font-size: 1.12rem }
+.small { font-size: .85rem }
+aside dl, .summary { font-size: .85rem; margin: 1.15rem 0 }
+dl > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .7rem; margin-bottom: .3rem }
+dd { margin: 0; text-align: right; overflow-wrap: anywhere }
+details { border-top: 1px solid var(--dsw-alias-border-l3); padding-top: .55rem }
+summary { padding: .35rem .2rem; border-radius: .35rem; font-size: .85rem; font-weight: 600 }
+dialog { max-width: min(26rem, calc(100vw - 2rem)); max-height: calc(100dvh - 3rem); overflow: auto; width: 100%; padding: 1.35rem; border: 1px solid var(--dsw-alias-border-l2); border-radius: .9rem; color: var(--dsw-alias-label-primary); background: var(--dsw-alias-bg-base) }
+dialog::backdrop { background: color-mix(in srgb, var(--dsw-alias-label-primary) 18%, transparent) }
+.engines { display: grid; gap: .4rem; margin: 1rem 0 }
+.choice { text-align: left; border: 1px solid var(--dsw-alias-border-l3); padding: .6rem .75rem }
+.choice[aria-pressed=true] { border-color: var(--dsw-alias-label-primary) }
+.actions { display: flex; gap: .4rem; margin-top: 1rem; justify-content: flex-end; flex-wrap: wrap }
+label { display: block; font-size: .88rem; margin-top: .75rem }
+select { margin-top: .3rem; width: 100%; background: var(--dsw-alias-bg-base); border: 1px solid var(--dsw-alias-border-l2); padding: .35rem; border-radius: .4rem }
+.exact { margin: .3rem 0 0 1.5rem; font-size: .82rem; color: var(--dsw-alias-label-secondary) }
+@media(max-width: 720px) {
+  .stage { grid-template-columns: minmax(0, 1fr); position: relative }
+  aside { position: absolute; inset: 0 0 0 auto; width: min(20rem, 90%); z-index: 1; background: var(--dsw-alias-bg-base); box-shadow: -6px 0 24px var(--dsw-alias-border-l3) }
+  .thread, .composer-area { width: calc(100% - 1.35rem) }
+  .outgoing { max-width: 91% }
+}
+</style>
+</head>
+<body>
+<main class="viewport">
+<header>
+  <span class="breadcrumb">Bots /</span><h1>研究员</h1><span class="breadcrumb">主聊</span>
+  <span class="spacer"></span><button id="info-toggle" aria-controls="info" aria-expanded="true">收起资料</button>
+</header>
+<div class="stage">
+  <section aria-label="研究员主聊" class="chat">
+    <div class="history-scroll" id="scroll" tabindex="0" aria-label="聊天记录">
+      <div class="thread" id="thread" role="log" aria-label="主聊时间线" aria-live="polite" aria-relevant="additions">
+        <article class="message outgoing" aria-label="我"><p>帮我捋一下分页问题。12 条记录，每页展示 10 条，应该有几页？</p></article>
+        <article class="message" aria-label="研究员使用 DSH 回复">
+          <div class="byline"><span aria-hidden="true" class="avatar">研</span><strong>研究员</strong><span class="source">DSH</span></div>
+          <p>应该有 2 页。第一页展示 10 条，第二页还有 2 条。如果界面只给出 1 页，可以先检查总页数是否直接做了整除。</p>
+        </article>
+      </div>
+    </div>
+    <div class="composer-area">
+      <form class="composer" id="composer">
+        <textarea id="draft" aria-label="发给研究员的消息" placeholder="给研究员发消息…" rows="2"></textarea>
+        <div class="toolbar">
+          <button id="engine" type="button" aria-haspopup="dialog" aria-label="选择主聊引擎，当前 DSH">DSH</button>
+          <span id="scope" hidden></span><span class="spacer"></span>
+          <button class="primary" id="send" type="submit" disabled>发送</button>
+        </div>
+      </form>
+      <p class="footnote">本地设计示意 · 消息仅在此页模拟，未连接 DSH 或 Codex。</p>
+    </div>
+  </section>
+  <aside id="info" aria-label="Bot 资料">
+    <div class="profile"><span class="avatar" aria-hidden="true">研</span><h2>研究员</h2></div>
+    <p class="quiet small">查证信息，分析资料并整理研究结论。</p>
+    <dl><div><dt>主聊引擎</dt><dd id="profile-engine">DSH</dd></div><div><dt>当前项目</dt><dd id="profile-project">尚未选择</dd></div></dl>
+    <details>
+      <summary>单次派工</summary>
+      <p class="quiet small">独立任务可按次预览项目和文件权限。确认执行后，结果回到原派工卡片。</p>
+    </details>
+  </aside>
+</div>
+</main>
+<dialog id="settings" aria-labelledby="settings-title">
+  <h2 id="settings-title">主聊引擎</h2>
+  <div class="engines" role="group" aria-label="选择主聊引擎">
+    <button class="choice" id="choose-dsh" aria-pressed="true">DSH</button>
+    <button class="choice" id="choose-codex" aria-pressed="false">Codex</button>
+  </div>
+  <section id="codex-options" hidden>
+    <p class="small">确认后，新发送的正文交给 Codex。先前的消息仍可在这条时间线上查看。</p>
+    <dl class="summary"><div><dt>当前账号</dt><dd>演示账号</dd></div><div><dt>随消息共享的 Bot 名称</dt><dd>研究员</dd></div></dl>
+    <label for="project">开放给 Codex 的示例项目</label>
+    <select id="project" required><option value="pagination-demo">pagination-demo · 只读</option></select>
+    <label><input type="checkbox" id="role"> 附上研究员角色说明</label>
+    <p class="exact">「查证信息，分析资料并整理研究结论。」</p>
+    <label><input type="checkbox" id="instructions"> 附上 Bot 自定义工作指令</label>
+    <p class="exact">「引用结论时，请标明依据。」</p>
+    <p class="quiet small">项目修改权限在主聊下一阶段单独验证。本次仅演示只读；私人记忆、笔记和旧聊天均不随切换发送。</p>
+  </section>
+  <p class="small" id="native-hint">下一条消息由 DSH 原生模型回答。</p>
+  <div class="actions"><button id="cancel">取消</button><button id="apply" class="primary">完成</button></div>
+</dialog>
+<script>
+'use strict';
+const element = id => document.getElementById(id);
+const settings = element('settings');
+const info = element('info');
+const infoToggle = element('info-toggle');
+const media = matchMedia('(max-width: 720px)');
+const draft = element('draft');
+const scope = element('scope');
+const initialGrant = {project: 'pagination-demo', role: false, instructions: false};
+let grant = {...initialGrant};
+let active = 'DSH';
+let selected = active;
+let hasGrant = false;
+let pending = null;
+let codexActivated = false;
+
+function setInfo(open) {
+  info.hidden = !open;
+  infoToggle.setAttribute('aria-expanded', String(open));
+  infoToggle.textContent = open ? '收起资料' : 'Bot 资料';
+}
+setInfo(!media.matches);
+media.addEventListener('change', () => setInfo(!media.matches));
+infoToggle.addEventListener('click', () => setInfo(info.hidden));
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !settings.open && media.matches && !info.hidden) {
+    setInfo(false);
+    infoToggle.focus();
+  }
+});
+function choose(engine) {
+  selected = engine;
+  const external = engine === 'Codex';
+  element('choose-dsh').setAttribute('aria-pressed', String(!external));
+  element('choose-codex').setAttribute('aria-pressed', String(external));
+  element('codex-options').hidden = !external;
+  element('native-hint').hidden = external;
+  element('apply').textContent = external ? (hasGrant ? '确认使用 Codex' : '确认启用 Codex') : '使用 DSH';
+}
+element('engine').addEventListener('click', () => {
+  element('project').value = grant.project;
+  element('role').checked = grant.role;
+  element('instructions').checked = grant.instructions;
+  choose(active);
+  settings.showModal();
+  element(active === 'DSH' ? 'choose-dsh' : 'choose-codex').focus();
+});
+element('choose-dsh').addEventListener('click', () => choose('DSH'));
+element('choose-codex').addEventListener('click', () => choose('Codex'));
+element('cancel').addEventListener('click', () => settings.close());
+function scrollToLatest() {
+  const scroll = element('scroll');
+  scroll.scrollTop = scroll.scrollHeight;
+}
+function marker(text) {
+  const mark = document.createElement('p');
+  mark.className = 'switch-marker';
+  mark.textContent = text;
+  element('thread').append(mark);
+  scrollToLatest();
+}
+element('apply').addEventListener('click', () => {
+  const external = selected === 'Codex';
+  const nextGrant = external ? {
+    project: element('project').value,
+    role: element('role').checked,
+    instructions: element('instructions').checked
+  } : grant;
+  if (selected !== active) {
+    marker(external
+      ? (codexActivated ? '已开启新的 Codex 上下文' : '已切换到 Codex · 新上下文')
+      : '已切回 DSH · 继续原有 DSH 上下文');
+    if (external) codexActivated = true;
+  } else if (external && (nextGrant.project !== grant.project || nextGrant.role !== grant.role || nextGrant.instructions !== grant.instructions)) {
+    marker('Codex 的项目和资料授权已更新');
+  }
+  if (external) hasGrant = true;
+  grant = nextGrant;
+  active = selected;
+  const projectLabel = grant.project + ' · 只读';
+  const engine = element('engine');
+  engine.textContent = active;
+  engine.setAttribute('aria-label', '选择主聊引擎，当前 ' + active);
+  element('profile-engine').textContent = active;
+  element('profile-project').textContent = external ? projectLabel : '尚未选择';
+  scope.textContent = external ? projectLabel : '';
+  scope.hidden = !external;
+  settings.close();
+  draft.focus();
+});
+function message(text, outgoing) {
+  const article = document.createElement('article');
+  article.className = outgoing ? 'message outgoing' : 'message';
+  article.setAttribute('aria-label', outgoing ? '我' : '研究员使用 ' + active + ' 回复');
+  if (!outgoing) {
+    const byline = document.createElement('div');
+    byline.className = 'byline';
+    byline.innerHTML = '<span aria-hidden="true" class="avatar">研</span><strong>研究员</strong><span class="source"></span>';
+    byline.lastElementChild.textContent = active;
+    article.append(byline);
+  }
+  const body = document.createElement('p');
+  body.textContent = text;
+  article.append(body);
+  element('thread').append(article);
+  return body;
+}
+const send = element('send');
+function syncComposer() {
+  send.textContent = pending ? '停止' : '发送';
+  send.type = pending ? 'button' : 'submit';
+  send.disabled = !pending && !draft.value.trim();
+  element('engine').disabled = Boolean(pending);
+}
+function finish(stopped) {
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pending.body.textContent = stopped ? '已停止' : pending.reply;
+  pending = null;
+  syncComposer();
+}
+function demoReply(text) {
+  if (/整除|刚好|满一页|整页|正好/.test(text)) return '刚好满一页时仍然是 1 页。例如每页 10 条，10 条是 1 页，20 条是 2 页；只有余数大于 0 时才需要再加一页。';
+  if (/修复|修改|写入|跑.*测试/.test(text) && active === 'Codex') return '这个项目目前是只读的。我可以帮你分析修复方式：计算总页数时把最后不足一页的记录也计入。若要在项目里落盘，可单独发起一个允许修改的任务。';
+  if (/分页|少算|最后一页|记录|测试/.test(text)) return '如果总页数用整除计算，12 条除以每页 10 条就只留下 1，最后 2 条会少算一页。可以用 0、10、12、20 四种记录数检查空集合、整页和不足一页的情况。';
+  return '已收到你的消息。这里是研究员通过 ' + active + ' 回答的位置。你可以接着问「如果刚好满一页呢？」来试用这个示例。';
+}
+send.addEventListener('click', event => {
+  if (pending) {
+    event.preventDefault();
+    finish(true);
+    draft.focus();
+  }
+});
+draft.addEventListener('input', syncComposer);
+draft.addEventListener('keydown', event => {
+  if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault();
+    if (!pending) element('composer').requestSubmit();
+  }
+});
+element('composer').addEventListener('submit', event => {
+  event.preventDefault();
+  const text = draft.value.trim();
+  if (!text || pending) return;
+  message(text, true);
+  const body = message('正在处理…', false);
+  body.setAttribute('role', 'status');
+  pending = {
+    body, reply: demoReply(text),
+    timer: setTimeout(() => finish(false), 2400)
+  };
+  draft.value = '';
+  syncComposer();
+  scrollToLatest();
+  draft.focus();
+});
+</script>
+</body>
+</html>

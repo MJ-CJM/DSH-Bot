@@ -1,6 +1,8 @@
+import { required } from './fixtures/required.js';
 import { describe, expect, it } from 'vitest';
 import { botCreateSchema, botSchema, utf8Bytes } from '../src/shared/schema.js';
 import { hasCredential } from '../src/shared/secrets.js';
+import { townLeaderRole } from '../src/shared/town-leader.js';
 import {
   BUILT_IN_TOWN_BOTS,
   BUILT_IN_TOWN_GROUPS,
@@ -18,6 +20,16 @@ import {
 } from '../src/shared/town.js';
 
 describe('Bot & Group Town offline catalog', () => {
+  it('selects only the designated coordinator slots of trusted built-in teams', () => {
+    const expected = new Map([
+      ['T02', 'role-1'], ['T05', 'role-1'], ['T06', 'role-1'], ['T09', 'role-3'], ['T10', 'role-2'],
+    ]);
+    for (const card of BUILT_IN_TOWN_GROUPS) {
+      expect(townLeaderRole(card)).toBe(expected.get(card.id));
+      expect(townLeaderRole(structuredClone(card))).toBeUndefined();
+    }
+  });
+
   it('contains all 126 validated built-in cards across 10 districts without malformed artifacts', () => {
     expect(BUILT_IN_TOWN_BOTS).toHaveLength(116);
     expect(BUILT_IN_TOWN_GROUPS).toHaveLength(10);
@@ -71,7 +83,7 @@ describe('Bot & Group Town offline catalog', () => {
       expect(findBuiltInTownGroup(card.id)).toBeDefined();
     }
 
-    expect(findBuiltInTownGroup('T06')!.roles.every((r) => r.botCardId !== 'M08')).toBe(true);
+    expect(required(findBuiltInTownGroup('T06')).roles.every((r) => r.botCardId !== 'M08')).toBe(true);
 
     expect(districtCounts).toEqual({
       team: 10,
@@ -148,12 +160,12 @@ describe('Bot & Group Town offline catalog', () => {
     }
     expect(total).toBe(123);
     // Runtime templates the Bot fills itself stay literal and are not form fields.
-    expect(findBuiltInTownBot('U003')!.params).toEqual([]);
-    expect(findBuiltInTownBot('U003')!.persona.zh).toContain('{{你的BotId}}');
+    expect(required(findBuiltInTownBot('U003')).params).toEqual([]);
+    expect(required(findBuiltInTownBot('U003')).persona.zh).toContain('{{你的BotId}}');
   });
 
   it('fills templates without leaking raw placeholders or example facts when fields are left empty', () => {
-    const l02 = findBuiltInTownBot('L02')!;
+    const l02 = required(findBuiltInTownBot('L02'));
     const zh = fillTownTemplate(l02.persona.zh, l02.params, {}, 'zh');
     expect(zh).not.toMatch(/\{\{|海鲜过敏|偏辣/u);
     expect(zh).toContain('【我发冰箱照片时】');
@@ -170,7 +182,7 @@ describe('Bot & Group Town offline catalog', () => {
     // Sentence placeholders read as "not provided"; undeclared runtime placeholders stay literal.
     expect(fillTownTemplate('Open {{a}} daily, run {{cmd}}', params, {}, 'en')).toBe('Open (not provided) daily, run {{cmd}}');
     // Operational defaults still apply.
-    const l16 = findBuiltInTownBot('L16')!;
+    const l16 = required(findBuiltInTownBot('L16'));
     expect(fillTownTemplate(l16.persona.zh, l16.params, {}, 'zh')).toContain('训练日 18:30 提醒');
     expect(() => fillTownTemplate('{{a}}', params, { a: 'sk-1234567890abcdefghijklmnop' }, 'en')).toThrow(/Credential/u);
   });

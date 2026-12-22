@@ -23,17 +23,6 @@ export async function fixed(id: string, before: unknown, after: unknown, expecte
   await receipt(id, { status: 'PASS', beforeFix: { status: 'FAIL', observed: before }, afterFix: { status: 'PASS', observed: after },
     expected, fixture: 'review-reconstruction (not an execution of a historical full package)' });
 }
-/** Only the final assertion is expected to fail. Setup/operation errors must leave no valid receipt. */
-export async function open(id: string, observed: unknown, expected: unknown, contract?: string) {
-  try { expect(observed).toEqual(expected); }
-  catch (error) {
-    if (!(error instanceof Error) || error.name !== 'AssertionError') throw error;
-    await receipt(id, { status: 'OPEN', beforeFix: { status: 'FAIL', observed }, afterFix: { status: 'NOT_RUN' },
-      expected, ...(contract ? { contract } : {}), assertion: error.message,
-      fixture: 'current v1 product; v2 semantics are not implemented' });
-    throw error;
-  }
-}
 export const memoryRecord = (id: string, fields: Partial<MemoryRecord> = {}) => memorySchema.parse({
   id, botId: 'alpha', content: id, kind: 'note', tags: [], pinned: false, createdAt: 1, updatedAt: 1, ...fields,
 });

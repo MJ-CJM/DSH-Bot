@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { expect, it, vi } from 'vitest';
 import { createHash } from 'node:crypto';
 import { Session, SessionId } from '@deepseek-ai/dsh-session';
@@ -55,7 +56,7 @@ it.each(['completed', 'blocked', 'interrupted', 'max-tokens'] as const)(
         }
         child.append('turn/end', { turn: 1, reason: { kind: reason } }); resident = false;
         if (reason !== 'completed') {
-          const end = child.snapshotEvents().at(-1)!;
+          const end = required(child.snapshotEvents().at(-1));
           const hash = (v: unknown) => createHash('sha256').update(JSON.stringify(v)).digest('hex');
           const payload = { origin: { kind: 'native-subagent' as const, sessionId: mainId, childSessionId: childId, turn: 1 },
             title: 'Scoped native task', condition: { kind: 'tracking' as const } };

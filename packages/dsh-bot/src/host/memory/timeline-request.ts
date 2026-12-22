@@ -80,7 +80,7 @@ export class TimelineRequests {
     const event = events.findLast(e => String(e.type) === 'plugin:timeline/request');
     if (!event || event.seq < agent.session.firstLiveSeq) return false;
     const record = event.data as unknown as ReportRequest;
-    if (!record || record.version !== 1 || record.sessionId !== call.sessionId ||
+    if (record?.version !== 1 || record.sessionId !== call.sessionId ||
         !/^report-[0-9a-f]{16}$/.test(record.id) || record.contextSeq >= event.seq ||
         event.seq <= (state.active?.last?.seq ?? -1)) return false;
     const anchor = [state.current, state.previous, state.active].find(x => x?.seq === record.contextSeq);

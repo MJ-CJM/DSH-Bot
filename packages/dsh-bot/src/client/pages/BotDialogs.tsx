@@ -1,4 +1,6 @@
 import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives';
+import { useEffect, useState } from 'react';
+import type { BotFileLocations } from '../../shared/capabilities-contract.js';
 import { botIdSchema } from '../../shared/ids.js';
 import { BotEditor } from '../components/BotEditor.js';
 import { Modal } from '../components/Modal.js';
@@ -8,6 +10,28 @@ import styles from '../styles/bots.module.css';
 import type { BotsPageProps } from './bots-page-types.js';
 import type { BotsPageModel } from './use-bots-page.js';
 import { MemoryTab } from './BotMemoryTab.js';
+function DeleteLocations({ id, createdAt, read, t }: {
+  id: string; createdAt: number; read: NonNullable<BotsPageProps['onReadFileLocations']>; t: BotsPageProps['t'];
+}) {
+  const [paths, setPaths] = useState<BotFileLocations>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Retry reads the verified paths again for the same Bot generation.
+  useEffect(() => {
+    let live = true;
+    setFailed(false);
+    void read({ botId: id, botCreatedAt: createdAt }).then(result => { if (live) setPaths(result); })
+      .catch(() => { if (live) setFailed(true); });
+    return () => { live = false; };
+  }, [id, createdAt, read, attempt]);
+  if (failed) return <p role="alert">{t('delete.locationsUnavailable')} <Button type="button" onClick={() => setAttempt(i => i + 1)}>{t('actions.retry')}</Button></p>;
+  if (!paths) return <p role="status">{t('bots.loading')}</p>;
+  return <dl>{(['home', 'files'] as const).map(kind => <div key={kind}>
+    <dt>{t(kind === 'home' ? 'delete.workLocation' : 'delete.filesLocation')}</dt>
+    <dd style={{ overflowWrap: 'anywhere', userSelect: 'all' }}>{paths[kind] ?? t('delete.noDirectory')}</dd>
+  </div>)}</dl>;
+}
+
 export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPageModel }) {
   const { createMemoryPanel, onEnsureHome, onEnsureBotsWorkspace, onPickDirectory, onDelete, onDuplicate, t } = page;
   const {
@@ -20,6 +44,8 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
     toast,
     sessions,
     setCountAttempt,
+    deleteSession,
+    setDeleteSession,
     deleteMemories,
     setDeleteMemories,
     deleteHome,
@@ -42,7 +68,11 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
   function confirmDelete(removeHome: boolean, reviewedHome?: string) {
     if (!deleting || deleteDisabled) return;
     void perform(
-      () => onDelete(deleting.id, deleteMemories, removeHome, { createdAt: deleting.createdAt, updatedAt: deleting.updatedAt }, reviewedHome),
+      () => onDelete(deleting.id, {
+        deleteSession, deleteMemories, deleteHome: removeHome,
+        expectedCreatedAt: deleting.createdAt, expectedUpdatedAt: deleting.updatedAt,
+        ...(reviewedHome && { reviewedHome }),
+      }),
       'errors.delete',
       deleteMemories ? 'delete.success' : 'delete.keptSuccess',
     ).catch(() => {});
@@ -95,8 +125,13 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
             {deletingRunning && <p role="alert" className={styles.warning}>{deletionText('delete.running')}</p>}
             {model.pageRestart.bots && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
             <p>{deletionText('delete.tasks')}</p>
-            <p className={styles.warning}>{t('delete.history')}</p>
             <p className={styles.warning}>{t('manage.deleteImpact')}</p>
+            <Checkbox checked={deleteSession} disabled={busy} onChange={checked => {
+              setDeleteSession(checked);
+              if (dialog.sessionBlocked) setDialog({ ...dialog, sessionBlocked: false });
+            }} label={t('delete.session')} />
+            {dialog.sessionBlocked && <p role="alert" className={styles.error}>{t('delete.sessionRemovalBlocked')}</p>}
+            <p className={styles.warning}>{t(deleteSession ? 'delete.sessionWarning' : 'delete.history')}</p>
             {memoryCount.count !== undefined ? (
               <p>{t('delete.memoryCount', { count: memoryCount.count })}</p>
             ) : memoryCount.failed ? (
@@ -125,6 +160,8 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
                   <p>{t('delete.reviewHomeWarning')}</p>
                 </>}</div>
               : <p className={styles.warning}>{t(deleteHome ? 'delete.homeWarning' : 'delete.keepHome')}</p>}
+            {!model.pageRestart.bots && page.onReadFileLocations && <DeleteLocations key={JSON.stringify([dialog.bot.id, dialog.bot.createdAt])}
+              id={dialog.bot.id} createdAt={dialog.bot.createdAt} read={page.onReadFileLocations} t={t} />}
             <details><summary>{t('settings.diagnostics')}</summary><p>{deletionText('delete.workspaceRetained')}</p></details>
           </div>
           <footer className={styles.dialogFooter}>

@@ -1,3 +1,4 @@
+import { sessionStatusStore } from './session-status.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
 import type {} from '@deepseek-ai/dsh-subagent/remote';
@@ -40,8 +41,7 @@ export function createBackgroundActions(ctx: Context, options: BotCatalogOptions
       const snapshot = state.projectionsBySession[main];
       if (!snapshot || (snapshot.state !== 'ready' && !(snapshot.state === 'idle' && snapshot.values.subagentCatalog !== undefined))) throw new Error('Child catalog unavailable');
       // Same public Host status source used by native ui-subagent, even for unlisted children.
-      const uiSession = ctx.get('uiSession') as unknown as { sessionStatus: { getSnapshot(): ReadonlyMap<string, { running?: boolean }> } } | undefined;
-      const statuses = uiSession?.sessionStatus.getSnapshot();
+      const statuses = sessionStatusStore(ctx)?.getSnapshot();
       return (snapshot.values.subagentCatalog ?? []).map(child => ({
         address: { parentSessionId: main, childSessionId: child.id,
           mode: child.mode === 'continuable' ? 'continuable' : child.mode === 'one-shot' ? 'one-shot' : 'unknown' },

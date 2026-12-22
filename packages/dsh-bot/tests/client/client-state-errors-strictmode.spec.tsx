@@ -256,7 +256,7 @@ describe('Area 4: Stuck, swallowed, and misdirected client state errors', () => 
     data.messages = [{ id: 'q:1', seq: 1, at: 1, text: 'Question', turnId: 'turn:1', authorKind: 'user' }];
     data.deliveries = [{
       id: 'delivery:0', turnId: 'turn:1', revision: 1, memberId: 'member:alpha', ordinal: 0,
-      bot: data.members[0]!.bot, botRevision: 1, presetId: 'bot-alpha',
+      bot: requireValue(data.members[0]).bot, botRevision: 1, presetId: 'bot-alpha',
       contextOutputMessageIds: [], contextTruncated: false, state: 'failed',
       reasonCode: 'export-approval-required', exportFlowId: crypto.randomUUID(), stopReason: 'completed',
     } satisfies GroupDelivery];
@@ -276,8 +276,8 @@ describe('Area 4: Stuck, swallowed, and misdirected client state errors', () => 
 
     // Re-render after membershipRevision bumps (delivery revision also bumps while still pending): receipt must NOT vanish.
     data.group.membershipRevision = 2;
-    data.turns[0]!.membershipRevision = 2;
-    data.deliveries[0]!.revision = 2;
+    requireValue(data.turns[0]).membershipRevision = 2;
+    requireValue(data.deliveries[0]).revision = 2;
     await render();
     expect(element.textContent).toContain(en.ui['groups.export.receipt.changed']);
 
@@ -595,7 +595,7 @@ describe('Area 5: WorkspaceMessage AbortSignal & StrictMode catalog/trigger life
       },
     };
     const m6 = mountNode();
-    await act(async () => m6.root.render(<StrictMode><BackgroundTasksPanel bot={bots[0]!} actions={bgActions} t={t as never} /></StrictMode>));
+    await act(async () => m6.root.render(<StrictMode><BackgroundTasksPanel bot={requireValue(bots[0])} actions={bgActions} t={t as never} /></StrictMode>));
     await vi.waitFor(() => expect(m6.element.textContent).toContain('Strict Task'));
 
     // 7. GroupComposerInput (@ mention trigger) under StrictMode

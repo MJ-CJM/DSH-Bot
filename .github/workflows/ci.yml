@@ -24,11 +24,11 @@ jobs:
       - name: Preserve source bytes on Windows checkout
         if: runner.os == 'Windows'
         run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.18.0
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 11.28.5
           run_install: false
@@ -55,6 +55,7 @@ jobs:
         run: |
           scripts/pnpm -C packages/dsh-bot build
           scripts/pnpm -C packages/dsh-bot test tests/client tests/main-entry.spec.ts tests/third-party-notices.spec.ts
+          scripts/pnpm -C packages/dsh-bot test tests/bot-context.spec.ts tests/peer-task.spec.ts tests/engine-settings.spec.ts
           scripts/pnpm -C packages/dsh-bot test tests/proactive-coordinator-launch.spec.ts tests/proactive-state-ownership.spec.ts
           scripts/pnpm -C packages/dsh-bot typecheck
           scripts/pnpm lint
@@ -69,13 +70,13 @@ jobs:
           node scripts/verify-package.mjs "$1"
       - name: Select the Node version from Windows issue 71
         if: runner.os == 'Windows'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26.1.0
       - name: Verify the coordinator on Windows with Node 26.1.0
         if: runner.os == 'Windows'
         run: scripts/pnpm -C packages/dsh-bot test tests/proactive-coordinator-launch.spec.ts
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dsh-bot-${{ matrix.os }}
           path: dist/dsh-botgroup-*.tgz

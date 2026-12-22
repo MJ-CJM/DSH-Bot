@@ -30,6 +30,7 @@
     "capabilities.chooseDirectory": "Add skill directory…",
     "capabilities.catalogModel": "Choose a model from loaded providers",
     "capabilities.reasoningDefault": "Provider default",
+    "capabilities.privateHint": "This bot uses verified, active skills. Open Overview for a read-only preview.",
     "capabilities.skillHint": "Edit this Bot’s instructions here. Shared and provider skills are listed above and remain managed by their source.",
     "capabilities.skillDescription": "Describe when to use this skill"
   },
@@ -64,6 +65,7 @@
     "capabilities.chooseDirectory": "添加技能目录…",
     "capabilities.catalogModel": "从已加载提供者选择模型",
     "capabilities.reasoningDefault": "提供者默认",
+    "capabilities.privateHint": "此 Bot 的专属技能由宿主验证并启用，可在「概览」中只读预览。",
     "capabilities.skillHint": "可在此编辑本 Bot 的技能说明。共享技能和提供者技能列在上方，由各自来源管理。",
     "capabilities.skillDescription": "说明何时使用此技能"
   }

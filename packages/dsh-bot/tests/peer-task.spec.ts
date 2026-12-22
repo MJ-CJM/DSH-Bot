@@ -1,13 +1,39 @@
+import { required } from './fixtures/required.js';
 import { describe, expect, it } from 'vitest';
 import { addressedPeerMaterial, addressedPeerTask } from '../src/host/supergroup/peer-task.js';
 
 const bots = [{ id: 'bot-a', name: 'craft' }, { id: 'bot-b', name: '研究员' }, { id: 'bot-c', name: 'Jarvis' }];
 describe('user-directed peer text', () => {
+  it('separates a quoted recipient from the quoted question and the sender’s private instructions', () => {
+    const directory = [...bots, { id: 'review', name: '研究员 B' }];
+    for (const name of ['「研究员 B」', '“研究员 B”', '"研究员 B"']) {
+      const input = `请通过 bot_message 向${name}提问：“请验算 13×7，只回复结果。” 原文发送，不要转发历史。`;
+      for (const full of [false, true]) {
+        expect(addressedPeerMaterial(input, 'review', directory, full))
+          .toEqual({ text: '请验算 13×7，只回复结果。', quoted: true });
+        expect(addressedPeerTask(input, 'bot-b', directory, full)).toBeUndefined();
+      }
+    }
+  });
+  it('refuses ambiguity even if the second identity literally includes the quotes', () => {
+    for (const name of ['研究员', '「研究员」']) {
+      const directory = [...bots, { id: 'other', name }];
+      for (const id of ['bot-b', 'other'])
+        expect(addressedPeerTask('向「研究员」提问：“核对一下”', id, directory)).toBeUndefined();
+    }
+  });
+  it('does not treat a quoted name as authority to forward other text', () => {
+    for (const input of ['不要向「研究员」提问：“备注”', '向「研究员”提问：“备注”', '向「研究员」提问：备注',
+      '向「研究员」提问：“未闭合', '向「研究员」提问：“ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ”',
+      '向「研究员」或 craft 提问：“备注”', '向「研究员」提问：“” 备注'])
+      for (const full of [false, true]) expect(addressedPeerTask(input, 'bot-b', bots, full)).toBeUndefined();
+  });
+
   it('routes a contiguous quota question only to an unambiguous tally bot', () => {
     const directory = [{ id: 'bill', name: '额度管家', builtinRole: 'tally' as const },
       { id: 'chief', name: '总管 Bot', builtinRole: 'chief' as const }];
     for (const name of ['额度总管', '额度管家']) {
-      const raw = '问下' + name + '有啥要求吗？';
+      const raw = `问下${name}有啥要求吗？`;
       expect(addressedPeerMaterial(raw, 'bill', directory)).toEqual({ text: '有啥要求吗？', quoted: false, directQuestion: true });
       expect(addressedPeerMaterial(raw, 'chief', directory)).toBeUndefined();
       const ambiguous = [...directory, { id: 'other', name }];
@@ -68,7 +94,7 @@ describe('user-directed peer text', () => {
     ['请问一位合适的 Bot：什么是游标？', 'bot-b', '什么是游标？'],
     ['我的私人备注。你知道研究员擅长做什么吗？你问下他。', 'bot-b', '你知道研究员擅长做什么吗？'],
   ])('selects only the addressed question in %s', (input, id, text) => {
-    expect(addressedPeerTask(input!, id!, bots)).toBe(text);
+    expect(addressedPeerTask(required(input), required(id), bots)).toBe(text);
   });
   it.each([
     ['请问 Jarvis：「查一下 X」。这是我和 craft 的私聊', 'bot-b'],
@@ -88,27 +114,37 @@ describe('user-directed peer text', () => {
     ['请问 Jarvis：「未结束的引号', 'bot-c'],
     ['请问 Jarvis：ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ', 'bot-c'],
   ])('does not grant the target access to %s', (input, id) => {
-    expect(addressedPeerTask(input!, id!, bots)).toBeUndefined();
+    expect(addressedPeerTask(required(input), required(id), bots)).toBeUndefined();
   });
   it('requires an unambiguous live directory identity', () => {
     expect(addressedPeerTask('请问 Jarvis：任务是什么？', 'bot-c', [...bots, { id: 'other', name: 'Jarvis' }])).toBeUndefined();
     expect(addressedPeerTask('What is planning?你问下他。', 'ann', [{ id: 'ann', name: 'Ann' }])).toBeUndefined();
+  });
+  it('counts a returning peer once across aliases but rejects a second matching identity', () => {
+    const aliases = [...bots, ...['他', '她', '对方', 'them'].map(name => ({ id: 'bot-b', name }))];
+    const question = '你知道 bot-b 擅长做什么吗？';
+    const input = `仅给你的备注。${question}你问下他。`;
+    expect(addressedPeerTask(input, 'bot-b', aliases)).toBe(question);
+    expect(addressedPeerTask(input, 'bot-a', aliases)).toBeUndefined();
+    const ambiguous = [...aliases, { id: 'other', name: 'bot-b' }];
+    for (const id of ['bot-b', 'other']) expect(addressedPeerTask(input, id, ambiguous)).toBeUndefined();
+    expect(addressedPeerTask('你知道 bot-b 擅长做什么吗？你问下他，必要时让他请专家协助。', 'bot-b', aliases)).toBeUndefined();
   });
 });
 
 it('retains the exact public text and separates an ambiguous clause from the reviewable full draft', () => {
   const directory = [{ id:'helper', name:'Copy desk', builtinRole:'sidekick' as const }];
   const text = '翻译成英文，再给三个标题。\n周六两点的读书会。';
-  for (const command of ['请让杂活哥：「' + text + '」', 'Ask ＠Ｓｉｄｅｋｉｃｋ: "' + text + '"']) {
+  for (const command of [`请让杂活哥：「${text}」`, `Ask ＠Ｓｉｄｅｋｉｃｋ: "${text}"`]) {
     expect(addressedPeerTask(command, 'helper', directory)).toBe(text);
     expect(addressedPeerTask(command, 'helper', directory, true)).toBe(text);
   }
-  expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory)).toBe('翻译成英文');
-  expect(addressedPeerTask('请让杂活哥：' + text, 'helper', directory, true)).toBe(text);
+  expect(addressedPeerTask(`请让杂活哥：${text}`, 'helper', directory)).toBe('翻译成英文');
+  expect(addressedPeerTask(`请让杂活哥：${text}`, 'helper', directory, true)).toBe(text);
   // Handing work over is the same directive as asking (live run 2026-12-02: "请交给杂活哥：…").
   for (const verb of ['请交给杂活哥：', '交给杂活哥：', '转给杂活哥，', '派给 @杂活哥：', 'Hand this to Sidekick: ', 'please hand off to Sidekick: '])
     expect(addressedPeerTask(verb + text, 'helper', directory, true)).toBe(text);
-  expect(addressedPeerTask('交给你吧：' + text, 'helper', directory, true)).toBeUndefined();
+  expect(addressedPeerTask(`交给你吧：${text}`, 'helper', directory, true)).toBeUndefined();
 });
 
 it('accepts a task verb right after the name (desktop 2026-12-03)', () => {
@@ -137,7 +173,7 @@ describe('explicit answer constraints in a named ask', () => {
   });
   it('keeps private clauses out, including those resembling a restriction', () => {
     for (const tail of ['另外我私下告诉你一件事', '不用其他工具查看我的密码', '不用工具。PRIVATE_NOTE', '不用工具\nPRIVATE_NOTE']) {
-      expect(addressedPeerTask('请问 craft：只回复 确认，' + tail, 'bot-a', bots)).toBe('只回复 确认');
+      expect(addressedPeerTask(`请问 craft：只回复 确认，${tail}`, 'bot-a', bots)).toBe('只回复 确认');
     }
     expect(addressedPeerTask('请问 craft：只回复 ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ，不用工具。', 'bot-a', bots)).toBeUndefined();
     expect(addressedPeerTask('请问 craft：只回复 确认，不用工具。', 'bot-b', bots)).toBeUndefined();
@@ -149,4 +185,10 @@ describe('explicit answer constraints in a named ask', () => {
     expect(addressedPeerTask(request, 'helper', directory)).toBe('请只回复 确认');
     expect(addressedPeerTask(request, 'helper', directory, true)).toBe('请只回复 确认，不用其他工具。');
   });
+});
+
+it('extracts an addressed progress check, never its surrounding private commentary',()=>{
+  expect(addressedPeerTask('请向研究员查询当前工作进度','bot-b',bots)).toBe('当前工作进度');
+  expect(addressedPeerTask('请向研究员查询当前工作进度，另附私聊','bot-b',bots)).toBeUndefined();
+  expect(addressedPeerTask('请让研究员汇报当前进度。','bot-b',bots)).toBe('汇报当前进度。');
 });

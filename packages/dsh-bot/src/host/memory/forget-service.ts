@@ -5,8 +5,6 @@ import { SessionId } from '@deepseek-ai/dsh-session';
 import { Session } from '../common/session-store.js';
 import { contaminatedHeads } from './history-proof.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import { join } from 'node:path';
-import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
 import { sameBot } from '../../shared/identity.js';
 import type { ForgetSelection, ForgetChoice, ForgetJob, CleanupReason } from '../../shared/memory-forget.js';
 import type { DshBotRegistry } from '../registry.js';
@@ -14,13 +12,14 @@ import { ForgetPreviews } from './forget-preview.js';
 import { isManagedProjection } from './forget-projections.js';
 import { ForgetRunner } from './forget-runner.js';
 import { cleanHistory } from './history.js';
-import { detectRootInstructions } from './root-instructions.js';
+import { detectRootInstructions, sharedBotsRoot } from './root-instructions.js';
+import { verifyLegacySaveSource } from './legacy-forget-proof.js';
 
 /** Host-owned conservative closure. No user/model-supplied session IDs or verified flags. */
 export class MemoryForgetting {
   readonly previews: ForgetPreviews;
   readonly runner: ForgetRunner;
-  readonly root = join(resolveDshHome(), 'dsh-bot', 'bots');
+  readonly root = sharedBotsRoot();
   constructor(private readonly ctx: Context, private readonly registry: DshBotRegistry) {
     const kernel = registry.memoryKernel;
     if (!kernel) throw new Error('Memory kernel unavailable');
@@ -57,13 +56,27 @@ export class MemoryForgetting {
           // Old unfinished jobs did not capture provenance and remain conservatively blocked.
           headBlocked: job.blockedHeads?.includes(id) ?? true,
         })),
-      copies: async () => {
+      copies: async targets => {
+        await registry.cleanBotFileReferences(targets);
         const graph = ctx.get('dshBotReferenceMemory');
         if (!graph) throw new Error('Reference memory unavailable; cleanup pending');
         await graph.forgetCleanup();
         await eraseOutletCopies(ctx, kernel);
       },
       verifyInventory: job => this.verify(job),
+      inspectLegacy: async job => ({
+        sourceVerified: await verifyLegacySaveSource(kernel, job, registry.config.presetIdPrefix, async id => {
+          try {
+            const store = ctx.get('sessionPersistence');
+            if (!store) return;
+            const reader = await store.open(id as Agent['session']['id'], 'read');
+            try { return { header: reader.header, events: (await reader.read()).events }; }
+            finally { await reader.close(); }
+          } catch { return undefined; }
+        }),
+        pendingInbox: registry.memoryAdmission.sessions().some(agent => job.sessionIds.includes(agent.session.id) &&
+          (agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0)),
+      }),
     });
   }
   private async resolveForMaintenance(id: string): Promise<Agent | undefined> {
@@ -131,6 +144,16 @@ export class MemoryForgetting {
     const native = new Set<string>(corpus.map(row => row.header.id));
     for (const row of corpus) if (row.header.parentSession) native.add(row.header.parentSession);
     for (const [, child] of kernel.domain.table('workspace_children').entries()) native.add(child.parentId);
+    // Group inputs must also match a retained turn, delivery or deletion.
+    // A correctly shaped label alone cannot exempt a stale group digest.
+    const candidates = new Map<string, readonly string[]>();
+    if (query) for (const [, receipt] of reads) {
+      const id = receipt.sessionId;
+      if (!/^group-context-[a-f0-9]{64}$/.test(id) || native.has(id) || known.has(id)) continue;
+      const flow = kernel.domain.table('flow_sessions').get(id);
+      if (flow) candidates.set(id, flow.label.groupCopies ?? []);
+    }
+    const virtual = candidates.size ? this.ctx.get('dshBotGroups')?.groupContextIds(candidates) : undefined;
     const nativeVersions = new Set<string>();
     for (const [, receipt] of reads) if (known.has(receipt.sessionId) || native.has(receipt.sessionId))
       for (const version of receipt.versionIds) nativeVersions.add(version);
@@ -138,8 +161,17 @@ export class MemoryForgetting {
       const id = receipt.sessionId;
       if (known.has(id)) continue;
       if (query && !native.has(id) && !this.ctx.get('agents')?.get(SessionId(id)) &&
+          (!id.startsWith('group-context-') || virtual?.has(id)) &&
           isManagedProjection(kernel, id, receipt.versionIds, nativeVersions)) continue;
       known.add(id);
+    }
+    // Retain lineage and receipts above. Only skip a proven removed main
+    // that is still absent from both the native inventory and live agents.
+    const removed = this.registry.mainSessions?.removals;
+    if (query && removed) for (const id of mainIds) {
+      if (!corpus.some(row => row.header.id === id) && !agents.some(a => a.session.id === id) &&
+          !this.ctx.get('agents')?.get(SessionId(id)) && !this.ctx.get('sessions')?.get(SessionId(id)) && removed.isRemoved(id))
+        known.delete(id);
     }
     const sessionIds = [...known].sort();
     const roots = await this.roots(), graph = this.ctx.get('dshBotReferenceMemory');

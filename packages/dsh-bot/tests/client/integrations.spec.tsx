@@ -10,6 +10,50 @@ import { connectorSchema, notificationSchema } from '../../src/shared/integratio
 import type { BotsPageInjected } from '../../src/client/pages/BotsPage.js';
 const record = () => notificationSchema.parse({ id: 'note', operationId: 'note', owner: { botId: 'alpha', botCreatedAt: 1 }, policyId: 'local', policyRevision: 1, scopeDigest: 'scope', targetDigest: 'in-app', text: 'Local report survives quiet hours', source: { kind: 'tool', id: 'one', sessionId: 'source-session' }, state: 'recorded', revision: 1, createdAt: 1, updatedAt: 1, schemaVersion: 1 });
 describe('P34 management through the public main slot and shared polling catalog', () => {
+  it.each(['en', 'zh'] as const)('%s lists engines without a Bot, preserves an unconfirmed draft and never launches it', async language => {
+    const app = await mountClient([], language);
+    const t = (language === 'en' ? en : zh).ui;
+    try {
+      const service = app.ctx.get('remote.dshBot.capabilities');
+      if (!service) throw new Error('Missing capabilities remote');
+      const request = vi.spyOn(service, 'request').mockResolvedValue({ ok: true, value: {
+        kind: 'engines', available: true, builtins: [], connections: [], detected: { kimi: '/usr/bin/kimi-code', qwen: null },
+      } });
+      await openSettings(app, language);
+      request.mockClear();
+      await click(button(app.container, t['engine.settings']));
+      expect(app.container.textContent).not.toContain('Qwen Code');
+      expect(app.container.textContent).not.toContain(t['acp.custom']);
+      await click(button(app.container, t['acp.add']));
+      expect(button(app.container, 'Kimi Code').getAttribute('aria-description')).toBe(t['acp.found']);
+      expect(button(app.container, 'Qwen Code').getAttribute('aria-description')).toBe(t['acp.choosePath']);
+      await click(button(app.container, 'Kimi Code'));
+      expect(app.container.textContent).toContain('/usr/bin/kimi-code');
+      expect(app.container.textContent).not.toContain(t['acp.path']);
+      await click(field(app.container, t['acp.trust']));
+      expect(button(app.container, t['acp.probe']).disabled).toBe(false);
+      await click(button(app.container, t['acp.editProgram']));
+      expect(field(app.container, t['acp.path']).value).toBe('/usr/bin/kimi-code');
+      expect(field(app.container, t['acp.name']).value).toBe('Kimi Code');
+      expect(app.container.textContent).toContain('kimi acp');
+      expect(app.container.textContent).not.toContain(t['acp.args']);
+      expect(button(app.container, t['acp.probe']).disabled).toBe(true);
+      await click(button(app.container, t['acp.back']));
+      await click(button(app.container, 'Qwen Code'));
+      expect(app.container.textContent).toContain(t['acp.qwenHelp']);
+      expect(field(app.container, t['acp.path']).value).toBe('');
+      await click(button(app.container, t['acp.back']));
+      await click(button(app.container, t['acp.custom']));
+      const name = field(app.container, t['acp.name']);
+      await fill(name, 'My offline bot');
+      expect(button(app.container, t['acp.probe']).disabled).toBe(true);
+      await click(button(app.container, t['notifications.notifications']));
+      await click(button(document.body, t['navigation.keepEditing']));
+      expect(name.value).toBe('My offline bot');
+      expect(request.mock.calls.map(([input]) => input)).toEqual([{action:'engines',operation:{op:'list'}},{action:'engines',operation:{op:'catalog'}}]);
+    } finally { await app.dispose(); }
+  });
+
   it.each(['en','zh'] as const)('%s saves reference-only connector configuration, retains drafts on refresh and exposes exact Bot identity', async language => {
     const app = await mountClient([bot({ id: 'alpha', name: 'Alpha' })], language);
     const t = (language === 'en' ? en : zh).ui;

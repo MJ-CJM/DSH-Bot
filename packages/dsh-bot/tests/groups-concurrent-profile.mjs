@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Peer } from '@deepseek-ai/dsh-client-connection';
 import { LlmAdapter } from '@deepseek-ai/dsh-llm';
 export const name = 'concurrent-groups-profile';
-export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'sessionController', 'fileUploads', 'attachments', 'subagents', 'typertGateway'];
+export const inject = ['loader', 'llm', 'agents', 'sessions', 'dshBots', 'dshBotAutomation', 'sessionController', 'fileUploads', 'attachments', 'subagents', 'typertGateway'];
 class GroupAdapter extends LlmAdapter {
   calls = []; gates = new Map();
   async listModels(provider) { return [{provider,id:'fixture',name:'Synthetic concurrency'}]; }
@@ -33,6 +33,14 @@ export function apply(ctx, config) {
     const run=(async()=>{
       await ctx.loader.await();assert.deepEqual(ctx.llm.listProviders(),[]);
       releases.push(ctx.llm.registerAdapter(['dp-b6b'],adapter)); await ctx.dshBots.waitUntilReady();
+      // Strict Remote registration follows service creation, including on cold
+      // start. Keep the send count exact in the idempotent retry assertion.
+      await mark('remote-ready');
+      await wait(async () => {
+        const { state } = await ctx.dshBotAutomation.status();
+        assert.ok(state !== 'failed' && state !== 'stopping', 'Host startup failed');
+        return state === 'ready';
+      });
       const groups=await wait(()=>ctx.get('dshBotGroups'));const keys=[];
       const peer=new Peer(ctx,{principal:{kind:'owner'},interactions:'none'}); releases.push(()=>peer.dispose());
       const send=(group,input)=>ctx.typertGateway.invoke({namespace:'dshBot.groups',method:'send',args:{group,input},peer,signal:controller.signal});
@@ -52,6 +60,7 @@ export function apply(ctx, config) {
       const g=await groups.create({operationId:'concurrent',name:'Concurrency',mode:'natural',members:keys,historyConfirmed:true});
       const key={groupId:g.id,groupCreatedAt:g.createdAt},view=()=>groups.view(key),members=(await view()).members;
       debugView=view;
+      await groups.setConcurrency(key,{concurrentMembers:2,expectedConcurrentMembers:null});
       await mark('native-api-spike');
       const t=await send(key,{operationId:'spike',text:'SPIKE_A',memberIds:[members[0].id],expectedMembershipRevision:1});
       const d=await wait(async()=>{const v=await view();return v.deliveries.find(d=>d.turnId===t.id&&d.state==='running')});
@@ -69,7 +78,10 @@ export function apply(ctx, config) {
       await wait(()=>adapter.calls.length===before+2);
       const both=await view();assert.equal(both.deliveries.filter(d=>[a.id,b.id].includes(d.turnId)&&d.state==='running').length,2);
       const c=await send(key,{operationId:'work-c',text:'FUTURE_C',memberIds:[members[0].id],expectedMembershipRevision:1});
-      assert.equal(adapter.calls.length,before+2);assert.equal((await view()).turns.find(t=>t.id===c.id).state,'accepted');
+      const queued=await view();
+      assert.equal(adapter.calls.length,before+2);
+      assert.ok(['accepted','running'].includes(queued.turns.find(t=>t.id===c.id).state));
+      assert.ok(!queued.deliveries.some(d=>d.turnId===c.id && d.childSessionId));
       assert.ok(adapter.calls.slice(before).every(call=>!call.input.includes('FUTURE_C')));
       await mark('exact-supplement');
       await ctx.dshBots.update(both.deliveries.find(d=>d.turnId===b.id).bot.botId, {persona:{prefix:'LIVE_GROUP_ROLE'}});
@@ -78,7 +90,7 @@ export function apply(ctx, config) {
       step='send-followup'; const accepted=await send(key,input);assert.equal(accepted.followups[0].state,'accepted');
       const requestCount=adapter.calls.length;await send(key,input);assert.equal(adapter.calls.length,requestCount);
       step='release-b'; adapter.gates.get(target.childSessionId)();
-      await wait(async()=>{const v=await view();return v.turns.find(t=>t.id===b.id&&t.state==='completed')});
+      await wait(async()=>{const v=await view();return v.turns.find(t=>t.id===b.id&&t.state==='idle')});
       step='b-done'; const bCalls=adapter.calls.filter(c=>c.sessionId===target.childSessionId);assert.ok(bCalls.some(c=>c.input.includes('FOLLOWUP_EXACT')));assert.ok(bCalls.some(c=>c.input.includes('LIVE_GROUP_ROLE')));
       const da=both.deliveries.find(d=>d.turnId===a.id);assert.ok(adapter.calls.filter(c=>c.sessionId===da.childSessionId).every(c=>!c.input.includes('FOLLOWUP_EXACT')));
       await wait(()=>adapter.calls.length>=before+4);
@@ -87,7 +99,7 @@ export function apply(ctx, config) {
       adapter.gates.get(da.childSessionId)?.();
       await wait(async()=>{const v=await view();return v.turns.find(t=>t.id===a.id&&t.state==='cancelled')});
       const dc=(await view()).deliveries.find(d=>d.turnId===c.id);assert.equal(dc.state,'running');adapter.gates.get(dc.childSessionId)();
-      await wait(async()=>{const v=await view();return v.turns.find(t=>t.id===c.id&&t.state==='completed')});
+      await wait(async()=>{const v=await view();return v.turns.find(t=>t.id===c.id&&t.state==='idle')});
       const final=await view();assert.equal(final.messages.filter(m=>m.text==='FOLLOWUP_EXACT').length,1);
       assert.equal(final.messages.filter(m=>m.turnId===b.id&&m.text==='FOLLOWUP_RESULT').length,1);
       assert.equal(adapter.calls.some(c=>c.sessionId===g.rootSessionId),false);

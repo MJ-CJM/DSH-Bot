@@ -1,3 +1,4 @@
+import { visibleTools } from '../common/visible-tools.js';
 import { registerMethodSkill, loadMethodSkill } from "./method-skill.js";
 import type { MethodLoadEvidence } from "../../shared/proactive/method-evaluation.js";
 import { randomUUID } from "node:crypto";
@@ -440,6 +441,8 @@ export class DirectExecution {
 				signal,
 				setup: async (agentCtx) => {
           const trial = work.methodTrial;
+          if (trial && this.ctx.dshBots.config.selfSkillBotIds?.includes(bot.id))
+            throw new Error('External evaluation methods are disabled for private-skill Bots');
           if (trial) await agentCtx.effect(() => registerMethodSkill(agentCtx, trial), 'dsh-bot: evaluation skill');
 					await agentCtx.effect(() => {
 						const restrict = agentCtx.tools.restrict({ allow: [] });
@@ -509,7 +512,7 @@ export class DirectExecution {
 				restrictions: ["no-egress"],
 				grants: [],
 			});
-			if (this.ctx.tools.schemas(agent).length !== 0)
+			if (visibleTools(agent, this.ctx.tools).length !== 0)
 				throw new Error("Tool restriction failed");
 			const source = {
 				kind: "dsh-bot-proactive-ci" as const,

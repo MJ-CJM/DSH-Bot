@@ -1,9 +1,11 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
 import { describe, expect, it, vi } from 'vitest';
 import { createGroupActions } from '../../src/client/groups-state.js';
+import type { GroupPermissionSnapshot, GroupPermissionState } from '../../src/client/group-permission-state.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import { GroupConversation } from '../../src/client/components/GroupsPanel.js';
 import { GroupMessageCard, GroupTimeline } from '../../src/client/components/GroupTimeline.js';
@@ -14,28 +16,760 @@ import { bot, mountClient, button, click, fill, field } from './helpers.js';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
-async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog = bots) {
+async function composer(language: 'en' | 'zh' = 'en', workspace = true, catalog = bots, permissionState?: GroupPermissionState) {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const ctx = new Context(); const data = view(); data.group.mode = 'natural';
   const send = vi.fn<GroupMethods['send']>(async () => { throw new Error('uncertain'); });
   const cancel = vi.fn<GroupMethods['cancel']>();
+  const inspectEngine = vi.fn<GroupMethods['inspectEngine']>(async () => ({ ok: true, value: {
+    proof: 'f'.repeat(64), source: 'local', model: 'fixture-model', version: '1.2.3', account: 'fixture@example.invalid',
+  } }));
   const markRead = vi.fn(async () => { data.unread = false; return { ok: true, value: true }; });
-  const remote = { view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead } as unknown as GroupMethods;
+  const setReplyMode = vi.fn<GroupMethods['setReplyMode']>(async (_key, input) => {
+    data.group = { ...data.group, revision: data.group.revision + 1, replyMode: input.replyMode ?? undefined };
+    return { ok: true, value: data.group };
+  });
+  let sequence = 0;
+  const setEngineAccess = vi.fn<GroupMethods['setEngineAccess']>(async (_group, input) => {
+    const scope = String(++sequence).repeat(64), proof = 'e'.repeat(64);
+    const access = input.remember ? { proof, write: input.write, instructions: input.instructions } : undefined;
+    data.engines = data.engines?.map(r => r.scope === input.scope ? {
+      ...r, scope, access, writable: r.hostReview?.writable ?? r.writable, hostReview: undefined, rememberable: true as const,
+    } : r);
+    return { ok: true, value: { scope, proof } };
+  });
+  const revokeEngineAccess = vi.fn<GroupMethods['revokeEngineAccess']>(async (_group, scope) => {
+    data.engines = data.engines?.map(r => r.scope === scope ? { ...r, scope: 'c'.repeat(64), access: undefined } : r);
+    return { ok: true, value: true };
+  });
+  const remote = { setEngineAccess, revokeEngineAccess, setReplyMode, view: async () => ({ ok: true, value: data }), list: async () => ({ ok: true, value: [summary()] }), send, cancel, markRead, inspectEngine } as unknown as GroupMethods;
   ctx.provide('remote.dshBot.groups', remote);
   const actions = createGroupActions(ctx, {}), element = document.createElement('div'); document.body.append(element);
   let root = createRoot(element); const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
     (language === 'en' ? en : zh).ui[key].replace(/\{(\w+)\}/g, (_match, k) => String(params?.[k] ?? k))) as PropsLocale<'dsh-bot'>['t'];
-  const render = async () => { await act(async () => root.render(<GroupConversation workspace={workspace} summary={summary()} actions={actions} bots={catalog}
+  const render = async () => { await act(async () => root.render(<GroupConversation workspace={workspace} permissionState={permissionState} summary={summary()} actions={actions} bots={catalog}
     expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
     await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy()); };
   await render();
-  return { element, actions, send, cancel, markRead, t, data,
+  return { element, actions, send, cancel, markRead, inspectEngine, setEngineAccess, revokeEngineAccess, setReplyMode, t, data,
     async remount() { await act(async () => root.unmount()); root = createRoot(element); await render(); },
     async refresh() { await act(async () => { for (const listener of [] as Array<() => void>) listener(); await actions.catalog.refresh(); }); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); },
   };
 }
 describe('workspace group composer and management', () => {
+  it('previews the configured leader until the owner chooses a different recipient', async () => {
+    const f = await composer();
+    try {
+      f.data.group.leader = required(f.data.members[1]).bot;
+      f.data.engines = [{ memberId: 'member:beta', scope: 'a'.repeat(64), directory: '/project', inherited: true, writable: true, rememberable: true }];
+      await f.remount();
+      expect(f.element.textContent).not.toContain(f.t('groupCode.read', { engine: 'Codex' }));
+      const picker = () => required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]'));
+      expect(picker().textContent).toContain('beta');
+      await fill(field(f.element, f.t('groups.message')), '@alpha hello');
+      expect(picker().textContent).toContain('alpha');
+      await fill(field(f.element, f.t('groups.message')), 'Next question');
+      await click(picker());
+      await click(button(f.element, f.t('groups.replyPicker.mentions')));
+      expect(picker().textContent).toContain(f.t('groups.replyPicker.mentions'));
+      await click(picker());
+      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.leader') })));
+      expect(picker().textContent).toContain('beta');
+    } finally { await f.close(); }
+  });
+  it.each(['en', 'zh'] as const)('%s picks a stable member, previews explicit overrides and restores the group rule', async language => {
+    const f = await composer(language);
+    try {
+      const trigger = () => required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]'));
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'A draft');
+      await click(trigger());
+      expect(f.element.querySelectorAll('[data-reply-member]')).toHaveLength(2);
+      const row = () => required(f.element.querySelector('[data-reply-member="member:beta"]')?.closest('button'));
+      expect(row().textContent).toContain('beta');
+      await click(row());
+      expect(f.setReplyMode).toHaveBeenCalledWith({ groupId: f.data.group.id, groupCreatedAt: 1 }, {
+        expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:beta' },
+      });
+      expect(draft.value).toBe('A draft');
+      expect(trigger().textContent).toContain('beta');
+      await fill(draft, '@alpha hello');
+      expect(trigger().textContent).toContain('alpha');
+      await click(trigger());
+      expect(row().hasAttribute('data-menu-selected')).toBe(true);
+      await click(trigger());
+      await fill(draft, '@everyone hello');
+      expect(trigger().textContent).toContain(f.t('groups.replyPicker.all'));
+      await fill(draft, 'A draft');
+      await f.remount();
+      expect(trigger().textContent).toContain('beta');
+      await click(trigger());
+      await click(button(f.element, f.t('groups.replyPicker.mentions')));
+      await click(trigger());
+      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.replyPicker.all') })));
+      expect(f.setReplyMode.mock.calls.at(-1)?.[1]).toEqual({ expectedRevision: 3, replyMode: null });
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('keeps a legacy Host default read-only without manufacturing a mention', async () => {
+    const f = await composer();
+    try {
+      const mode = { kind: 'member' as const, memberId: 'member:beta' };
+      f.data.group.replyMode = mode;
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/workspace/project', writable: true }));
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Check this');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      expect(f.inspectEngine.mock.calls[0]?.[1]).toBe('1'.repeat(64));
+      expect(document.querySelector('[data-group-engine-consent]')?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: 'Check this', memberIds: [], expectedReplyMode: mode,
+        engines: [{ memberId: 'member:beta', write: false }] });
+    } finally { await f.close(); }
+  });
+  it.each(['en', 'zh'] as const)('%s configures Codex from an empty composer, persists and downgrades without sending', async language => {
+    const f = await composer(language);
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64), engine = 'Codex';
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [{ memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true }];
+      await f.remount();
+      const open = (key: 'groupCode.read' | 'groupCode.edit' | 'groupCode.editNext') =>
+        click(button(f.element, f.t(key, { engine })));
+      const save = () => click(button(document, f.t('groupCode.save')));
+      const draft = () => field(f.element, f.t('groups.message'));
+      expect(draft().value).toBe('');
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      await open('groupCode.read');
+      await click(field(document, f.t('groupCode.writeAlways')));
+      await click(field(document, f.t('groupCode.instructions')));
+      await save();
+      expect(f.setEngineAccess.mock.calls[0]?.[1]).toEqual({ scope, proof: 'f'.repeat(64), write: true, instructions: true, remember: true });
+      expect(draft().value).toBe('');
+      expect(button(f.element, f.t('groupCode.edit', { engine })).disabled).toBe(false);
+      await f.remount();
+      await fill(draft(), 'Draft stays here');
+      await open('groupCode.edit');
+      expect(field(document, f.t('groupCode.writeAlways'))).toMatchObject({ checked: true });
+      expect(field(document, f.t('groupCode.instructions'))).toMatchObject({ checked: true });
+      await click(field(document, f.t('groupCode.readOnly')));
+      await click(button(document, f.t('actions.cancel')));
+      expect(f.setEngineAccess).toHaveBeenCalledOnce();
+      await open('groupCode.edit');
+      await click(field(document, f.t('groupCode.writeNext')));
+      await save();
+      expect(f.setEngineAccess.mock.calls[1]?.[1]).toMatchObject({ write: true, instructions: true, remember: false });
+      expect(f.data.engines?.[0]?.access).toBeUndefined();
+      expect(draft().value).toBe('Draft stays here');
+      expect(f.send).not.toHaveBeenCalled();
+      expect(button(f.element, f.t('groupCode.editNext', { engine })).disabled).toBe(false);
+      f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:once' } as never });
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1].engines).toEqual([{ memberId, defaultTarget: true, write: true, instructions: true, scope: 'e'.repeat(64) }]);
+      expect(button(f.element, f.t('groupCode.read', { engine })).disabled).toBe(false);
+      await fill(draft(), 'Read this time');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[1]?.[1].engines).toMatchObject([{ memberId, write: false, instructions: true }]);
+      await f.remount();
+      await open('groupCode.read');
+      expect(field(document, f.t('groupCode.readOnly'))).toMatchObject({ checked: true });
+      expect(field(document, f.t('groupCode.instructions'))).toMatchObject({ checked: false });
+      await click(field(document, f.t('groupCode.readAlways')));
+      await save();
+      await f.remount();
+      await open('groupCode.read');
+      expect(field(document, f.t('groupCode.readAlways'))).toMatchObject({ checked: true });
+      await click(field(document, f.t('groupCode.readOnly')));
+      await save();
+      expect(f.data.engines?.[0]?.access).toBeUndefined();
+      expect(f.send).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+
+  it.each([true, false])('offers a new, scoped Codex review after a Host upgrade, directory writable=%s', async writable => {
+    const f = await composer('zh');
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64), engine = 'Codex';
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [{ memberId, scope, directory: '/project', inherited: true, writable: false, hostReview: { writable } }];
+      await f.remount();
+      const open = () => click(button(f.element, f.t('groupCode.read', { engine })));
+      expect(field(f.element, f.t('groups.message')).value).toBe('');
+      f.inspectEngine.mockRejectedValueOnce(new Error('account changed'));
+      await open();
+      expect(button(document, f.t('groupCode.save')).disabled).toBe(true);
+      await click(button(document, f.t('actions.cancel')));
+      expect(f.setEngineAccess).not.toHaveBeenCalled();
+      await open();
+      const dialog = required(document.querySelector<HTMLElement>('[data-group-engine-consent]'));
+      expect(dialog.textContent).toContain(f.t('groupCode.hostReview'));
+      expect(dialog.textContent?.includes(f.t('groupCode.writeAlways'))).toBe(writable);
+      await click(field(dialog, f.t(writable ? 'groupCode.writeAlways' : 'groupCode.readAlways')));
+      await click(button(document, f.t('groupCode.save')));
+      expect(f.setEngineAccess.mock.calls[0]?.[1]).toEqual({ scope, proof: 'f'.repeat(64), write: writable, remember: true, instructions: false });
+      expect(f.send).not.toHaveBeenCalled();
+      await f.remount();
+      expect(button(f.element, f.t(writable ? 'groupCode.edit' : 'groupCode.read', { engine })).disabled).toBe(false);
+      await fill(field(f.element, f.t('groups.message')), 'After upgrade');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1].engines).toMatchObject([{ memberId, write: writable, defaultTarget: true, scope: 'e'.repeat(64) }]);
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+
+  it('retains the next-turn receipt for an uncertain retry and rotates page access on revoke', async () => {
+    const f = await composer();
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64);
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [{ memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true }];
+      await f.remount();
+      const open = () => click(button(f.element, f.t('groupCode.read', { engine: 'Codex' })));
+      await open();
+      await click(field(document, f.t('groupCode.writeNext')));
+      await click(button(document, f.t('groupCode.save')));
+      await fill(field(f.element, f.t('groups.message')), 'Edit once');
+      const send = () => click(button(f.element, f.t('groups.send')));
+      await send();
+      const first = required(f.send.mock.calls[0])[1];
+      expect(first.engines).toMatchObject([{ memberId, write: true }]);
+      f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:receipt' } as never });
+      await send();
+      expect(f.send.mock.calls[1]?.[1]).toEqual(first);
+      await open();
+      await click(button(document, f.t('groupCode.revoke')));
+      expect(f.revokeEngineAccess.mock.calls[0]?.[1]).toBe('1'.repeat(64));
+      expect(f.send).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+
+  it('keeps blank access changes separate from sending on a failed save or stale review', async () => {
+    const f = await composer();
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64);
+      const route = { memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true as const };
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [route];
+      await f.remount();
+      const open = () => click(button(f.element, f.t('groupCode.read', { engine: 'Codex' })));
+      await open();
+      await click(field(document, f.t('groupCode.writeAlways')));
+      f.setEngineAccess.mockRejectedValueOnce(new Error('offline'));
+      await click(button(document, f.t('groupCode.save')));
+      expect(f.element.textContent).toContain(f.t('groupCode.saveFailed'));
+      await open();
+      f.data.engines = [{ ...route, scope: 'd'.repeat(64), writable: false }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(button(document, f.t('groupCode.save')).disabled).toBe(true);
+      expect(f.setEngineAccess).toHaveBeenCalledOnce();
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+
+  it.each(['en', 'zh'] as const)('%s offers scoped access for the saved responder and revokes without sending a message', async language => {
+    const f = await composer(language);
+    try {
+      const memberId = 'member:beta', scope = 'a'.repeat(64);
+      const mode = { kind: 'member' as const, memberId };
+      const route = { memberId, scope, directory: '/project', inherited: true, writable: true, rememberable: true as const };
+      f.data.group.replyMode = mode;
+      f.data.engines = [route];
+      await f.remount();
+      const send = async (text: string) => {
+        await fill(field(f.element, f.t('groups.message')), text);
+        await click(button(f.element, f.t('groups.send')));
+      };
+      await send('Read this');
+      const dialog = required(document.querySelector<HTMLElement>('[data-group-engine-consent]'));
+      expect(field(dialog, f.t('groupCode.readOnly'))).toMatchObject({ checked: true });
+      await click(field(dialog, f.t('groupCode.writeOnce')));
+      await click(field(dialog, f.t('groupCode.writeAlways')));
+      expect(field(dialog, f.t('groupCode.writeOnce'))).toMatchObject({ checked: false });
+      await click(field(dialog, f.t('groupCode.instructions')));
+      await click(button(document, f.t('groupCode.saveSend')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ expectedReplyMode: mode, memberIds: [],
+        engines: [{ memberId, instructions: true, defaultTarget: true, write: true, remember: true }] });
+      const access = { proof: 'd'.repeat(64), write: true, instructions: true };
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64), access }];
+      await f.remount();
+      await send('Edit this');
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      expect(document.querySelector('[data-group-engine-consent]')).toBeNull();
+      expect(f.send.mock.calls[1]?.[1].engines).toEqual([{ memberId, instructions: true, defaultTarget: true, write: true, scope: access.proof }]);
+      await fill(field(f.element, f.t('groups.message')), '');
+      await click(button(f.element, f.t('groupCode.edit', { engine: 'Codex' })));
+      expect(field(document, f.t('groupCode.writeAlways'))).toMatchObject({ checked: true });
+      await click(button(document, f.t('groupCode.revoke')));
+      expect(f.revokeEngineAccess.mock.calls[0]?.[1]).toBe('b'.repeat(64));
+      expect(f.send).toHaveBeenCalledTimes(2);
+      await send('After revoke');
+      expect(f.inspectEngine).toHaveBeenCalledTimes(3);
+      expect(field(document, f.t('groupCode.writeAlways'))).toMatchObject({ checked: false });
+    } finally { await f.close(); }
+  });
+  it.each([
+    ['antigravity', 'engine.antigravityGroupUnavailable'],
+    ['acp', 'acp.groupUnavailable'],
+    ['codex', 'groupCode.unsupported'],
+  ] as const)('keeps handoff visible while %s is unavailable and requires fresh consent after refresh', async (engine, issue) => {
+    const f = await composer('zh');
+    try {
+      const mode = { kind: 'member' as const, memberId: 'member:beta' };
+      const primary = engine === 'acp' ? [] : [{ memberId: mode.memberId, scope: 'a'.repeat(64),
+        directory: '/project', inherited: true, writable: true }];
+      const peer = { memberId: 'member:alpha', engine, directory: '/project', inherited: true, writable: false };
+      f.data.group.replyMode = mode;
+      f.data.engines = [...primary, { ...peer, scope: '' }];
+      await f.remount();
+      const text = '请安排同伴核对文档';
+      await fill(field(f.element, f.t('groups.message')), text);
+      const handoff = () => click(button(f.element, f.t('groupCode.handoff')));
+      await handoff();
+      expect(f.element.textContent).toContain(f.t(issue));
+      expect(field(f.element, f.t('groups.message')).value).toBe(text);
+      expect(document.querySelector('[data-group-engine-consent]')).toBeNull();
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+
+      const scope = 'b'.repeat(64);
+      f.data.engines = [...primary, { ...peer, scope }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      await handoff();
+      expect(f.element.textContent).not.toContain(f.t(issue));
+      expect(f.inspectEngine.mock.calls.map(([, value]) => value)).toEqual([...primary.map(r => r.scope), scope]);
+      expect(f.send).not.toHaveBeenCalled();
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text, expectedReplyMode: mode, engines: [
+        ...primary.map(r => ({ memberId: r.memberId, write: false })),
+        { memberId: peer.memberId, engine, delegate: true, write: false, scope: 'f'.repeat(64) },
+      ] });
+    } finally { await f.close(); }
+  });
+  it('only offers scoped peers when another inherited engine is unavailable', async () => {
+    const unavailable = bot({ id: 'gamma', name: 'Offline peer' });
+    const f = await composer('en', true, [...bots, unavailable]);
+    try {
+      f.data.members.push({ ...required(f.data.members[0]), id: 'member:gamma', order: 2,
+        bot: { botId: unavailable.id, botCreatedAt: unavailable.createdAt } });
+      f.data.group.replyMode = { kind: 'member', memberId: 'member:beta' };
+      const peer = { memberId: 'member:alpha', scope: 'b'.repeat(64), directory: '/project', inherited: true, writable: false };
+      f.data.engines = [peer, { ...peer, memberId: 'member:gamma', engine: 'antigravity', scope: '' }];
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Ask a teammate to check.');
+      await click(button(f.element, f.t('groupCode.handoff')));
+      expect(f.inspectEngine.mock.calls.map(([, scope]) => scope)).toEqual([peer.scope]);
+      expect(required(document.querySelector('[data-group-engine-consent]')).textContent).not.toContain(unavailable.name);
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1].engines).toMatchObject([{ memberId: peer.memberId, delegate: true, write: false }]);
+    } finally { await f.close(); }
+  });
+  it('requests separate read-only engine delegation without carrying a saved write into a team', async () => {
+    const f = await composer();
+    try {
+      const route = { memberId: 'member:beta', scope: 'a'.repeat(64), directory: '/project', inherited: true, writable: true,
+        rememberable: true as const, access: { proof: 'd'.repeat(64), write: true, instructions: true } };
+      f.data.group.replyMode = { kind: 'member', memberId: route.memberId };
+      f.data.engines = [route, { memberId: 'member:alpha', scope: 'b'.repeat(64), directory: '/project',
+        inherited: true, writable: false, engine: 'antigravity' }];
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Ask alpha to check.');
+      await click(button(f.element, f.t('groupCode.handoff')));
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(f.send).not.toHaveBeenCalled();
+      expect(document.querySelector('[data-group-engine-consent]')?.textContent).toContain(f.t('groupCode.handoffHint'));
+      await click(field(document, 'Same name'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      await click(field(document, 'Same name'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      const grants = f.send.mock.calls[0]?.[1].engines;
+      expect(grants).toMatchObject([{ memberId: route.memberId, write: false },
+        { memberId:'member:alpha', engine:'antigravity', delegate:true, write:false }]);
+      expect(grants?.[0]?.delegate).toBeUndefined();
+      expect(grants?.[0]?.scope).not.toBe(route.access.proof);
+    } finally { await f.close(); }
+  });
+  it('retries the original request after remembering access rotates the proof and the response is lost', async () => {
+    const f = await composer();
+    try {
+      const memberId = 'member:beta', text = 'Append one line';
+      const route = { memberId, scope: 'a'.repeat(64), directory: '/project', inherited: true, writable: true, rememberable: true as const };
+      f.data.group.replyMode = { kind: 'member', memberId };
+      f.data.engines = [route];
+      await f.remount();
+      const send = () => click(button(f.element, f.t('groups.send')));
+      await fill(field(f.element, f.t('groups.message')), text);
+      await send();
+      await click(field(document, f.t('groupCode.writeAlways')));
+      await click(button(document, f.t('groupCode.saveSend')));
+      const original = required(f.send.mock.calls[0])[1];
+      expect(original.engines).toMatchObject([{ memberId, write: true, remember: true }]);
+      expect(f.element.textContent).toContain(f.t('groups.export.sendFailed'));
+
+      const access = { proof: 'd'.repeat(64), write: true, instructions: false };
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64), access }];
+      f.data.turns.push({
+        id: 'turn:saved', group: { groupId: f.data.group.id, groupCreatedAt: 1 }, operationId: original.operationId,
+        requestDigest: 'hash', inputMessageId: 'msg:saved', createdAt: 1, updatedAt: 1, revision: 1,
+        schemaVersion: 1, membershipRevision: 1, orderedMemberIds: [memberId], mode: 'natural',
+        contextThroughSeq: -1, state: 'completed',
+      });
+      await f.remount();
+      f.send.mockResolvedValueOnce({ ok: true, value: required(f.data.turns[0]) });
+      await send();
+      expect(f.send.mock.calls[1]?.[1]).toEqual(original);
+      expect(field(f.element, f.t('groups.message')).value).toBe('');
+      await fill(field(f.element, f.t('groups.message')), text);
+      await send();
+      const next = required(f.send.mock.calls[2])[1];
+      expect(next.operationId).not.toBe(original.operationId);
+      expect(next.engines).toMatchObject([{ memberId, scope: access.proof, write: true }]);
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
+  it.each(['rotation', 'role', 'fallback', 'preference', 'mention'] as const)('keeps attachments on the selected DSH member despite an unavailable bystander (%s)', async rule => {
+    const f = await composer();
+    try {
+      const [alpha, beta] = [required(f.data.members[0]), required(f.data.members[1])];
+      const group = f.data.group;
+      group.mode = rule === 'rotation' || rule === 'preference' ? 'round-robin' : 'natural';
+      group.nextMemberId = rule === 'rotation' ? beta.id : alpha.id;
+      group.onDemand = group.mode === 'natural';
+      group.memberRoles = [{ bot: rule === 'mention' ? alpha.bot : beta.bot, role: 'proofreading' }];
+      if (rule === 'preference') group.replyMode = { kind: 'member', memberId: beta.id };
+      f.data.members.reverse();
+      f.data.engines = [{ memberId: rule === 'fallback' ? beta.id : alpha.id,
+        scope: '', inherited: true, directory: '/project', writable: false, engine: 'antigravity' }];
+      await f.remount();
+      const text = rule === 'fallback' ? 'unmatched' : rule === 'mention' ? '@beta proofreading' : 'proofreading';
+      await fill(field(f.element, f.t('groups.message')), text);
+      await act(async () => f.actions.patchDraft(group.rootSessionId, value => ({ ...value,
+        uploads: [{ id: 'a', name: 'file.txt', bytes: 3, state: 'uploaded', receiptId: 'receipt' }] })));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text, fileReceiptIds: ['receipt'], memberIds: rule === 'mention' ? [beta.id] : [] });
+      expect(f.send.mock.calls[0]?.[1].engines).toBeUndefined();
+    } finally { await f.close(); }
+  });
+  it.each(['round-robin', 'natural'] as const)('only inspects the intended external respondent in %s and keeps broadcast checks', async mode => {
+    const f = await composer();
+    try {
+      const beta = required(f.data.members[1]);
+      Object.assign(f.data.group, { mode, nextMemberId: beta.id, onDemand: mode === 'natural',
+        memberRoles: [{ bot: beta.bot, role: 'proofreading' }] });
+      f.data.engines = f.data.members.map(member => ({ memberId: member.id, inherited: true, directory: '/project',
+        scope: member.id === beta.id ? 'b'.repeat(64) : '', writable: true }));
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'proofreading');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(([, scope]) => scope)).toEqual(['b'.repeat(64)]);
+      expect(f.send).not.toHaveBeenCalled();
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ memberIds: [], engines: [{ memberId: beta.id, write: false }] });
+      if (mode === 'natural') await fill(field(f.element, f.t('groups.message')), '@everyone proofreading');
+      await click(button(f.element, f.t(mode === 'natural' ? 'groups.send' : 'groups.round')));
+      expect(f.element.textContent).toContain(f.t('groupCode.unsupported'));
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
+  it.each(['zh', 'en'] as const)('%s explains how to switch a supervised leader before inspecting an external engine', async language => {
+    const f = await composer(language);
+    try {
+      const leader = required(f.data.members[0]);
+      Object.assign(f.data.group, { leader: leader.bot, supervision: true });
+      f.data.engines = [{ memberId: leader.id, scope: 'a'.repeat(64), inherited: true, directory: '/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Coordinate this');
+      expect(f.element.querySelector('[data-group-supervision-model]')?.textContent).toBe(f.t('groups.supervisionNativeLeader'));
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      await act(async () => draft.closest('form')?.requestSubmit());
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+      expect(draft.value).toBe('Coordinate this');
+
+      f.data.engines = [];
+      f.data.group.memberModelSelections = [{ memberId: leader.id, modelSelection: { provider: 'fixture', model: 'native' } }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(f.element.querySelector('[data-group-supervision-model]')).toBeNull();
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1].text).toBe('Coordinate this');
+    } finally { await f.close(); }
+  });
+  it.each(['default', 'member', 'mentions'])('requires new read-only consent for every supervised team turn with %s replies', async rule => {
+    const f=await composer();
+    try {
+      const leader=f.data.members[0];
+      if (!leader) throw new Error('missing leader');
+      Object.assign(f.data.group,{mode:'natural',leader:leader.bot,supervision:true});
+      if (rule === 'member') f.data.group.replyMode = { kind: 'member', memberId: leader.id };
+      if (rule === 'mentions') f.data.group.replyMode = { kind: 'mentions' };
+      f.data.engines=[{memberId:'member:beta',scope:'b'.repeat(64),inherited:true,directory:'/workspace/project',writable:true}];
+      await f.remount();
+      for (const check of ['First check','Second check']) {
+        const text = rule === 'mentions' ? `@alpha ${check}` : check;
+        await fill(field(f.element,f.t('groups.message')),text);
+        await click(button(f.element,f.t('groups.send')));
+        const dialog=document.querySelector('[data-group-engine-consent]');
+        expect(dialog?.textContent).toContain(f.t('groupCode.team'));
+        expect(dialog?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+        await click(button(document,f.t('groupCode.sendRead')));
+        expect(f.send.mock.calls.at(-1)?.[1]).toMatchObject({text,engines:[{memberId:'member:beta',delegate:true,write:false}]});
+      }
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+    } finally { await f.close(); }
+  });
+  it.each(['offline', 'upload', 'excluded'])('keeps an ordinary supervised request native when an external peer is %s', async condition => {
+    const f = await composer();
+    try {
+      const group = f.data.group;
+      Object.assign(group, { leader: required(f.data.members[0]).bot, supervision: true });
+      f.data.engines = [{ memberId: 'member:beta', scope: condition === 'offline' ? '' : 'b'.repeat(64),
+        inherited: true, directory: '/project', writable: true }];
+      await f.remount();
+      const text = 'Coordinate this';
+      await fill(field(f.element, f.t('groups.message')), text);
+      if (condition === 'upload') await act(async () => f.actions.patchDraft(group.rootSessionId, value => ({ ...value,
+        uploads: [{ id: 'a', name: 'file.txt', bytes: 3, state: 'uploaded', receiptId: 'receipt' }] })));
+      await click(button(f.element, f.t('groups.send')));
+      if (condition === 'excluded') {
+        expect(f.send).not.toHaveBeenCalled();
+        await click(field(document, 'Same name'));
+        await click(button(document, f.t('groupCode.sendRead')));
+      } else expect(f.inspectEngine).not.toHaveBeenCalled();
+      const sent = required(f.send.mock.calls[0])[1];
+      expect(sent).toMatchObject({ text, memberIds: [], fileReceiptIds: condition === 'upload' ? ['receipt'] : [] });
+      expect(sent.engines).toBeUndefined();
+    } finally { await f.close(); }
+  });
+  it.each(['default', 'mentions'])('requires every external participant in a planned discussion with %s replies', async rule => {
+    const gamma = bot({ id: 'gamma', name: 'Third member' });
+    const f = await composer('zh', true, [...bots, gamma]);
+    try {
+      const leader = required(f.data.members[0]);
+      const group = f.data.group;
+      Object.assign(group, { leader: leader.bot, supervision: true });
+      if (rule === 'mentions') group.replyMode = { kind: 'mentions' };
+      f.data.members.push({ ...leader, id: 'member:gamma', order: 2, bot: { botId: gamma.id, botCreatedAt: gamma.createdAt } });
+      const peer = { memberId: 'member:beta', scope: 'b'.repeat(64), inherited: true, directory: '/project', writable: true };
+      const offline = { ...peer, memberId: 'member:gamma', engine: 'antigravity' as const, scope: '' };
+      f.data.engines = [peer, offline];
+      await f.remount();
+      const text = rule === 'mentions' ? '@alpha 请主持两轮讨论' : '请主持两轮讨论';
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, text);
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.element.textContent).toContain(f.t('engine.antigravityGroupUnavailable'));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+      expect(draft.value).toBe(text);
+      f.data.engines = [peer, { ...offline, scope: 'c'.repeat(64) }];
+      await act(async () => f.actions.refreshRoster({ groupId: group.id, groupCreatedAt: group.createdAt }));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(([, scope]) => scope)).toEqual([peer.scope, 'c'.repeat(64)]);
+      expect(f.send).not.toHaveBeenCalled();
+      const dialog = required(document.querySelector('[data-group-engine-consent]'));
+      expect(dialog.textContent).toContain(gamma.name);
+      expect(dialog.querySelectorAll('input[type=checkbox]')).toHaveLength(1); // Instructions only.
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text, engines: [
+        { memberId: peer.memberId, delegate: true, write: false },
+        { memberId: offline.memberId, delegate: true, write: false },
+      ] });
+    } finally { await f.close(); }
+  });
+  it('keeps the draft on a stale preference and skips engine checks for an unaddressed post', async () => {
+    const f = await composer();
+    try {
+      f.data.group.replyMode = { kind: 'mentions' };
+      f.data.engines = [{ memberId: 'member:alpha', scope: 'a'.repeat(64), inherited: true, directory: '/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'For the record');
+      f.setReplyMode.mockRejectedValueOnce({ code: 'dsh-bot/conflict' });
+      await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
+      await click(button(f.element, f.t('groups.replyPicker.all')));
+      expect(f.element.textContent).toContain(f.t('groups.replyPicker.changed'));
+      expect(draft.value).toBe('For the record');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).not.toHaveBeenCalled();
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: draft.value, memberIds: [], expectedReplyMode: { kind: 'mentions' } });
+    } finally { await f.close(); }
+  });
+  it.each(['projection', 'command'] as const)('refreshes the Antigravity scope before the first inspection after a permission %s change', async change => {
+    const listeners = new Set<() => void>();
+    let snapshot: GroupPermissionSnapshot = { catalog: null, currentValue: 'workspace-write', loading: false,
+      saving: false, loadError: false, saveError: false, catalogVersion: 1 };
+    const publish = (patch: Partial<GroupPermissionSnapshot>) => {
+      snapshot = { ...snapshot, ...patch };
+      for (const listener of listeners) listener();
+    };
+    const f = await composer('zh', true, bots, {
+      rootSessionId: summary().group.rootSessionId,
+      store: { getSnapshot: () => snapshot, subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; } },
+      select: vi.fn(), refresh: vi.fn(), dispose: vi.fn(),
+    });
+    try {
+      const route = { memberId: 'member:beta', engine: 'antigravity' as const, inherited: true, directory: '/project', writable: false };
+      f.data.group.replyMode = { kind: 'member', memberId: route.memberId };
+      f.data.engines = [{ ...route, scope: 'a'.repeat(64) }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, '第一次核对');
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64) }];
+      // Permission commands can finish before their native projection arrives.
+      await act(async () => {
+        if (change === 'command') { publish({ saving: true }); publish({ saving: false }); }
+        else publish({ currentValue: 'read-only' });
+      });
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(call => call[1])).toEqual(['b'.repeat(64)]);
+      if (change === 'command') await act(async () => publish({ currentValue: 'read-only' }));
+      expect(f.send).not.toHaveBeenCalled();
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      expect(document.querySelector('[data-group-engine-consent]')?.textContent).not.toContain(f.t('groupCode.writeOnce'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(f.send.mock.calls[0]?.[1].engines).toEqual([{ memberId: route.memberId, engine: 'antigravity',
+        scope: 'f'.repeat(64), write: false, instructions: false }]);
+    } finally { await f.close(); }
+    expect(listeners.size).toBe(0);
+  });
+  it('joins only the in-flight check on cancel and reopen, without resuming a dismissed review', async () => {
+    const f = await composer();
+    try {
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/project', writable: false }));
+      let finish!: (value: Awaited<ReturnType<GroupMethods['inspectEngine']>>) => void;
+      f.inspectEngine.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Hello everyone');
+      const open = () => click(button(f.element, f.t('groups.send')));
+      await open();
+      await click(button(document, f.t('actions.cancel')));
+      await open();
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      await act(async () => finish({ ok: true, value: { proof: 'a'.repeat(64), source: 'local', model: 'model', account: 'fixture', version: '1' } }));
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      await click(button(document, f.t('actions.cancel')));
+      await open();
+      expect(f.inspectEngine).toHaveBeenCalledTimes(4);
+      expect(draft.value).toBe('Hello everyone');
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it.each(['zh', 'en'] as const)('%s distinguishes scope changes and only rechecks the new route on demand', async language => {
+    const f = await composer(language);
+    try {
+      const route = { memberId: 'member:alpha', inherited: true, directory: '/project', writable: false };
+      f.data.engines = [{ ...route, scope: 'a'.repeat(64) }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Only review');
+      f.data.engines = [{ ...route, scope: 'b'.repeat(64) }];
+      f.inspectEngine.mockRejectedValueOnce({ code: 'dsh-bot/dispatch-scope' });
+      await click(button(f.element, f.t('groups.send')));
+      const notice = document.querySelector('[data-group-engine-consent] [role="alert"]');
+      expect(notice?.textContent).toContain(f.t('groupCode.scopeChanged'));
+      expect(notice?.textContent).not.toContain(f.t('engine.changed'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      await click(button(document, f.t('actions.cancel')));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine.mock.calls.map(call => call[1])).toEqual(['a'.repeat(64), 'b'.repeat(64)]);
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      expect(draft.value).toBe('Only review');
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('revokes a visible review if the engine becomes unavailable while the dialog is open', async () => {
+    const f = await composer();
+    try {
+      const route = { memberId: 'member:alpha', inherited: true, engine: 'antigravity' as const, directory: '/project', writable: false };
+      f.data.engines = [{ ...route, scope: 'a'.repeat(64) }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Keep this');
+      await click(button(f.element, f.t('groups.send')));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(false);
+      f.data.engines = [{ ...route, scope: '' }];
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }));
+      expect(document.querySelector('[data-group-engine-consent] [role="alert"]')?.textContent).toContain(f.t('groupCode.scopeChanged'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      expect(draft.value).toBe('Keep this');
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('keeps sending disabled when one of several recipients fails inspection', async () => {
+    const f = await composer();
+    try {
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/workspace/project', writable: true }));
+      f.inspectEngine.mockResolvedValueOnce({ ok: true, value: { proof: 'b'.repeat(64), account: 'fixture',
+        model: 'model', version: '1.0', source: 'bundled' } }).mockRejectedValueOnce(new Error('unavailable'));
+      await f.remount();
+      await fill(field(f.element, f.t('groups.message')), 'Hello everyone');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).toHaveBeenCalledTimes(2);
+      expect(document.querySelector('[data-group-engine-consent] [role="alert"]')?.textContent).toContain(f.t('engine.changed'));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it.each(['en', 'zh'] as const)('%s keeps the draft and asks for fresh consent after an engine rejection', async language => {
+    const f = await composer(language, true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' })]);
+    try {
+      f.data.engines = [{ memberId: 'member:alpha', scope: 'a'.repeat(64), inherited: true, directory: '/workspace/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, '@Alpha review');
+      f.send.mockRejectedValueOnce({ code: 'dsh-bot/approval-denied' });
+      await click(button(f.element, f.t('groups.send')));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.element.textContent).toContain(f.t('groups.engineDenied'));
+      expect(draft.value).toBe('@Alpha review');
+      await click(button(f.element, f.t('groups.send')));
+      expect(document.querySelector('[data-group-engine-consent]')).toBeTruthy();
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
+
+  it.each(['en', 'zh'] as const)('%s reviews the actual engine, preserves a cancelled draft and grants edits only on confirmation', async language => {
+    const f = await composer(language, true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' })]);
+    try {
+      f.data.engines = [{ memberId: 'member:alpha', scope: 'a'.repeat(64), inherited: true, directory: '/workspace/project', writable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      const open = async () => {
+        await click(button(f.element, f.t('groups.send')));
+        return required(document.querySelector<HTMLElement>('[data-group-engine-consent]'));
+      };
+      await fill(draft, '@Alpha hello');
+      const review = await open();
+      for (const part of ['Alpha', 'Codex', 'fixture-model', 'fixture@example.invalid', '/workspace/project', 'SOUL.md', 'AGENTS.md']) {
+        expect(review.textContent).toContain(part);
+      }
+      expect(review.querySelectorAll('input:checked')).toHaveLength(0);
+      await click(field(review, f.t('groupCode.writeOnce')));
+      expect(review.textContent).toContain(f.t('groupCode.writable'));
+      await click(button(document, f.t('actions.cancel')));
+      expect(draft.value).toBe('@Alpha hello');
+      expect(f.send).not.toHaveBeenCalled();
+      const again = await open();
+      expect(again.querySelectorAll('input:checked')).toHaveLength(0);
+      await click(field(again, f.t('groupCode.instructions')));
+      await click(field(again, f.t('groupCode.writeOnce')));
+      await click(button(document, f.t('groupCode.sendWrite')));
+      expect(f.send).toHaveBeenCalledOnce();
+      expect(f.send.mock.calls[0]?.[1].engines).toEqual([{ memberId: 'member:alpha', scope: 'f'.repeat(64), instructions: true, write: true }]);
+    } finally { await f.close(); }
+  });
   it('marks an unchanged unread message once on returning to the foreground', async () => {
     const f = await composer();
     const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
@@ -84,7 +818,7 @@ describe('workspace group composer and management', () => {
     const jarvis = bot({ id: 'outside', name: 'Jarvis' });
     const f = await composer('zh', true, [bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' }), jarvis]);
     try {
-      const quoted = f.data.messages[0]!;
+      const quoted = required(f.data.messages[0]);
       if (!text.startsWith('@')) await act(async () => f.actions.reply('group-root-one', quoted));
       await fill(field(f.element, f.t('groups.message')), text);
       expect(f.element.textContent).toContain(f.t('groups.relay.hint', { sender: 'Beta', guest: 'Jarvis' }));
@@ -117,10 +851,10 @@ describe('workspace group composer and management', () => {
   it.each([true, false])('only lists everyone and available group members in the @ menu (workspace=%s)', async workspace => {
     const f = await composer('zh', workspace, [...bots, bot({ id: 'outside', name: 'Jarvis' })]);
     try {
-      const member = f.data.members[0]!;
+      const member = required(f.data.members[0]);
       f.data.members.push({ ...member, id: 'disabled-member', bot: { botId: 'disabled', botCreatedAt: 2 }, enabled: false },
         { ...member, id: 'removed-member', bot: { botId: 'removed', botCreatedAt: 3 }, removedAt: 4 });
-      f.data.unavailableMemberIds.push(f.data.members[1]!.id);
+      f.data.unavailableMemberIds.push(required(f.data.members[1]).id);
       await f.remount();
       const draft = field(f.element, f.t('groups.message'));
       for (const text of ['@', '请 @']) {
@@ -143,8 +877,8 @@ describe('workspace group composer and management', () => {
       const options = () => Array.from(f.element.querySelectorAll('[role=option] strong'), el => el.textContent);
       await fill(draft, '@');
       await vi.waitFor(() => expect(options()).toEqual([f.t('groups.everyone'), 'Alpha', 'Beta']));
-      f.data.members[0]!.enabled = false;
-      f.data.members[1]!.removedAt = 4;
+      required(f.data.members[0]).enabled = false;
+      required(f.data.members[1]).removedAt = 4;
       f.data.group.membershipRevision++;
       await act(async () => f.actions.messageView({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }).refresh());
       await vi.waitFor(() => expect(options()).toEqual([f.t('groups.everyone')]));
@@ -172,7 +906,7 @@ describe('workspace group composer and management', () => {
       const text = '@Jarvis 请核实版本';
       const mention = '@Jarvis';
       await act(async () => f.actions.patchDraft(f.data.group.rootSessionId, draft => ({ ...draft, text,
-        mentionBindings: [{ start: 0, end: mention.length, text: mention, memberId: 'guest:' + JSON.stringify([jarvis.id, jarvis.createdAt]) }] })));
+        mentionBindings: [{ start: 0, end: mention.length, text: mention, memberId: `guest:${JSON.stringify([jarvis.id, jarvis.createdAt])}` }] })));
       await f.remount();
       await click(button(f.element, f.t('groups.send')));
       expect(f.send).not.toHaveBeenCalled();
@@ -205,7 +939,7 @@ describe('workspace group composer and management', () => {
       f.send.mockRejectedValueOnce({ code: `dsh-bot/${code}` });
       await fill(field(f.element, f.t('groups.message')), 'keep this draft');
       await click(button(f.element, f.t('groups.send')));
-      expect(f.element.textContent).toContain(f.t(code === 'group-data-blocked' ? 'groups.export.dataBlocked' : code === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit: 6 }));
+      expect(f.element.textContent).toContain(f.t(code === 'group-data-blocked' ? 'groups.export.dataBlocked' : code === 'member-limit' ? 'groups.memberLimitFailed' : 'groups.conflict', { limit: 16 }));
       expect(field(f.element, f.t('groups.message')).value).toBe('keep this draft');
       expect(f.send).toHaveBeenCalledTimes(1);
     } finally { await f.close(); }
@@ -444,7 +1178,7 @@ it('folds group-only task inputs, owner follow-ups and unassigned Supergroup mes
     root.render(<WorkspaceMessage sessionId={sessionId} node={{ data: input(id, source) } as never} actions={actions} onOpenSession={async () => {}} t={t} />);
   });
   const fold = async (kind: 'user' | 'proactive') => {
-    const button = element.querySelector<HTMLButtonElement>('[data-group-author="' + kind + '"] [data-group-reply-toggle]');
+    const button = element.querySelector<HTMLButtonElement>(`[data-group-author="${kind}"] [data-group-reply-toggle]`);
     if (!button) throw Error('Missing public message fold control');
     expect(button.getAttribute('aria-expanded')).toBe('true');
     await click(button);
@@ -565,7 +1299,7 @@ async function armMemory(f: Awaited<ReturnType<typeof composer>>) {
 it('pins the single suggested memory reference while a new group reply arrives', async () => {
   const f = await composer('zh');
   try {
-    const quoted = f.data.messages[0]!, group = f.data.group, member = f.data.members[1]!;
+    const quoted = required(f.data.messages[0]), group = f.data.group, member = required(f.data.members[1]);
     f.data.turns.push({ id: quoted.turnId, group: { groupId: group.id, groupCreatedAt: group.createdAt }, operationId: 'previous',
       requestDigest: 'digest', inputMessageId: 'question', createdAt: 1, updatedAt: 1, revision: 1, schemaVersion: 1,
       membershipRevision: group.membershipRevision, orderedMemberIds: [member.id], mode: 'natural', contextThroughSeq: 1, state: 'completed' });
@@ -596,7 +1330,7 @@ it('records an explicit memory instruction, asking for a reference only when the
     await click(send);
     expect(f.send).not.toHaveBeenCalled();
     expect(f.element.textContent).toContain(f.t('groups.memoryStatus.needsText'));
-    const quoted = f.data.messages[0]!;
+    const quoted = required(f.data.messages[0]);
     await act(async () => f.actions.reply(f.data.group.rootSessionId, quoted));
     await click(send);
     expect(f.send.mock.calls.at(-1)?.[1]).toMatchObject({ memoryStatusOnly: true, replyTo: quoted.id, text: '只记下来' });
@@ -683,7 +1417,7 @@ it.each(['memory', 'reply'] as const)('requires an explicit choice between a rep
       : f.element.querySelector('[data-group-memory-cancel]') as HTMLElement);
     f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:choice' } as never });
     await click(send);
-    const request = f.send.mock.calls[0]![1];
+    const request = required(f.send.mock.calls[0])[1];
     expect(request.memoryStatusOnly).toBe(choice === 'memory' ? true : undefined);
     expect(request.replyTo).toBe(choice === 'reply' ? view().messages[0]?.id : undefined);
     expect(f.element.querySelector('[data-group-memory-status]')).toBeNull();
@@ -702,7 +1436,7 @@ it.each([true, false])('rechecks changed recipients before replacing a rejected 
     });
     const send = button(f.element, f.t('groups.send'));
     await click(send);
-    const first = f.send.mock.calls[0]![1];
+    const first = required(f.send.mock.calls[0])[1];
     expect(first.expectedMembershipRevision).toBe(1);
     expect(f.send).toHaveBeenCalledTimes(1);
     expect(field(f.element, f.t('groups.message')).value).toBe('Keep my draft');
@@ -710,7 +1444,7 @@ it.each([true, false])('rechecks changed recipients before replacing a rejected 
     const key = { groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt };
     await act(async () => { await f.actions.messageView(key).refresh(); });
     await click(send);
-    const second = f.send.mock.calls[1]![1];
+    const second = required(f.send.mock.calls[1])[1];
     expect(second.expectedMembershipRevision).toBe(confirmed ? 2 : 1);
     expect(second.operationId === first.operationId).toBe(!confirmed);
   } finally { await f.close(); }
@@ -721,7 +1455,7 @@ it('limits file selection across batches before uploading and blocks oversized r
   try {
     const id = f.data.group.rootSessionId;
     const upload = vi.spyOn(f.actions, 'upload').mockImplementation(async (_, file) => ({receiptId: file.name, name: file.name, bytes: file.size}));
-    const input = f.element.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const input = required(f.element.querySelector<HTMLInputElement>('input[type="file"]'));
     const choose = (count: number, prefix: string) => act(async () => {
       Object.defineProperty(input, 'files', {configurable: true, value: Array.from({length: count}, (_, i) => new File(['hello'], prefix+i))});
       input.dispatchEvent(new Event('change', { bubbles: true }));
@@ -769,8 +1503,8 @@ describe('group send error classification and pre-flight guards (#54)', () => {
       expect(f.element.textContent).not.toContain(f.t('groups.supplementEnded'));
 
       // Now simulate a racing delivery that was still running locally but finished on the Host.
-      f.data.turns[0]!.state = 'running';
-      f.data.deliveries[0]!.state = 'running';
+      required(f.data.turns[0]).state = 'running';
+      required(f.data.deliveries[0]).state = 'running';
       await f.remount();
       await act(async () => f.actions.patchDraft(id, old => ({ ...old, followup: { turnId: 'turn:one', deliveryId: 'delivery:done' } })));
       f.send.mockRejectedValueOnce({ code: 'dsh-bot/unavailable' });
@@ -881,8 +1615,8 @@ describe('group send error classification and pre-flight guards (#54)', () => {
       expect(f.element.textContent).toContain(f.t('groups.export.sendFailed'));
 
       // Delivery finishes on the Host and the view refreshes before the user retries.
-      f.data.turns[0]!.state = 'idle';
-      f.data.deliveries[0]!.state = 'completed';
+      required(f.data.turns[0]).state = 'idle';
+      required(f.data.deliveries[0]).state = 'completed';
       await f.remount();
       expect(f.element.textContent).not.toContain(f.t('groups.supplementEndedShort'));
 
@@ -898,16 +1632,16 @@ describe('group send error classification and pre-flight guards (#54)', () => {
 
       // If an unconfirmed supplement retry fails with unavailable and live view confirms it was never persisted,
       // then it releases operationId and reports supplementEnded.
-      f.data.turns[0]!.state = 'running';
-      f.data.deliveries[0]!.state = 'running';
+      required(f.data.turns[0]).state = 'running';
+      required(f.data.deliveries[0]).state = 'running';
       await f.remount();
       await act(async () => f.actions.patchDraft(id, old => ({ ...old, followup: { turnId: 'turn:retry', deliveryId: 'delivery:retry' } })));
       await fill(field(f.element, f.t('groups.message')), 'Unreceived supplement');
       await click(button(f.element, f.t('groups.send')));
       expect(f.send).toHaveBeenCalledTimes(3);
       const secondOpId = f.actions.draft(id).operation?.request.operationId;
-      f.data.turns[0]!.state = 'idle';
-      f.data.deliveries[0]!.state = 'completed';
+      required(f.data.turns[0]).state = 'idle';
+      required(f.data.deliveries[0]).state = 'completed';
       await f.remount();
       f.send.mockRejectedValueOnce({ code: 'dsh-bot/unavailable' });
       await click(button(f.element, f.t('groups.send')));
@@ -922,7 +1656,7 @@ describe('group send error classification and pre-flight guards (#54)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const f = await composer('en');
     try {
-      const owner = f.data.members[0]!.bot;
+      const owner = required(f.data.members[0]).bot;
       f.data.group.supergroup = {
         workId: 'work:1', originSessionId: 'origin', originMessageId: 'origin-msg',
         owner, readers: f.data.members.map(m => m.bot), expiresAt: 99999,

@@ -53,7 +53,7 @@ export async function rememberRelay(state: GroupState, reviewed: GroupRecord, t:
 }
 
 export function usesPrivateActivity(state: GroupState, turn: GroupTurn) {
-  return !!turn.guestQuestion && state.table('deliveries').get(turn.id + ':0')?.privateActivity === true;
+  return !!turn.guestQuestion && state.table('deliveries').get(`${turn.id}:0`)?.privateActivity === true;
 }
 
 /** Snapshot the preference at turn creation and recheck it at both deliveries. The only

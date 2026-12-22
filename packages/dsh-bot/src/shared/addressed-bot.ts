@@ -65,8 +65,8 @@ export function matchGroupAddress<T extends NamedBot>(text: string, bots: readon
   const trimmed = text.trimStart();
   const requester = delegation.exec(trimmed);
   const named = requester && trimmed.slice(requester[0].length);
-  const outer = named && !/^[@＠]/u.test(named) ? matchAddressedBot('@' + named, bots) : resolveInstruction(named || trimmed);
-  if (!outer || outer.kind !== 'match') return outer;
+  const outer = named && !/^[@＠]/u.test(named) ? matchAddressedBot(`@${named}`, bots) : resolveInstruction(named || trimmed);
+  if (outer?.kind !== 'match') return outer;
   if (requester || /^[@＠]/u.test(trimmed)) {
     // Use the same anchored grammar for the inner request, including its polite prefix.
     const instruction = outer.question;
@@ -74,7 +74,7 @@ export function matchGroupAddress<T extends NamedBot>(text: string, bots: readon
     const inner = resolveInstruction(instruction);
     if (inner?.kind === 'nonmember-mention') return inner;
     if (!inner && !requester && !hasExplicitBotAddress(instruction)) return outer;
-    if (!inner || inner.kind !== 'match' || inner.bot === outer.bot) return { kind: 'ambiguous', relay: true };
+    if (inner?.kind !== 'match' || inner.bot === outer.bot) return { kind: 'ambiguous', relay: true };
     return { ...inner, via: outer.bot };
   }
   return replyAuthor && replyAuthor !== outer.bot ? { ...outer, via: replyAuthor } : outer;

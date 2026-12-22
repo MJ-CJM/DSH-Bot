@@ -1,3 +1,6 @@
+import { ExternalDispatchPanel } from '../components/ExternalDispatch.js';
+import { WorkMaterials } from '../work-materials.js';
+import { BotMaterialsWorkspace, ChatEngineProfile, WorkspaceDiagnostics } from '../components/BotMaterialsWorkspace.js';
 import { builtinDescription, builtinPersona } from '../builtin-cards.js';
 import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
 import {ResponsibilityWorkspace} from "../proactive/ResponsibilityWorkspace.js";
@@ -9,6 +12,7 @@ import { followUpSessionTarget, useFollowUpPolicyRevision } from '../proactive/f
 import { ProactiveSetup } from '../proactive/ProactiveSetup.js';
 import { Button, SegmentedTabs, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type MutableRefObject, type ReactNode } from 'react';
+import { BotSkills } from '../components/BotSkills.js';
 import { CapabilitiesPanel } from '../components/CapabilitiesPanel.js';
 import { MessageOverviewPanel } from '../components/MessageOverview.js';
 import { BackgroundTasksPanel } from '../components/BackgroundTasksPanel.js';
@@ -31,7 +35,7 @@ import { MemoryTab } from './BotMemoryTab.js';
 import { useProactiveWork } from '../proactive/work-state.js';
 import workspaceStyles from '../proactive/workspace.module.css';
 
-type Section = 'overview' | 'work' | 'memory' | 'settings' | 'history';
+type Section = 'materials' | 'overview' | 'work' | 'memory' | 'settings' | 'history';
 type SettingsSection = 'profile' | 'capabilities' | 'connectors' | 'notifications';
 const emptyGroupCatalog = { groups: [], loading: false, loaded: true, pollIntervalMs: 0 };
 const subscribeNoGroups = () => () => {};
@@ -54,25 +58,30 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   const live = useRef(true);
   useEffect(() => { live.current = true; return () => { live.current = false; }; }, []);
   const leaveWork = useRef<(run: () => void) => void>(run => run());
+  const [diagnostics, setDiagnostics] = useState(false);
   const [saving, setSaving] = useState(false);
   const [savingTown, setSavingTown] = useState(false);
   const destination = model.detailDestination;
   const requestId = destination?.requestId;
-  const destinationSection = destination?.section;
+  const requestedSection = destination?.section;
+  const destinationSection = requestedSection === 'capabilities' ? 'settings' : requestedSection;
   const targetKind = destination?.target?.kind;
   const onTargetReached = model.onDetailTargetReached;
   const otherWork = useRef<HTMLElement>(null);
+  const [settingsPanel, setSettingsPanel] = useState<SettingsSection>('profile');
   const [panel, setPanel] = useState<Section>(destinationSection ?? 'overview');
   useLayoutEffect(() => {
-    if (requestId !== undefined) setPanel(destinationSection ?? 'overview');
-  }, [requestId, destinationSection]);
+    if (requestId !== undefined) {
+      setPanel(destinationSection ?? 'overview');
+      if (requestedSection === 'capabilities') setSettingsPanel('capabilities');
+    }
+  }, [requestId, destinationSection, requestedSection]);
   useEffect(() => {
     if (panel !== 'work' || targetKind !== 'other-work' || requestId === undefined || !otherWork.current) return;
     otherWork.current.focus({ preventScroll: true });
     otherWork.current.scrollIntoView?.({ block: 'nearest' });
     onTargetReached(requestId);
   }, [panel, targetKind, requestId, onTargetReached]);
-  const [settingsPanel, setSettingsPanel] = useState<SettingsSection>('profile');
   const [profileMounted, setProfileMounted] = useState(false);
   const [more, setMore] = useState(false);
   const profileActive = panel === 'settings' && settingsPanel === 'profile';
@@ -94,12 +103,22 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
     void model.navigate(signal => page.onStartExact ? page.onStartExact(bot, signal) : page.onStart(bot.id, signal), 'errors.start');
   });
   const back = () => navigation.leave(model.returnFromDetail);
-  const sections = ['overview', 'work', 'memory', 'settings', 'history'] as const;
+  const openFromMaterials = (section: 'memory' | 'settings') => {
+    if (section === 'settings') setSettingsPanel('capabilities');
+    setPanel(section);
+    document.getElementById(`${uid}-${section}`)?.focus();
+  };
+  const sections = ['overview', ...(page.materialsWorkspace ? ['materials' as const] : []), 'work', 'memory', 'settings', 'history'] as const;
   const settingsSections: SettingsSection[] = ['profile', ...(page.models ? ['capabilities' as const] : []), ...(page.integrations ? ['connectors' as const, 'notifications' as const] : [])];
   return <SettingsDrafts.Provider value={navigation.registry}>
     <SettingsBotContext.Provider value={{ bot, select: () => {} }}>
     <article className={detailStyles.page} data-bot-detail={bot.id} data-bot-identity={`${bot.id}:${bot.createdAt}`}>
-      <Button ref={model.backElement} variant="ghost" onClick={back} disabled={busy || saving}>{t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'town' ? 'town.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}</Button>
+      <div className={detailStyles.returnBar} data-mac={typeof navigator !== 'undefined' && /Mac/.test(navigator.platform) || undefined}>
+        <button ref={model.backElement} type="button" className={detailStyles.returnButton} data-bot-back="" onClick={back} disabled={busy || saving}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><path d="M14 8H2m5-5L2 8l5 5"/></svg>
+          {t('navigation.returnTo', { name: t(model.section === 'groups' ? 'groups.title' : model.section === 'town' ? 'town.title' : model.section === 'recent' ? 'chat.recent' : 'navigation.myBots') })}
+        </button>
+      </div>
       <header className={detailStyles.header}>
         <BotAvatar bot={bot} size={48} />
         <div className={detailStyles.identity}><h1>{builtinName(bot, t('activity.locale'))}{bot.builtinRole && <small> · {alternateBuiltinName(bot.builtinRole, t('activity.locale'))}</small>}</h1>{builtinDescription(bot, t('activity.locale')) && <p>{builtinDescription(bot, t('activity.locale'))}</p>}</div>
@@ -143,7 +162,13 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
         else setPanel(next);
       }}
         items={sections.map(value => ({ value, label: t(`detail.${value}`), id: `${uid}-${value}`, panelId: `${uid}-${value}-panel` })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Section>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Section>[]]} /></div>
+      {panel === 'materials' && page.materialsWorkspace && <RetainedPanel active id={`${uid}-materials-panel`} labelledBy={`${uid}-materials`}>
+        <BotMaterialsWorkspace key={JSON.stringify([bot.id, bot.createdAt, selected.status?.mainSessionId])} entry={selected}
+          actions={page.materialsWorkspace} onSettings={() => { setSettingsPanel('profile'); setPanel('settings'); }} onMemory={() => openFromMaterials('memory')}
+          onSkills={page.models && (() => openFromMaterials('settings'))} t={t} />
+      </RetainedPanel>}
       <RetainedPanel active={panel === 'overview'} id={`${uid}-overview-panel`} labelledBy={`${uid}-overview`}>
+        {page.models && panel === 'overview' && <BotSkills key={`${bot.id}:${bot.createdAt}`} bot={bot} actions={page.models} t={t} />}
         {page.followUp && <div className={detailStyles.section}><FollowUpPanel source={page.followUp}
           subject={{ kind: 'bot', bot: { botId: bot.id, botCreatedAt: bot.createdAt } }} mode="summary" active={panel === 'overview'}
           onShowAll={() => { setPanel('work'); document.getElementById(`${uid}-work`)?.focus(); }} t={t} /></div>}
@@ -156,6 +181,8 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
            {bot.builtinRole === 'sidekick' && !bot.model && <Button variant="ghost" onClick={() => {
             setPanel('settings'); setSettingsPanel('profile');
           }}>{t('teamUsage.chooseModel')}</Button>}
+          <details onToggle={e => setDiagnostics(e.currentTarget.open)}><summary>{t('botPanel.moreInfo')}</summary>{diagnostics && panel === 'overview' && page.materialsWorkspace?.files &&
+            <WorkspaceDiagnostics entry={selected} actions={page.materialsWorkspace} onSkills={() => openFromMaterials('settings')} t={t} />}</details>
           <details><summary>{t('detail.identity')}</summary><code>{bot.id}</code></details>
         </section>
         {page.groups && (() => {
@@ -207,6 +234,9 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
             {page.routines && <RoutinePanel actions={page.routines} bots={bots} botId={bot.id} onOpenSession={page.onOpenSession} t={t} />}
           </section>
           {panel === 'work' && page.messages && <MessageOverviewPanel botId={bot.id} actions={page.messages} onOpen={page.onOpenSession} t={t} />}
+          {panel === 'work' && page.materialsWorkspace && selected.status?.mainSessionId &&
+            <WorkMaterials scope={{ bot: { botId: bot.id, botCreatedAt: bot.createdAt } }} sessionId={selected.status.mainSessionId}
+              actions={page.materialsWorkspace.work} bots={[bot]} t={t} />}
         </BotWorkSection>
         </WorkDraftScope>
       </RetainedPanel>
@@ -221,6 +251,9 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
             <div className={detailStyles.section} data-bot-profile-editor="">
               <h2>{t('detail.profile')}</h2>
               <p className={detailStyles.notice}>{t('bots.newSessionsNotice')}</p>
+              {profileActive && selected.status?.mainSessionId && page.materialsWorkspace?.dispatch &&
+                <ChatEngineProfile bot={bot} sessionId={selected.status.mainSessionId} actions={page.materialsWorkspace.dispatch} t={t} />}
+              {profileActive && page.materialsWorkspace?.dispatch && <ExternalDispatchPanel key={JSON.stringify([bot.id, bot.createdAt])} settings bot={bot} actions={page.materialsWorkspace.dispatch} t={t} />}
               <BotEditor key={`${bot.id}:${bot.createdAt}`} embedded bot={bot} avatarWarning={selected.status?.warnings?.includes('avatar/invalid')} models={page.models} busy={busy}
                 onEnsureHome={page.onEnsureHome} onEnsureBotsWorkspace={page.onEnsureBotsWorkspace} onPickDirectory={page.onPickDirectory}
                 onCancel={() => {}}

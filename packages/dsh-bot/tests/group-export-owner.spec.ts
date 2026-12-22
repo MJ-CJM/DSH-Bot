@@ -23,6 +23,9 @@ it('does not expose private previews or change export work without an owner invo
   expect(getSettings).not.toHaveBeenCalled(); expect(setSettings).not.toHaveBeenCalled();
   expect(revoke).not.toHaveBeenCalled(); expect(discard).not.toHaveBeenCalled();
   expect(closeStale).not.toHaveBeenCalled();
+  await expect(remote.setReplyMode(group, {})).rejects.toThrow('Owner access required');
+  await expect(remote.setEngineAccess(group, {})).rejects.toThrow('Owner access required');
+  await expect(remote.revokeEngineAccess(group, '1'.repeat(64))).rejects.toThrow('Owner access required');
   await expect(remote.deleteGroup(group, 1)).rejects.toThrow('Owner access required');
   expect(deleteGroup).not.toHaveBeenCalled();
   expect(review).not.toHaveBeenCalled(); expect(decide).not.toHaveBeenCalled();

@@ -6,6 +6,12 @@ export class RoundReplyFolds {
   private readonly choices = new Map<string, boolean>();
   private batch?: { open: boolean; through: number };
   private revision = 0;
+  private processOpen = false;
+  readonly showProcess = () => this.processOpen;
+  toggleProcess() {
+    this.processOpen = !this.processOpen;
+    this.changed();
+  }
   private readonly listeners = new Set<() => void>();
   readonly subscribe = (listener: () => void) => {
     this.listeners.add(listener);
@@ -27,6 +33,11 @@ export class RoundReplyFolds {
   }
   toggle(id: string, seq: number, defaultOpen: boolean, reply: boolean) {
     this.choices.set(id, !this.expanded(id, seq, defaultOpen, reply));
+    this.changed();
+  }
+  expand(id: string) {
+    if (this.choices.get(id) === true) return;
+    this.choices.set(id, true);
     this.changed();
   }
   setAll(open: boolean, through: number) {

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
-import { key, type Candidate } from '../../vendor/superagent/src/core/index.ts'
+import { key, type Candidate } from '../../../../packages/dsh-bot/coordinator/vendor/src/core/index.ts'
 import { accept, decide, engineOptions, event, sqliteError, sqliteState, type Coordinator, type StoreFixture } from './fixtures.ts'
 
 export async function atomicAndColdReopen(directory: string, coordinator: Coordinator) {

@@ -1,4 +1,5 @@
 import { createSharedMemoryCatalog } from './shared-memory-state.js';
+import { invalidateMainChats } from './main-chat-state.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { DshBotRemoteMethods } from '../shared/remote-contract.js';
@@ -12,8 +13,10 @@ export function memoryPanelFactory(ctx: Context, memories: Set<MemoryCatalog>, o
     const memory = createMemoryCatalog(ctx, id, options());
     memories.add(memory);
     const shared = createSharedMemoryCatalog(ctx, id, options());
-    const write = async (operation: () => Promise<RemoteResult<unknown>>) => {
-      unwrap(await operation()); await memory.refresh();
+    const write = async (operation: () => Promise<RemoteResult<unknown>>, invalidate = false) => {
+      unwrap(await operation());
+      if (invalidate) invalidateMainChats();
+      await memory.refresh();
     };
     return {
       catalog: memory,
@@ -30,13 +33,15 @@ export function memoryPanelFactory(ctx: Context, memories: Set<MemoryCatalog>, o
       dispose: () => { memories.delete(memory); memory.dispose(); shared.dispose(); },
       onSave: input => write(() => remote().save(id, input)),
       onUpdate: (memoryId, patch) => write(() => remote().update(id, memoryId, patch)),
-      onRemove: memoryId => write(() => remote().delete(id, memoryId)),
+      onRemove: memoryId => write(() => remote().delete(id, memoryId), true),
       forgetting: {
         preview: async selection => unwrap(await remote().previewForget(id, selection)),
         choose: async choice => {
-          const result = unwrap(await remote().chooseForget(choice)); await memory.refresh(); return result;
+          const result = unwrap(await remote().chooseForget(choice));
+          invalidateMainChats();
+          await memory.refresh(); return result;
         },
-        retry: cleanupId => write(() => remote().retryCleanup(cleanupId)),
+        retry: cleanupId => write(() => remote().retryCleanup(cleanupId), true),
       },
       onOpenSession,
     };

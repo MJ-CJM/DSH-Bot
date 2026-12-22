@@ -6,7 +6,7 @@ import type { ComposerChainProps, ConversationNodeDefinition } from '@deepseek-a
 import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsLocale, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots';
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
-import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX, groupKeySchema, groupMessageAttachment, groupFailureSchema, speakerSchema, type GroupMessage } from '../shared/groups.js';
+import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX, groupKeySchema, groupMessageAttachment, groupFailureSchema, speakerSchema, type GroupMessage, type GroupViewDelivery } from '../shared/groups.js';
 import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import type { ModelActions } from './model-catalog-state.js';
@@ -16,9 +16,9 @@ import { GroupConversationDirectory } from './components/GroupConversationDirect
 import { GroupConversation } from './components/GroupsPanel.js';
 import { sameBot } from '../shared/identity.js';
 import { guestQuestionStatus } from './group-management.js';
-import { answersOwnQuestion, GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
+import { answersOwnQuestion, coordinationDetail, GroupMemberJoins, PublishedGroupMessage } from './components/GroupTimeline.js';
 import { autoFoldLongReplies } from './group-reply-folds.js';
-import { GroupReplyTools } from './components/GroupReplyFolds.js';
+import { GroupReplyTools, useProcessVisible } from './components/GroupReplyFolds.js';
 import { GroupTurnExecution } from './components/GroupTurnExecution.js';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { registerGroupExecution, type ExecutionBridge } from './group-execution.js';
@@ -28,10 +28,17 @@ import { useStyleSheet } from './use-style-sheet.js';
 import css from './styles/groups.module.css?inline';
 import styles from './styles/groups.module.css';
 
+// Restoring a group runs a no-model setup turn. The native tail can have
+// zero height and still add a gap for every restore. Keep its slot mounted
+// and let the normal spacing return as soon as a provider renders a card.
+const emptyGroupProcess = `[data-conversation-content]:has([data-workspace-group-composer])
+  [data-chat-flow-kind="turn-process"]:has([data-turn-process-messages="0"][data-turn-process-tool-calls="0"][data-turn-process-subagents="0"])`;
 const EMPTY_PROCESS_ROW_CSS = `
-  [data-conversation-content]:has([data-workspace-group-composer])
-  [data-chat-flow-kind="turn-process"]:has([data-turn-process-messages="0"][data-turn-process-tool-calls="0"][data-turn-process-subagents="0"]) {
+  ${emptyGroupProcess} {
     display: none;
+  }
+  ${emptyGroupProcess} + [data-chat-flow-kind="turn-tail"]:has([data-slot="conversation.chat.turnTail"]):not(:has([data-slot="conversation.chat.turnTail"] > :not([data-slot-item]:empty))) {
+    margin-top: 0;
   }
 `;
 const botSourceSchema = z.object({ kind: z.literal('dsh-bot-group'), group: groupKeySchema, turnId: z.string().min(1),
@@ -96,6 +103,20 @@ export function selectGroupComposer(owner: Pick<ComposerChainProps, 'sessionId'>
   return actions.catalog.getSnapshot().groups.some(row => row.group.rootSessionId === id) ||
     (preset === GROUP_ROOT_PRESET && id.startsWith(GROUP_ROOT_SESSION_PREFIX)) ? { sessionId: id } : null;
 }
+function GroupRouteNotice({ catalog, t }: { catalog: GroupActions['catalog'] } & PropsLocale<'dsh-bot'>) {
+  const [refreshing, setRefreshing] = useState(false);
+  return <>
+    <p role="status" className={styles.fallbackMessage}>{t(refreshing ? 'groups.loading' : 'groups.restoreHint')}</p>
+    <div>
+      <Button type="button" variant="outline" size="sm" disabled={refreshing} onClick={() => {
+        // Reload the directory only. A draft may already have a pending operation.
+        setRefreshing(true);
+        void catalog.refresh().finally(() => setRefreshing(false));
+      }}>{t('groups.reloadGroup')}</Button>
+    </div>
+  </>;
+}
+
 export function WorkspaceGroupComposer({ matched, actions, bots, models, directoryContext, createPermissionState, commandServices, executionBridge, managementViews = defaultGroupManagementViews, onOpenSession, t }: {
   executionBridge?: ExecutionBridge; commandServices?: GroupCommandServices; managementViews?: GroupManagementViewStore;
   directoryContext?: Context; matched: { sessionId: string }; actions: GroupActions; bots: BotCatalog; models?: ModelActions;
@@ -108,7 +129,10 @@ export function WorkspaceGroupComposer({ matched, actions, bots, models, directo
     () => managementViews.isActive(matched.sessionId),
     () => managementViews.isActive(matched.sessionId),
   );
-  useEffect(() => { void actions.catalog.refresh(); }, [actions]);
+  useEffect(() => {
+    // The first polling subscriber already starts a read. Let that one finish.
+    if (!actions.catalog.isRefreshing?.()) void actions.catalog.refresh();
+  }, [actions]);
   const group = state.groups.find(row => row.group.rootSessionId === matched.sessionId);
   const rootId = group?.group.rootSessionId;
   const [permissionState, setPermissionState] = useState<GroupPermissionState>();
@@ -122,7 +146,9 @@ export function WorkspaceGroupComposer({ matched, actions, bots, models, directo
   if (managementActive) return null;
   if (!group) return <section className={`${styles.panel} ${styles.workspace} ${styles.fallbackComposer}`}>
     <div className={styles.fallbackCard}>
-      <p role="status" className={styles.fallbackMessage}>{t(state.error || state.loaded ? 'groups.routeUnavailable' : 'groups.loading')}</p>
+      {state.error || state.loaded
+        ? <GroupRouteNotice key={matched.sessionId} catalog={actions.catalog} t={t} />
+        : <p role="status" className={styles.fallbackMessage}>{t('groups.loading')}</p>}
       <div className={styles.fallbackInputRow}>
         <textarea disabled aria-label={t('groups.message')} />
         <Button variant="primary" size="sm" disabled>{t('groups.send')}</Button>
@@ -153,6 +179,7 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
   const round = actions.replyFolds?.forTurn(node.data.group, messageTurn, messageTurn?.id || node.data.message.turnId);
   // The owner may publish an input before the work service assigns a turn.
   const messageRound = publishedInput?.kind === 'input' ? actions.replyFolds?.forTurn(node.data.group, undefined, node.data.message.id) : round;
+  const unfolded = useProcessVisible(round);
   const group = snapshot.view?.group;
   const atRoot = group?.id === node.data.group.groupId && group.createdAt === node.data.group.groupCreatedAt && group.rootSessionId === sessionId;
   const exactInput = Boolean(turn && (turn.inputSeq === undefined || turn.inputSeq === node.data.message.seq));
@@ -187,6 +214,31 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
     target?.scrollIntoView({ block: 'center', behavior: 'smooth' }); target?.focus({ preventScroll: true });
     })().catch(() => setJumpUnavailable(true));
   };
+  const jumpToReply = async (delivery: GroupViewDelivery, signal: AbortSignal) => {
+    const messageId = delivery.outputMessageId;
+    if (!messageId) return false;
+    const waitFrames = () => new Promise<void>(resolve => { requestAnimationFrame(() => { requestAnimationFrame(() => resolve()); }); });
+    const revealedProcess = Boolean(turn?.leaderMemberId && delivery.memberId !== turn.leaderMemberId && round && !round.showProcess());
+    if (revealedProcess) round?.toggleProcess();
+    round?.expand(messageId);
+    const targetSeq = delivery.outputSeq ?? snapshot.view?.messages.find(row => row.id === messageId)?.seq;
+    const find = () => [...document.querySelectorAll<HTMLElement>('[data-workspace-group-message]')].find(
+      element => element.dataset.workspaceGroupMessage === messageId
+        && element.dataset.workspaceGroup === `${node.data.group.groupId}:${node.data.group.groupCreatedAt}`,
+    );
+    await waitFrames();
+    if (signal.aborted) return false;
+    let target = find();
+    if (!target && targetSeq !== undefined) {
+      await actions.loadThrough(node.data.group, targetSeq);
+      await waitFrames();
+      target = find();
+    }
+    if (!target || signal.aborted) return false;
+    target.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    target.focus({ preventScroll: true });
+    return true;
+  };
   const labels = useMemo(() => ({ code: { copyLabel: t('groups.markdownCopy'), copiedLabel: t('groups.markdownCopied') }, footnotes: t('groups.markdownFootnotes') }), [t]);
   const message = node.data.message;
   let visible = publicInput;
@@ -203,11 +255,12 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
       }
     }
   }
+  if (round && !unfolded && snapshot.view && coordinationDetail(messageTurn, message, snapshot.view.deliveries)) visible = false;
   useStyleSheet('groups', css, visible);
   if (!visible) return null;
-  return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
+  return <div className={`dsh-bot-group-workspace ${styles.panel} ${styles.workspaceMessage}`} data-workspace-group-message={node.data.message.id} data-workspace-group-turn={node.data.message.turnId} data-workspace-group={`${node.data.group.groupId}:${node.data.group.groupCreatedAt}`} tabIndex={-1}>
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="before" t={t} />}
-    <PublishedGroupMessage round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} hideQuote={answersOwnQuestion(node.data.message, messageTurn)} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
+    <PublishedGroupMessage members={snapshot.view?.members} bots={memberBots} round={messageRound} autoFold={autoFoldLongReplies(messageTurn)} message={node.data.message} allowExecutionSource={!messageTurn?.guestQuestion} quoted={quoted} quotedLoading={quotedLoading} hideQuote={answersOwnQuestion(node.data.message, messageTurn)} sourceLabel={sourceLabel} onJump={jump} labels={labels} t={t}
     onOpenSession={onOpenSession} onReply={message => { const row = actions.catalog.getSnapshot().groups.find(group =>
       group.group.id === node.data.group.groupId && group.group.createdAt === node.data.group.groupCreatedAt);
       if (row) actions.reply(row.group.rootSessionId, message);
@@ -219,11 +272,11 @@ export function WorkspaceMessage({ node, sessionId, actions, bots, executionBrid
     }} />
     {snapshot.view && <GroupMemberJoins view={snapshot.view} message={node.data.message} bots={memberBots} position="after" t={t} />}
     {jumpUnavailable && <p role="status">{t('groups.quoteUnavailable')}</p>}
-    {node.data.message.authorKind !== 'bot' && turn && snapshot.view && bots && executionBridge && <GroupTurnExecution
+    {node.data.message.authorKind !== 'bot' && turn && turn.routing?.reason !== 'unmentioned' && snapshot.view && bots && executionBridge && <GroupTurnExecution
       key={JSON.stringify([node.data.group.groupId, node.data.group.groupCreatedAt, turn.id])} view={snapshot.view} turn={turn} actions={actions} bots={bots}
-      onOpenExecution={executionBridge.open} executionBridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
+      onOpenExecution={executionBridge.open} onJumpToReply={jumpToReply} executionBridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}
     {turn?.guestQuestion && snapshot.view && (!bots || !executionBridge) && <p role="status" data-group-guest-status={turn.id}>{guestQuestionStatus(snapshot.view, turn, t)}</p>}
-    {turn && round && snapshot.view && <GroupReplyTools round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
+    {turn && round && snapshot.view && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
       messages={snapshot.view.messages} deliveries={snapshot.view.deliveries} t={t} />}
   </div>;
 }

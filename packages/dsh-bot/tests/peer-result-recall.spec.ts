@@ -69,3 +69,23 @@ it('uses the admitted chat instead of reading or returning a stored result durin
   expect(await pending.run()).toEqual([{ type: 'model' }]);
   expect(pending.peerResult).toHaveBeenCalledOnce();
 });
+
+it.each([[true,false],[true,true],[false,true]] as const)('quotes only the verified progress reply for the initiating call (%s, report %s)',async (sameCall,report)=>{
+  const {bindings}=await import('../src/host/data-flow/agent-binding.js');
+  const {expectProgressReply}=await import('../src/host/messaging/result-recall.js');
+  const on=vi.fn(), sessionId='owner-main';
+  const events=[{seq:1,type:'user/message',data:{id:'human',source:{kind:'user'},content:[{type:'text',text:'查询进度'}]}},
+    {seq:2,type:'tool/result',data:{message:{toolCallId:sameCall?'call':'unrelated',isError:false}}}];
+  const messaging={provenance:()=>({userMessageId:'human'}),peerResult:async()=>({status:'completed',scoped:true,content:'无法核实'}),
+    store:{get:()=>({envelope:{origin:{userMessageId:'human'},toDisplay:{name:'研究员'}},nativeInput:{source:{peerEngine:'Codex'}}})}};
+  const agent={id:sessionId,ctx:{on,get:()=>messaging},session:{id:sessionId,surface:{nodes:[1,2]},snapshotEvents:()=>events}} as unknown as Agent;
+  bindings.set(agent,{botId:'chief',botCreatedAt:1});
+  registerResultRecall(agent,{botSnapshot:()=>({}),mainSessions:{isBoundLiveMain:()=>true}} as unknown as DshBotRegistry);
+  expectProgressReply(agent,'human','call','beta','request',report);
+  const hook=on.mock.calls[0]?.[1] as (options:GenerateOptions,next:()=>AsyncGenerator<unknown>)=>AsyncGenerator<unknown>;
+  const next=vi.fn(async function*(){yield {type:'model'};});
+  const chunks=[];
+  for await(const chunk of hook(markAgentLoopRequest({sessionId} as GenerateOptions),next))chunks.push(chunk);
+  expect(next).toHaveBeenCalledTimes(sameCall?0:1);
+  if(sameCall)expect(chunks).toContainEqual(expect.objectContaining({type:'text-delta',text:expect.stringMatching(report?/研究员 · Codex 的工作汇报.*\n\n无法核实/u:/研究员 · Codex.*无法判断.*\n\n无法核实/u)}));
+});

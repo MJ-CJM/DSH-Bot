@@ -1,4 +1,11 @@
-import { need } from '../src/host/common/operations.js';
+import { required } from './fixtures/required.js';
+import { engines, GroupEngines } from '../src/host/groups/engines.js';
+import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
+import { ForgetRunner } from '../src/host/memory/forget-runner.js';
+import { createHash } from 'node:crypto';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { digest, need } from '../src/host/common/operations.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
 import { describe, expect, it, vi } from 'vitest';
 import { Session, type SessionId } from '@deepseek-ai/dsh-session';
@@ -16,7 +23,7 @@ import { groupContext, routeMembers, selectOnDemand } from '../src/host/groups/r
 import { groupDeliverySchema, groupKey, groupViewSchema, GROUP_ROOT_PRESET, type GroupMessage, type GroupRecord } from '../src/shared/groups.js';
 import { groupExportReviewStatus } from '../src/shared/group-export-review.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
-import { flowFixture } from './deepening/managed-flow-fixture.js';
+import { beta as memoryBeta, flowFixture } from './deepening/managed-flow-fixture.js';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
 import { getGroupWorkerBinding } from '../src/host/groups/worker-tool.js';
 import { beginMemberStep, cleanMember } from '../src/host/groups/cleanup-admission.js';
@@ -26,18 +33,40 @@ import { MemoryAdmission } from '../src/host/memory/admission.js';
 import { independentMemoryOwner } from '../src/host/memory/cleanup-scope.js';
 import { protectDataFlow } from '../src/host/data-flow/tool-guard.js';
 import { assertWorkerExecution, registerWorkerCapability } from '../src/host/groups/worker-capabilities.js';
+import { inspectSessionFile, moveSessionFile, wasSessionMoved } from '../src/host/registry/native-session-files.js';
+
+vi.mock('../src/host/registry/native-session-files.js', () => ({
+  inspectSessionFile: vi.fn(), moveSessionFile: vi.fn(), wasSessionMoved: vi.fn(),
+}));
+
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], verifyRoot = false) {
   const roots = new Map<string, AgentHandle>(); const persisted = new Map<string, AgentHandle>(); const sequence: string[] = [];
   const config = Config({ dataDir: f.root, seedExamples: false, groupRoundTimeoutMs: 1000, groupTaskTimeoutMs: 1000 });
   Object.assign(f.registry, { config, list: async () => [...f.bots.values()], status: async () => [...f.bots.keys()].map(id => ({ id, presetId: `bot-${id}`, preset: { state: 'ok' } })) });
-  const workspaces = new Map<string, { id: string; path: string; sessionIds: SessionId[]; attachSession(id: SessionId): Promise<void> }>();
+  const workspaces = new Map<string, { id: string; path: string; sessionIds: SessionId[];
+    attachSession(id: SessionId): Promise<void>; detachSession(id: SessionId): Promise<void> }>();
   const archivedSessionIds: SessionId[] = [];
+  const pinnedSessionIds: SessionId[] = [];
   const archiveSession = vi.fn(async (id: SessionId) => {
     if (!archivedSessionIds.includes(id)) archivedSessionIds.push(id);
   });
-  const workspaceRegistry = { archiveSession, archivedSessionIds, create: vi.fn(async (path: string) => {
+  const removeId = (ids: SessionId[], id: SessionId) => {
+    const i = ids.indexOf(id);
+    if (i >= 0) ids.splice(i, 1);
+  };
+  const unarchiveSession = vi.fn(async (id: SessionId) => removeId(archivedSessionIds, id));
+  const unpinSession = vi.fn(async (id: SessionId) => removeId(pinnedSessionIds, id));
+  const workspaceRegistry = { archiveSession, archivedSessionIds, pinnedSessionIds, unarchiveSession, unpinSession,
+    list: () => [...workspaces.values()], create: vi.fn(async (path: string) => {
     let workspace = workspaces.get(path);
-    if (!workspace) { workspace = { id: `workspace-${workspaces.size}`, path, sessionIds: [], async attachSession(id: SessionId) { if (!this.sessionIds.includes(id)) this.sessionIds.push(id); } }; workspaces.set(path, workspace); }
+    if (!workspace) {
+      workspace = {
+        id: `workspace-${workspaces.size}`, path, sessionIds: [],
+        async attachSession(id: SessionId) { if (!this.sessionIds.includes(id)) this.sessionIds.push(id); },
+        async detachSession(id: SessionId) { removeId(this.sessionIds, id); },
+      };
+      workspaces.set(path, workspace);
+    }
     return workspace;
   }) };
   f.ctx.provide('workspaceRegistry', workspaceRegistry as never);
@@ -47,7 +76,13 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   const create = vi.fn(async ({ sessionId, meta }: { sessionId: SessionId; meta?: { cwd?: string; agentPreset?: string } }) => {
     const session = Session.create(sessionId, undefined, { version: 4, id: sessionId, createdAt: Date.now(), isSeeded: false, ...meta });
     let activity = Promise.resolve();
-    const agent = { id: sessionId, session, ctx: f.ctx, inbox: { nextTurn: [], nextStep: [] }, whenIdle: vi.fn(() => activity),
+    let maintenance = false;
+    const agent = { id: sessionId, session, ctx: f.ctx, status: 'idle', inbox: { nextTurn: [], nextStep: [] }, whenIdle: vi.fn(() => activity),
+      runMaintenance: vi.fn(async (work: (signal: AbortSignal) => Promise<unknown>) => {
+        if (maintenance || agent.status !== 'idle') throw new Error('active work');
+        maintenance = true;
+        try { return await work(new AbortController().signal); } finally { maintenance = false; }
+      }),
       followup: vi.fn((message: import('@deepseek-ai/dsh-llm').UserMessage) => {
         // Native lifecycle service double; real turn/blank/model behavior is verified by groups-workspace-profile.
         activity = (async () => {
@@ -68,20 +103,58 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
         void activity.catch(() => {});
       }),
     } as unknown as Agent;
-    const h = { agent, dispose: vi.fn(async () => { sequence.push('root-dispose'); roots.delete(sessionId); }) }; roots.set(sessionId, h); persisted.set(sessionId, h); return h;
+    const h = { agent, dispose: vi.fn(async () => {
+      if (maintenance) throw new Error('Disposing within maintenance would deadlock');
+      sequence.push('root-dispose'); roots.delete(sessionId);
+    }) };
+    roots.set(sessionId, h); persisted.set(sessionId, h); return h;
   });
   const resume = vi.fn(async ({ resumeSessionId }: { resumeSessionId: string }) => { const h = persisted.get(resumeSessionId); if (!h || roots.has(resumeSessionId)) throw new Error('ownership'); roots.set(resumeSessionId, h); return h; });
   // Child agents are only Session holders here: the runner reads their native turn/end failure.
   const children = new Map<string, Agent>();
   f.ctx.provide('agents', { get: (id: string) => roots.get(id)?.agent ?? children.get(id), create, resume } as unknown as typeof f.ctx.agents);
-  const flush = vi.fn(async () => true); f.ctx.provide('sessions', { flush, get: (id: string) => roots.get(id)?.agent.session } as unknown as typeof f.ctx.sessions);
+  const flush = vi.fn(async () => true); f.ctx.provide('sessions', {
+    flush, get: (id: string) => roots.get(id)?.agent.session, list: () => [...roots.values()].map(h => h.agent.session),
+  } as unknown as typeof f.ctx.sessions);
   const rename = vi.fn(async ({ title }: { title: string }) => ({ title, renamed: true }));
   f.ctx.provide('sessionController', { rename, projections: async () => ({ kind: 'sequenced', values: { agentPreset: GROUP_ROOT_PRESET } }) } as unknown as typeof f.ctx.sessionController);
+  // Keep live and stored sessions, write leases and moved logs distinct across
+  // actual domain restarts. File identity and rename use a separate test double.
+  const writers = new Set<string>(), moved = new Map<string, string>();
+  const snapshot = (id: string) => {
+    const session = persisted.get(id)?.agent.session;
+    if (!session) return;
+    const revision = createHash('sha256').update(JSON.stringify([session.header, session.snapshotEvents()])).digest('hex');
+    return { header: session.header, revision, sizeBytes: 512, formatStatus: 'current',
+      location: { kind: 'jsonl', path: join(f.root, 'sessions', '--synthetic--', id, 'session.v4.jsonl') } };
+  };
+  const stat = vi.fn(async (id: string) => snapshot(id));
+  const open = vi.fn(async (id: string, mode: 'read' | 'write') => {
+    const session = need(persisted.get(id)).agent.session;
+    if (mode === 'write') {
+      if (writers.has(id) || roots.has(id)) throw Object.assign(new Error('Owned'), { name: 'SessionAlreadyOwnedError' });
+      writers.add(id); sequence.push('write-lock');
+    }
+    return {
+      header: session.header,
+      read: async (offset: number, count: number) => ({ events: session.snapshotEvents().slice(offset, offset + count) }),
+      close: async () => { if (mode === 'write') { writers.delete(id); sequence.push('unlock'); } },
+    };
+  });
+  const inspect = vi.mocked(inspectSessionFile).mockReset().mockImplementation(async (_home, id, observed) => {
+    const actual = need(snapshot(id));
+    if (observed.header.id !== id || observed.revision !== actual.revision) throw new Error('Stale snapshot');
+    return actual.revision;
+  });
+  const move = vi.mocked(moveSessionFile).mockReset().mockImplementation(async (_home, id, observed, fingerprint) => {
+    if (!writers.has(id) || roots.has(id) || moved.has(id) || observed.header.id !== id ||
+        observed.revision !== fingerprint || snapshot(id)?.revision !== fingerprint) throw new Error('Unsafe move');
+    sequence.push('move'); persisted.delete(id); moved.set(id, fingerprint);
+  });
+  const wasMoved = vi.mocked(wasSessionMoved).mockReset().mockImplementation(async (_home, id, fingerprint) =>
+    !persisted.has(id) && moved.get(id) === fingerprint);
   if (verifyRoot) f.ctx.provide('sessionPersistence', {
-    stat: async (id: string) => { const header = persisted.get(id)?.agent.session.header; return header && { header }; },
-    open: async (id: string) => ({ read: async (offset: number, count: number) => ({
-      events: persisted.get(id)?.agent.session.snapshotEvents().slice(offset, offset + count) ?? [],
-    }), close: async () => {} }),
+    stat, open, list: async () => [...persisted.keys()].map(id => need(snapshot(id))),
   } as unknown as typeof f.ctx.sessionPersistence);
   let behavior: 'success' | 'hold' | 'partial' | 'throw' | 'quota' | 'quota-empty' = 'success';
   const calls: { preset: string; prompt: string; signal: AbortSignal }[] = [];
@@ -107,12 +180,19 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   const createGroup = (op = 'create-1') => groups.create({ operationId: op, name: 'Same name', members: [alpha, beta], mode: 'mention', historyConfirmed: true });
   const settle = async (g: GroupRecord) => { await vi.waitFor(async () => expect((await groups.view(groupKey(g))).turns.every(t => !['running', 'accepted'].includes(t.state))).toBe(true)); return groups.view(groupKey(g)); };
   return { get groups() { return groups; }, get domain() { return domain; }, createGroup, settle, calls, create, resume, flush, rename, roots, workspaces, archiveSession, archivedSessionIds, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
+    persisted, writers, moved, open, stat, inspect, move, wasMoved, pinnedSessionIds, unpinSession, unarchiveSession,
     async seedUncertain(turnId: string) {
       const t = domain.table('turns').get(turnId); if (!t) throw new Error();
       await domain.table('turns').put(t.id,{...t,state:'running'});
       for (const [id,d] of domain.table('deliveries').entries()) if (d.turnId === turnId) await domain.table('deliveries').put(id,{...d,state:'running'});
     },
-    async reopen() { await groups.close(); domain = await f.ctx.storageDomain.open(groupsDomain); groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start(); }, close: () => groups.close() };
+    async reopen(beforeStart?: () => Promise<unknown>) {
+      await groups.close();
+      await beforeStart?.();
+      domain = await f.ctx.storageDomain.open(groupsDomain);
+      groups = new Groups(f.ctx, f.registry, domain, () => {});
+      await groups.start();
+    }, close: () => groups.close() };
 }
 it.each(['cancel', 'stopMember', 'deadline'] as const)('releases a queued member on %s without waiting for another turn', action => withIntegrations(async f => {
   const s = await fixture(f), state = (s.groups as unknown as { state: GroupState }).state;
@@ -290,24 +370,41 @@ it('sets the effective directory on the existing root and rejects stale or archi
     expect(set).toHaveBeenCalledTimes(1);
   } finally { await s.close(); }
 }));
-it('deletes only the confirmed group generation and keeps native history and independent Bot identity', () => withIntegrations(async f => {
+it('moves only the confirmed cold root, preserving independent Bots and sibling group history on replay', () => withIntegrations(async f => {
   const s = await fixture(f, true);
+  const removed = vi.fn();
+  const off = f.ctx.on('api-session/removed', removed);
   try {
     const g = await s.createGroup();
     const other = await s.createGroup('other');
     const key = groupKey(g);
     const view = await s.groups.view(key);
-    const turn = await s.groups.send(key, { operationId: 'reply', text: 'reply', expectedMembershipRevision: 1, memberIds: [view.members[0]!.id] });
+    const turn = await s.groups.send(key, { operationId: 'reply', text: 'reply', expectedMembershipRevision: 1, memberIds: [required(view.members[0]).id] });
     await s.groups.waitForTurn(turn.id);
     const current = (await s.groups.view(key)).group;
     const originalBots = structuredClone([...f.bots.values()]);
     const deliveries = (await s.groups.view(key)).deliveries;
     expect(deliveries.length).toBeGreaterThan(0);
     const archived = await s.groups.archive(key, current.revision);
+    expect(s.roots.has(g.rootSessionId)).toBe(false);
+    const stored = need(await s.stat(g.rootSessionId));
+    const sibling = need(await s.stat(other.rootSessionId));
     await expect(s.groups.deleteGroup(key, current.revision)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     await expect(s.groups.deleteGroup({ ...key, groupCreatedAt: 1 }, archived.revision)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect(s.move).not.toHaveBeenCalled();
+    expect(removed).not.toHaveBeenCalled();
     await expect(s.groups.deleteGroup(key, archived.revision)).resolves.toBe(true);
-    expect(s.archivedSessionIds).toEqual([g.rootSessionId]);
+    expect(removed).toHaveBeenCalledExactlyOnceWith(g.rootSessionId);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.archivedSessionIds).toEqual([]);
+    expect(s.resume).not.toHaveBeenCalled();
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), g.rootSessionId, stored, stored.revision);
+    expect(s.moved.get(g.rootSessionId)).toBe(stored.revision);
+    expect(await s.stat(g.rootSessionId)).toBeUndefined();
+    expect(await s.stat(other.rootSessionId)).toEqual(sibling);
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: true, native: { state: 'removed', fingerprint: stored.revision, cwd: g.cwd, sessionCreatedAt: stored.header.createdAt },
+    });
     expect([...f.bots.values()]).toEqual(originalBots);
     expect(s.domain.table('turns').get(turn.id)).toBeUndefined();
     for (const delivery of deliveries) expect(s.domain.table('deliveries').get(delivery.id)).toBeUndefined();
@@ -315,10 +412,165 @@ it('deletes only the confirmed group generation and keeps native history and ind
     await s.reopen();
     expect((await s.groups.list()).map(row => row.group.id)).toEqual([other.id]);
     await expect(s.groups.deleteGroup(key, archived.revision)).resolves.toBe(true);
+    expect(s.move).toHaveBeenCalledOnce();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.resume.mock.calls.every(([input]) => input.resumeSessionId === other.rootSessionId)).toBe(true);
     await expect(s.createGroup()).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     await expect(s.groups.open(key)).rejects.toMatchObject({ code: 'dsh-bot/not-found' });
     await expect(s.groups.view(key)).rejects.toMatchObject({ code: 'dsh-bot/not-found' });
     expect((await s.groups.view(groupKey(other))).members).toHaveLength(2);
+    expect(removed).toHaveBeenCalledOnce();
+  } finally { off(); await s.close(); }
+}));
+
+it('releases an owned hot root before locking, moves it once and detaches only that session without archiving', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup();
+    const id = g.rootSessionId as SessionId;
+    const root = need(s.roots.get(id));
+    const native = root.agent.session.snapshotEvents();
+    const before = need(await s.stat(id));
+    const workspace = need(s.workspaces.get(g.cwd));
+    const sibling = 'unrelated-session' as SessionId;
+    await workspace.attachSession(sibling);
+    const detach = vi.spyOn(workspace, 'detachSession');
+    s.pinnedSessionIds.push(sibling, id);
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).resolves.toBe(true);
+    expect(root.dispose).toHaveBeenCalledOnce();
+    expect(root.agent.runMaintenance).toHaveBeenCalledOnce();
+    expect(root.agent.session.snapshotEvents()).toEqual(native);
+    expect(s.sequence).toEqual(['root-dispose', 'write-lock', 'move', 'unlock']);
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), id, before, before.revision);
+    expect(s.writers.size).toBe(0);
+    expect(s.roots.has(id)).toBe(false);
+    expect(await s.stat(id)).toBeUndefined();
+    expect(detach).toHaveBeenCalledExactlyOnceWith(id);
+    expect(detach).toHaveBeenCalledAfter(s.move);
+    expect(workspace.sessionIds).toEqual([sibling]);
+    expect(s.unpinSession).toHaveBeenCalledExactlyOnceWith(id);
+    expect(s.pinnedSessionIds).toEqual([sibling]);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.archivedSessionIds).toEqual([]);
+  } finally { await s.close(); }
+}));
+
+it('waits for the native owner of a borrowed root and retries only on its actual disposal event', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup(), id = g.rootSessionId;
+    await s.reopen(() => s.resume({ resumeSessionId: id }));
+    const borrowed = need(s.roots.get(id));
+    vi.mocked(borrowed.dispose).mockClear();
+    const before = need(await s.stat(id));
+    await s.groups.deleteGroup(groupKey(g), g.revision);
+    expect(borrowed.dispose).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({ complete: false, native: { state: 'pending' } });
+    expect(s.domain.table('groups').get(g.id)).toBeUndefined();
+    const { session } = borrowed.agent;
+    await borrowed.dispose();
+    f.ctx.emit(scopeTarget(session, borrowed.agent), 'session/disposed', session);
+    await vi.waitFor(() => expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: true, native: { state: 'removed', fingerprint: before.revision },
+    }));
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), id, before, before.revision);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+  } finally { await s.close(); }
+}));
+
+it.each(['running', 'nextStep', 'nextTurn'] as const)('refuses %s work before releasing a hot root', reason => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup();
+    const root = need(s.roots.get(g.rootSessionId));
+    if (reason === 'running') Object.assign(root.agent, { status: 'running' });
+    else Object.assign(root.agent.inbox, { [reason]: [createUserMessage({ source: { kind: 'user' }, content: [] })] });
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).rejects.toMatchObject({ code: 'dsh-bot/busy' });
+    expect(root.dispose).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').size).toBe(0);
+  } finally { await s.close(); }
+}));
+
+it('persists the reviewed root after write contention and retries without a setup turn on restart', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup();
+    const id = g.rootSessionId as SessionId;
+    const before = need(await s.stat(id));
+    s.writers.add(id);
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
+    expect(s.open.mock.calls.some(([session, mode]) => session === id && mode === 'write')).toBe(true);
+    expect(s.move).not.toHaveBeenCalled();
+    expect(await s.stat(id)).toEqual(before);
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: false, native: { state: 'pending', fingerprint: before.revision, cwd: g.cwd, sessionCreatedAt: before.header.createdAt },
+    });
+    s.writers.delete(id);
+    await s.reopen();
+    expect(s.resume).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: true, native: { state: 'removed', fingerprint: before.revision },
+    });
+    expect(s.domain.table('groups').get(g.id)).toBeUndefined();
+    expect(s.move).toHaveBeenCalledExactlyOnceWith(expect.any(String), id, before, before.revision);
+    expect(s.writers.size).toBe(0);
+    expect(await s.stat(id)).toBeUndefined();
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).resolves.toBe(true);
+    expect(s.move).toHaveBeenCalledOnce();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+  } finally { await s.close(); }
+}));
+
+it('rejects a changed log before reacquiring the writer for an interrupted removal', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup(), id = g.rootSessionId;
+    const before = need(await s.stat(id));
+    s.writers.add(id);
+    await expect(s.groups.deleteGroup(groupKey(g), g.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
+    s.writers.delete(id);
+    const session = need(s.persisted.get(id)).agent.session;
+    session.append('turn/start', { turn: 2 });
+    session.append('turn/end', { turn: 2, reason: { kind: 'completed' } });
+    expect((await s.stat(id))?.revision).not.toBe(before.revision);
+    s.open.mockClear();
+    await s.reopen();
+    expect(s.open.mock.calls.some(([, mode]) => mode === 'write')).toBe(false);
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.resume).not.toHaveBeenCalled();
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({
+      complete: false, native: { state: 'pending', fingerprint: before.revision },
+    });
+    expect(s.persisted.has(id)).toBe(true);
+  } finally { await s.close(); }
+}));
+
+it('requires matching recovery evidence when the source vanished before the receipt was updated', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup(), key = groupKey(g);
+    const archived = await s.groups.archive(key, g.revision);
+    const id = g.rootSessionId;
+    const before = need(await s.stat(id));
+    await s.domain.table('deletions').put(g.id, {
+      group: key, revision: archived.revision, rootSessionId: id, complete: false,
+      native: { state: 'pending', fingerprint: before.revision, cwd: g.cwd, sessionCreatedAt: before.header.createdAt },
+    });
+    s.persisted.delete(id);
+    await s.reopen();
+    expect(s.wasMoved).toHaveBeenCalledWith(expect.any(String), id, before.revision);
+    expect(s.domain.table('deletions').get(g.id)?.complete).toBe(false);
+    expect(s.domain.table('groups').get(g.id)).toEqual(archived);
+    s.moved.set(id, before.revision);
+    await s.reopen();
+    expect(s.domain.table('deletions').get(g.id)).toMatchObject({ complete: true, native: { state: 'removed' } });
+    expect(s.domain.table('groups').get(g.id)).toBeUndefined();
+    expect(s.move).not.toHaveBeenCalled();
+    expect(s.archiveSession).not.toHaveBeenCalled();
   } finally { await s.close(); }
 }));
 
@@ -335,17 +587,18 @@ it('refuses active work, protected work and a root belonging to another group be
     await expect(s.groups.deleteGroup(key, g.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
     await table.put(g.id, g);
     s.setBehavior('hold');
-    const member = (await s.groups.view(key)).members[0]!;
+    const member = required((await s.groups.view(key)).members[0]);
     await s.groups.send(key, { operationId: 'active', text: 'hello', expectedMembershipRevision: 1, memberIds: [member.id] });
     await vi.waitFor(() => expect(s.start).toHaveBeenCalled());
     const current = (await s.groups.view(key)).group;
     await expect(s.groups.deleteGroup(key, current.revision)).rejects.toMatchObject({ code: 'dsh-bot/busy' });
     expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
     expect(s.domain.table('deletions').size).toBe(0);
   } finally { await s.close(); }
 }));
 
-it('resumes a partial deletion without recreating the group and leaves an uncommitted native archive untouched', () => withIntegrations(async f => {
+it('resumes legacy partial deletion without upgrading old archives to native removal authority', () => withIntegrations(async f => {
   const s = await fixture(f, true);
   try {
     const g = await s.createGroup();
@@ -357,18 +610,29 @@ it('resumes a partial deletion without recreating the group and leaves an uncomm
     await s.reopen();
     expect(s.domain.table('deletions').get(g.id)?.complete).toBe(true);
     expect(s.domain.table('deletions').get(other.id)).toBeUndefined();
+    expect(s.persisted.has(g.rootSessionId)).toBe(true);
+    expect(s.archivedSessionIds).toEqual([g.rootSessionId]);
+    expect(s.move).not.toHaveBeenCalled();
     expect((await s.groups.list()).map(row => row.group.id)).toEqual([other.id]);
     expect((await s.groups.view(groupKey(other))).members).toHaveLength(2);
   } finally { await s.close(); }
 }));
 
-it('rejects an orphaned foreign root by its original native setup and recovers after native archive admission refuses', () => withIntegrations(async f => {
+it('honors native workspace activity and rejects an orphaned foreign root by its original native setup', () => withIntegrations(async f => {
   const s = await fixture(f, true);
   try {
     const g = await s.createGroup();
     const key = groupKey(g);
-    s.archiveSession.mockRejectedValueOnce(Object.assign(new Error(), { name: 'WorkspaceActiveSessionError' }));
+    const checked: string[] = [];
+    const off = f.ctx.on('workspace/session-activity', async ({ sessionId }, next) => {
+      checked.push(sessionId);
+      return [...await next(), { kind: 'turn' as const }];
+    });
     await expect(s.groups.deleteGroup(key, g.revision)).rejects.toMatchObject({ code: 'dsh-bot/busy' });
+    await off();
+    expect(checked).toContain(g.rootSessionId);
+    expect(s.roots.has(g.rootSessionId)).toBe(true);
+    expect(s.move).not.toHaveBeenCalled();
     expect(s.domain.table('deletions').get(g.id)).toBeUndefined();
     expect((await s.groups.view(key)).members).toHaveLength(2);
     const archived = await s.groups.archive(key, g.revision);
@@ -378,7 +642,8 @@ it('rejects an orphaned foreign root by its original native setup and recovers a
     await table.delete(other.id);
     await table.put(g.id, { ...archived, rootSessionId: other.rootSessionId });
     await expect(s.groups.deleteGroup(key, archived.revision)).rejects.toMatchObject({ code: 'dsh-bot/recovery-needed' });
-    expect(s.archiveSession).toHaveBeenCalledTimes(1);
+    expect(s.archiveSession).not.toHaveBeenCalled();
+    expect(s.move).not.toHaveBeenCalled();
     expect(s.archivedSessionIds).toEqual([]);
     expect(table.get(g.id)?.archived).toBe(true);
   } finally { await s.close(); }
@@ -555,30 +820,55 @@ it('clears exact proactive group input and result copies while preserving the na
   } finally { await x.close(); }
 });
 describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
-  it('enforces the full roster ceiling on direct create and keeps a smaller owner limit', () => withIntegrations(async f => {
+  it('creates a full 16-Bot group, applies its recipe and delivers to everyone while honoring lower limits', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
-      for (const id of ['gamma', 'delta', 'epsilon', 'zeta', 'eta']) f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
+      for (let i = 3; i <= 16; i++) {
+        const id = `bot-${i}`;
+        f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
+      }
       const members = [...f.bots.values()].map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
-      // Defense in depth: even a caller retaining a raw historical Config cannot raise the hard ceiling.
-      f.registry.config.groupMaxMembers = 16;
-      const six = await s.groups.create({ operationId: 'six', name: 'Six Bots', members: members.slice(0, 6), mode: 'mention', historyConfirmed: true });
-      const fullView = await s.groups.view(groupKey(six));
-      expect(fullView.members).toHaveLength(6);
-      expect(fullView.memberLimit).toBe(6);
+      const full = await s.groups.create({ operationId: 'full', name: 'Full team', members, mode: 'natural', historyConfirmed: true });
+      const key = groupKey(full), fullView = await s.groups.view(key);
+      expect(fullView.members).toHaveLength(16);
+      expect(fullView.memberLimit).toBe(16);
       const before = s.create.mock.calls.length;
-      await expect(s.groups.create({ operationId: 'seven', name: 'Seven Bots', members, mode: 'mention', historyConfirmed: true }))
-        .rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
+      const over = [...members, { botId: 'bot-17', botCreatedAt: 1 }];
+      await expect(s.groups.create({ operationId: 'over', name: 'Too many', members: over, mode: 'mention', historyConfirmed: true }))
+        .rejects.toMatchObject({ code: 'dsh-bot/invalid' });
       expect(s.create).toHaveBeenCalledTimes(before);
+      const recipe = await s.groups.teamRecipes.capture(key, 'Full roster');
+      const preview = await s.groups.teamRecipes.preview(recipe);
+      expect(preview.roles).toHaveLength(16);
+      const target = await s.createGroup('target');
+      const applied = await s.groups.teamRecipes.apply(groupKey(target), recipe,
+        preview.roles.map(row => ({ roleId: row.roleId, bot: need(row.bot) })), target.revision, target.membershipRevision, true);
+      expect((await s.groups.view(groupKey(applied))).members).toHaveLength(16);
+      const mode = { kind: 'all' } as const;
+      await s.groups.setReplyMode(key, { expectedRevision: fullView.group.revision, replyMode: mode });
+      const send = (operationId: string) => s.groups.sendOwner(key, { operationId, text: 'Everyone reply',
+        expectedMembershipRevision: full.membershipRevision, expectedReplyMode: mode });
+      f.registry.config.groupTaskTimeoutMs = 0;
+      const turn = await send('all-sixteen');
+      expect(turn.orderedMemberIds).toEqual(fullView.members.map(row => row.id));
+      await s.groups.waitForTurn(turn.id);
+      expect(new Set(s.calls.map(row => row.preset)).size).toBe(16);
+      const result = await s.groups.view(key);
+      expect(result.deliveries.filter(row => row.state === 'completed')).toHaveLength(16);
+      expect(result.messages.filter(row => row.speaker)).toHaveLength(16);
+      f.registry.config.groupMaxTurns = 8;
+      await expect(send('over-turn-limit')).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+      expect(s.calls).toHaveLength(16);
       f.registry.config.groupMaxMembers = 3;
-      expect((await s.groups.view(groupKey(six))).memberLimit).toBe(3);
+      expect((await s.groups.view(key)).memberLimit).toBe(3);
       await expect(s.groups.create({ operationId: 'four', name: 'Four Bots', members: members.slice(0, 4), mode: 'mention', historyConfirmed: true }))
         .rejects.toMatchObject({ code: 'dsh-bot/member-limit' });
     } finally { await s.close(); }
-  }));
+  }), 15_000);
   it('reopens all legacy members intact, blocks new work even for one selected Bot, and permits only staged subset reductions', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
+      f.registry.config.groupMaxMembers = 6;
       for (const id of ['gamma', 'delta', 'epsilon', 'zeta', 'eta', 'theta', 'outsider']) f.bots.set(id, { ...need(f.bots.get('alpha')), id, name: id });
       const original = await s.createGroup('legacy-eight'), key = groupKey(original);
       const initialTurn = await s.groups.send(key, { operationId: 'before-upgrade', expectedMembershipRevision: 1, text: 'Existing work', memberIds: [], round: true });
@@ -616,9 +906,10 @@ describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
       await s.settle(view.group);
     } finally { await s.close(); }
   }));
-  it('retains legacy oversized recipes for reading but rejects importing, previewing or applying a seventh role', () => withIntegrations(async f => {
+  it('retains legacy oversized recipes for reading and respects an explicit six-member limit', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
+      f.registry.config.groupMaxMembers = 6;
       const group = await s.createGroup('recipe-ceiling'), key = groupKey(group);
       const recipe = await s.groups.teamRecipes.capture(key, 'Recipe');
       const base = need(recipe.roles[0]);
@@ -843,6 +1134,19 @@ describe('group context and strict Remote boundary', () => {
     expect(result.text).toContain('This group has no implicit lead');
     expect(() => groupContext('g','t',[],msg('q','q'.repeat(10000)),[],[],1024)).toThrow();
   });
+  it('keeps evidence from every contributor when reports exceed the summary context', () => {
+    const msg = (id: string, text: string): GroupMessage => ({ id, text, turnId: 't', seq: 1, at: 0 });
+    const reports = [msg('one', `FIRST ${'测试'.repeat(5000)}`), msg('two', `SECOND ${'验证'.repeat(5000)}`)];
+    const result = groupContext('g', 'leader', ['a', 'b'], msg('q', 'summarize'), [msg('old', 'older')], reports,
+      2048, undefined, false, undefined, undefined,
+      { reports: reports.map(m => ({ member: m.id, state: 'completed', outputId: m.id })) });
+    expect(Buffer.byteLength(result.text)).toBeLessThanOrEqual(2048);
+    expect(result.truncated).toBe(true);
+    expect(result.outputIds).toEqual(['one', 'two']);
+    expect(result.messageIds).toEqual(['q', 'one', 'two']);
+    expect(result.text).toContain('FIRST');
+    expect(result.text).toContain('SECOND');
+  });
   it('bounds turns and routes round robin to a stable next member', () => {
     const g = { mode: 'round-robin', nextMemberId: 'b' } as GroupRecord;
     const members = [{ id: 'a', order: 0, enabled: true },{ id: 'b', order: 1, enabled: true }] as Parameters<typeof routeMembers>[1];
@@ -917,6 +1221,7 @@ describe('OpenMaus reusable team preferences and local routing', () => {
         expect(selectOnDemand(group, members, '数据库', [], undefined, true, 16).selected).toHaveLength(2);
         // No match: one first responder (group order) instead of fanning out to every member.
         expect(selectOnDemand(group, members, 'unknown', [], undefined, false, 1).selected.map(row => row.id)).toEqual([members[0]?.id]);
+        expect(() => selectOnDemand(group, members, '数据库', members.map(member => member.id), undefined, false, 1)).toThrow();
       } finally { await s.close(); }
     });
   });
@@ -1036,7 +1341,7 @@ it('records only the referenced shared message on an owner memory instruction', 
     await s.groups.waitForTurn(turn.id);
     expect(turn.memoryStatusOnly).toBe(true);
     await expect(s.groups.sendOwner(key, { operationId: 'unsafe-supplement', expectedMembershipRevision: g.membershipRevision,
-      text: '只记下来：仅保存状态', followup: { turnId: previous.id, deliveryId: previous.id + ':0' } })).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
+      text: '只记下来：仅保存状态', followup: { turnId: previous.id, deliveryId: `${previous.id}:0` } })).rejects.toMatchObject({ code: 'dsh-bot/invalid' });
     expect(s.calls.slice(before)).toHaveLength(2);
     for (const call of s.calls.slice(before)) {
       expect(call.prompt).toContain('SHARED_LESSON_TO_RECORD');
@@ -1047,6 +1352,273 @@ it('records only the referenced shared message on an owner memory instruction', 
     expect((await send('record', '只记下来', previous.inputMessageId)).id).toBe(turn.id);
   } finally { await s.close(); }
 }));
+
+it('uses the saved responder for plain messages without overriding @, @everyone or a quoted Bot', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.groups.create({ operationId: 'picker', name: 'Replies', members: [alpha, beta],
+      mode: 'natural', onDemand: true, historyConfirmed: true });
+    const key = groupKey(g), { members } = await s.groups.view(key);
+    const first = need(members[0]).id, second = need(members[1]).id;
+    const send = async (operationId: string, text: string, expectedReplyMode?: GroupRecord['replyMode'], replyTo?: string) => {
+      const turn = await s.groups.sendOwner(key, { operationId, text, expectedReplyMode, replyTo, expectedMembershipRevision: g.membershipRevision });
+      await s.groups.waitForTurn(turn.id);
+      return turn;
+    };
+    expect((await send('before', 'Hello')).orderedMemberIds).toEqual([first]);
+    const preferred = { kind: 'member' as const, memberId: second };
+    const choose = async (replyMode: GroupRecord['replyMode'] | null) => s.groups.setReplyMode(key, {
+      expectedRevision: (await s.groups.view(key)).group.revision, replyMode,
+    });
+    await choose(preferred);
+    const plain = await send('plain', 'Hello', preferred);
+    expect(plain.orderedMemberIds).toEqual([second]);
+    expect(s.calls.at(-1)?.preset).toBe('bot-beta');
+    const mentioned = await send('mention', '@alpha Your turn', preferred);
+    expect(mentioned.orderedMemberIds).toEqual([first]);
+    const { messages } = await s.groups.view(key);
+    expect(messages.find(row => row.id === plain.inputMessageId)?.text).toBe('Hello');
+    const reply = need(messages.find(row => row.turnId === mentioned.id && row.speaker));
+    expect((await send('reply', 'More details', preferred, reply.id)).orderedMemberIds).toEqual([first]);
+    expect((await send('everyone', '@everyone Discuss', preferred)).orderedMemberIds).toEqual([first, second]);
+    expect((await send('next', 'Continue', preferred)).orderedMemberIds).toEqual([second]);
+    const all = { kind: 'all' as const };
+    await choose(all);
+    expect((await send('all', 'Hello', all)).orderedMemberIds).toEqual([first, second]);
+    expect((await send('override', '@beta Only you', all)).orderedMemberIds).toEqual([second]);
+    await choose(null);
+    expect((await send('restored', 'Hello')).orderedMemberIds).toEqual([first]);
+  } finally { await s.close(); }
+}));
+
+it('records unmentioned text once without a delivery and refuses to retarget stale messages', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.groups.create({ operationId: 'quiet', name: 'Notes', members: [alpha, beta], mode: 'natural', historyConfirmed: true });
+    const key = groupKey(g), quiet = { kind: 'mentions' as const };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: quiet });
+    const input = { operationId: 'note', text: 'A note with `@alpha` as an example', expectedMembershipRevision: g.membershipRevision, expectedReplyMode: quiet };
+    const note = await s.groups.sendOwner(key, input);
+    expect(note).toMatchObject({ state: 'completed', orderedMemberIds: [], routing: { plannedCalls: 0 } });
+    const view = await s.groups.view(key);
+    expect(view.deliveries).toHaveLength(0);
+    expect(view.messages).toMatchObject([{ id: note.inputMessageId, authorKind: 'user', text: input.text }]);
+    expect(s.start).not.toHaveBeenCalled();
+    const asked = await s.groups.sendOwner(key, { ...input, operationId: 'ask', text: '@beta Please review the note' });
+    await s.groups.waitForTurn(asked.id);
+    expect(s.calls).toHaveLength(1);
+    expect(s.calls[0]?.preset).toBe('bot-beta');
+    expect(s.calls[0]?.prompt).toContain(input.text);
+    await s.groups.setReplyMode(key, { expectedRevision: (await s.groups.view(key)).group.revision, replyMode: { kind: 'all' } });
+    expect((await s.groups.sendOwner(key, input)).id).toBe(note.id);
+    await expect(s.groups.sendOwner(key, { ...input, operationId: 'stale' })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect((await s.groups.view(key)).messages.filter(row => row.text === input.text)).toHaveLength(1);
+    expect(s.calls).toHaveLength(1);
+  } finally { await s.close(); }
+}));
+
+it.each(['write', 'one-off'])('keeps a default responder from authorizing an implicit engine %s', mode => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const g = await s.createGroup(), key = groupKey(g);
+    const memberId = need((await s.groups.view(key)).members[0]).id;
+    const preferred = { kind: 'member' as const, memberId };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: preferred });
+    engines.set(f.registry, {
+      inherits: () => mode === 'write',
+      options: () => [{ memberId, inherited: mode === 'write', engine: 'codex', scope: 'binding', writable: true, directory: f.root }],
+      approved: () => true,
+    } as never);
+    await expect(s.groups.sendOwner(key, { operationId: 'implicit', text: 'Let Codex review the patch',
+      expectedMembershipRevision: g.membershipRevision, expectedReplyMode: preferred,
+      engines: [{ memberId, engine: 'codex', scope: 'approved', write: mode === 'write', instructions: false }],
+    })).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+    expect((await s.groups.view(key)).turns).toHaveLength(0);
+    expect(s.start).not.toHaveBeenCalled();
+  } finally { engines.delete(f.registry); await s.close(); }
+}));
+
+it('serializes standalone owner access changes without opening a turn or editing another group', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  const preference = { id: 'main', bot: alpha, source: 'local', runtimeFingerprint: 'one', accountBinding: digest(['user', 'model']) };
+  const registry = { config: { externalDispatch: { enabled: true } }, botSnapshot: (id: string) => f.bots.get(id),
+    memoryOutlets: { kernel: { epoch: 1, policyRevision: 1, domain: { table: () => ({ get: () => preference }) } } } };
+  const providers = { codexChat: () => ({ generation: 'one', source: 'local', model: 'model', version: 'test' }) };
+  const open = vi.fn(async () => ({ email: 'user', model: 'model', validate: async () => {}, waitForClose: async () => true }));
+  const engine = new GroupEngines({ get: () => ({}) } as never, registry as never, providers as never, () => false, open as never);
+  try {
+    const g = await s.createGroup(), key = groupKey(g), other = groupKey(await s.createGroup('second'));
+    f.ctx.provide('workingDirectory', { get: (session: Session) => session.header.cwd } as never);
+    f.ctx.provide('sandboxPolicy', { resolve: ({ session }: { session: Session }) =>
+      ({ mode: 'workspace-write', workspaceRoot: session.header.cwd }) } as never);
+    engines.set(f.registry, engine);
+    const remote = Object.create(GroupsRemote.prototype) as GroupsRemote;
+    Object.defineProperties(remote, {
+      ctx: { value: { invocation: { peer: { principal: { kind: 'owner' } }, signal: new AbortController().signal } } },
+      groups: { get: () => s.groups },
+    });
+    const before = await remote.view(key, {});
+    const { scope, memberId } = need(before.engines?.find(r => r.rememberable));
+    const { proof } = await remote.inspectEngine(key, scope);
+    const input = { scope, proof, write: true, instructions: true, remember: true };
+    await expect(remote.setEngineAccess(other, input)).rejects.toThrow('dispatch-scope');
+    const [first, second] = await Promise.allSettled([
+      remote.setEngineAccess(key, input), remote.setEngineAccess(key, { ...input, write: false }),
+    ]);
+    if (first.status === 'rejected') throw first.reason;
+    expect(second).toMatchObject({ status: 'rejected', reason: { code: 'dsh-bot/dispatch-scope' } });
+    const saved = await remote.view(key, {});
+    expect(saved.engines?.find(r => r.memberId === memberId)).toMatchObject({
+      scope: first.value.scope, access: { proof: first.value.proof, write: true, instructions: true },
+    });
+    expect(s.domain.table('engine_access').get(memberId)?.grant?.write).toBe(true);
+    expect((await remote.view(other, {})).engines?.some(r => r.access)).toBe(false);
+    expect(saved.messages).toEqual(before.messages);
+    expect(saved.turns).toHaveLength(0);
+    expect(saved.deliveries).toHaveLength(0);
+    expect(s.start).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledOnce();
+    await remote.revokeEngineAccess(key, first.value.scope);
+    expect(s.domain.table('engine_access').get(memberId)?.grant).toBeUndefined();
+  } finally { engines.delete(f.registry); await engine.close(); await s.close(); }
+}));
+
+it('checks the owner, saved target and scope before using remembered access, never routing an engine @ as user input', () => withIntegrations(async f => {
+  const s = await fixture(f), flow = await flowFixture();
+  try {
+    flow.current.set(alpha.botId, alpha.botCreatedAt);
+    flow.current.set(beta.botId, beta.botCreatedAt);
+    Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+    const g = await s.createGroup(), key = groupKey(g);
+    const memberId = need((await s.groups.view(key)).members[0]).id;
+    const preferred = { kind: 'member' as const, memberId };
+    await s.groups.setReplyMode(key, { expectedRevision: g.revision, replyMode: preferred });
+    const access = { proof: 'a'.repeat(64), instructions: true, write: true };
+    const run = vi.fn<GroupEngines['run']>(async (_state, _g, _bot, _permission, _child, _prompt, _signal, publish) => {
+      await publish('@Beta please start', 'codex-thread', async () => {});
+    });
+    engines.set(f.registry, {
+      inherits: (bot: typeof alpha) => bot.botId === alpha.botId,
+      options: () => [{ memberId, inherited: true, scope: 'binding', writable: true, directory: f.root, access, rememberable: true }],
+      approved: () => false, invalidate: async () => {}, run,
+    } as never);
+    expect((await s.groups.view(key)).engines?.[0]?.access).toBeUndefined();
+    expect((await s.groups.view(key, {}, true)).engines?.[0]?.access).toEqual(access);
+    const grant = { memberId, scope: access.proof, write: true, instructions: true, defaultTarget: true };
+    const input = { operationId: 'check-default', text: 'Start', expectedMembershipRevision: g.membershipRevision,
+      expectedReplyMode: preferred, engines: [grant] };
+    for (const patch of [{ scope: 'stale' }, { instructions: false }, { remember: true }, { defaultTarget: undefined }]) {
+      await expect(s.groups.sendOwner(key, { ...input, engines: [{ ...grant, ...patch }] })).rejects.toThrow('approval-denied');
+    }
+    for (const patch of [{ round: true }, { memberIds: [memberId] }, { text: '@everyone start' }]) {
+      await expect(s.groups.sendOwner(key, { ...input, ...patch })).rejects.toThrow();
+    }
+    await expect(s.groups.send(key, input)).rejects.toThrow();
+    expect((await s.groups.view(key)).turns).toHaveLength(0);
+    const turn = await s.groups.sendOwner(key, input);
+    expect(turn.orderedMemberIds).toEqual([memberId]);
+    const result = await s.settle(g);
+    expect(result.deliveries).toHaveLength(1);
+    expect(s.domain.table('deliveries').get(need(result.deliveries[0]).id)?.codex).toEqual({
+      memberId, scope: access.proof, write: true, instructions: true, once: false,
+    });
+    expect(result.turns[0]?.state).toBe('idle');
+    expect(result.messages.at(-1)?.text).toBe('@Beta please start');
+    expect(JSON.stringify(result)).not.toContain(access.proof);
+    expect((await s.groups.view(key, {}, true)).deliveries[0]?.codex?.scope).toBe(access.proof);
+    expect(run).toHaveBeenCalledOnce();
+    expect(s.start).not.toHaveBeenCalled();
+  } finally { engines.delete(f.registry); await s.close(); await flow.close(); }
+}));
+
+it.each(['native', 'parallel', 'chain', 'cycle', 'denied', 'budget', 'cancel', 'failed'] as const)(
+  'routes a confirmed Codex handoff through real receipts, returns once and isolates permissions (%s)', scenario => withIntegrations(async f => {
+    const s = await fixture(f), flow = await flowFixture();
+    try {
+      // These are full multi-hop receipts. Use the production default and
+      // await the task chain. The deadline cases above exercise cancellation.
+      f.registry.config.groupTaskTimeoutMs=0;
+      const gamma = { botId:'gamma', botCreatedAt:1 };
+      f.bots.set('gamma', { ...need(f.bots.get('beta')), id:'gamma', name:'gamma' });
+      for (const key of [alpha,beta,gamma]) flow.current.set(key.botId,key.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({operationId:'new',name:'Handoffs',mode:'natural',members:[alpha,beta,gamma],historyConfirmed:true});
+      const key = groupKey(g);
+      const [first, second, third] = (await s.groups.view(key)).members.map(m=>m.id);
+      const a=need(first), b=need(second), c=need(third);
+      const external = !['native','cancel','failed'].includes(scenario);
+      const answer = scenario==='parallel' ? '@beta：Check\n@gamma：Inspect' : '@beta：Check';
+      const permission = {memberId:a, scope:'initial', instructions:false, write:!external};
+      const delegate = {memberId:b,engine:'antigravity' as const,scope:'second',instructions:false,write:false,delegate:true as const};
+      const seen: string[]=[];
+      const run = vi.fn<GroupEngines['run']>(async (_state, _g, who, grant, _child, prompt, _signal, publish) => {
+        seen.push(who.botId);
+        if (seen.length===1) {
+          expect(prompt).toContain('@Exact Member Name');
+          await publish(answer,'codex',async()=>{});
+        } else if(who.botId==='beta') {
+          expect(grant).toMatchObject({engine:'antigravity',scope:'second',write:false});
+          await publish(scenario==='chain'?'@gamma: Verify':scenario==='cycle'?'@alpha: Repeat':'Verified','agy',async()=>{});
+        } else {
+          expect(prompt).toContain('final summary');
+          if (scenario==='cycle') {
+            expect(prompt).toContain('handoff-blocked');
+            expect(prompt).not.toContain('"currentReport":true');
+          } else if (scenario!=='failed') expect(prompt).toContain('"currentReport":true');
+          expect(grant).toMatchObject({scope:'initial',write:false});
+          await publish('@gamma: Do not delegate a summary','codex-return',async()=>{});
+        }
+      });
+      engines.set(f.registry, {
+        inherits: (bot: typeof alpha) => bot.botId==='alpha' || (external && bot.botId==='beta'),
+        options: () => [{ memberId:a,inherited:true,scope:'scope-a',writable:true,directory:f.root },
+          ...(external?[{ memberId:b,engine:'antigravity',inherited:true,scope:'scope-b',writable:false,directory:f.root }]:[])],
+        invalidate: async () => {},
+        approved: (scope:string,proof:string) => scope==='scope-a' ? proof==='initial' : scope==='scope-b' && proof==='second', run,
+      } as never);
+      if (scenario==='budget') f.registry.config.groupMaxContinuations=1;
+      if (scenario==='cancel') s.setBehavior('hold');
+      if (scenario==='failed') s.setBehavior('quota-empty');
+      const input={ operationId:'hand-off',text:'@alpha Delegate',memberIds:[a],expectedMembershipRevision:g.membershipRevision,
+        engines:[permission,...(external && scenario!=='denied'?[delegate]:[])] };
+      const t=await s.groups.sendOwner(key,input);
+      if (scenario==='cancel') {
+        await vi.waitFor(()=>expect(s.start).toHaveBeenCalledOnce());
+        await s.groups.cancel(key,t.id,need(s.domain.table('turns').get(t.id)).revision);
+      }
+      await s.groups.waitForTurn(t.id);
+      const v=await s.groups.view(key);
+      const ds=v.deliveries;
+      expect(ds[0]).toMatchObject({memberId:a,state:'completed'});
+      if (scenario==='denied' || scenario==='budget') {
+        expect(ds).toHaveLength(1);
+        expect(ds[0]?.reasonCode).toBe('handoff-blocked');
+        expect(s.start).not.toHaveBeenCalled();
+        expect(v.turns[0]?.state).toBe('partial');
+      } else {
+        expect(ds[1]).toMatchObject({memberId:b,triggerMessageId:ds[0]?.outputMessageId,automatic:true});
+        if (scenario==='cancel') {
+          expect(v.turns[0]?.state).toBe('cancelled');
+          expect(seen).toEqual(['alpha']);
+        } else {
+          if (scenario==='cycle') expect(ds[1]?.reasonCode).toBe('handoff-blocked');
+          if (scenario==='failed') expect(ds[1]?.state).toBe('failed');
+          if (['parallel','chain'].includes(scenario)) {
+            expect(ds[2]).toMatchObject({memberId:c,state:'completed',triggerMessageId:ds[scenario==='parallel'?0:1]?.outputMessageId});
+            expect(s.start).toHaveBeenCalledOnce();
+          }
+          expect(ds.at(-1)).toMatchObject({memberId:a,state:'completed',automatic:true});
+          expect(ds.at(-1)?.id).toMatch(/^group-summary:/);
+          expect(ds).toHaveLength(['parallel','chain'].includes(scenario)?4:3);
+          expect(seen).toEqual(external?['alpha','beta','alpha']:['alpha','alpha']);
+          expect(v.turns[0]?.state).toBe(['cycle','failed'].includes(scenario)?'partial':'idle');
+        }
+      }
+      expect((await s.groups.sendOwner(key,input)).id).toBe(t.id);
+      expect((await s.settle(g)).deliveries).toHaveLength(ds.length);
+    } finally { engines.delete(f.registry); await s.close(); await flow.close(); }
+  }),
+);
 
 it('routes @ by active group membership, including Bot IDs and everyone, while keeping quoted examples as text', () => withIntegrations(async f => {
   const s = await fixture(f);
@@ -1062,7 +1634,7 @@ it('routes @ by active group membership, including Bot IDs and everyone, while k
       text: '@alpha 最近的进展', memberIds: [betaId] })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
     expect(s.calls).toHaveLength(0);
     const send = async (text: string, memberIds?: string[]) => {
-      const turn = await s.groups.sendOwner(key, { operationId: 'typed-' + s.calls.length, expectedMembershipRevision: 1, text, memberIds });
+      const turn = await s.groups.sendOwner(key, { operationId: `typed-${s.calls.length}`, expectedMembershipRevision: 1, text, memberIds });
       await s.groups.waitForTurn(turn.id);
       expect(turn.guestQuestion).toBeUndefined();
       return turn.orderedMemberIds;
@@ -1091,11 +1663,17 @@ it('only delivers the explicitly addressed owner question to a guest and publish
         f.registry.config.groupTaskTimeoutMs = 10000;
         const visitor = { ...need(f.bots.get('alpha')), id: 'visitor', name: 'Jarvis', createdAt: 5 };
         f.bots.set(visitor.id, visitor);
-        const group = await s.createGroup(), key = groupKey(group);
+        const group = await s.groups.create({operationId:'leader-guest',name:'Team',mode:'natural',
+          members:[alpha,beta],leader:beta,supervision:true,historyConfirmed:true}), key = groupKey(group);
         const view = await s.groups.view(key);
+        // Wait for this turn's durable writes before checking the whole group.
+        const settleTurn = async (id: string) => {
+          await s.groups.waitForTurn(id);
+          return s.settle(group);
+        };
         const first = await s.groups.send(key, { operationId: 'earlier', expectedMembershipRevision: 1,
           text: 'UNRELATED_GROUP_HISTORY', memberIds: [need(view.members[0]).id] });
-        const completed = await s.settle(group);
+        const completed = await settleTurn(first.id);
         const delivery = need(completed.deliveries.find(d => d.turnId === first.id));
         const flowId = need(delivery.inputFlowId), contextId = need(delivery.inputFlowSessionId);
         const isIsolated = (id: string, session: string) =>
@@ -1120,7 +1698,7 @@ it('only delivers the explicitly addressed owner question to a guest and publish
         s.start.mockImplementationOnce(native);
         const turn = await s.groups.sendOwner(key, request);
         expect((await s.groups.sendOwner(key, request)).id).toBe(turn.id);
-        const result = await s.settle(group);
+        const result = await settleTurn(turn.id);
         expect(result.members).toEqual(view.members);
         expect(result.turns.find(t => t.id === turn.id)?.guestQuestion).toEqual({ bot: request.expectedGuest, name: 'Jarvis' });
         const deliveries = result.deliveries.filter(d => d.turnId === turn.id);
@@ -1143,7 +1721,7 @@ it('only delivers the explicitly addressed owner question to a guest and publish
           result: Promise.resolve({ output: [{ type: 'text', text: 'UNFINISHED_GUEST_OUTPUT' }], stopReason: 'error' }),
           dispose: vi.fn(async () => {}) }));
         const failed = await s.groups.sendOwner(key, { ...request, operationId: 'guest-failure' });
-        const failedView = await s.settle(group);
+        const failedView = await settleTurn(failed.id);
         expect(failedView.deliveries.find(d => d.turnId === failed.id)).toMatchObject({ state: 'failed', acceptedAt: expect.any(Number) });
         expect(failedView.messages.some(m => m.text === 'UNFINISHED_GUEST_OUTPUT')).toBe(false);
         const secret = 'GUEST_PRIVATE_RESULT_CANARY';
@@ -1155,7 +1733,7 @@ it('only delivers the explicitly addressed owner question to a guest and publish
               output: [{ type: 'text', text: secret }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
           });
           const privateTurn = await s.groups.sendOwner(key, { ...request, operationId: `private-${allow}` });
-          const heldView = await s.settle(group);
+          const heldView = await settleTurn(privateTurn.id);
           const held = need(heldView.deliveries.find(d => d.turnId === privateTurn.id));
           expect(held.reasonCode).toBe('export-approval-required');
           expect(JSON.stringify(heldView)).not.toContain(secret);
@@ -1223,14 +1801,14 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
                 createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }),
               ], 1, 1);
               expect(cleanMember(x.f.kernel, agent, [])?.localOnly).toBe(protect);
-              expect(step(prompt + ' substituted')).toBeUndefined();
+              expect(step(`${prompt} substituted`)).toBeUndefined();
               expect(step(prompt)?.owner).toEqual(alpha);
               const parentId = request.parent.session.id;
               const relay = (text: string, sender = parentId, name = parentId) => beginMemberStep(x.f.kernel, agent, [], [
                 createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: sender },
                   content: [{ type: 'text', text: `Agent ${name} sent a message: ` }, { type: 'text', text }] }),
               ], 1, 1);
-              expect(relay(prompt + ' substituted')).toBeUndefined();
+              expect(relay(`${prompt} substituted`)).toBeUndefined();
               expect(relay(prompt, agent.session.id)).toBeUndefined();
               expect(relay(prompt, parentId, agent.session.id)).toBeUndefined();
               expect(relay(prompt)?.owner).toEqual(alpha);
@@ -1247,7 +1825,7 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
             expect(prompt).toContain('Jarvis');
             if (prompt.includes('最近有和这个相关的吗')) expect(prompt).toContain('reply-1');
           }
-          return { childId: need(childId), messageId: 'accepted-' + request.agentPreset, result: Promise.resolve({
+          return { childId: need(childId), messageId: `accepted-${request.agentPreset}`, result: Promise.resolve({
             output: [{ type: 'text', text }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
         });
         await expect(s.groups.sendOwner(key, { ...request, relayTopic: 'toolchain', expectedRelay: beta }))
@@ -1256,7 +1834,7 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
         for (const [i, text] of ['@Jarvis toolchain', '请问＠Jarvis toolchain', '让 alpha 问@Jarvis toolchain',
           '@alpha 问下 @Jarvis toolchain', '还有一题，@Jarvis 请回答'].entries()) {
           // Old clients can retain an exact guest selection, a quote, or just the typed text.
-          await expect(s.groups.sendOwner(key, { ...request, operationId: 'outside-mention-' + i, text,
+          await expect(s.groups.sendOwner(key, { ...request, operationId: `outside-mention-${i}`, text,
             memberIds: i === 3 ? [member.id] : [], expectedGuest: i === 0 ? guest : undefined, expectedRelay: undefined }))
             .rejects.toMatchObject({ code: 'dsh-bot/mention-not-member' });
         }
@@ -1320,7 +1898,7 @@ it.each([false, true])('routes an owner handoff through the quoted member, sends
           expect(messages[0]).toMatchObject({ relayReply: true, speaker: { bot: alpha }, text: 'Alpha published answer using Jarvis', replyTo: t.inputMessageId });
           expect(JSON.stringify(view)).not.toContain('JARVIS_RAW_REPLY');
           expect((await s.groups.sendOwner(key, input)).id).toBe(t.id);
-          const d = need(s.domain.table('deliveries').get(t.id + ':1')), copy = need(s.domain.table('deliveries').get(t.id + ':0')?.relayAnswerFlowId);
+          const d = need(s.domain.table('deliveries').get(`${t.id}:1`)), copy = need(s.domain.table('deliveries').get(`${t.id}:0`)?.relayAnswerFlowId);
           expect(x.flow.get(copy).envelope?.binding.target).toEqual({ kind: 'bot', bot: alpha });
           expect(x.flow.get(need(d.inputFlowId)).envelope?.content).not.toContain('JARVIS_RAW_REPLY');
           if (i > 0) {
@@ -1574,12 +2152,12 @@ it.each([false, true])('remembers only the approved guest → member → group r
             if (readViaMemory) await x.seed(need(childId), x.privateId);
           }
           const text = (outside ? 'PRIVATE_OUTSIDE_' : 'MEMBER_REPORT_') + ++serial;
-          return { childId: need(childId), messageId: 'accepted-' + serial, result: Promise.resolve({
+          return { childId: need(childId), messageId: `accepted-${serial}`, result: Promise.resolve({
             output: [{ type: 'text', text }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
         });
         const ask = async (operationId: string, via = alpha, target = key) => {
           const t = await s.groups.sendOwner(target, { operationId, expectedMembershipRevision: 1,
-            expectedGuest: currentGuest, expectedRelay: via, text: '@' + via.botId + ' 问下 Jarvis toolchain' });
+            expectedGuest: currentGuest, expectedRelay: via, text: `@${via.botId} 问下 Jarvis toolchain` });
           await s.groups.waitForTurn(t.id);
           return t.id;
         };
@@ -1597,9 +2175,9 @@ it.each([false, true])('remembers only the approved guest → member → group r
           ]);
           expect(JSON.stringify(view)).not.toContain('PRIVATE_OUTSIDE_');
           for (const ordinal of [0, 1]) {
-            const d = need(s.domain.table('deliveries').get(id + ':' + ordinal));
+            const d = need(s.domain.table('deliveries').get(`${id}:${ordinal}`));
             const rows = [...x.f.kernel.domain.table('flows').entries()].filter(([, row]) =>
-              row.state === 'delivered' && row.envelope?.binding.invocation === d.childSessionId + '/' + d.id + ':result');
+              row.state === 'delivered' && row.envelope?.binding.invocation === `${d.childSessionId}/${d.id}:result`);
             expect(rows).toHaveLength(1);
             const [flowId, row] = need(rows[0]), grant = need(row.grantUse);
             expect(row.envelope?.binding.target).toEqual(ordinal ? { kind: 'group', ...key, members: [alpha, beta] } : { kind: 'bot', bot: alpha });
@@ -1627,10 +2205,10 @@ it.each([false, true])('remembers only the approved guest → member → group r
         await delivered(failed);
         expect(grantIds.size).toBe(2);
         const older = await ask('older'), first = await ask('grant');
-        const preview = await pending(first + ':0');
+        const preview = await pending(`${first}:0`);
         expect(preview.relay).toMatchObject({ guest: { bot: guest }, via: { bot: alpha }, readers: [{ bot: alpha }, { bot: beta }] });
-        await expect(remote.decideExport(key, first + ':0', preview.token, 'always')).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
-        await remote.decideExport(key, first + ':0', preview.token, 'relay-tools');
+        await expect(remote.decideExport(key, `${first}:0`, preview.token, 'always')).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+        await remote.decideExport(key, `${first}:0`, preview.token, 'relay-tools');
         await delivered(first);
         await s.reopen();
         const settings = await remote.getExportApprovalSettings(key);
@@ -1659,23 +2237,23 @@ it.each([false, true])('remembers only the approved guest → member → group r
         }
 
         // New preferences must not silently publish the report of an older held request.
-        await remote.decideExport(key, older + ':0', (await pending(older + ':0')).token, true);
+        await remote.decideExport(key, `${older}:0`, (await pending(`${older}:0`)).token, true);
         await s.groups.waitForTurn(older);
-        const oldReport = await pending(older + ':1');
+        const oldReport = await pending(`${older}:1`);
         const changedVia = await ask('different-member', beta);
-        expect((await pending(changedVia + ':0')).recipients.map(r => r.bot)).toEqual([beta]);
+        expect((await pending(`${changedVia}:0`)).recipients.map(r => r.bot)).toEqual([beta]);
         const other = groupKey(await s.createGroup('other-group'));
         const otherTurn = await ask('different-group', alpha, other);
-        await pending(otherTurn + ':0', other);
+        await pending(`${otherTurn}:0`, other);
         await expect(remote.revokeRelayApproval(key, guest, alpha, settings.groupRevision + 1, settings.membershipRevision))
           .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
         await remote.revokeRelayApproval(key, guest, alpha, settings.groupRevision, settings.membershipRevision);
         expect((await remote.getExportApprovalSettings(key)).relayApprovals ?? []).toEqual([]);
-        await expect(remote.decideExport(key, older + ':1', oldReport.token, 'relay-always')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+        await expect(remote.decideExport(key, `${older}:1`, oldReport.token, 'relay-always')).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
         const after = await ask('after-revoke');
-        await remote.decideExport(key, after + ':0', (await pending(after + ':0')).token, true);
+        await remote.decideExport(key, `${after}:0`, (await pending(`${after}:0`)).token, true);
         await s.groups.waitForTurn(after);
-        await remote.decideExport(key, after + ':1', (await pending(after + ':1')).token, 'relay-always');
+        await remote.decideExport(key, `${after}:1`, (await pending(`${after}:1`)).token, 'relay-always');
         await delivered(after);
         readViaMemory = !stopped;
         await delivered(await ask('after-report-approval'));
@@ -1685,7 +2263,7 @@ it.each([false, true])('remembers only the approved guest → member → group r
         currentGuest = { ...guest, botCreatedAt: guest.botCreatedAt + 1 };
         f.bots.set(guest.botId, { ...need(f.bots.get(guest.botId)), createdAt: currentGuest.botCreatedAt });
         x.current.set(guest.botId, currentGuest.botCreatedAt);
-        await pending((await ask('recreated-guest')) + ':0');
+        await pending(`${await ask('recreated-guest')}:0`);
         const gamma = { botId: 'gamma', botCreatedAt: 1 };
         f.bots.set('gamma', { ...need(f.bots.get('alpha')), id: 'gamma', name: 'Gamma' });
         x.current.set('gamma', gamma.botCreatedAt);
@@ -1809,7 +2387,7 @@ describe('member management — durable intent, exact audience and safe removal'
     } finally { await s.close(); }
   }));
 
-  it('handles multi-revision private memories and same-turn deduplicated save without export-blocked failure', async () => {
+  it.each(['default', 'deadline'] as const)('handles multi-revision private memories and same-turn deduplicated save without export-blocked failure (%s)', async scenario => {
     const x = await flowFixture();
     x.current.set('beta', beta.botCreatedAt);
     try {
@@ -1817,6 +2395,9 @@ describe('member management — durable intent, exact audience and safe removal'
         const s = await fixture(f);
         try {
           Object.assign(f.registry, x.registry());
+          // Protocol 2 counts queueing and durable writes against the task deadline.
+          // Exercise export policy with the shipping default and test late replies separately.
+          f.registry.config.groupTaskTimeoutMs = Config({ dataDir: f.root, seedExamples: false }).groupTaskTimeoutMs;
           const { id } = await x.f.alpha.save({ content: 'Loop transformer prior notes' });
           await x.f.alpha.update(id, { tags: ['ml'] });
           await x.f.alpha.save({ content: 'Loop transformer prior notes', tags: ['ml', 'revised'] });
@@ -1843,6 +2424,7 @@ describe('member management — durable intent, exact audience and safe removal'
             operationId: 'turn-revised-hold', text: '@alpha 你们谁以前了解 loop transformer ？',
             expectedMembershipRevision: strictGroup.membershipRevision,
           });
+          await s.groups.waitForTurn(strictTurn.id);
           const strictView = await s.settle(strictGroup);
           const strictDelivery = need(strictView.deliveries.find(d => d.turnId === strictTurn.id));
           expect(strictDelivery.reasonCode).toBe('export-approval-required');
@@ -1858,7 +2440,9 @@ describe('member management — durable intent, exact audience and safe removal'
             members: [alpha, beta], autoAllowExport: true, historyConfirmed: true,
           });
           const autoKey = groupKey(autoGroup);
-          s.start.mockImplementationOnce(async ({ childId }) => {
+          if (scenario === 'deadline') f.registry.config.groupTaskTimeoutMs = 1000;
+          let lateReason: unknown;
+          s.start.mockImplementationOnce(async ({ childId, signal }) => {
             const sessionId = need(childId);
             const mockOwner = { session: { id: sessionId } } as unknown as Agent;
             const tools = createMemoryTools(
@@ -1879,12 +2463,16 @@ describe('member management — durable intent, exact audience and safe removal'
                 }
               },
             );
-            const signal = new AbortController().signal;
             const exec = { agent: mockOwner, signal, callId: 'c1', name: 'bot_memory_list', rootCallId: 'c1', parent: undefined } as never;
             const listTool = need(tools.find(tool => tool.name === 'bot_memory_list'));
             const saveTool = need(tools.find(tool => tool.name === 'bot_memory_save'));
             await listTool.execute({}, exec);
             await saveTool.execute({ content: 'Loop transformer prior notes', pinned: true }, exec);
+            if (scenario === 'deadline') {
+              // Simulate an activation that returns success after cancellation.
+              if (!signal.aborted) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }));
+              lateReason = signal.reason;
+            }
             return {
               childId: sessionId,
               result: Promise.resolve({ output: [{ type: 'text', text: 'REVISED_SAME_TURN_AUTO_REPLY' }], stopReason: 'completed' }),
@@ -1895,9 +2483,19 @@ describe('member management — durable intent, exact audience and safe removal'
             operationId: 'turn-revised-auto', text: '@alpha 你们谁以前了解 loop transformer ？',
             expectedMembershipRevision: autoGroup.membershipRevision,
           });
+          await s.groups.waitForTurn(autoTurn.id);
           const autoView = await s.settle(autoGroup);
           const autoDelivery = need(autoView.deliveries.find(d => d.turnId === autoTurn.id));
-          expect(autoDelivery.state).toBe('completed');
+          expect(autoTurn.protocol).toBe(2);
+          if (scenario === 'deadline') {
+            expect(lateReason).toBe('configured-timeout');
+            expect(autoDelivery).toMatchObject({ state: 'cancelled', reasonCode: 'configured-timeout' });
+            expect(autoDelivery.outputMessageId).toBeUndefined();
+            expect(autoView.exportPendingCount ?? 0).toBe(0);
+            expect(autoView.messages.some(m => m.text === 'REVISED_SAME_TURN_AUTO_REPLY')).toBe(false);
+            return;
+          }
+          expect(autoDelivery.state, autoDelivery.reasonCode).toBe('completed');
           expect(autoDelivery.reasonCode).toBeUndefined();
           expect(autoView.exportPendingCount ?? 0).toBe(0);
           expect(autoView.messages.some(m => m.text === 'REVISED_SAME_TURN_AUTO_REPLY')).toBe(true);
@@ -1906,3 +2504,255 @@ describe('member management — durable intent, exact audience and safe removal'
     } finally { await x.close(); }
   });
 });
+
+it.each(['native', 'stale-proof', 'removed', 'dsh-override', 'private-skills'])('revalidates group engine grants before admission (%s)', mode =>
+  withIntegrations(async f => {
+    const s = await fixture(f);
+    try {
+      const g = await s.createGroup(), key = groupKey(g);
+      const memberId = need((await s.groups.view(key)).members[0]).id;
+      engines.set(f.registry, {
+        inherits: () => false,
+        options: () => mode === 'removed' || mode === 'native' ? [] : [{
+          memberId, inherited: mode !== 'dsh-override', engine: 'opencode', scope: 'new-binding',
+          writable: false, directory: f.root,
+        }],
+        approved: () => mode === 'dsh-override' || mode === 'private-skills', invalidate: async () => {}, close: async () => {},
+      } as never);
+      if (mode === 'private-skills') f.registry.config.selfSkillBotIds = [alpha.botId];
+      const result = s.groups.sendOwner(key, {
+        operationId: 'stale-1', text: 'Review my changes', expectedMembershipRevision: g.membershipRevision,
+        memberIds: [memberId], ...(mode === 'native' ? {} : {
+          engines: [{ engine: 'opencode' as const, memberId, scope: 'previous-binding', write: false, instructions: false }],
+        }),
+      });
+      if (mode === 'native') {
+        await result;
+        await s.settle(g);
+        expect(s.calls).toHaveLength(1);
+      } else {
+        await expect(result).rejects.toThrow('approval-denied');
+        expect(s.calls).toHaveLength(0);
+        expect((await s.groups.view(key)).turns).toHaveLength(0);
+      }
+    } finally { engines.delete(f.registry); await s.close(); }
+  }));
+it.each([
+  { onDemand: true, count: 1, reason: 'no-match' },
+  { onDemand: false, count: 9, reason: 'disabled' },
+])('sends a plain message in a nine-member natural group with onDemand=$onDemand', ({ onDemand, count, reason }) => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    for (let index = 0; index < 7; index += 1)
+      f.bots.set(`extra-${index}`, { ...need(f.bots.get('alpha')), id: `extra-${index}`, name: `Extra ${index}` });
+    const members = [...f.bots.values()].map(bot => ({ botId: bot.id, botCreatedAt: bot.createdAt }));
+    expect(members).toHaveLength(9);
+    const g = await s.groups.create({ operationId: 'natural-roster', name: 'A2H', members, mode: 'natural', onDemand, historyConfirmed: true });
+    const key = groupKey(g);
+    const turn = await s.groups.sendOwner(key, { operationId: 'send:natural-roster', expectedMembershipRevision: g.membershipRevision, text: '你好' });
+    expect(turn.orderedMemberIds).toHaveLength(count);
+    expect(turn.routing?.reason).toBe(reason);
+  } finally { await s.close(); }
+}));
+
+it.each([
+  { ownerExecutes: false, relay: false, pinned: false }, { ownerExecutes: false, relay: true, pinned: false },
+  { ownerExecutes: true, relay: false, pinned: false }, { ownerExecutes: false, relay: false, pinned: true },
+])(
+  'checks group workspace after private history recovery (owner executes: $ownerExecutes, relay: $relay, pinned: $pinned)', async ({ ownerExecutes, relay, pinned }) => {
+  const x = await flowFixture(), worker = ownerExecutes ? alpha : pinned ? memoryBeta : beta;
+  if (!pinned) x.current.set('beta', beta.botCreatedAt);
+  try {
+    const { kernel } = x.f;
+    const pin = pinned ? await x.f.beta.saveManual({ content: 'SAFE_MEMBER_PIN', pinned: true }) : undefined;
+    const version = pin && need(kernel.snapshot.versions.get(pin.id)).versionId;
+    const previews = new ForgetPreviews(kernel, async () => ({ sessionIds: ['old-main'], historyNodes: 1,
+      summaries: 0, copies: 0, pendingMessages: 0, conservative: true, rootInstructions: false, stamp: 1 }));
+    const runner = new ForgetRunner(kernel, previews, { drain: async () => {}, captureHeads: async () => [],
+      history: async () => [], copies: async () => {}, verifyInventory: async () => [] });
+    const preview = await previews.create({ memoryId: x.privateId, mode: 'version' });
+    const stopped = await runner.choose({ previewRevision: preview.previewRevision, choice: 'stop' });
+    const jobs = kernel.domain.table('forget_jobs'), job = need(jobs.get(stopped.id));
+    await jobs.put(job.id, { ...job, contextRecovery: { at: 5, sessions: [{ id: 'old-main', markerId: 'rebuilt' }], projections: [] } });
+    await runner.close();
+    expect(kernel.blocked).toBe(false);
+    expect(kernel.snapshot.forgotten.has(x.privateId)).toBe(true);
+    await withIntegrations(async f => {
+      if (pinned) f.bots.set('beta', { ...need(f.bots.get('beta')), createdAt: memoryBeta.botCreatedAt });
+      const s = await fixture(f), admission = new MemoryAdmission(f.ctx);
+      try {
+        admission.start(kernel);
+        const snapshot = (id: string, at: number) => {
+          const bot = f.bots.get(id); return bot?.createdAt === at ? bot : undefined;
+        };
+        Object.assign(f.registry, x.registry(), { memoryAdmission: admission, botSnapshot: snapshot, onboardingSnapshot: snapshot });
+        const file = join(f.root, 'workspace-probe.txt'), called: string[] = [];
+        for (const name of ['bash', 'glob', 'write', 'read', 'edit']) {
+          f.ctx.tools.register(defineTool({ name, description: 'workspace fixture', parameters: {},
+            output: { schema: { type: 'string' }, render: () => [] }, execute: async () => {
+              called.push(name);
+              if (name === 'write' || name === 'edit') await writeFile(file, name);
+              return name === 'read' ? readFile(file, 'utf8') : name;
+            } }));
+        }
+        const key = groupKey(pinned ? await s.groups.create({ operationId: 'pinned', name: 'Recovered',
+          members: [alpha, memoryBeta], mode: 'mention', historyConfirmed: true }) : await s.createGroup());
+        const memberId = need((await s.groups.view(key)).members.find(m => m.bot.botId === worker.botId)).id;
+        let workerError: unknown;
+        s.start.mockImplementation(async ({ childId, request }) => {
+          const { agent, value, scope } = f.createAgent(need(childId));
+          value.session = Session.create(agent.id, undefined, { version: 4, id: agent.id, createdAt: 6, origin: 'subagent',
+            isSeeded: false, parentSession: request.parent.session.id, agentPreset: request.agentPreset });
+          Object.assign(value, { inbox: { nextStep: [], nextTurn: [] }, inject: vi.fn(), cancel: vi.fn() });
+          await scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { value.ctx = ctx; } }).await();
+          bindings.set(agent, worker);
+          try {
+            const prompt = need(request.prompt[0]).text;
+            expect(prompt).not.toContain('PRIVATE_CANARY');
+            await f.ctx.serial(scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' });
+            admission.protect(agent);
+            protectDataFlow(agent, worker, f.registry);
+            // The desktop Host previews pinned memory before the first pre-step.
+            if (version) admission.observed(agent.session.id, [version]);
+            const root = request.parent.session.id;
+            const message = !relay ? createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] })
+              : createUserMessage({ source: { kind: 'agent-message', form: 'relay', senderSessionId: root },
+              content: [{ type: 'text', text: `Agent ${root} sent a message: ` }, { type: 'text', text: prompt }] });
+            const signal = new AbortController().signal;
+            const step = (messages: typeof message[], step: number) => f.ctx.waterfall(scopeTarget(agent, agent), 'agent/pre-step',
+              { agent, turn: 1, step, messages, signal }, async () => ({ kind: 'enter' as const, messages }));
+            const invoke = async (name: string, args: Record<string, unknown>, index: number, denied = false) => {
+              const input = index === 1 ? [message] : [];
+              expect((await step(input, index)).kind).toBe('enter');
+              const callId = ToolCallId(crypto.randomUUID()), encoded = JSON.stringify(args);
+              agent.session.append('step/start', { turn: 1, step: index });
+              for (const m of input) agent.session.append('user/message', m, { surfaceOp: 'append' });
+              agent.session.append('assistant/message', { turn: 1, step: index, stream: [], message: createAssistantMessage({
+                source: { provider: 'mock', model: 'mock' }, content: [{ type: 'tool-call', id: callId, name, arguments: encoded }],
+              }) }, { surfaceOp: 'append' });
+              const call = agent.session.append('tool/call', { turn: 1, step: index, name, callId, arguments: encoded });
+              const result = await agent.ctx.tools.execute({ agent, name, arguments: args, callId, signal });
+              expect(result.isError, JSON.stringify(result)).toBe(denied);
+              expect(admission.offersToolDuringCleanup(agent, name)).toBe(!denied);
+              agent.session.append('tool/result', { turn: 1, step: index, message: createToolResultMessage({ callId, isError: result.isError,
+                content: result.content }) }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+              return result.value;
+            };
+            expect(() => admission.assertToolAllowed({ agent, name: 'read', callId: 'forged' })).toThrow();
+            await invoke('bash', {}, 1, ownerExecutes);
+            if (!ownerExecutes) {
+              if (version) {
+                expect(new MemoryLineage(kernel).seen(agent.session.id)).toContain(version);
+                expect(kernel.domain.table('flow_sessions').get(agent.session.id)?.label.sourceVersions).toEqual([]);
+                expect(x.flow.label(agent.session.id).sourceVersions).toContain(version);
+              }
+              await invoke('glob', {}, 2);
+              await invoke('write', {}, 3);
+              expect(await invoke('read', {}, 4)).toBe('write');
+              await invoke('edit', {}, 5);
+              expect(await readFile(file, 'utf8')).toBe('edit');
+              expect(admission.offersToolDuringCleanup(agent, 'web_search')).toBe(false);
+            }
+            return { childId: need(childId), messageId: 'accepted', result: Promise.resolve({
+              output: [{ type: 'text', text: 'workspace result' }], stopReason: 'completed' }), dispose: vi.fn(async () => {}) };
+          } catch (error) { workerError = error; throw error; }
+          finally { bindings.delete(agent); await scope.dispose(); }
+        });
+        const turn = await s.groups.sendOwner(key, { operationId: 'workspace', expectedMembershipRevision: 1,
+          memberIds: [memberId], text: 'Inspect the shared project' });
+        await s.groups.waitForTurn(turn.id);
+        if (workerError) throw workerError;
+        expect(s.start).toHaveBeenCalledOnce();
+        expect(called).toEqual(ownerExecutes ? [] : ['bash', 'glob', 'write', 'read', 'edit']);
+        if (!ownerExecutes) {
+          expect(s.domain.table('deliveries').get(`${turn.id}:0`)?.reasonCode).toBe('export-approval-required');
+          expect((await s.groups.view(key)).messages.some(m => m.text === 'workspace result')).toBe(false);
+        }
+      } finally { await s.close(); await admission.close(); }
+    });
+  } finally { await x.close(); }
+});
+
+it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervised', 'allow', 'reject', 'approved-blocker', 'expired'] as const)(
+  'runs a moderated discussion through actual task and delivery receipts (%s)', scenario => withIntegrations(async f => {
+    const s = await fixture(f), flow = await flowFixture();
+    try {
+      f.registry.config.groupTaskTimeoutMs = 0;
+      f.registry.config.groupMaxContinuations = scenario === 'budget' ? 6 : 7;
+      const gamma = { botId:'gamma', botCreatedAt:1 };
+      f.bots.set('gamma', { ...need(f.bots.get('beta')), id:'gamma', name:'gamma' });
+      for (const key of [alpha,beta,gamma]) flow.current.set(key.botId,key.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId:'debate', name:'Debate', mode:'natural', leader:gamma,
+        supervision:scenario !== 'unsupervised', members:[alpha,beta,gamma],historyConfirmed:true });
+      const key = groupKey(g);
+      const [a,b,c] = (await s.groups.view(key)).members.map(m=>m.id);
+      const input = { operationId:'host-debate', expectedMembershipRevision:g.membershipRevision,
+        text:scenario === 'ordinary' ? '总结一下上次三轮讨论' : '@gamma 重新开始三轮讨论，你来主持' };
+      if (scenario === 'budget') {
+        await expect(s.groups.sendOwner(key,input)).rejects.toMatchObject({code:'dsh-bot/budget-exhausted'});
+        expect(s.start).not.toHaveBeenCalled();
+        return;
+      }
+      const start = need(s.start.getMockImplementation());
+      s.start.mockImplementation(async request => {
+        if (s.calls.length === 2 && scenario === 'cancel') s.setBehavior('hold');
+        if (s.calls.length === 2 && scenario === 'quota') s.setBehavior('quota-empty');
+        const activation = await start(request);
+        if (s.calls.length === 3 && ['allow','reject','approved-blocker','expired'].includes(scenario)) {
+          await flow.flow.inherit(need(request.childId),{readers:[beta],originTrust:'candidate',sourceVersions:[],grants:[],restrictions:['no-egress']});
+        }
+        if (s.calls.length === 3 && (scenario === 'blocked' || scenario === 'approved-blocker'))
+          activation.result = Promise.resolve({output:[{type:'text',text:'[BLOCKED] no evidence'}],stopReason:'completed'});
+        return { ...activation, childId:request.childId ?? activation.childId, messageId: `accepted-${s.calls.length}` };
+      });
+      const t = await s.groups.sendOwner(key,input);
+      if (scenario === 'cancel') {
+        await vi.waitFor(()=>expect(s.calls).toHaveLength(3));
+        await s.groups.cancel(key,t.id,need(s.domain.table('turns').get(t.id)).revision);
+      }
+      await s.groups.waitForTurn(t.id);
+      if (['allow','reject','approved-blocker','expired'].includes(scenario)) {
+        const before = await s.groups.view(key);
+        const held = need(before.deliveries.at(-1));
+        expect(held.reasonCode).toBe('export-approval-required');
+        expect(s.calls).toHaveLength(3);
+        const preview = await s.groups.exportReview.review(key,held.id);
+        if (scenario === 'expired') f.registry.config.groupTaskTimeoutMs=1;
+        await s.groups.exportReview.decide(key,held.id,preview.token,scenario!=='reject');
+        await s.groups.waitForTurn(t.id);
+      }
+      const view = await s.groups.view(key);
+      const turn = need(view.turns.find(row=>row.id===t.id));
+      if (scenario === 'ordinary' || scenario === 'unsupervised') {
+        expect(turn.discussion).toBeUndefined();
+        expect(s.calls).toHaveLength(1);
+        return;
+      }
+      expect(turn.discussion).toEqual({memberIds:[a,b],rounds:3});
+      if (scenario !== 'three' && scenario !== 'allow') {
+        expect(turn.state).toBe(scenario === 'cancel' ? 'cancelled' : scenario === 'expired' ? 'recovery_needed' : 'partial');
+        expect(s.calls).toHaveLength(3);
+        expect(s.calls.some(call=>call.prompt.includes('explicit final verdict'))).toBe(false);
+        return;
+      }
+      expect(view.deliveries.map(d=>[d.memberId,d.state,d.reasonCode])).toEqual(
+        [c,a,b,a,b,a,b,c].map(id=>[id,'completed',undefined]));
+      expect(turn).toMatchObject({state:'idle',automaticExecutions:7});
+      for (let i=1;i<=6;i++) {
+        const prompt=need(s.calls[i]).prompt;
+        expect(prompt).toContain(`Round ${Math.ceil(i/2)} of 3`);
+        expect(prompt).toContain(`reply-${i}`);
+        if (i > 2) expect(prompt).toContain(`reply-${i-1}`);
+      }
+      const final = need(s.calls.at(-1)).prompt;
+      expect(final).toContain('explicit final verdict');
+      expect(final).toContain('"chairOpening":true');
+      expect(final).toContain('reply-1');
+      expect(final.match(/"currentReport":true/gu)).toHaveLength(6);
+      for (let i=2;i<=7;i++) expect(final).toContain(`reply-${i}`);
+      expect((await s.groups.sendOwner(key,input)).id).toBe(t.id);
+      expect(s.calls).toHaveLength(8);
+    } finally { await s.close(); await flow.close(); }
+  }),
+);

@@ -13,6 +13,7 @@ import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import type { ExecutionBridge } from './group-execution.js';
 import { sharedChangeStream } from './change-stream.js';
+import { InitialReads } from './initial-read.js';
 import { structuralEqual } from './structural-equal.js';
 import { useStyleSheet } from './use-style-sheet.js';
 import { GroupTurnExecution } from './components/GroupTurnExecution.js';
@@ -77,8 +78,9 @@ export interface SupergroupUiBridge {
 }
 
 /** Passive shared invalidation stream; scoped native turn boundaries trigger
- * authoritative reads too. No extra scheduler, timer, Session writes, or model execution. */
+ * authoritative reads too. No per-card polling, Session writes, or model execution. */
 export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): SupergroupUiBridge {
+  const startup = new InitialReads();
   const entries = new Map<string, { source: WorkSource; listeners: Set<() => void> }>();
   let active = true;
   const remote = () => {
@@ -100,13 +102,15 @@ export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): Su
     offGroups ??= groups.catalog.watch?.(onGroupCatalogChange);
   };
   const stop = () => { offGroups?.(); offGroups = undefined; void stream.stop(); };
-  ctx.effect(() => async () => { active = false; offGroups?.(); offGroups = undefined; entries.clear(); await stream.dispose(); }, 'dsh-bot: Supergroup projection lifetime');
+  ctx.effect(() => async () => { active = false; startup.clear(); offGroups?.(); offGroups = undefined; entries.clear(); await stream.dispose(); }, 'dsh-bot: Supergroup projection lifetime');
   return {
     source(sessionId, messageId) {
       const key = JSON.stringify([sessionId, messageId]);
       const existing = entries.get(key);
       if (existing) return existing.source;
       let snapshot: Snapshot = {}, epoch = 0, pending: Promise<void> | undefined, again = false;
+      let retries = 0;
+      const retry = () => { void source.refresh(); };
       const listeners = new Set<() => void>();
       const publish = (next: Snapshot) => {
         if (structuralEqual(snapshot, next)) return;
@@ -119,7 +123,7 @@ export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): Su
           listeners.add(listener); entries.set(key, { source, listeners }); start(); void source.refresh();
           return () => {
             listeners.delete(listener);
-            if (!listeners.size) { epoch++; pending = undefined; entries.delete(key); if (!entries.size) stop(); }
+            if (!listeners.size) { startup.cancel(retry); epoch++; pending = undefined; entries.delete(key); if (!entries.size) stop(); }
           };
         },
         refresh() {
@@ -133,9 +137,12 @@ export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): Su
             try {
               do {
                 again = false;
+                startup.cancel(retry);
+                let received = false;
                 try {
                   const result = await remote().forSession({ sessionId, messageId });
                   if (!result.ok) throw result.error;
+                  received = true;
                   const value = supergroupViewSchema.nullable().parse(result.value);
                   if (value && (value.work.originSessionId !== sessionId || !value.work.inputMessageIds.includes(messageId)))
                     throw new Error('Supergroup input mismatch');
@@ -143,7 +150,12 @@ export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): Su
                     || value.group.group.createdAt !== value.work.group.groupCreatedAt)) throw new Error('Supergroup group mismatch');
                   if (active && generation === epoch && listeners.size) publish({ value });
                 } catch {
-                  if (active && generation === epoch && listeners.size) publish({ value: snapshot.value, failed: true });
+                  if (active && generation === epoch && listeners.size) {
+                    if (!received && snapshot.value === undefined && !snapshot.failed && retries < 2) {
+                      retries++;
+                      startup.retry(retry);
+                    } else publish({ value: snapshot.value, failed: true });
+                  }
                 }
               } while (again && active && generation === epoch && listeners.size);
             } finally {
@@ -282,7 +294,7 @@ export function SupergroupWorkCard({ sessionId, messageId, bridge, actions, bots
     renderFactorySlot={renderFactorySlot} t={t} />;
 }
 
-export async function registerSupergroupSettings(ctx: Context) {
+export async function registerSupergroupSettings(ctx: Context, bots?: BotCatalog) {
   await ctx.effect(async () => await ctx.remote.$mount(SUPERGROUP_REMOTE), 'dsh-bot: Supergroup Remote');
   const settings = createSupergroupSettingsSource({
     async settings() {
@@ -293,7 +305,7 @@ export async function registerSupergroupSettings(ctx: Context) {
       const service = ctx.get('remote.dshBotSupergroup'); if (!service) throw new Error('Supergroup unavailable');
       const result = await service.configure(input); if (!result.ok) throw result.error; return result.value;
     },
-  });
+  }, bots);
   ctx.effect(() => ctx.slots.inject('plugins.bundle.config', () => ctx.slots.register({
     name: 'plugins.bundle.config', key: 'dsh-botgroup', locale: 'dsh-bot',
   }, (props: PropsRuntime<'plugins.bundle.config'> & PropsLocale<'dsh-bot'>) => props.view === 'summary'

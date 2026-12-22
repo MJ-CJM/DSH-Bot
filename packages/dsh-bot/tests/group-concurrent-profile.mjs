@@ -85,6 +85,46 @@ export function apply(ctx, config) {
       const aRows = mr.filter(d => d.memberId === members[0].id && d.childSessionId);
       ok('idle resume keeps one durable child per task member', aRows.length === 2 && aRows[0].childSessionId === aRows[1].childSessionId);
       ok('each activation has distinct public run attribution', aRows.every(d => d.nativeRunId && d.childMessageId) && new Set(aRows.map(d => d.nativeRunId)).size === 2);
+      // Two requests from A, plus one from C, all use the same active B worker.
+      // A single output must wake each requesting member once, even after it is idle.
+      mark('joined-return-once');
+      const pendingSenders = new Map();
+      const receiver = members[1].id;
+      const senders = [members[0].id, members[2].id];
+      const currentRows = async () => {
+        const view = await groups.view(key);
+        const turn = view.turns.find(t => t.operationId === 'JOINED_RETURN');
+        return view.deliveries.filter(d => d.turnId === turn?.id);
+      };
+      adapter.behavior = async call => {
+        const owner = await wait(async () => (await currentRows()).find(d => d.childSessionId === call.sessionId && d.state === 'running'));
+        if (owner.memberId === receiver) {
+          await wait(async () => {
+            const rows = await currentRows();
+            return rows.filter(d => d.joinedDeliveryId === owner.id && d.reasonCode === 'inbox-accepted').length === 2 &&
+              senders.every(id => rows.some(d => d.memberId === id && d.state === 'completed'));
+          });
+          return { text: 'One combined response' };
+        }
+        const n = pendingSenders.get(owner.memberId) ?? 0;
+        if (n < (owner.memberId === senders[0] ? 2 : 1)) {
+          if (owner.memberId !== senders[0] || n > 0)
+            await wait(async () => (await currentRows()).some(d => d.memberId === receiver && d.state === 'running'));
+          pendingSenders.set(owner.memberId, n + 1);
+          return { tool: { action: 'send', to: receiver, text: `Verify ${owner.memberId}-${n}`, requestReply: true } };
+        }
+        return { text: 'Done' };
+      };
+      const joinedTurn = await send('JOINED_RETURN', senders);
+      const joinedResult = await settled(joinedTurn.id);
+      const joinedRows = await currentRows();
+      const outputs = joinedRows.filter(d => d.memberId === receiver && d.outputMessageId);
+      const returns = joinedRows.filter(d => d.id.startsWith('group-return:'));
+      await writeFile(resolve(config.outputDir, 'joined-returns.json'), JSON.stringify({ joinedResult, joinedRows }, null, 2));
+      ok('all three requests are preserved', joinedRows.filter(d => d.returnMemberId).length === 3);
+      ok('one completed response triggers exactly one return for each distinct sender',
+        joinedResult.state === 'idle' && outputs.length === 1 && returns.length === 2 &&
+        senders.every(id => returns.some(d => d.memberId === id && d.state === 'completed' && d.triggerMessageId === outputs[0].outputMessageId)));
       mark('busy-inbox'); const busyStart = adapter.calls.length; let sent = false;
       adapter.behavior = async call => {
         const isA = call.input.includes('Target: \\"parallel-0\\"') || call.input.includes('Target: "parallel-0"');

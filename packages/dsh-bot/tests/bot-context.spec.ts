@@ -89,10 +89,10 @@ async function fixture() {
   let sequence = 0;
   const agent = (parent?: object, cwd = '/fixture/dsh-bot/bots') => {
     const modelState: { header?: { config: ModelSelection }; pending: ModelSelection | null } = { pending: null };
-    const session = { id: SessionId(`fixture-session-${++sequence}`), header: { cwd }, requestHeader: () => modelState.header };
+    const session = { id: SessionId(`fixture-session-${++sequence}`), header: { cwd }, snapshotEvents: () => [], requestHeader: () => modelState.header };
     modelStates.set(session, modelState);
     const payload = { id: `fixture-${++sequence}`, ctx, session };
-    const subject = payload as Agent;
+    const subject = payload as unknown as Agent;
     let parentBinding = parent ? bindScopeParent(subject, parent) : undefined;
     const scope = createScope(owner, subject);
     payload.ctx = scope.ctx;
@@ -124,6 +124,60 @@ async function withFixture(run: (value: Awaited<ReturnType<typeof fixture>>) => 
 }
 
 describe('Bot preset context using the published scope and tool services', () => {
+  it('gives literal format guidance only for a human request in the live main conversation', () => withFixture(async f => {
+    const preset = await f.preset('alpha'), main = f.agent(preset.key);
+    let live = true;
+    Object.assign(f.ctx.dshBots, { mainSessions: { isBoundLiveMain: () => live } });
+    const agent = main.subject;
+    const claim = (kind: string, text: string) => {
+      const message = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
+      f.ctx.emit(scopeTarget(agent, agent), 'agent/inbox/claimed', {
+        agent, turn: 1, message: { ...message, source: { kind } as typeof message.source },
+      });
+    };
+    await main.announce();
+    const guidance = async () => (await main.scope.ctx.systemPrompt.assemble({ scope: main.subject, agent: main.subject }))
+      .contexts.find(context => context.name === 'dsh-bot:reply-format')?.text ?? '';
+    expect(await guidance()).toBe('');
+    claim('user', '回答格式为 Ref-X，后面另写答案。');
+    expect(agent.session.snapshotEvents()).toEqual([]);
+    const hint = await guidance();
+    expect(hint).toContain('literal prefix');
+    expect(hint).toContain('placeholder');
+    expect(hint).not.toContain('Ref-X');
+    claim('user', '回答格式为 Ref-X 加结果。');
+    const appended = await guidance();
+    expect(appended).toContain(hint);
+    expect(appended).toContain('标签共 5 个字符');
+    expect(appended).toContain('最后一个字符是「X」');
+    expect(appended).not.toContain('Ref-X');
+    claim('user', '前缀是「m.2-aB」加上答案。');
+    expect(await guidance()).toContain('标签共 6 个字符，最后一个字符是「B」');
+    claim('user', '格式为 Ref-X 加结果，X 是需要替换的占位符');
+    expect(await guidance()).toBe(hint);
+    claim('user', '格式为 {{unsafe}} 加结果');
+    expect(await guidance()).toBe(hint);
+    claim('time-context', 'time');
+    expect(await guidance()).toBe(hint);
+    live = false;
+    expect(await guidance()).toBe('');
+    live = true;
+    claim('internal', 'format');
+    expect(await guidance()).toBe('');
+    claim('user', 'Use the prefix id-R');
+    expect(await guidance()).toBe(hint);
+    claim('user', 'hello');
+    expect(await guidance()).toBe('');
+    claim('user', '前缀 XY');
+    expect(await guidance()).toBe(hint);
+    f.ctx.emit(scopeTarget(agent, agent), 'agent/status', { agent, status: 'idle' });
+    expect(await guidance()).toBe('');
+    claim('user', '格式 A');
+    expect(await guidance()).toBe(hint);
+    await preset.plugin.dispose();
+    expect(await guidance()).toBe('');
+  }));
+
   it('shadows native parent-report instructions only on reserved group callers and releases the override on unload', () => withFixture(async f => {
     const { ctx } = f;
     const native = 'When you finish, use send_message to send a self-contained result.';
@@ -195,25 +249,32 @@ describe('Bot preset context using the published scope and tool services', () =>
   }));
   it('adds concise English private home and workspace guidance per Agent even when memory is disabled', async () => withFixture(async ({ ctx, preset, agent, ensureHome }) => {
     const alpha = await preset('alpha');
-    const first = agent(alpha.key);
+    const first = agent(alpha.key, '/fixture/dsh-bot/bots/alpha/home');
     const second = agent(alpha.key, '/fixture/user-workspace');
+    const legacy = agent(alpha.key, '/fixture/dsh-bot/bots');
     await first.announce();
     await second.announce();
+    await legacy.announce();
     const text = async (subject: Agent) => (await ctx.systemPrompt.assemble({ scope: subject, agent: subject })).sections
       .find((section) => section.name === 'dsh-bot:home')?.text;
     for (const subject of [first.subject, second.subject]) {
       const guidance = await text(subject);
       expect(guidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home".');
-      expect(guidance).toContain('Bots share the root "/fixture/dsh-bot/bots" without isolation');
+      expect(guidance).toContain('Other Bots’ private directories are separate.');
+      expect(guidance).not.toContain('without isolation');
       expect(guidance).toContain('File access follows native permissions and approval');
       expect(guidance).not.toMatch(/\p{Script=Han}/u);
     }
+    const legacyGuidance = await text(legacy.subject);
+    expect(legacyGuidance).toContain('Your private working directory is "/fixture/dsh-bot/bots/alpha/home".');
+    expect(legacyGuidance).toContain('This legacy session uses the shared root "/fixture/dsh-bot/bots" without isolation');
     // The native directory service projects the effective cwd on every request.
     // A Bot's persistent prompt must not pin the session's original directory.
     expect(await text(second.subject)).toContain('native current working directory');
     expect(await text(second.subject)).not.toContain('/fixture/user-workspace');
-    expect(ensureHome).toHaveBeenCalledTimes(2);
+    expect(ensureHome).toHaveBeenCalledTimes(3);
     await first.scope.dispose();
+    await legacy.scope.dispose();
     expect(await text(first.subject)).toBeUndefined();
     expect(await text(second.subject)).toContain('/fixture/dsh-bot/bots/alpha/home');
     await alpha.plugin.dispose();

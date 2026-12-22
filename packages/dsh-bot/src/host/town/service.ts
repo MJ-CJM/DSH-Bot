@@ -17,6 +17,7 @@ import {
 } from '../../shared/schema.js';
 import { hasCredential } from '../../shared/secrets.js';
 import { findBuiltInTownBot, findBuiltInTownGroup } from '../../shared/town-catalog.js';
+import { townLeaderRole } from '../../shared/town-leader.js';
 import type { TownMethods } from '../../shared/town-contract.js';
 import {
   fillTownTemplate,
@@ -394,6 +395,10 @@ export class TownService implements TownMethods {
           }
         }
 
+        // memberKeys follows the template, even when the caller reorders slots
+        // or picks a different existing Bot for the coordinator.
+        const leaderRole = townLeaderRole(card);
+        const leader = memberKeys[card.roles.findIndex(role => role.id === leaderRole)];
         const group = await this.groups.create({
           operationId: input.operationId,
           name: (input.groupName ?? card.name[input.language]).slice(0, BOT_NAME_MAX_CHARS).trim() || card.name[input.language],
@@ -401,6 +406,7 @@ export class TownService implements TownMethods {
           memberRoles,
           mode: card.mode,
           onDemand: card.onDemand,
+          ...(leader ? { leader, supervision: true } : {}),
           historyConfirmed: true,
           autoAllowExport: input.autoAllowExport ?? true,
           ...(input.cwd ? { cwd: input.cwd } : {}),

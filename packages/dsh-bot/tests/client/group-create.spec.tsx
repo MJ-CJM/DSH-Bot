@@ -77,7 +77,11 @@ it('chooses the group workspace from native Workspaces or the Host picker; the d
     expect(group.querySelector('input')).toBeNull();
     await click(button(group, en.ui['groups.workspaceChoose']));
     const rows = [...group.querySelectorAll('[role="menu"] [role="menuitem"]')].map(row => row.textContent);
-    expect(rows).toEqual([en.ui['groups.workspaceUseDefault'], '/work/alpha', '/work/beta', en.ui['groups.workspaceOtherFolder']]);
+    expect(rows).toEqual([en.ui['groups.workspaceUseDefault'], '/work/alpha', '/work/beta', en.ui['groups.workspaceOtherFolder'], en.ui['groups.workspaceType']]);
+    await click(button(group, en.ui['groups.workspaceType']));
+    await fill(group.querySelector('input') as HTMLInputElement, '/manual/project');
+    expect(group.querySelector('[data-path-label]')?.textContent).toBe('/manual/project');
+    await click(button(group, en.ui['groups.workspaceChoose']));
     await click(button(group, '/work/beta'));
     expect(group.querySelector('[data-path-label]')?.textContent).toBe('/work/beta');
     await click(button(group, en.ui['groups.workspaceChoose'])); await click(button(group, en.ui['groups.workspaceOtherFolder']));
@@ -114,4 +118,27 @@ it('keeps a typed path without a Host picker and reports a failed picker', async
     await vi.waitFor(() => expect(group.querySelector('[role="alert"]')?.textContent).toBe(en.ui['groups.workspacePickFailed']));
     expect(group.textContent).toContain(en.ui['groups.workspaceDefault']);
   } finally { await failing.close(); }
+});
+
+it('filters managed internal Bot and Group workspaces from the existing-workspaces dropdown', async () => {
+  const f = await mountCreate({
+    workspaces: [
+      { path: '/Users/me/.dsh/dsh-bot/bots', title: 'Bots' },
+      { path: '/Users/me/.dsh/dsh-bot/bots/alpha/home', title: 'Alpha' },
+      { path: '/Users/me/.dsh/dsh-bot/groups/team-1234567890ab', title: 'Team' },
+      { path: '/work/real-project', title: 'real-project' },
+    ],
+    onPickDirectory: vi.fn(async () => null),
+  });
+  try {
+    const group = f.form.querySelector('fieldset[data-group-workspace]') as HTMLElement;
+    await click(button(group, en.ui['groups.workspaceChoose']));
+    const rows = [...group.querySelectorAll('[role="menu"] [role="menuitem"]')].map(row => row.textContent);
+    expect(rows).toEqual([
+      en.ui['groups.workspaceUseDefault'],
+      '/work/real-project',
+      en.ui['groups.workspaceOtherFolder'],
+      en.ui['groups.workspaceType'],
+    ]);
+  } finally { await f.close(); }
 });

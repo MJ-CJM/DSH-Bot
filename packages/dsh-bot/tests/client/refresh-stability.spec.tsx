@@ -5,6 +5,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BotsPageInjected } from '../../src/client/pages/BotsPage.js';
+import { DEFAULT_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS } from '../../src/client/polling-scheduler.js';
 import { readBotsLayout } from '../../scripts/screenshot-support.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
@@ -23,6 +24,128 @@ async function mount(language: 'en' | 'zh' = 'en') {
 }
 
 describe('background refresh across mounted Bot surfaces', () => {
+  it('waits for Host startup before the first group list, even with the Bot directory online', async () => {
+    vi.useFakeTimers();
+    try {
+      const app = await mountClient([bot()], 'zh', remote => {
+        remote.automation.status.mockResolvedValueOnce({ ok: true, value: { state: 'starting' } });
+      });
+      cleanups.push(app.dispose);
+      expect(app.remote.groups.list).not.toHaveBeenCalled();
+      expect(app.container.textContent).toContain(zh.ui['workReview.quiet']);
+      expect(app.container.textContent).not.toContain(zh.ui['groups.disconnected']);
+      expect(app.container.textContent).not.toContain(zh.ui['workReview.queue']);
+      expect(app.container.querySelector('[data-work-pending-count]')).toBeNull();
+      await act(async () => vi.advanceTimersByTimeAsync(MIN_POLL_INTERVAL_MS));
+      expect(app.remote.groups.list).toHaveBeenCalledTimes(1);
+      expect(app.container.textContent).not.toContain(zh.ui['workReview.quiet']);
+      expect(app.remote.groups.send).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('does not strand the group directory if the optional startup probe stops responding', async () => {
+    vi.useFakeTimers();
+    try {
+      const app = await mountClient([bot()], 'en', remote => {
+        remote.automation.status.mockImplementation(() => new Promise(() => {}));
+        remote.groups.list.mockResolvedValue({ ok: false, error: new RemoteError('dsh-bot/approval-denied', 'denied', {}) });
+      }, { pollIntervalMs: DEFAULT_POLL_INTERVAL_MS * 2 });
+      cleanups.push(app.dispose);
+      expect(app.remote.groups.list).not.toHaveBeenCalled();
+      await act(async () => vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS));
+      expect(app.remote.groups.list).toHaveBeenCalledTimes(1);
+      expect(app.container.textContent).toContain(en.ui['groups.disconnected']);
+      expect(app.remote.groups.send).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('releases a pending startup check on unmount without issuing a late group read', async () => {
+    vi.useFakeTimers();
+    try {
+      const app = await mountClient([bot()], 'en', remote => {
+        remote.automation.status.mockResolvedValue({ ok: true, value: { state: 'starting' } });
+      });
+      await app.dispose();
+      await vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS * 2);
+      expect(app.remote.automation.status).toHaveBeenCalledTimes(1);
+      expect(app.remote.groups.list).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('recovers one failed initial group read on the Bots page without replaying a write', async () => {
+    const app = await mountClient([bot()], 'zh', remote => {
+      remote.groups.list.mockRejectedValueOnce(new Error('Remote not registered'));
+    });
+    cleanups.push(app.dispose);
+    expect(app.remote.groups.list).toHaveBeenCalledTimes(2);
+    expect(app.container.textContent).not.toContain(zh.ui['groups.disconnected']);
+    expect(app.container.textContent).not.toContain(zh.ui['workReview.queue']);
+    // The shared mock has no dispatch summary. Its independent error must
+    // remain visible until that source actually answers, even after recovery.
+    expect(app.container.textContent).toContain(zh.ui['workReview.dispatch']);
+    expect(app.container.querySelector('[data-work-pending-count]')).toBeNull();
+    const service = requireValue(app.ctx.get('remote.dshBot.capabilities'));
+    const read = vi.spyOn(service, 'request').mockResolvedValue({
+      ok: true, value: { kind: 'dispatchSummary', coverage: 'ready', revision: 'a'.repeat(64), rows: [], total: 0, pending: 0 },
+    });
+    await click(button(requireValue(app.container.querySelector<HTMLElement>('[data-bot-work-list]')), zh.ui['actions.retry']));
+    expect(read).toHaveBeenCalledWith({ action: 'dispatchSummary' });
+    expect(app.remote.groups.list).toHaveBeenCalledTimes(2);
+    expect(app.container.textContent).not.toContain(zh.ui['workReview.partial']);
+    expect(app.container.querySelector('[data-work-pending-count]')?.getAttribute('data-work-pending-count')).toBe('0');
+    expect(app.remote.groups.send).not.toHaveBeenCalled();
+    expect(app.remote.groups.create).not.toHaveBeenCalled();
+  });
+
+  it('preserves withdrawal evidence when both cold group reads lose their gateway definition', async () => {
+    const app = await mountClient([bot()], 'en', remote => {
+      remote.groups.list.mockImplementation(async () => ({
+        ok: false, error: new RemoteError('gateway/definition-unavailable', 'withdrawn', { endpoint: 'dshBot.groups/list' }),
+      }));
+    });
+    cleanups.push(app.dispose);
+    expect(app.remote.groups.list).toHaveBeenCalledTimes(2);
+    expect(app.container.querySelector('[data-restart-required]')).not.toBeNull();
+    expect(app.container.textContent).not.toContain(en.ui['groups.disconnected']);
+    expect(app.remote.groups.send).not.toHaveBeenCalled();
+  });
+
+  it('waits for a cold gateway service read without offering retry or an empty count', async () => {
+    let release!: () => void;
+    const ready = new Promise<void>(resolve => { release = resolve; });
+    const app = await mountClient([bot()], 'en', remote => {
+      remote.groups.list.mockResolvedValueOnce({
+        ok: false, error: new RemoteError('gateway/service-unavailable', 'starting', { endpoint: 'dshBot.groups/list' }),
+      }).mockImplementationOnce(async () => { await ready; return { ok: true, value: [] }; });
+    });
+    cleanups.push(app.dispose);
+    expect(app.remote.groups.list).toHaveBeenCalledTimes(2);
+    expect(app.container.textContent).toContain(en.ui['workReview.quiet']);
+    expect(app.container.textContent).not.toContain(en.ui['groups.disconnected']);
+    expect(app.container.textContent).not.toContain(en.ui['workReview.queue']);
+    expect(app.container.querySelector('[data-work-pending-count]')).toBeNull();
+    await act(async () => release());
+    expect(app.container.textContent).not.toContain(en.ui['workReview.quiet']);
+    expect(app.remote.groups.list).toHaveBeenCalledTimes(2);
+    expect(app.remote.groups.send).not.toHaveBeenCalled();
+  });
+
+  it('leaves repeated startup failures actionable and skips automatic recovery for denied reads', async () => {
+    for (const [code, attempts] of [['dsh-bot/unavailable', 2], ['dsh-bot/approval-denied', 1]] as const) {
+      const app = await mountClient([bot()], 'en', remote => {
+        remote.groups.list.mockImplementation(async () => ({ ok: false, error: new RemoteError(code, 'failed', {}) }));
+      });
+      cleanups.push(app.dispose);
+      expect(app.remote.groups.list).toHaveBeenCalledTimes(attempts);
+      expect(app.container.textContent).toContain(en.ui['groups.disconnected']);
+      expect(app.container.querySelector('[data-work-pending-count]')).toBeNull();
+      app.remote.groups.list.mockResolvedValueOnce({ ok: true, value: [] });
+      await click(button(requireValue(app.container.querySelector<HTMLElement>('[data-bot-work-list]')), en.ui['actions.retry']));
+      expect(app.remote.groups.list).toHaveBeenCalledTimes(attempts + 1);
+      expect(app.container.textContent).not.toContain(en.ui['groups.disconnected']);
+    }
+  });
+
   it.each(['en', 'zh'] as const)('waits for the independent initial native session list, then retains history nodes/attributes on equal refresh (%s)', async (language) => {
     const copy = language === 'zh' ? zh.ui : en.ui;
     const sessions = ['old', 'new'].map((id, index) => ({ id, title: `Conversation ${id}`, running: false,

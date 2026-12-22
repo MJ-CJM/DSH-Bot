@@ -74,6 +74,15 @@ describe('capability panel explicit skill actions', () => {
     } finally { confirmation.mockRestore(); }
   });
 
+  it('keeps the old conversation accessible until its external task has stopped or been checked', async () => {
+    const f = await mount('zh');
+    f.freshConversation.mockRejectedValueOnce({ code: 'dsh-bot/busy' });
+    await f.click('capabilities.freshConversation');
+    await f.confirmModal('fresh');
+    expect(f.element.querySelector('[role="alert"]')?.textContent).toBe(f.t('capabilities.freshBusy'));
+    expect(f.openConversation).not.toHaveBeenCalled();
+  });
+
   it.each(['switch', 'unmount'] as const)('does not navigate on a late recovery receipt after %s', async scope => {
     const f = await mount('en');
     let settle!: (sessionId: string) => void;

@@ -140,12 +140,14 @@ describe('B4 production cleanup admission and provenance', () => {
         inheritedEventCount: agent.session.inheritedEventCount, read: async () => ({ events: structuredClone(agent.session.snapshotEvents()) }),
         close: async () => {} }) } as unknown as Context['sessionPersistence']);
       f.ctx.provide('dshBotReferenceMemory', { forgetCleanup: async () => {}, forgetInventory: async () => ({ count: 0 }) } as unknown as Context['dshBotReferenceMemory']);
-      const service = new MemoryForgetting(f.ctx, { memoryKernel: v.kernel, memoryAdmission: admission, config: { presetIdPrefix: 'bot-' },
+      const cleanBotFileReferences = vi.fn(async () => {});
+      const service = new MemoryForgetting(f.ctx, { cleanBotFileReferences, memoryKernel: v.kernel, memoryAdmission: admission, config: { presetIdPrefix: 'bot-' },
         directorySnapshot: () => [] } as unknown as DshBotRegistry);
       vi.spyOn(service, 'roots').mockResolvedValue({ root: v.root, files: [] });
       const preview = await service.previews.create({ memoryId: memory.id, mode: 'version' });
       const status = await service.choose({ previewRevision: preview.previewRevision, choice: 'clean' });
       expect(status.strong).toBe(!contaminated);
+      if (!contaminated) expect(cleanBotFileReferences).toHaveBeenCalledExactlyOnceWith(preview.targets);
       expect(status.reasons.includes('system-head')).toBe(contaminated);
       expect(restore).toHaveBeenCalledTimes(contaminated ? 1 : 2);
       expect(release).toHaveBeenCalledTimes(restore.mock.calls.length);

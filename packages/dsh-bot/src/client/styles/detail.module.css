@@ -1,6 +1,5 @@
 .page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
 .page > * { min-width: 0; }
-.page > button { justify-self: start; }
 .header { display: flex; gap: 16px; align-items: flex-start; min-width: 0; }
 .identity { flex: 1; min-width: 0; }
 .identity h1 { margin: 0; font-size: 24px; overflow-wrap: anywhere; }
@@ -27,3 +26,104 @@
 .groupItemName { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .groupItemRole { flex: none; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 12px; }
 @media (max-width: 760px) { .header { flex-wrap: wrap; } .actions { flex-basis: 100%; } .page { gap: 12px; } }
+
+/* Preserve the native window controls' strip, including after a deep scroll. */
+.returnBar {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 3;
+  display: flex;
+  padding: 14px 0 10px;
+  background: var(--dsw-alias-bg-base);
+  -webkit-app-region: no-drag;
+}
+:global([data-platform="darwin"]) .returnBar, .returnBar[data-mac] { padding-top: 54px; }
+.returnButton, .refreshSkills {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-base);
+  color: var(--dsw-alias-label-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+}
+.returnButton:hover, .refreshSkills:hover, .skillList button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.returnButton:focus-visible, .skills :is(button,pre):focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+.returnButton:disabled, .refreshSkills:disabled { opacity: .55; cursor: default; }
+.skills {
+  min-width: 0;
+  margin: 4px 0 8px;
+  padding: 16px 18px;
+  border-radius: 14px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  container-type: inline-size;
+  font-size: 13px;
+}
+.skillHeader, .skillHeader h2, .skillCaption { display: flex; align-items: center; gap: 10px; }
+.skillHeader, .skillCaption { justify-content: space-between; }
+.skillHeader h2 { margin: 0; font-size: 16px; }
+.skillList span, .skillCaption span { font-size: 12px; color: var(--dsw-alias-label-secondary); line-height: 1.5; }
+.skillHeader h2 span {
+  padding: 2px 8px;
+  border-radius: 1em;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+  background: var(--dsw-alias-bg-layer-2);
+}
+.refreshSkills { width: 32px; padding: 4px; border-color: transparent; color: var(--dsw-alias-label-secondary); }
+.skills p { color: var(--dsw-alias-label-secondary); line-height: 1.6; margin: 6px 0; }
+.skills [role=alert] { color: var(--dsw-alias-state-error-primary); }
+.skillGrid { display: grid; grid-template-columns: minmax(0, 34%) minmax(0, 1fr); margin-top: 10px; gap: 16px; }
+.skillList { display: flex; flex-direction: column; gap: 4px; overflow: auto; max-height: 320px; }
+.skillList button {
+  flex: none;
+  display: grid;
+  text-align: start;
+  gap: 4px;
+  border: 1px solid transparent;
+  border-radius: 9px;
+  padding: 10px 12px;
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  font: inherit;
+}
+.skillList button[aria-pressed=true] {
+  background: var(--dsw-alias-bg-layer-2);
+  border-color: var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-state-business-primary);
+}
+.skillCaption { overflow-wrap: anywhere; flex-wrap: wrap; }
+.skillPreview {
+  min-width: 0;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+}
+.skillPreview p:only-child { display: grid; height: 100%; margin: 0; place-items: center; }
+.skillPreview pre {
+  white-space: pre-wrap;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  max-height: 250px;
+  margin: 12px 0 0;
+  font: inherit;
+  line-height: 1.65;
+}
+@container (max-width: 550px) {
+  .skillGrid { grid-template-columns: minmax(0,1fr); gap: 10px; }
+  .skillList { max-height: 180px; }
+}

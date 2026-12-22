@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, test, vi } from 'vitest';
@@ -21,7 +22,7 @@ async function fixture(language: 'en' | 'zh' = 'en', pending = false) {
   await act(async () => root.render(pending ? <PendingTaskSupport actions={actions} open={open} t={t} /> : <TaskSupportPanel workId="work" actions={actions} t={t} />));
   const fill = async (target: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, value: string) => {
     const proto = target instanceof HTMLSelectElement ? HTMLSelectElement.prototype : target instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
-    await act(async () => { Object.getOwnPropertyDescriptor(proto, 'value')!.set!.call(target, value); target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true })); });
+    await act(async () => { required(Object.getOwnPropertyDescriptor(proto, 'value')?.set).call(target, value); target.dispatchEvent(new Event(target instanceof HTMLSelectElement ? 'change' : 'input', { bubbles: true })); });
   };
   const renderWork = async (workId: string) => { await act(async () => root.render(<TaskSupportPanel workId={workId} actions={actions} t={t} />)); };
   return { actions, element, t, open, fill, renderWork, invalidate: () => { for (const listener of listeners) listener(); }, close: async () => { await act(async () => root.unmount()); element.remove(); } };
@@ -31,7 +32,7 @@ test.each(['en', 'zh'] as const)('%s pending aggregation opens original conversa
   const f = await fixture(language, true);
   try {
     expect(f.element.textContent).toContain(f.t('taskSupport.readReceipt'));
-    const target = [...f.element.querySelectorAll('button')].find(row => row.textContent?.includes(f.t('taskSupport.openOrigin')))!;
+    const target = required([...f.element.querySelectorAll('button')].find(row => row.textContent?.includes(f.t('taskSupport.openOrigin'))));
     await click(target); expect(f.open).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ originSessionId: 'origin', workId: 'work' }));
     expect(f.actions.resume).not.toHaveBeenCalled();
   } finally { await f.close(); }
@@ -43,7 +44,7 @@ test('selected original input uses original question and one continue action wit
     expect(f.element.textContent).toContain('Alice, Bob');
     expect(f.element.querySelector('[data-task-support-advanced]')?.hasAttribute('open')).toBe(false);
     expect(f.element.querySelector('[data-task-support-technical]')?.hasAttribute('open')).toBe(false);
-    await f.fill(f.element.querySelector('select')!, 'input:input');
+    await f.fill(required(f.element.querySelector('select')), 'input:input');
     await click(button(f.element, f.t('taskSupport.continueOriginal')));
     expect(f.actions.add).toHaveBeenCalledWith(expect.objectContaining({ workId: 'work', expectedRevision: 2, question: 'Exact original request', source: { kind: 'input-text', messageId: 'input', version: 'a'.repeat(64) } }));
     expect(f.actions.resume).toHaveBeenCalledWith(expect.objectContaining({ workId: 'work', expectedRevision: 2, text: f.t('taskSupport.continueOriginal'), blockerIds: ['blocker'] }));
@@ -55,7 +56,7 @@ test('unknown add response retains exact operation and only resumes after reconc
   const f = await fixture();
   try {
     f.actions.add.mockRejectedValueOnce(new Error('lost response'));
-    await f.fill(f.element.querySelector('select')!, 'ci:ci');
+    await f.fill(required(f.element.querySelector('select')), 'ci:ci');
     await click(button(f.element, f.t('taskSupport.continueOriginal')));
     expect(f.actions.resume).not.toHaveBeenCalled();
     expect(f.element.querySelector('select')?.matches(':disabled')).toBe(true);
@@ -69,11 +70,11 @@ test.each(['dsh-bot/invalid', 'dsh-bot/conflict', 'dsh-bot/approval-denied', 'ds
   const f = await fixture();
   try {
     f.actions.add.mockRejectedValueOnce({ code });
-    await f.fill(f.element.querySelector('select')!, 'ci:ci');
+    await f.fill(required(f.element.querySelector('select')), 'ci:ci');
     await click(button(f.element, f.t('taskSupport.continueOriginal')));
     expect(f.element.querySelector('select')?.matches(':disabled')).toBe(false);
     expect(f.element.querySelector('[data-task-reconcile]')).toBeNull();
-    await f.fill(f.element.querySelector('select')!, 'input:input');
+    await f.fill(required(f.element.querySelector('select')), 'input:input');
     await click(button(f.element, f.t('taskSupport.continueOriginal')));
     expect(f.actions.add.mock.calls[1]?.[0].source.kind).toBe('input-text');
     expect(f.actions.resume).toHaveBeenCalledTimes(1);
@@ -84,7 +85,7 @@ test('unknown resume response retains the exact operation without readmission of
   const f = await fixture();
   try {
     f.actions.resume.mockRejectedValueOnce(new Error('lost native result'));
-    await f.fill(f.element.querySelector('select')!, 'ci:ci');
+    await f.fill(required(f.element.querySelector('select')), 'ci:ci');
     await click(button(f.element, f.t('taskSupport.continueOriginal')));
     await click(button(f.element, f.t('taskSupport.reconcile')));
     expect(f.actions.add).toHaveBeenCalledTimes(1);
@@ -93,7 +94,7 @@ test('unknown resume response retains the exact operation without readmission of
 });
 
 async function selectFile(element: HTMLElement, name: string, text: Promise<string>) {
-  const upload = element.querySelector('input[type=file]')!, selected = new File(['data'], name, { type: 'text/plain' });
+  const upload = required(element.querySelector('input[type=file]')), selected = new File(['data'], name, { type: 'text/plain' });
   Object.defineProperty(selected, 'text', { value: () => text });
   Object.defineProperty(upload, 'files', { configurable: true, value: [selected] });
   await act(async () => upload.dispatchEvent(new Event('change', { bubbles: true })));
@@ -101,7 +102,7 @@ async function selectFile(element: HTMLElement, name: string, text: Promise<stri
 test('file B wins even when earlier file A finishes reading last', async () => {
   const f = await fixture(); let finishA!: (text: string) => void;
   try {
-    await f.fill(f.element.querySelector('select')!, 'file');
+    await f.fill(required(f.element.querySelector('select')), 'file');
     await selectFile(f.element, 'A.md', new Promise(resolve => { finishA = resolve; }));
     await selectFile(f.element, 'B.md', Promise.resolve('Selected B body'));
     await act(async () => finishA('Stale A body'));
@@ -113,7 +114,7 @@ test('file B wins even when earlier file A finishes reading last', async () => {
 test('work switch discards old draft, pending closure and late file reads', async () => {
   const f = await fixture(); let finishA!: (text: string) => void;
   try {
-    await f.fill(f.element.querySelector('select')!, 'file');
+    await f.fill(required(f.element.querySelector('select')), 'file');
     await selectFile(f.element, 'old-work.md', new Promise(resolve => { finishA = resolve; }));
     f.actions.view.mockResolvedValueOnce(snapshot('other-work'));
     await f.renderWork('other-work');
@@ -162,7 +163,7 @@ test('switching work while material admission is in flight never continues the o
   const f = await fixture(); let finishAdd!: (value: TaskSupport) => void;
   try {
     f.actions.add.mockReturnValueOnce(new Promise(resolve => { finishAdd = resolve; }));
-    await f.fill(f.element.querySelector('select')!, 'ci:ci');
+    await f.fill(required(f.element.querySelector('select')), 'ci:ci');
     await click(button(f.element, f.t('taskSupport.continueOriginal')));
     f.actions.view.mockResolvedValueOnce(snapshot('new-work'));
     await f.renderWork('new-work');

@@ -1,3 +1,4 @@
+import { recordReview } from './task-records.js';
 import { relayPreview, rememberRelay, usesPrivateActivity } from './relay-approval.js';
 import { permitGroupEnvelope, type GroupPermit } from './cleanup-admission.js';
 import { assertRelayMember, releaseRelayAnswer } from './relay-answer.js';
@@ -14,17 +15,25 @@ import type { GroupState } from './state.js';
 import type { GroupRoots } from './roots.js';
 import { readCompletedChild } from './recall-sessions.js';
 import { ExportAuthorizationRequired } from '../data-flow/egress.js';
-import { sameBot, sameGroupReaders } from './model.js';
+import { sameBot, sameGroupReaders, textOf } from './model.js';
+import { discussionComplete } from '../../shared/discussion-progress.js';
+import { reportsBlocker, supervised } from './supervision.js';
 
 /** Final replies are already outside the native turn. Owner review authorizes only
  * this stored copy; it does not alter native approval policy or memory readers. */
 export class GroupExportReview {
-  constructor(private state: GroupState, private roots: GroupRoots, private resumeRelay: (t: GroupTurn) => void) {}
+  constructor(private state: GroupState, private roots: GroupRoots, private resumeRelay: (t: GroupTurn) => void,
+    private resumeLeader?: (t: GroupTurn) => Promise<boolean>) {}
   private async settle(turnId: string) {
     const t = need(this.state.table('turns').get(turnId));
     if (['accepted', 'running', 'cancelled', 'paused'].includes(t.state)) return;
+    if (t.discussion && t.state === 'recovery_needed') return;
+    if ((t.leaderMemberId || t.mentionHandoff) && t.state === 'partial' && await this.resumeLeader?.(t)) {
+      this.resumeRelay(t);
+      return;
+    }
     const rows = this.state.deliveries(turnId);
-    const failed = rows.some(d => d.state === 'failed' &&
+    const failed = (t.discussion && !discussionComplete(t,rows)) || rows.some(d => d.reasonCode === 'handoff-blocked' || d.state === 'failed' &&
       !(d.reasonCode === 'export-rejected' && d.stopReason === 'completed'));
     await this.state.putTurn({ ...t, state: rows.some(d => d.state === 'unknown') ? 'recovery_needed' :
       failed ? 'partial' : t.protocol === 2 ? 'idle' : 'completed' });
@@ -134,6 +143,7 @@ export class GroupExportReview {
       try { await flow.rejectReview(d.exportFlowId); }
       catch { throw new OperationError('recovery-needed'); }
       await this.state.putDelivery({ ...d, reasonCode: 'export-rejected', exportFlowId: undefined });
+      await recordReview(this.state,key,turn.id,d.id,false);
       await this.settleAfterDecision(turn.id);
       return true;
     });
@@ -174,6 +184,7 @@ export class GroupExportReview {
       if (!allow) {
         await p.flow.rejectReview(need(p.d.exportFlowId));
         await this.state.putDelivery({ ...p.d, reasonCode: 'export-rejected', exportFlowId: undefined });
+        await recordReview(this.state,key,p.t.id,p.d.id,false);
         await this.settleAfterDecision(p.t.id);
         return true;
       }
@@ -249,11 +260,15 @@ export class GroupExportReview {
         });
       }
       try {
+        const body = textOf(p.message.content);
+        const blocked = supervised(this.state,p.t) && (p.t.discussion || p.d.automatic && p.d.memberId !== p.t.leaderMemberId) &&
+          (reportsBlocker(body) || p.t.discussion && !body.trim());
         await this.state.putDelivery({ ...p.d, state: p.d.stopReason === 'completed' ? 'completed' : 'failed',
-          reasonCode: undefined, exportFlowId: undefined, outputMessageId: p.message.id, outputSeq });
+          reasonCode: blocked ? 'member-reported-blocker' : undefined, exportFlowId: undefined, outputMessageId: p.message.id, outputSeq });
       } catch {
         throw new OperationError('group-export-sent-receipt-failed');
       }
+      await recordReview(this.state,key,p.t.id,p.d.id,true);
       try {
         if (saveRelay) await rememberRelay(this.state, p.g, p.t, p.d, allow === 'relay-tools');
         if (allow === 'always') {

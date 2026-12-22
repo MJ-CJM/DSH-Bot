@@ -1,3 +1,4 @@
+import { required } from '../fixtures/required.js';
 import { expect, it, vi } from 'vitest';
 import { Context } from '@deepseek-ai/cordis';
 import { otherBotConversation, registerBotMainGuard, unavailableBotMain } from '../../src/client/bot-main-guard.js';
@@ -13,7 +14,7 @@ it('pauses only a persisted Bot main with missing identity and leaves native app
   expect(check('held-main')).toEqual({ botId: 'alpha-bot' });
   expect(check('unrelated-main', 'standard')).toBeNull();
   expect(check('held-main', 'standard', { kind: 'approval' } as never)).toBeNull();
-  entry.status!.mainSessionState = 'ready';
+  required(entry.status).mainSessionState = 'ready';
   expect(check('held-main', 'bot-alpha-bot')).toBeNull();
   expect(check('held-main', 'standard')).toEqual({ botId: 'alpha-bot' });
 });

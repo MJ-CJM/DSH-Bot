@@ -1,3 +1,4 @@
+import { engineName } from '../../shared/external-dispatch.js';
 import { SessionSeq, type SessionEvent } from '@deepseek-ai/dsh-session';
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -53,9 +54,12 @@ export function registerGroupUsage(state: GroupState, agent: Agent, binding: Wor
       if (row.childSessionId && !seen) sessions.set(row.childSessionId, row);
     }
     if (!readable(input) || !readable(referenced) || !rows.length ||
-      rows.some((row, i) => row.state !== 'completed' || !row.childSessionId || !outputs[i] || !readable(outputs[i]!))) return ui['teamUsage.unavailable'];
+      rows.some(row => row.state !== 'completed' || !row.childSessionId) ||
+      outputs.some(e => !e || !readable(e))) return ui['teamUsage.unavailable'];
     const unique = [...sessions.values()];
-    const parts = await Promise.all(unique.map(row => childUsage(state.ctx, row.childSessionId, group.rootSessionId)));
+    const parts = await Promise.all(unique.map(row => row.codex
+      ? { tokens: row.codexUsage?.totalTokens ?? 0, measured: row.codexUsage ? 1 : 0, unknown: row.codexUsage ? 0 : 1 }
+      : childUsage(state.ctx, row.childSessionId, group.rootSessionId)));
     assertGroupAudience(state, group);
     if (!binding.isActive?.() || !readable(input) || !readable(referenced) || outputs.some(e => !e || !readable(e)))
       return ui['teamUsage.unavailable'];
@@ -63,10 +67,10 @@ export function registerGroupUsage(state: GroupState, agent: Agent, binding: Wor
     const unknown = parts.reduce((n, p) => n + (p?.unknown ?? 0), 0);
     const language = ui === zh.ui ? 'zh' : 'en';
     const name = (row: (typeof rows)[number]) => state.registry.botSnapshot(row.bot.botId, row.bot.botCreatedAt)?.name ?? row.bot.botId;
-    return usageMarkdown([ui['teamUsage.total'] + ' ' + (measured ? usageNumber(parts.reduce((n, p) => n + (p?.tokens ?? 0), 0)) : ui['teamUsage.unknown']) + ' tokens',
-      ...unique.map((row, i) => name(row) + ' · ' + (parts[i]?.measured ? usageNumber(parts[i].tokens) : ui['teamUsage.unknown'])),
-      ui['teamUsage.measured'] + ' ' + measured + '/' + (measured + unknown),
-      ...(parts.some(p => !p || !p.measured && !p.unknown) ? [ui['teamUsage.partial']] : []), ui['teamUsage.fees'],
+    return usageMarkdown([`${ui['teamUsage.total']} ${measured ? usageNumber(parts.reduce((n, p) => n + (p?.tokens ?? 0), 0)) : ui['teamUsage.unknown']} tokens`,
+      ...unique.map((row, i) => `${name(row)} · ${parts[i]?.measured ? usageNumber(parts[i].tokens) : ui['teamUsage.unknown']} · ${row.codex ? engineName(row.codex) : 'DSH'}`),
+      `${ui['teamUsage.measured']} ${measured}/${measured + unknown}`,
+      ...(unknown || parts.some(p => !p || !p.measured && !p.unknown) ? [ui['teamUsage.partial']] : []), ui['teamUsage.fees'],
       `${ui['teamUsage.time']} ${usageTime(Date.now(), language)}`, `${ui['teamUsage.taskId']} ${targetId}`].join('\n'));
   };
   agent.ctx.effect(() => agent.ctx.on('llm/stream', async function* (options, next) {

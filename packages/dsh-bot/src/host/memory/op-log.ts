@@ -6,6 +6,7 @@ import { independentPrivateCleanups } from './cleanup-scope.js';
 import { metaSchema, opSchema, type MemoryOp } from '../../shared/memory-ops.js';
 import { payloadSchema, type MemoryPayload, type MemoryVersion } from '../../shared/memory-v2.js';
 import type { MemoryDomain } from './domain-v2.js';
+import type { Session } from '@deepseek-ai/dsh-session';
 import type { ForgetJob } from '../../shared/memory-forget.js';
 import { applyOp, emptyProjection, rebuild, persistProjection, type Projection } from './projection.js';
 
@@ -54,8 +55,46 @@ export class MemoryKernel {
   get epoch(): number { return this.state.epoch; }
   get seq(): number { return this.state.seq; }
   get blocked(): boolean {
-    return this.frozen || this.stopped || [...this.domain.table('barriers').entries()].some(([, b]) => b.state !== 'verified') ||
-      [...this.domain.table('forget_jobs').entries()].some(([, job]) => job.phase !== 'verified');
+    const jobs = this.domain.table('forget_jobs');
+    return this.frozen || this.stopped ||
+      [...this.domain.table('barriers').entries()].some(([id, b]) => b.state !== 'verified' && !this.contextRecovery(jobs.get(id))) ||
+      [...jobs.entries()].some(([, job]) => job.phase !== 'verified' && !this.contextRecovery(job));
+  }
+  private contextRecovery(job: ForgetJob | undefined) {
+    const recovery = job?.contextRecovery;
+    if (!job || !recovery || job.phase !== 'stopped' || job.choice !== 'stop' || job.epoch > this.epoch ||
+      !recovery.at || !recovery.sessions.length) return;
+    const op = this.domain.table('ops').get(job.id), barrier = this.domain.table('barriers').get(job.id);
+    if (op?.kind !== 'forget' || op.forgetEpoch !== job.epoch || barrier?.epoch !== job.epoch ||
+      !isDeepStrictEqual(op.subjectIds, job.targets)) return;
+    const ids = [...recovery.sessions.map(row => row.id), ...recovery.projections], known = new Set(ids);
+    if (known.size !== ids.length || ids.length !== job.sessionIds.length || job.sessionIds.some(id => !known.has(id))) return;
+    if (recovery.projections.some(id => this.domain.table('flow_sessions').get(id)?.sessionId !== id)) return;
+    return recovery;
+  }
+  get contextsRecovered(): boolean {
+    return [...this.domain.table('forget_jobs').entries()].some(([, job]) => this.contextRecovery(job));
+  }
+  /** Only new, unseeded children after every retained stop may use the recovered group path. */
+  isFreshAfterRecovery(session: Session): boolean {
+    if (session.header.isSeeded !== false || session.header.origin !== 'subagent' || this.blocked) return false;
+    const jobs = [...this.domain.table('forget_jobs').entries()];
+    return jobs.length > 0 && jobs.every(([, job]) => {
+      const recovery = this.contextRecovery(job);
+      return !!recovery && session.header.createdAt > recovery.at && !job.sessionIds.includes(session.id);
+    });
+  }
+  assertSessionContext(session: Session): void {
+    for (const [, job] of this.domain.table('forget_jobs').entries()) {
+      const recovery = this.contextRecovery(job);
+      if (!recovery) continue;
+      const marker = recovery.sessions.find(row => row.id === session.id);
+      if (!marker && !session.header.isSeeded && session.header.createdAt > recovery.at) continue;
+      if (marker && session.snapshotEvents().some(event => event.type === 'user/message' &&
+        event.data.id === marker.markerId && event.data.source.kind === 'dsh-bot-memory-forget' &&
+        event.data.source.summary === 'Legacy context rebuilt')) continue;
+      throw new Error('Legacy memory context has not been rebuilt');
+    }
   }
   assertReadable(): void {
     if (this.frozen || this.stopped) throw new Error('Memory unavailable: reconciliation required');

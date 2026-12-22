@@ -151,12 +151,10 @@ function TaskSupportForm({ workId, actions, integrations, bot, refresh, openSess
         setFile(undefined); setSelected('');
         active = { ...active, stage: 'resume' }; keep(active);
       }
-      if (!active.resume) {
-        active = { ...active, resume: { workId, expectedRevision: current.revision, operationId: crypto.randomUUID(),
-          text: text.trim() || t('taskSupport.continueOriginal'), blockerIds: current.blockers.filter(row => ['waiting', 'ready'].includes(row.state)).map(row => row.id) } };
-        keep(active);
-      }
-      accept(await actions.resume(active.resume!));
+      const resume = active.resume ?? { workId, expectedRevision: current.revision, operationId: crypto.randomUUID(),
+        text: text.trim() || t('taskSupport.continueOriginal'), blockerIds: current.blockers.filter(row => ['waiting', 'ready'].includes(row.state)).map(row => row.id) };
+      if (!active.resume) keep({ ...active, resume });
+      accept(await actions.resume(resume));
       if (!alive.current) return;
       keep(undefined); setQuestion(''); setText(''); await refresh?.();
     } catch (error) {

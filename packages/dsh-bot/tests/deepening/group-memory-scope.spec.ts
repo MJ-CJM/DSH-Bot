@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import { need } from '../../src/host/common/operations.js';
 import { independentPrivateCleanups } from '../../src/host/memory/cleanup-scope.js';
-import { independentGroupReads, verifyGroupReads } from '../../src/host/memory/group-reads.js';
+import { independentGroupReads, recoveredMemberReads, verifyGroupReads } from '../../src/host/memory/group-reads.js';
 import { BotMemoryService } from '../../src/host/memory/service.js';
 import { MemoryLineage } from '../../src/host/data-flow/lineage.js';
 import { alpha, flowFixture } from './managed-flow-fixture.js';
@@ -49,5 +49,40 @@ it('does not return a memory result when the read was cancelled while recording 
       expect(rows.length).toBeGreaterThan(0);
       controller.abort(cancelled);
     })).rejects.toBe(cancelled);
+  } finally { await x.close(); }
+});
+
+it('filters old group copies from pinned context and search before recording a recovered worker read', async () => {
+  const x = await flowFixture();
+  try {
+    const { kernel, store } = x.f;
+    const { memoryContext } = await import('../../src/host/memory/context.js');
+    const include = () => recoveredMemberReads(kernel, alpha, 'root', 'worker');
+    await x.flow.inherit('old-worker', { readers: [alpha], sourceVersions: [], originTrust: 'candidate',
+      grants: [], restrictions: ['no-egress'], groupCopies: [crypto.randomUUID()] });
+    const old = await x.f.alpha.save({ content: 'migration STALE_COPY', pinned: true },
+      { by: 'model', sessionId: 'old-worker', at: Date.now() });
+    const safe = await x.f.alpha.saveManual({ content: 'migration SAFE_PIN', pinned: true });
+    const context = memoryContext(kernel, alpha, { maxInjectChars: 3000, privateShare: 1, journalShare: 0, journalDays: 1 },
+      0, Date.now, undefined, () => [alpha], true);
+    expect(include()).toBeUndefined();
+    expect(context()).toContain('STALE_COPY');
+    await x.f.beta.save({ content: 'unrelated' });
+    await store.removeByBot('beta');
+    const jobs = kernel.domain.table('forget_jobs'), job = need([...jobs.entries()][0]?.[1]);
+    await jobs.put(job.id, { ...job, sessionIds: ['previous'], phase: 'stopped',
+      contextRecovery: { at: 1, sessions: [{ id: 'previous', markerId: 'rebuilt' }], projections: [] } });
+    expect(kernel.blocked).toBe(false);
+    expect(context(include())).toContain('SAFE_PIN');
+    expect(context(include())).not.toContain('STALE_COPY');
+    const reader = new BotMemoryService(store, 'alpha', undefined, 10, include);
+    const rows = await reader.search({ query: 'migration' });
+    expect(rows.some(row => row.id === safe.id)).toBe(true);
+    expect(rows.some(row => row.id === old.id)).toBe(false);
+    expect((await reader.list()).some(row => row.id === old.id)).toBe(false);
+    expect(kernel.snapshot.versions.get(old.id)?.status).toBe('active');
+    const proof = need(independentPrivateCleanups(kernel, new Set(['alpha']), new Set(['worker'])));
+    await new MemoryLineage(kernel).record('worker', [need(kernel.snapshot.versions.get(old.id)).versionId]);
+    expect(verifyGroupReads(kernel, proof, 'worker', alpha)).toBe(false);
   } finally { await x.close(); }
 });

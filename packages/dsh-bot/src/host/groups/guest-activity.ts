@@ -1,3 +1,4 @@
+import { workReceipts } from '../work-evidence.js';
 import { isDeepStrictEqual } from 'node:util';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type { GroupDelivery } from '../../shared/groups.js';
@@ -51,6 +52,7 @@ export async function guestActivity(state: GroupState, d: GroupDelivery, childId
     return label;
   };
   // Incomplete/cold history is optional. Never fall back to a different session.
+  let receipts = '';
   let activity: Awaited<ReturnType<typeof readMainActivity>>, label: ReturnType<typeof provenance>;
   try {
     label = provenance(true);
@@ -67,7 +69,9 @@ export async function guestActivity(state: GroupState, d: GroupDelivery, childId
           : verifiedMainActivity(state.ctx, session, d.bot, kernel));
         return recheck();
       });
-    if (!activity.length || !isDeepStrictEqual(label, provenance())) return;
+    if (!isDeepStrictEqual(label, provenance())) return;
+    if (activity.length) receipts = workReceipts(registry, d.bot, sessionId);
+    if (!activity.length) return;
   } catch { signal.throwIfAborted(); return; }
   // Narrow the actual worker before any context reaches the model. Track
   // dependencies as reads, not as a change to the authorized group input.
@@ -78,5 +82,5 @@ export async function guestActivity(state: GroupState, d: GroupDelivery, childId
   if (!isDeepStrictEqual(label, provenance())) throw new Error('Private activity scope changed');
   return 'Your own recent completed private turns, including the last known action when available. ' +
     'These are attempts, not proof of success or current activity. ' +
-    JSON.stringify(activity.map(({ at, activities }) => ({ at: new Date(at).toISOString(), activities })));
+    JSON.stringify(activity.map(({ at, activities }) => ({ at: new Date(at).toISOString(), activities }))) + ' ' + receipts;
 }

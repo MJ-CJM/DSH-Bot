@@ -12,15 +12,23 @@
       103
     ]
   },
-  "evidenceLevel": "SOURCE",
-  "status": "OPEN",
+  "evidenceLevel": "UNIT",
+  "status": "FIXED",
   "precondition": "100 automatic proposals race the remaining Bot and domain quota; restart/recreate afterwards.",
-  "command": "node scripts/deepening/validate-cases.mjs",
+  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -C packages/dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/quota.spec.ts",
   "expected": "At most min(bot remaining, domain remaining) commits; charges survive replay, restart and ID recreation.",
   "observed": {
     "original": "No v2 auto-publish/quota op-log exists; SOURCE_ONLY, not a claim that v1 currently publishes automatically.",
-    "beforeFix": "No v2 auto-publish/quota op-log exists; SOURCE_ONLY, not a claim that v1 currently publishes automatically.",
-    "afterFix": "NOT_RUN: future v2 behavior remains OPEN."
+    "beforeFix": "The old replay branch can reuse a policy or private operation ID to install an uncharged shared candidate when disabled.",
+    "afterFix": "Replay requires an identical charged operation and owner. Synthetic quota tests cover two limits with 100 attempts, restart and Bot recreation. No automatic sharing authority is enabled."
   },
-  "regressions": []
+  "regressions": [
+    {
+      "testId": "S07",
+      "testFile": "packages/dsh-bot/tests/deepening/quota.spec.ts",
+      "testName": "S07 rejects uncharged replay under a different operation when the quota is zero",
+      "status": "PASS",
+      "receipt": ".dsh-dev/deepening/b2/receipts/S07.json"
+    }
+  ]
 }

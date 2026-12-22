@@ -160,7 +160,7 @@ export class WorkspaceManagement {
         const newId = r.action === 'preview' ? r.newId : r.bot.botId;
         const sourceDigest = target
           ? digest(
-              (await this.registry.memoryFor(target.id).snapshot(Number.MAX_SAFE_INTEGER)).sort((a, b) =>
+              (await this.registry.memoryFor(target.id).snapshot(Number.MAX_SAFE_INTEGER, 'inventory')).sort((a, b) =>
                 a.id.localeCompare(b.id),
               ),
             )

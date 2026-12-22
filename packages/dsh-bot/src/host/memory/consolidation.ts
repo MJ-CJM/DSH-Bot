@@ -34,7 +34,7 @@ export class MemoryConsolidation {
     if (!retained && this.clock() >= row.expiresAt) throw new DshBotError('bot/conflict', 'Consolidation source expired');
     return row.sourceIds.map(id => {
       const v = [...this.kernel.snapshot.versions.values()].find(v => v.versionId === id);
-      if (!v || v.scope !== 'private' || !sameBot(v.ownerBotKey, row.owner) || v.status !== 'active' ||
+      if (v?.scope !== 'private' || !sameBot(v.ownerBotKey, row.owner) || v.status !== 'active' ||
         v.labels.readers === 'shared' || !v.labels.readers.some(b => sameBot(b, row.owner)) ||
         v.labels.restrictions.some(r => ['secret', 'revoked', 'pending-cleanup'].includes(r)) || !consolidationReadable(this.kernel, v, this.clock()))
         throw new DshBotError('bot/conflict', 'Consolidation source changed');

@@ -1,5 +1,8 @@
+import { isolated, vault } from '../owned-skills/vault.js';
+import { privateRead, rememberAsset } from '../owned-skills/privacy.js';
 import type { MemoryConsolidation } from '../memory/consolidation.js';
 import { resolve } from 'node:path';
+import { hostIO } from '../owned-skills/scope.js';
 import { type Context, Service } from '@deepseek-ai/cordis';
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry';
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths';
@@ -7,7 +10,8 @@ import { TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol';
 import type { BotsWorkspace } from '../../shared/remote-contract.js';
 import type { BotRecord, BotCreateInput } from '../../shared/schema.js';
 import { DshBotError } from '../errors.js';
-import { BotHomes } from '../home.js';
+import { BotFiles } from '../bot-files.js';
+import { BotHomes, GroupWorkspaces, type UserCwdOptions } from '../home.js';
 import { composeBotPreset, ensureBotSkillsDirectory } from '../composer.js';
 import { openBotStores } from '../store.js';
 import type { MainSessions } from '../main-session.js';
@@ -44,6 +48,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
   static inject = ['storageDomain', 'agentPresets'];
   static Config = Config;
   readonly config: Config;
+  readonly skillHostIO: ReturnType<typeof hostIO>;
   protected consolidationService?: MemoryConsolidation;
   readonly memoryAdmission: MemoryAdmission;
   memoryForget?: MemoryForgetting;
@@ -69,7 +74,10 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
   protected changeRevision = 0;
   protected readonly changeListeners = new Set<() => void>();
   protected readonly watchOwner: Context;
+  protected readonly dshHome: string;
+  protected readonly files: BotFiles;
   protected readonly homes: BotHomes;
+  protected readonly groupWorkspaces: GroupWorkspaces;
   protected readonly memoryOwnerDir: string;
   protected releaseResources?: () => Promise<void>;
   protected closeTask?: Promise<void>;
@@ -82,12 +90,16 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
   ) {
     super(ctx, 'dshBots', { namespace: 'dshBot' });
     this.watchOwner = ctx;
+    this.skillHostIO = hostIO(ctx);
     const parsed = Config(config);
     this.memoryAdmission = new MemoryAdmission(ctx, parsed.presetIdPrefix);
     const home = resolveDshHome();
+    this.dshHome = home;
     // Skill dataDir changes must not create a second writer for the same native storage.
     this.memoryOwnerDir = resolve(home, 'dsh-bot');
     this.homes = new BotHomes(home);
+    this.groupWorkspaces = new GroupWorkspaces(home);
+    this.files = new BotFiles(home);
     this.config = { ...parsed, dataDir: resolve(parsed.dataDir.replace(/^\$DSH_HOME(?=\/|$)/, home)) };
     this.ready = (async () => {
       await start();
@@ -111,6 +123,10 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
       },
       'dsh-bot: startup guard',
     );
+  }
+
+  protected cwdOptions(): UserCwdOptions {
+    return { dshHome: this.dshHome, dataDir: this.config.dataDir };
   }
 
   async [Service.init](): Promise<void> {
@@ -175,6 +191,7 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
       this.releaseResources = shutdown;
       try {
         this.stores = await openBotStores(this.ctx, {
+          cwdOptions: this.cwdOptions(),
           memoryV2: { dataDir: this.memoryOwnerDir, timeZone: this.config.quotaTimeZone,
             retrievalConfig: this.config.memoryRetrieval },
           assertOwner: this.assertOwner,
@@ -192,6 +209,21 @@ export abstract class RegistryLifecycle extends TypertRemoteService {
           botDaily: this.config.autoShareBotDaily, domainDaily: this.config.autoShareDomainDaily, timeZone: this.config.quotaTimeZone });
         const currentBot = (key: import('../../shared/identity.js').BotKey) => this.stores.bots.list()
           .some(b => sameBot({ botId: b.id, botCreatedAt: b.createdAt }, key));
+        // Rebuild the copy guard before recovering pending exports or opening old sessions.
+        const kernel = this.stores.memoryKernel;
+        for (const bot of this.stores.bots.list()) {
+          if (!isolated(this.config, bot.id)) continue;
+          const owner = { botId: bot.id, botCreatedAt: bot.createdAt };
+          await vault(this.config, owner).list(skill => {
+            rememberAsset(kernel, owner, skill.description);
+            rememberAsset(kernel, owner, skill.content);
+          });
+          for (const v of kernel.snapshot.versions.values()) {
+            if (!privateRead(v, owner)) continue;
+            const payload = kernel.domain.table('payloads').get(v.contentRef);
+            if (payload) rememberAsset(kernel, owner, payload.content);
+          }
+        }
         this.memoryConfirmation = new MemoryConfirmation(this.stores.memoryKernel, currentBot, this.config.memoryGrantTtlMs);
         this.memoryEgress = new EgressChecker(this.stores.memoryKernel, this.memoryConfirmation.grants, currentBot);
         this.memoryOutlets = new ManagedOutlets(this.memoryEgress);

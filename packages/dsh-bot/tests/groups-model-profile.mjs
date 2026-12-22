@@ -6,7 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { Peer } from '@deepseek-ai/dsh-client-connection';
 import { LlmAdapter, ToolCallId } from '@deepseek-ai/dsh-llm';
 export const name = 'groups-model-profile';
-export const inject = ['loader', 'llm', 'agents', 'dshBots', 'sessionController', 'sessionProjections', 'sessionQuery', 'typertGateway', 'agentDefaultModel', 'commands', 'permissionPresets', 'sandboxPolicy'];
+export const inject = ['loader', 'llm', 'agents', 'subagents', 'dshBots', 'dshBotAutomation', 'sessionController', 'sessionProjections', 'sessionQuery', 'typertGateway', 'agentDefaultModel', 'commands', 'permissionPresets', 'sandboxPolicy'];
 const rootPreset = 'dsh-bot-group-root';
 const original = { provider: 'dp-b6b', model: 'fixture', reasoningEffort: 'high' };
 const alternate = { provider: 'group-alternate', model: 'second', reasoningEffort: 'high' };
@@ -52,11 +52,28 @@ export function apply(ctx, config) {
     const run = (async () => {
       await ctx.loader.await(); assert.deepEqual(ctx.llm.listProviders(), []);
       releases.push(ctx.llm.registerAdapter(['dp-b6b', 'group-alternate'], adapter));
-      await ctx.dshBots.waitUntilReady(); const groups = await wait(() => ctx.get('dshBotGroups'));
+      await ctx.dshBots.waitUntilReady();
+      // The groups service exists before the Groups Remote is exported. Never
+      // retry a send for readiness, since its side effects may have committed.
+      await mark('remote-ready');
+      await wait(async () => {
+        const { state } = await ctx.dshBotAutomation.status();
+        assert.ok(state !== 'failed' && state !== 'stopping', 'Host startup failed');
+        return state === 'ready';
+      });
+      const groups = await wait(() => ctx.get('dshBotGroups'));
       const peer = new Peer(ctx, { principal: { kind: 'owner' }, interactions: 'none' }); releases.push(() => peer.dispose());
       const invoke = (method, args) => ctx.typertGateway.invoke({ namespace: 'dshBot.groups', method, args, peer, signal: lifetime.signal });
       const keyOf = group => ({ groupId: group.id, groupCreatedAt: group.createdAt });
       const permissionReceipts = [];
+      // installWorkerApproval applies the live group root policy before each step, even
+      // when the native spawn provider initially pins its child to never.
+      const childApproval = 'ask';
+      const queueBehindWorker = group => invoke('setConcurrency', {group,input:{concurrentMembers:1,expectedConcurrentMembers:null}});
+      const assertQueued = (view, id) => {
+        assert.ok(['accepted','running'].includes(view.turns.find(row => row.id === id).state));
+        assert.ok(!view.deliveries.some(row => row.turnId === id && row.childSessionId));
+      };
       const permissionOf = agent => ({ sessionId: agent.id,
         sandboxMode: ctx.sessionProjections.stateOf(agent.session, 'sandboxMode'),
         permissions: ctx.sessionProjections.stateOf(agent.session, 'permissions'),
@@ -65,9 +82,8 @@ export function apply(ctx, config) {
       const assertChildPermission = (agent, mode) => {
         const snapshot = permissionOf(agent);
         assert.equal(snapshot.sandboxMode, mode); assert.equal(snapshot.effectiveSandbox, mode);
-        assert.equal(snapshot.permissions.sandbox, mode); assert.equal(snapshot.permissions.approval, 'never');
-        // Native delegation pins approval=never, so ask-based table presets derive to custom.
-        assert.equal(snapshot.currentValue, 'custom'); return snapshot;
+        assert.equal(snapshot.permissions.sandbox, mode); assert.equal(snapshot.permissions.approval, childApproval);
+        assert.equal(snapshot.currentValue, mode); return snapshot;
       };
       const switchPermission = async (root, preset) => {
         assert.ok(['read-only', 'workspace-write'].includes(preset));
@@ -86,7 +102,7 @@ export function apply(ctx, config) {
       const done = async (key, turn) => wait(async () => {
         const view = await groups.view(key), row = view.turns.find(row => row.id === turn.id);
         if (!row || ['accepted', 'running'].includes(row.state)) return;
-        assert.equal(row.state, 'completed'); return view;
+        assert.equal(row.state, 'idle'); return view;
       });
       if (config.cold) {
         await mark('cold-restored-selection');
@@ -99,7 +115,7 @@ export function apply(ctx, config) {
         await done(key, turn);
         assert.equal(adapter.calls.length, 2); assert.ok(adapter.calls.every(call => JSON.stringify(routeOf(call)) === JSON.stringify(alternate)));
         assert.equal(permissionOf(ctx.agents.get(group.rootSessionId)).sandboxMode, 'workspace-write');
-        assert.ok(adapter.calls.every(call => call.sandboxMode === 'workspace-write' && call.permissions.sandbox === 'workspace-write' && call.permissions.approval === 'never'));
+        assert.ok(adapter.calls.every(call => call.sandboxMode === 'workspace-write' && call.permissions.sandbox === 'workspace-write' && call.permissions.approval === childApproval));
         assert.equal(ctx.agents.get(group.rootSessionId).session.snapshotEvents().filter(event => event.type === 'request/header').length, 0);
         const legacy = rows.find(row => row.group.name === 'Legacy model revision').group;
         assert.equal(Object.hasOwn(legacy, 'modelRevision'), false);
@@ -128,7 +144,11 @@ export function apply(ctx, config) {
         console.log('GROUP_MODEL_DONE'); return;
       }
       await mark('native-catalog');
-      const catalog = await ctx.sessionController.modelCatalog();
+      const catalog = typeof ctx.sessionController.modelCatalog === 'function'
+        ? await ctx.sessionController.modelCatalog()
+        : { groups: await Promise.all(ctx.llm.listProviders().map(async ({id}) => ({
+          id, models: await Promise.all((await ctx.llm.listModels(id)).map(model => ctx.llm.resolveModelInfo(id, model.id))),
+        }))) };
       assert.deepEqual(catalog.groups.map(group => group.id).sort(), ['dp-b6b', 'group-alternate']);
       assert.equal(catalog.groups[1].models[0].reasoning.efforts.length, 2);
       const bots = [];
@@ -164,6 +184,7 @@ export function apply(ctx, config) {
       const rootAgent = ctx.agents.get(group.rootSessionId);
       await switchPermission(rootAgent, 'read-only');
       await mark('queue-and-running-followup');
+      await queueBehindWorker(key);
       const beforeSnapshot = adapter.calls.length; adapter.hold = true;
       const held = await send('held', { round: false, memberIds: [(await view()).members[0].id] });
       await wait(() => adapter.calls.length > beforeSnapshot);
@@ -172,7 +193,7 @@ export function apply(ctx, config) {
       const heldPermission = assertChildPermission(heldAgent, 'read-only');
       permissionReceipts.push({ stage: 'held-child-read-only', ...heldPermission });
       const queued = await send('queued'); assert.deepEqual(queued.modelSelection, alternate);
-      assert.equal((await view()).turns.find(row => row.id === queued.id).state, 'accepted');
+      assertQueued(await view(), queued.id);
       await mark('native-workspace-write-command');
       await switchPermission(rootAgent, 'workspace-write');
       assert.deepEqual(assertChildPermission(heldAgent, 'read-only'), heldPermission, 'Root permission switch must not rewrite an existing child');
@@ -187,18 +208,18 @@ export function apply(ctx, config) {
       assert.ok(captured.every(call => JSON.stringify(routeOf(call)) === JSON.stringify(alternate)));
       assert.ok(captured.some(call => call.sessionId === delivery.childSessionId && call.input.includes('MODEL_SUPPLEMENT')));
       const heldCalls = captured.filter(call => call.sessionId === delivery.childSessionId);
-      assert.ok(heldCalls.every(call => call.sandboxMode === 'read-only' && call.permissions.sandbox === 'read-only' && call.permissions.approval === 'never'));
+      assert.ok(heldCalls.every(call => call.sandboxMode === 'read-only' && call.permissions.sandbox === 'read-only' && call.permissions.approval === childApproval));
       const queuedChildren = (await view()).deliveries.filter(row => row.turnId === queued.id).map(row => row.childSessionId);
       const queuedCalls = captured.filter(call => queuedChildren.includes(call.sessionId));
       assert.equal(queuedCalls.length, 2);
-      assert.ok(queuedCalls.every(call => call.sandboxMode === 'workspace-write' && call.permissions.sandbox === 'workspace-write' && call.permissions.approval === 'never'));
+      assert.ok(queuedCalls.every(call => call.sandboxMode === 'workspace-write' && call.permissions.sandbox === 'workspace-write' && call.permissions.approval === childApproval));
       permissionReceipts.push({ stage: 'queued-children-capture-at-native-start', children: queuedCalls.map(call => ({ sessionId: call.sessionId, sandboxMode: call.sandboxMode, permissions: call.permissions, currentValue: call.permissionCurrent })) });
       const after = await send('next-selected'); const afterView = await done(key, after);
       const afterChildren = afterView.deliveries.filter(row => row.turnId === after.id).map(row => row.childSessionId);
       const afterCalls = adapter.calls.filter(call => afterChildren.includes(call.sessionId));
       assert.equal(afterCalls.length, 2);
       assert.ok(afterCalls.every(call => call.provider === 'dp-b6b' && call.reasoningEffort === 'low'));
-      assert.ok(afterCalls.every(call => call.sandboxMode === 'workspace-write' && call.permissions.sandbox === 'workspace-write' && call.permissions.approval === 'never'));
+      assert.ok(afterCalls.every(call => call.sandboxMode === 'workspace-write' && call.permissions.sandbox === 'workspace-write' && call.permissions.approval === childApproval));
       permissionReceipts.push({ stage: 'new-work-workspace-write', children: afterCalls.map(call => ({ sessionId: call.sessionId, sandboxMode: call.sandboxMode, permissions: call.permissions, currentValue: call.permissionCurrent })) });
       await mark('private-chat-unaffected');
       await set(alternate);
@@ -245,7 +266,7 @@ export function apply(ctx, config) {
       const memberSend = async (operationId, extra = {}) => invoke('send', { group: memberKey, input: { operationId, text: operationId,
         round: true, expectedMembershipRevision: (await memberView()).group.membershipRevision, ...extra } });
       const assertRoutes = (view, turn, expected) => {
-        const deliveries = view.deliveries.filter(row => row.turnId === turn.id);
+        const deliveries = view.deliveries.filter(row => row.turnId === turn.id && row.state !== 'skipped');
         assert.ok(deliveries.length > 0);
         const calls = adapter.calls.filter(call => deliveries.some(row => row.childSessionId === call.sessionId));
         for (const delivery of deliveries) {
@@ -277,12 +298,13 @@ export function apply(ctx, config) {
       await memberSet('restore-default', alternate); await memberSet('restore-alpha', alphaRoute, alpha.id);
       await mark('per-member-queued-supplement-handoff-snapshot');
       adapter.hold = true;
+      await queueBehindWorker(memberKey);
       const beforeMemberHeld = adapter.calls.length;
       const memberHeld = await memberSend('member-held', { round: false, memberIds: [alpha.id] });
       await wait(() => adapter.calls.length > beforeMemberHeld);
       const memberDelivery = await wait(async () => (await memberView()).deliveries.find(row => row.turnId === memberHeld.id && row.state === 'running'));
       const memberQueued = await memberSend('member-queued');
-      assert.equal((await memberView()).turns.find(row => row.id === memberQueued.id).state, 'accepted');
+      assertQueued(await memberView(), memberQueued.id);
       const snapshot = structuredClone(memberQueued.memberModelSelections);
       await memberSet('edit-alpha-after-admission', betaRoute, alpha.id); await memberSet('edit-beta-after-admission', alphaRoute, beta.id);
       await memberSet('edit-default-after-admission', changedDefault);
@@ -305,7 +327,7 @@ export function apply(ctx, config) {
       await memberSet('edit-handoff-target-after-admission', original, beta.id); await memberSet('edit-handoff-default-after-admission', changedDefault);
       adapter.hold = false; for (const release of adapter.gates.values()) release();
       const handoffView = await done(memberKey, handoff);
-      assert.deepEqual(handoffView.deliveries.filter(row => row.turnId === handoff.id).map(row => row.bot.botId), ['alpha', 'beta', 'alpha']);
+      assert.deepEqual(handoffView.deliveries.filter(row => row.turnId === handoff.id && row.state !== 'skipped').map(row => row.bot.botId), ['alpha', 'beta', 'alpha']);
       receipts.push(assertRoutes(handoffView, handoff, { alpha: alphaRoute, beta: betaRoute }));
       adapter.handoffTarget = undefined;
       await mark('per-member-scope-and-remove-readd');
@@ -346,7 +368,7 @@ export function apply(ctx, config) {
       await save('permissions', permissionReceipts);
       await save('adapter', adapter.calls); await save('request-headers', headers); await save('view', await view());
       await save('result', { status: 'PASS', strictSetModel: true, separateModelRevision: true, legacyModelRevisionZero: true, modelAbaRejected: true, nativeCatalog: true, defaultBotPriority: true, sameRouteDefaultEffort: true,
-        nativeReadOnlyInherited: true, nativeWorkspaceWriteInherited: true, existingChildPermissionUnchanged: true, nativeChildApprovalPinnedNever: true,
+        nativeReadOnlyInherited: true, nativeWorkspaceWriteInherited: true, existingChildPermissionUnchanged: true, nativeChildApproval: childApproval, groupApprovalInherited: true,
         perMemberPrecedence: true, memberSnapshot: true, memberHandoffSnapshot: true, memberRemoveReaddIdentity: true, otherGroupUnchanged: true, queuedSnapshot: true, runningSupplementRetainsModel: true, privateChatUnchanged: true, globalDefaultUnchanged: true,
         rootModelRequests: 0, syntheticModelRequests: adapter.calls.length, realModelRequests: 0 });
       console.log('GROUP_MODEL_DONE');

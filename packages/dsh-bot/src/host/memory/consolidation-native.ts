@@ -1,3 +1,4 @@
+import { visibleTools } from '../common/visible-tools.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -42,7 +43,7 @@ export function nativeConsolidation(ctx: Context, registry: DshBotRegistry): Gen
     const { agent } = handle;
     try {
       check();
-      if (agent.ctx.tools.schemas(agent).length) throw new Error('Consolidation tool restriction failed');
+      if (visibleTools(agent).length) throw new Error('Consolidation tool restriction failed');
       registry.memoryAdmission.protect(agent);
       await registry.memoryAdmission.recordRead(agent.id, run.sourceIds);
       const message = createUserMessage({ source: { kind: 'dsh-bot-memory-consolidation', form: 'notice', summary: 'Owner-requested memory review' },

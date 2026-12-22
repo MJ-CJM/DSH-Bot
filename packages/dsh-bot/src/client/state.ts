@@ -56,10 +56,15 @@ export interface BotCatalog {
   getSnapshot(): CatalogSnapshot;
   /** Always supersedes older reads, including reads started before a mutation. */
   refresh(): Promise<void>;
+  /** Whether a catalog read is currently in flight. */
+  isRefreshing?(): boolean;
   setPollIntervalMs(value: number): void;
   dispose(): void;
 }
-export interface BotCatalogOptions extends PollingOptions {}
+export interface BotCatalogOptions extends PollingOptions {
+  /** Refresh on additional polling subscriptions when no read is in flight or errored. */
+  refreshOnMount?: boolean;
+}
 
 function diagnostic(error: unknown): CatalogError {
   if (typeof error === 'object' && error !== null) {
@@ -104,6 +109,7 @@ export interface PollingCatalog<Payload> {
   watch?(listener: () => void): () => void;
   getSnapshot(): Payload & PollingSnapshot;
   refresh(): Promise<void>;
+  isRefreshing?(): boolean;
   setPollIntervalMs(value: number): void;
   reset(value: Payload): void;
   dispose(): void;
@@ -223,8 +229,10 @@ export function createPollingCatalog<Payload>(
     if (listeners.size === 1) {
       releaseScheduler = scheduler.register(source);
     } else scheduler.reschedule();
-    // A newly mounted page/badge gets a current view, even when another consumer remains.
-    if (listeners.size === 1 || (polling && pollers.size === 1)) void refresh();
+    // A newly mounted polling view gets a current snapshot when opted in (e.g. BotCatalog),
+    // while co-mounting subscribers share the in-flight read and error-recovery leases do not
+    // immediately re-hit a just-failed read.
+    if (listeners.size === 1 || (polling && (pollers.size === 1 || (options.refreshOnMount && !controller && !snapshot.error)))) void refresh();
     let active = true;
     return () => {
       if (!active) return;
@@ -246,6 +254,7 @@ export function createPollingCatalog<Payload>(
   return {
     getSnapshot: () => snapshot,
     refresh,
+    isRefreshing: () => controller !== undefined,
     reset(value) {
       if (disposed) return;
       cancelRead();
@@ -286,6 +295,6 @@ export function createBotCatalog(ctx: Context, options: BotCatalogOptions = {}):
         entries: bots.value.map((bot) => ({ bot, status: byId.get(bot.id) })),
       };
     },
-    options,
+    { ...options, refreshOnMount: options.refreshOnMount ?? true },
   );
 }

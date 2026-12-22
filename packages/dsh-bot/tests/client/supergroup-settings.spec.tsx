@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { createSupergroupSettingsSource, SupergroupSettings, type SupergroupSettingsActions } from '../../src/client/supergroup.js';
-import { click, mountClient, button } from './helpers.js';
+import { click, mountClient, button, field, fill } from './helpers.js';
+import { bot } from './remote-double.js';
 import { requireValue } from './test-required.js';
 import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
@@ -83,6 +84,40 @@ it('registers the visible native bundle page under its exact package key and rel
     await app.unloadPlugin();
     expect(app.core.entries('plugins.bundle.config')).toHaveLength(0);
     expect(app.ctx.get('remote.dshBotSupergroup')).toBeUndefined();
+  } finally { await page.unmount(); await app.dispose(); }
+});
+
+it('saves and revokes the selected leader and member from the settings panel', async () => {
+  const leader = bot({ id: 'alpha', name: 'A2H leader' });
+  const member = bot({ id: 'beta', name: 'A2H 架构师' });
+  const app = await mountClient([leader, member]);
+  const page = await app.mountEntry('plugins.bundle.config', options => options.key === 'dsh-botgroup', { view: 'page' });
+  const labels = en.ui;
+  try {
+    const toggle = requireValue(page.container.querySelector<HTMLButtonElement>('[role="switch"]'));
+    const remote = requireValue(app.ctx.get('remote.dshBotSupergroup'));
+    await vi.waitFor(() => expect(toggle.disabled).toBe(false));
+    await click(toggle);
+    vi.mocked(remote.configure).mockImplementation(async (input: Parameters<SupergroupSettingsActions['configure']>[0]) => ({ ok: true, value: {
+      enabled: input.enabled, ...(input.leaderDispatch?.value ? { leaderDispatch: input.leaderDispatch.value } : {}),
+    } }));
+    const chooseLeader = field(page.container, labels['supergroup.dispatchLeader']);
+    await vi.waitFor(() => expect(chooseLeader.disabled).toBe(false));
+    expect(button(page.container, labels['supergroup.dispatchAuthorize']).disabled).toBe(true);
+    await fill(chooseLeader, `${leader.id}@${leader.createdAt}`);
+    await click(field(page.container, member.name));
+    await click(button(page.container, labels['supergroup.dispatchAuthorize']));
+    const policy = {
+      leader: { botId: leader.id, botCreatedAt: leader.createdAt },
+      members: [{ botId: member.id, botCreatedAt: member.createdAt }],
+    };
+    expect(remote.configure).toHaveBeenLastCalledWith({
+      enabled: true, expectedEnabled: true, leaderDispatch: { expected: null, value: policy },
+    });
+    await click(button(page.container, labels['supergroup.dispatchRevoke']));
+    expect(remote.configure).toHaveBeenLastCalledWith({
+      enabled: true, expectedEnabled: true, leaderDispatch: { expected: policy, value: null },
+    });
   } finally { await page.unmount(); await app.dispose(); }
 });
 

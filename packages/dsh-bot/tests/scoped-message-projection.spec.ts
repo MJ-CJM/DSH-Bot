@@ -3,6 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import { withIntegrations, alpha, beta } from './integration-support.js';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
+import { acpUsage } from '../src/host/external-dispatch/agent-usage.js';
 import { Messaging, messagingDomain } from '../src/host/messaging/service.js';
 import { MessageStore } from '../src/host/messaging/store.js';
 import { MessagingConfig } from '../src/host/messaging/config.js';
@@ -85,6 +86,36 @@ test('the sender sees a drafted request as sent for it, and the recipient still 
     // A deliverable over the message limit fails as too long, never as an approval rejection.
     await expect(s.messaging.projectScoped({ ...s.input, operationId: 'too-long', content: 'x'.repeat(32769) }))
       .rejects.toMatchObject({ code: 'dsh-bot/message-too-large' });
+  } finally { await s.close(); }
+}));
+
+test('an ACP answer with reported zero cache reaches both native sessions and survives reopening', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  try {
+    const peerEngine = 'Antigravity', peerModel = 'gemini-4-hydrogen-medium';
+    const request = await s.messaging.projectScoped({ ...s.input, peerEngine, drafted: true });
+    const usage = need(acpUsage({ inputTokens: 13635, outputTokens: 7, thoughtTokens: 210,
+      cachedReadTokens: 0, cachedWriteTokens: 0, totalTokens: 13852 }));
+    const answer = await s.messaging.projectScoped({ ...s.input, kind: 'reply', requestId: request.messageId,
+      from: beta, to: alpha, content: 'P31 87', labelSessionId: 'answer-child', peerEngine, peerModel,
+      peerUsage: { ...usage, contextUsed: 13852, contextWindow: undefined } });
+    await s.settle('completed', 'P31 87');
+    await s.reopen();
+    const response = need(s.store.get(answer.messageId));
+    expect(response).toMatchObject({ delivery: 'delivered', nativeRef: { sessionId: s.a.session.id },
+      outgoingRef: { sessionId: s.b.session.id }, envelope: { replyTo: request.messageId, content: 'P31 87' } });
+    expect(s.store.get(request.messageId)).toMatchObject({ processing: 'completed', response: 'replied' });
+    for (const agent of [s.a, s.b]) {
+      const displays = s.displays(agent);
+      expect(displays).toHaveLength(2);
+      const event = need(displays[1]);
+      if (event.type !== 'user/message') throw new Error('Missing native reply');
+      expect(event.data.source).toMatchObject({ messageId: answer.messageId, peerEngine, peerModel });
+      expect(event.data.source).toHaveProperty('peerUsage', { uncachedInputTokens: 13635, cacheReadTokens: 0,
+        cacheWriteTokens: 0, outputTokens: 217, reasoningTokens: 210, totalTokens: 13852, contextUsed: 13852 });
+      expect(s.messaging.isDisplayMessage(agent, event.data)).toBe(true);
+    }
+    expect(s.followup).not.toHaveBeenCalled();
   } finally { await s.close(); }
 }));
 

@@ -63,7 +63,7 @@ async function question(x: Awaited<ReturnType<typeof flowFixture>>, guest: typeo
       stopReason: 'completed', replyTo: input.id, causeId: turn.id, speaker: { bot: guest } };
     const answer = (override = {}, recipient?: typeof alpha) => groupResult(state, group, guest, result.childId, root,
       JSON.stringify({ source: { ...source, ...override }, content: [{ type: 'text', text: '37' }] }),
-      delivery.id + ':result', send, signal, false, false, recipient);
+      `${delivery.id}:result`, send, signal, false, false, recipient);
     return { answer, ...result };
   };
   return { x, state, turn, prompt, admit, launch, send, events };
@@ -71,7 +71,7 @@ async function question(x: Awaited<ReturnType<typeof flowFixture>>, guest: typeo
 
 it('allows a clean addressed guest to answer only the original question and audience during unrelated cleanup', () =>
   withQuestion(async ({ x, prompt, admit, launch, send }) => {
-    await expect(admit(prompt + ' OTHER_HISTORY')).rejects.toThrow();
+    await expect(admit(`${prompt} OTHER_HISTORY`)).rejects.toThrow();
     const { answer, childId, id } = await launch();
     expect(x.flow.label(childId).groupCopies ?? []).toEqual([]);
     expect(x.flow.label(childId).sourceVersions).toEqual([]);

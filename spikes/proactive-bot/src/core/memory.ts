@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { Engine, MemoryRepositories, UserError, type Candidate, type OutboundMessage } from '../../vendor/superagent/src/core/index.ts'
+import { Engine, MemoryRepositories, UserError, type Candidate, type OutboundMessage } from '../../../../packages/dsh-bot/coordinator/vendor/src/core/index.ts'
 import { accept, decide, engineOptions, event } from './fixtures.ts'
 
 export function replayMemory() {

@@ -1,3 +1,4 @@
+import type { SaveOrigin } from './port.js';
 import { consolidationReadable } from './consolidation-source.js';
 import { MemoryLineage } from '../data-flow/lineage.js';
 import { mergeLabels } from '../data-flow/labels.js';
@@ -12,6 +13,7 @@ import type { BotStore } from '../stores/bots.js';
 import type { MemoryKernel } from './op-log.js';
 import { readableFacts, rankFacts } from './query.js';
 import { privateVersion } from './version.js';
+import { pendingModelFact } from './conflicts.js';
 
 const compare = (a: { id: string; pinned: boolean; updatedAt: number }, b: typeof a) =>
   Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt || compareId(a.id, b.id);
@@ -40,20 +42,23 @@ export class V2MemoryStore {
     return compare({ ...a, id: sourceId(a.id) }, { ...b, id: sourceId(b.id) });
   };
   /** Read-only legacy DTO. Host version/provenance fields never enter the old Remote/tool contract. */
-  records(botId: string): MemoryRecord[] {
+  records(botId: string, purpose: 'inventory' | 'copy' = 'inventory'): MemoryRecord[] {
     const owner = this.owner(botId), rows: MemoryRecord[] = [];
     for (const v of this.kernel.snapshot.versions.values()) {
       if (!consolidationReadable(this.kernel, v) || v.scope !== 'private' || !sameBot(v.ownerBotKey, owner) || v.status !== 'active') continue;
       if (v.labels.readers === 'shared' || !v.labels.readers.some(reader => sameBot(reader, owner)) ||
         v.labels.restrictions.some(r => r === 'revoked' || r === 'pending-cleanup')) continue;
       const payload = this.kernel.domain.table('payloads').get(v.contentRef);
+      // Copies lose provenance in the legacy format. Filter before sorting/paging
+      // and keep the original available for review, conflict checks and erasure.
+      if (purpose === 'copy' && payload && pendingModelFact({ version: v, payload })) continue;
       if (payload?.legacy) rows.push(memorySchema.parse({ ...payload.legacy, id: v.memoryId, content: payload.content }));
     }
     return rows.sort(this.compare);
   }
-  listByBot(botId: string, options: MemoryListOptions): MemoryRecord[] {
+  listByBot(botId: string, options: MemoryListOptions, purpose?: 'inventory' | 'copy'): MemoryRecord[] {
     const f = parseInput(memoryListOptionsSchema, options);
-    return this.records(botId).filter(r => (f.pinned === undefined || r.pinned === f.pinned) &&
+    return this.records(botId, purpose).filter(r => (f.pinned === undefined || r.pinned === f.pinned) &&
       (f.tag === undefined || r.tags.includes(f.tag)) && (!f.query || lexicalMemorySearch.matches(r, f.query)) &&
       (!f.before || this.compare(r, f.before) > 0)).slice(0, f.limit);
   }
@@ -73,18 +78,24 @@ export class V2MemoryStore {
   }
   countByBot(botId: string): number { return this.records(botId).length; }
   async add(input: MemoryAddInput): Promise<MemoryRecord> { return (await this.persist(input, false)).record; }
-  async saveUnique(input: MemoryAddInput, signal?: AbortSignal, origin?: 'manual') {
+  async saveUnique(input: MemoryAddInput, signal?: AbortSignal, origin?: SaveOrigin) {
     const result = await this.persist(input, true, signal, origin);
     return { id: result.record.id, deduplicated: result.deduplicated };
   }
-  private persist(input: MemoryAddInput, deduplicate: boolean, signal?: AbortSignal, origin?: 'manual') {
+  private persist(input: MemoryAddInput, deduplicate: boolean, signal?: AbortSignal, origin?: SaveOrigin) {
     const fields = parseInput(memoryAddSchema, input);
     return this.mutate(async () => {
       signal?.throwIfAborted();
       const owner = this.owner(fields.botId);
+      if (typeof origin === 'object') origin.validate();
       const previous = deduplicate ? this.records(fields.botId).filter(r =>
         normalizeMemoryContent(r.content) === normalizeMemoryContent(fields.content))
         .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))[0] : undefined;
+      if (previous && (typeof origin === 'object' || (fields.source?.by === 'model' &&
+          this.kernel.snapshot.versions.get(previous.id)?.trust === 'user_confirmed'))) {
+        // A repeated review or model save must not attach unreviewed metadata to an owner's confirmation.
+        return { record: previous, deduplicated: true };
+      }
       const record = memorySchema.parse(previous ? { ...previous, tags: [...new Set([...previous.tags, ...fields.tags])],
         pinned: previous.pinned || fields.pinned, updatedAt: nextTimestamp(previous.updatedAt) }
         : { ...fields, id: randomUUID(), createdAt: Date.now(), updatedAt: Date.now() });
@@ -92,7 +103,7 @@ export class V2MemoryStore {
       return { record, deduplicated: !!previous };
     });
   }
-  private async put(record: MemoryRecord, owner: BotKey, origin?: 'manual'): Promise<void> {
+  private async put(record: MemoryRecord, owner: BotKey, origin?: SaveOrigin): Promise<void> {
     const previous = this.kernel.snapshot.versions.get(record.id);
     if (previous?.consolidation) throw new Error('Use consolidation review for derived memories');
     const next = privateVersion(this.kernel, record, owner, { memoryId: record.id,
@@ -103,7 +114,7 @@ export class V2MemoryStore {
     let applySource = true;
     if (previous) {
       const stored = this.kernel.domain.table('payloads').get(previous.contentRef);
-      if (!stored || !stored.legacy) throw missingMemory();
+      if (!stored?.legacy) throw missingMemory();
       // The legacy view edits only the fields it exposes. Keep the structured
       // fact, including its effective interval and classification, in the same revision.
       payload = { ...stored, content: record.content, legacy: { ...stored.legacy, ...next.payload.legacy, id: stored.legacy.id } };
@@ -129,7 +140,12 @@ export class V2MemoryStore {
       if (session) version.labels = mergeLabels(version.labels, session.label);
     }
     const opId = randomUUID();
-    if (!previous && origin === 'manual') version.sourceRefs.push({ managementOpId: opId });
+    if (typeof origin === 'object') {
+      if (version.labels.readers === 'shared' || !version.labels.readers.some(key => sameBot(key, owner)) ||
+          version.labels.groupCopies?.length || version.labels.restrictions.some(r => r !== 'no-egress'))
+        throw new Error('Reviewed note is not readable by its owner');
+    }
+    if (!previous && (origin === 'manual' || (typeof origin === 'object' && origin.reviewed === 'independent'))) version.sourceRefs.push({ managementOpId: opId });
     await this.kernel.commit({ opId, kind: previous ? 'revise' : 'propose', subjectIds: [record.id],
       expectedRevision: this.kernel.seq, forgetEpoch: this.kernel.epoch, versions: [version], payloads: { [version.contentRef]: payload } });
   }

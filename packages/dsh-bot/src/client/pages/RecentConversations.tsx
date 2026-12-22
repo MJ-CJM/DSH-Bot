@@ -61,7 +61,7 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
       if (page.onStartExact) await page.onStartExact({ id: row.id, createdAt: row.createdAt }, signal);
       else await page.onStart(row.id, signal);
     } else {
-      if (!groups || !groups.catalog.getSnapshot().groups.some(candidate => candidate.group.id === row.id && candidate.group.createdAt === row.createdAt && !candidate.group.archived)) throw new Error(t('navigation.targetMissing'));
+      if (!groups?.catalog.getSnapshot().groups.some(candidate => candidate.group.id === row.id && candidate.group.createdAt === row.createdAt && !candidate.group.archived)) throw new Error(t('navigation.targetMissing'));
       await groups.open({ groupId: row.id, groupCreatedAt: row.createdAt }, signal);
     }
     if (signal.aborted) return;

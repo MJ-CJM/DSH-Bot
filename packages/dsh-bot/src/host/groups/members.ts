@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm';
 import { normalizeSessionTitle } from '@deepseek-ai/dsh-session-title';
 import type { SessionId } from '@deepseek-ai/dsh-session';
+import { z } from 'zod';
 import {
   GROUP_ROOT_PRESET,
   GROUP_ROOT_SESSION_PREFIX,
@@ -11,26 +12,39 @@ import {
   groupMemberEditSchema,
   type GroupMemberEditResult,
   groupSetModelSchema,
+  groupSetReplyModeSchema,
+  sameGroupReplyMode,
   type GroupKey,
   type GroupRecord,
   type GroupMember,
 } from '../../shared/groups.js';
-import { resourceId } from '../../shared/identity.js';
+import { botKeySchema, resourceId } from '../../shared/identity.js';
 import { groupSetConcurrencySchema } from '../../shared/group-concurrency.js';
 import { OperationError, digest, need, parse, redactedErrorMetadata } from '../common/operations.js';
-import { validateDefaultCwd } from '../home.js';
+import { DshBotError } from '../errors.js';
+import { resolveUserCwd } from '../home.js';
 
 import { sameBot, terminal } from './model.js';
 import type { GroupState } from './state.js';
 import type { GroupRoots } from './roots.js';
 import { checkSupergroup, supergroupMetadata, validateSupergroupAuthority, type SupergroupAuthority } from './supergroup-admission.js';
+
+const singleDispatchCreateSchema = groupCreateSchema.extend({ members: z.tuple([botKeySchema]) });
+
 export class GroupMembers {
   constructor(
     private state: GroupState,
     private roots: GroupRoots,
   ) {}
   async create(value: unknown, authority?: SupergroupAuthority) {
-    const input = parse(groupCreateSchema, value);
+    const target = authority?.dispatchTarget;
+    const input = target ? parse(singleDispatchCreateSchema, value) : parse(groupCreateSchema, value);
+    const leader = input.leader;
+    if (input.supervision && !leader) throw new OperationError('invalid');
+    if (leader && (authority || input.mode !== 'natural' || !input.members.some(bot => sameBot(bot, leader))))
+      throw new OperationError('invalid');
+    const first = input.members[0];
+    if (target && (!first || !sameBot(first, target))) throw new OperationError('approval-denied');
     if (input.memberRoles?.some(row => !input.members.some(bot => sameBot(bot, row.bot))) ||
         new Set(input.memberRoles?.map(row => JSON.stringify(row.bot))).size !== (input.memberRoles?.length ?? 0)) throw new OperationError('invalid');
     return this.state.queue.run(async () => {
@@ -54,11 +68,22 @@ export class GroupMembers {
       await this.state.validateMembers(input.members);
       this.state.route();
       if (!normalizeSessionTitle(input.name, Number.MAX_SAFE_INTEGER)) throw new OperationError('invalid');
-      const cwd = input.cwd ?? (await this.state.registry.ensureBotsWorkspace()).path;
-      if (input.cwd)
-        await validateDefaultCwd(cwd).catch(() => {
+      let cwd: string;
+      if (input.cwd !== undefined) {
+        const resolveCwd = typeof this.state.registry.resolveUserCwd === 'function'
+          ? (value: string) => this.state.registry.resolveUserCwd(value)
+          : (value: string) => resolveUserCwd(value, { dataDir: this.state.registry.config?.dataDir });
+        cwd = await resolveCwd(input.cwd).catch(() => {
           throw new OperationError('invalid');
         });
+      } else {
+        cwd = (
+          await this.state.registry.ensureGroupWorkspace(id, input.name).catch((error) => {
+            if (error instanceof DshBotError && error.code === 'bot/invalid') throw new OperationError('invalid');
+            throw new OperationError('unavailable');
+          })
+        ).path;
+      }
       const at = Date.now();
       const g: GroupRecord = {
         id,
@@ -67,6 +92,7 @@ export class GroupMembers {
         name: input.name,
         rootSessionId: `${GROUP_ROOT_SESSION_PREFIX}${randomUUID()}`,
         rootPresetId: GROUP_ROOT_PRESET,
+        ...(input.leader ? { leader: input.leader, supervision: input.supervision ?? false } : {}),
         cwd,
         mode: input.mode,
         ...(input.onDemand !== undefined ? { onDemand: input.onDemand } : {}),
@@ -125,6 +151,27 @@ export class GroupMembers {
         this.state.reasons.set(g.id, 'recovery-needed');
         throw new OperationError('recovery-needed');
       }
+    });
+  }
+  /** Only future owner messages use this preference. Keep existing turns and their recipients intact. */
+  async setReplyMode(key: GroupKey, value: unknown) {
+    const { expectedRevision, replyMode } = parse(groupSetReplyModeSchema, value);
+    return this.state.queue.run(async () => {
+      const g = await this.roots.reconcilePendingRename(this.state.record(key));
+      if (g.supergroup) throw new OperationError('approval-denied');
+      if (g.archived || expectedRevision !== g.revision) throw new OperationError('conflict');
+      if (g.state !== 'ready' || this.state.reasons.has(g.id) || this.state.table('pending_renames').get(g.id)) throw new OperationError('recovery-needed');
+      if (replyMode?.kind === 'member') {
+        const member = this.state.members(g).find(m => m.id === replyMode.memberId && m.enabled && m.removedAt === undefined);
+        if (!member) throw new OperationError('invalid');
+        await this.state.validateMembers([member.bot]);
+      }
+      if (sameGroupReplyMode(g.replyMode, replyMode ?? undefined)) return g;
+      this.state.check();
+      const { replyMode: _old, ...record } = g;
+      const next: GroupRecord = { ...record, ...(replyMode ? { replyMode } : {}), revision: g.revision + 1, updatedAt: Date.now() };
+      await this.state.putGroup(next);
+      return next;
     });
   }
   /** A group-local override: never changes the Host default or active worker selections. */
@@ -198,6 +245,7 @@ export class GroupMembers {
     });
   }
   async edit(key: GroupKey, value: unknown, authority?: SupergroupAuthority) {
+    if (authority?.dispatchTarget) throw new OperationError('approval-denied');
     const input = parse(groupEditSchema, value);
     if (input.memberRoles?.some(row => !input.members.some(bot => sameBot(bot, row.bot))) ||
         new Set(input.memberRoles?.map(row => JSON.stringify(row.bot))).size !== (input.memberRoles?.length ?? 0)) throw new OperationError('invalid');
@@ -271,12 +319,22 @@ export class GroupMembers {
       const addedMembers = input.members.some(bot => !old.some(m => m.removedAt === undefined && sameBot(m.bot, bot)));
       const membershipChanged = removedMembers || addedMembers;
       const removedSelections = (memberSelections?.length ?? 0) !== (g.memberModelSelections?.length ?? 0);
-      const { memberModelSelections: _selections, playbook: _oldPlaybook, starterPrompt: _oldStarterPrompt, ...record } = g;
+      const leader = input.mode === 'natural' ? (input.leader === undefined ? g.leader : input.leader) : undefined;
+      if (input.leader && (input.mode !== 'natural' || g.supergroup)) throw new OperationError('invalid');
+      if (leader) {
+        if (!input.members.some(bot => sameBot(bot, leader))) throw new OperationError('leader-unavailable');
+        try { await this.state.validateMembers([leader]); } catch { throw new OperationError('leader-unavailable'); }
+      }
+      if (input.supervision && !leader) throw new OperationError('invalid');
+      const { supervision: _previousSupervision, leader: _previousLeader, memberModelSelections: _selections, playbook: _oldPlaybook, starterPrompt: _oldStarterPrompt, ...record } = g;
       const resolvedPlaybook = input.playbook === undefined ? g.playbook : (input.playbook ?? undefined);
       const resolvedStarterPrompt = input.starterPrompt === undefined ? g.starterPrompt : (input.starterPrompt ?? undefined);
       // Write intent revision first. A partial multi-table failure makes the group unavailable until reconciled.
       const next = {
         ...record,
+        // Losing a chosen recipient must never silently redirect the next message to the whole group.
+        ...(g.replyMode?.kind === 'member' && !retainedMemberIds.has(g.replyMode.memberId) ? { replyMode: { kind: 'mentions' as const } } : {}),
+        ...(leader ? { leader, supervision: input.supervision ?? g.supervision ?? false } : {}),
         ...(memberSelections?.length ? { memberModelSelections: memberSelections } : {}),
         ...(removedMembers || removedSelections ? { modelRevision: (g.modelRevision ?? 0) + 1 } : {}),
         name: input.name,

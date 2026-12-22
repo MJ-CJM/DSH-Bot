@@ -31,8 +31,8 @@ const desktopAsk = '请交给杂活哥：把“明天见”翻成英文';
 const notice = '周六下午两点，社区图书馆有免费读书会。';
 const body = 'The community library is hosting a free book club at 2 p.m. on Saturday.\n1. Read Together This Saturday\n2. Free Book Club at the Community Library\n3. Join the 2 p.m. Book Club';
 const instructions = [
-  '请让杂活哥：「把这条公开通知翻成英文，再给三个英文标题。通知原文：' + notice + '」',
-  'Ask Sidekick: “Translate this public notice into English and suggest three English headlines. Source text: ' + notice + '”',
+  `请让杂活哥：「把这条公开通知翻成英文，再给三个英文标题。通知原文：${notice}」`,
+  `Ask Sidekick: “Translate this public notice into English and suggest three English headlines. Source text: ${notice}”`,
 ];
 
 export function apply(ctx, config) {
@@ -40,7 +40,7 @@ export function apply(ctx, config) {
     let groupRoot, missingUsage = false, scenario;
     const reviews = [];
     const cleanup = [], calls = [], cases = [], agents = {};
-    const report = (file, data) => writeFile(join(config.outputDir, file + '.json'), JSON.stringify(data, null, 2));
+    const report = (file, data) => writeFile(join(config.outputDir, `${file}.json`), JSON.stringify(data, null, 2));
     const events = agent => agent.session.snapshotEvents();
     const prompt = async (agent, value) => {
       const since = events(agent).at(-1)?.seq ?? -1;
@@ -155,7 +155,7 @@ export function apply(ctx, config) {
         const asks = ctx.get('dshBotMessaging').store.rows().filter(row => row.envelope.mode === 'ask' && row.response === 'replied');
         assert.equal(asks.length, index + 1);
         const requestId = asks.find(row => !cases.some(previous => previous.requestId === row.envelope.id)).envelope.id;
-        const lookup = index ? '@Tally How many tokens did this task use? ' + requestId : '@额度管家 刚才这单用了多少 token？';
+        const lookup = index ? `@Tally How many tokens did this task use? ${requestId}` : '@额度管家 刚才这单用了多少 token？';
         const answer = await prompt(agents.tally, lookup);
         assert.match(answer, /60 tokens/);
         assert.match(answer, /4\/4/);
@@ -173,7 +173,7 @@ export function apply(ctx, config) {
       const mentions = [];
       let referencedMessage;
       for (const [alias, index] of [['总管 Bot',0],['CHIEF',0],['杂活哥',1],['Sidekick',1],['额度管家',2],['Tally',2]]) {
-        const input = {text: '@' + alias + ' 请回应', operationId: randomUUID(), expectedMembershipRevision: group.membershipRevision};
+        const input = {text: `@${alias} 请回应`, operationId: randomUUID(), expectedMembershipRevision: group.membershipRevision};
         const turn = await ctx.typertGateway.invoke({ namespace: 'dshBot.groups', method: 'send', args: { group: groupKey, input }, peer, signal: new AbortController().signal });
         const deadline = Date.now() + 8000;
         for (;;) {
@@ -182,7 +182,7 @@ export function apply(ctx, config) {
           if (rows.length === 1 && rows[0].outputMessageId) {
             assert.deepEqual(rows[0].bot, members[index]); mentions.push({ alias, to: rows[0].bot.botId }); referencedMessage = rows[0].outputMessageId; break;
           }
-          assert.ok(Date.now() < deadline, 'group mention ' + alias + ' ' + JSON.stringify(rows));
+          assert.ok(Date.now() < deadline, `group mention ${alias} ${JSON.stringify(rows)}`);
           await delay(35);
         }
       }
@@ -207,11 +207,11 @@ export function apply(ctx, config) {
         reviews.push(request.toolName);
         return 'allowed-once';
       }, {prepend:true}));
-      const natural = '请让杂活哥把公告翻成英文，再给三个英文标题。公告：' + notice;
+      const natural = `请让杂活哥把公告翻成英文，再给三个英文标题。公告：${notice}`;
       assert.ok((await prompt(agents.chief, natural)).includes(body));
       assert.deepEqual(reviews, ['dsh_bot_review_dispatch']);
       const ask = ctx.get('dshBotMessaging').store.rows().find(row => row.envelope.mode === 'ask' && !cases.some(c => c.requestId === row.envelope.id));
-      const partial = await prompt(agents.tally, 'Check task usage ' + ask.envelope.id);
+      const partial = await prompt(agents.tally, `Check task usage ${ask.envelope.id}`);
       assert.match(partial, /45 tokens/); assert.match(partial, /3\/4/); assert.match(partial, /Sidekick · Execution Unknown/);
       const lastCount = calls.length;
       await ctx.dshBots.update('sidekick', {model:null});

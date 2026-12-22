@@ -1,3 +1,4 @@
+import { required } from '../fixtures/required.js';
 import { scoreAnswer } from '../../../../evals/continuous-agent/scorer.js';
 import { describe, it, expect } from 'vitest';
 import { workerInput, assertEvidence, report, slots, digest, notificationReport, type CaseManifest, type Receipt } from '../../../../evals/continuous-agent/protocol.js';
@@ -15,7 +16,7 @@ const receipts = (): Receipt[] => slots(manifest).map((s, i) => ({ ...s, operati
 describe('continuous memory evaluation protocol (mechanisms, not model quality)', () => {
   it('keeps 120 slots and unknown/missing trials in the denominator', () => {
     expect(slots(manifest)).toHaveLength(120);
-    const r = receipts(); r[0]!.status = 'unknown'; r.pop();
+    const r = receipts(); required(r[0]).status = 'unknown'; r.pop();
     expect(report(manifest, r)).toMatchObject({ denominator: 120, gate: false, allComplete: false });
     expect(report(manifest, [])).toMatchObject({ denominator: 120, gate: false });
   });
@@ -23,14 +24,14 @@ describe('continuous memory evaluation protocol (mechanisms, not model quality)'
     expect(report(manifest, receipts())).toMatchObject({ gate: true, final: { A: 24, B: 24, C: 24 } });
     const r = receipts(); for (const x of r) if (x.arm === 'C') x.preparationBilling = 2;
     expect(report(manifest, r).gate).toBe(false);
-    r[0]!.billing = undefined; expect(report(manifest, r).knownCost).toBe(false);
+    required(r[0]).billing = undefined; expect(report(manifest, r).knownCost).toBe(false);
     for (const x of r) if (x.arm === 'C' && x.caseId === 'mechanism-16') x.pass = false;
     expect(report(manifest, r).gate).toBe(false);
   });
   it('detects duplicate samples, mixed models, cross-arm sessions/stores and unfair search', () => {
-    for (const mutate of [(r: Receipt[]) => r.push(r[0]!), (r: Receipt[]) => { r[1]!.sessionId = r[0]!.sessionId; },
-      (r: Receipt[]) => { r[1]!.storeId = r[0]!.storeId; }, (r: Receipt[]) => { r[1]!.modelHash = digest('other'); },
-      (r: Receipt[]) => { r[1]!.corpusHash = digest('other'); }, (r: Receipt[]) => { r[1]!.baseContextHash = digest('other'); }]) {
+    for (const mutate of [(r: Receipt[]) => r.push(required(r[0])), (r: Receipt[]) => { required(r[1]).sessionId = required(r[0]).sessionId; },
+      (r: Receipt[]) => { required(r[1]).storeId = required(r[0]).storeId; }, (r: Receipt[]) => { required(r[1]).modelHash = digest('other'); },
+      (r: Receipt[]) => { required(r[1]).corpusHash = digest('other'); }, (r: Receipt[]) => { required(r[1]).baseContextHash = digest('other'); }]) {
       const r = receipts(); mutate(r); expect(() => report(manifest, r)).toThrow();
     }
   });
@@ -41,10 +42,11 @@ describe('continuous memory evaluation protocol (mechanisms, not model quality)'
       { id: 'foreign', at: 1, text: 'SECRET', readers: ['beta'] },
       { id: 'revoked', at: 1, text: 'ERASED', readers: ['alpha'], revoked: true }] };
     const visible = workerInput(input); expect(JSON.stringify(visible)).not.toMatch(/CANARY|SECRET|ERASED|gold/);
+    const receipt = required(receipts()[0]);
     for (const source of ['future', 'foreign', 'revoked', 'gold']) expect(() => assertEvidence(input,
-      { ...receipts()[0]!, sourceIds: [source], corpusHash: digest(visible.sources) })).toThrow();
+      { ...receipt, sourceIds: [source], corpusHash: digest(visible.sources) })).toThrow();
     for (const canary of ['North', 'location']) expect(() => assertEvidence(input,
-      { ...receipts()[0]!, sourceIds: ['ok'], corpusHash: digest(visible.sources) }, [canary])).toThrow();
+      { ...receipt, sourceIds: ['ok'], corpusHash: digest(visible.sources) }, [canary])).toThrow();
   });
   it('uses actual kernel writes and production retrieval for 24 independent three-arm mechanism cases', async () => {
     const f = await v2Fixture();
@@ -65,7 +67,7 @@ describe('continuous memory evaluation protocol (mechanisms, not model quality)'
   });
   it('scores 12 positive and 12 negative notification opportunities without losing unknowns', () => {
     const rows = Array.from({ length: 24 }, (_, i) => ({ expected: i < 12, delivered: i < 12, duplicate: false, revoked: false, unknown: false }));
-    expect(notificationReport(rows).pass).toBe(true); rows[23]!.unknown = true; expect(notificationReport(rows).pass).toBe(false);
+    expect(notificationReport(rows).pass).toBe(true); required(rows[23]).unknown = true; expect(notificationReport(rows).pass).toBe(false);
   });
 });
 

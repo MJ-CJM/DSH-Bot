@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
@@ -6,6 +7,7 @@ import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupDelivery, GroupTurn, GroupMessage, GroupView } from '../../src/shared/groups.js';
+import { completedSpeeches } from '../../src/shared/discussion-progress.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import type { BotCatalog } from '../../src/client/state.js';
 import type { ExecutionBridge } from '../../src/client/group-execution.js';
@@ -69,8 +71,8 @@ async function fixture(language: 'en' | 'zh' = 'en', denials?: string[], firstDe
   const t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) => (language === 'en' ? en : zh).ui[key]
     .replace(/\{(\w+)\}/g, (_match, k) => String(params?.[k] ?? k))) as PropsLocale<'dsh-bot'>['t'];
   const nativeReply: GroupMessage = { ...questions[1] as GroupMessage, id: 'bot-reply', seq: 9, text: 'Reply', authorKind: 'bot' };
-  const render = async () => {
-    const nodes = [...questions, { ...questions[1], id: 'followup', text: 'Supplement' }, nativeReply] as GroupMessage[];
+  const render = async (replies: GroupMessage[] = []) => {
+    const nodes = [...questions, { ...questions[1], id: 'followup', text: 'Supplement' }, nativeReply, ...replies] as GroupMessage[];
     await act(async () => root.render(<>
       {nodes.map(message => <WorkspaceMessage key={message.id} node={{ data: { group: key, message } } as never}
         actions={actions} bots={catalog} executionBridge={bridge} onOpenSession={async () => {}} t={t} />)}
@@ -83,7 +85,7 @@ async function fixture(language: 'en' | 'zh' = 'en', denials?: string[], firstDe
   return { element, data, key, actions, bridge, remote, t, retained, nativeReply,
     question(id: string) { return element.querySelector(`[data-workspace-group-message="question-${id}"]`) as HTMLElement; },
     async refresh() { await act(async () => actions.messageView(key).refresh()); },
-    async remount() { await act(async () => root.unmount()); root = createRoot(element); await render(); },
+    async remount(replies?: GroupMessage[]) { await act(async () => root.unmount()); root = createRoot(element); await render(replies); },
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); },
   };
 }
@@ -169,10 +171,10 @@ it('keeps native details, supplement focus, member stop and task cancellation bo
     expect(document.activeElement).toBe(draft);
     await click(f.question('second').querySelector('button[aria-haspopup=menu]') as HTMLButtonElement);
     // Another member starts while this menu is open. Refresh before the one write.
-    const turn = f.data.turns[1]!;
+    const turn = required(f.data.turns[1]);
     turn.revision = 7;
     for (const ordinal of [1, 2]) f.data.deliveries.push({
-      ...f.data.deliveries[1]!, ordinal, id: `followup-${ordinal}`, state: 'pending', childSessionId: undefined,
+      ...required(f.data.deliveries[1]), ordinal, id: `followup-${ordinal}`, state: 'pending', childSessionId: undefined,
     });
     await click(button(f.question('second'), f.t('execution.stopMember')));
     expect(f.remote.stopMember).toHaveBeenCalledExactlyOnceWith(f.key, 'second', 'member:beta', 7);
@@ -252,7 +254,7 @@ it.each(['delivery', 'child', 'duplicate', 'member', 'settled', 'conflict'])('do
     const question = f.question('second');
     await click(question.querySelector('[data-group-turn] > button[aria-expanded]') as HTMLButtonElement);
     await click(question.querySelector('button[aria-haspopup=menu]') as HTMLButtonElement);
-    const current = f.data.deliveries[1]!;
+    const current = required(f.data.deliveries[1]);
     if (change === 'delivery') current.id = 'new-delivery';
     if (change === 'child') current.childSessionId = 'new-child';
     if (change === 'duplicate') f.data.deliveries.push({ ...current, id: 'other-delivery', childSessionId: 'other-child' });
@@ -293,6 +295,140 @@ it('shows a failed continuation locally and retries using the refreshed task rev
     await f.refresh(); await click(button(f.question('second'), f.t('execution.continue')));
     expect(f.remote.continueTurn).toHaveBeenLastCalledWith(f.key, 'second', 5);
     expect(f.question('second').querySelector('[role="alert"]')).toBeNull();
+  } finally { await f.close(); }
+});
+
+it.each([false, true])('stops only the active member directly from the chip, replacement=%s', async replacement => {
+  const f = await fixture('zh');
+  try {
+    const button = f.question('second').querySelector<HTMLButtonElement>('[data-group-stop-member="delivery-second"]');
+    if (!button) throw new Error('Missing member stop');
+    expect(button.closest('[hidden]')).toBeNull();
+    expect(button.getAttribute('aria-label')).toBe(f.t('execution.stopNamed', { name: 'Same name · beta' }));
+    expect(f.question('first').querySelector('[data-group-stop-member]')).toBeNull();
+    f.data.turns[1] = { ...f.data.turns[1] as GroupTurn, revision: 7 };
+    if (replacement) f.data.deliveries[1] = { ...f.data.deliveries[1] as GroupView['deliveries'][number], childSessionId: 'replacement' };
+    await click(button);
+    expect(f.remote.cancel).not.toHaveBeenCalled();
+    if (replacement) {
+      expect(f.remote.stopMember).not.toHaveBeenCalled();
+      expect(f.question('second').querySelector('[role=alert]')?.textContent).toBe(f.t('groups.conflict'));
+    } else expect(f.remote.stopMember).toHaveBeenCalledExactlyOnceWith(f.key, 'second', 'member:beta', 7);
+  } finally { await f.close(); }
+});
+
+function discussion(data: GroupView) {
+  const turn = required(data.turns[1]), opening = required(data.deliveries[1]);
+  const first = required(data.members[0]);
+  const second = { ...first, id: 'member:gamma', order: 2, bot: { botId: 'gamma', botCreatedAt: 1 } };
+  data.members.push(second);
+  turn.leaderMemberId = opening.memberId;
+  turn.discussion = { rounds: 2, memberIds: [first.id, second.id] };
+  const speeches = [first, second, first, second].map((member, index): GroupDelivery => ({
+    ...opening, id: `work:${index}`, turnId: turn.id, ordinal: index + 1, automatic: true,
+    memberId: member.id, bot: member.bot, childSessionId: `child-${member.id}`, state: 'completed',
+    stopReason: 'completed', outputMessageId: `speech-${index}`, outputSeq: index + 10,
+  }));
+  return { turn, opening, speeches };
+}
+
+it.each(['zh', 'en'] as const)('%s shows discussion progress and a single turn stop while folded, with all speeches available', async language => {
+  const f = await fixture(language);
+  try {
+    const { turn, opening, speeches } = discussion(f.data);
+    const progress = () => required(f.question('second').querySelector<HTMLElement>('[data-group-discussion-progress]'));
+    const meter = () => required(progress().querySelector('progress'));
+    const leader = 'Same name · beta';
+    await f.refresh();
+    expect(f.question('first').querySelector('[data-group-discussion-progress]')).toBeNull();
+    expect(progress().closest('[hidden]')).toBeNull();
+    expect(progress().textContent).toContain(f.t('execution.discussion.opening', { name: leader }));
+    expect(progress().textContent).toContain(f.t('execution.discussion.nextSpeaker', { name: 'Same name · alpha' }));
+    expect(meter().value).toBe(0);
+    expect(meter().max).toBe(4);
+
+    Object.assign(opening, { state: 'completed', stopReason: 'completed', outputMessageId: 'opening', outputSeq: 9 });
+    const last = required(speeches[3]);
+    const speaking = { ...last, state: 'running' as const, stopReason: undefined, outputMessageId: undefined, outputSeq: undefined };
+    f.data.deliveries.push(speaking, ...speeches.slice(0, 3).reverse());
+    await f.refresh();
+    expect(progress().textContent).toContain(f.t('execution.discussion.round', { round: 2, rounds: 2 }));
+    expect(progress().textContent).toContain(f.t('execution.discussion.count', { completed: 3, total: 4 }));
+    expect(progress().textContent).toContain(f.t('execution.discussion.speaking', { name: 'gamma' }));
+    expect(progress().textContent).toContain(f.t('execution.discussion.nextDecision', { name: leader }));
+    expect(meter().value).toBe(3);
+    const question = f.question('second');
+    expect(question.querySelector('[data-group-reply-progress]')).toBeNull();
+    expect(question.querySelector('[data-group-turn] > button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+    expect([...question.querySelectorAll('button')].filter(item => item.textContent === f.t('execution.stopTurn'))).toHaveLength(1);
+    await click(button(question, f.t('execution.stopTurn')));
+    expect(f.remote.cancel).toHaveBeenCalledExactlyOnceWith(f.key, turn.id, turn.revision);
+    expect(f.remote.stopMember).not.toHaveBeenCalled();
+
+    Object.assign(speaking, last);
+    const decision: GroupDelivery = { ...opening, automatic: true, ordinal: 5, id: 'group-summary:final',
+      state: 'running', outputMessageId: undefined, outputSeq: undefined, stopReason: undefined };
+    f.data.deliveries.push(decision);
+    await f.refresh();
+    expect(meter().value).toBe(4);
+    expect(progress().textContent).toContain(f.t('execution.discussion.deciding', { name: leader }));
+    expect(progress().querySelector('[data-group-discussion-next]')).toBeNull();
+    turn.state = 'idle';
+    Object.assign(decision, { state: 'completed', stopReason: 'completed', outputMessageId: 'decision', outputSeq: 14 });
+    opening.reasonCode = 'export-approval-required';
+    await f.refresh();
+    expect(progress().textContent).toContain(f.t('execution.discussion.noDecision'));
+    delete opening.reasonCode;
+    await f.refresh();
+    expect(progress().textContent).toContain(f.t('execution.discussion.decided', { name: leader }));
+    expect(question.textContent).not.toContain(f.t('execution.stopTurn'));
+    const replies = speeches.map((d, i): GroupMessage => ({
+      id: required(d.outputMessageId), seq: required(d.outputSeq), turnId: turn.id,
+      at: 1, text: `Speech ${i}`, authorKind: 'bot', speaker: { bot: d.bot, name: d.bot.botId },
+    }));
+    await f.remount(replies);
+    expect(f.element.querySelectorAll('[data-group-message^="speech-"]')).toHaveLength(0);
+    await click(required(f.question('second').querySelector<HTMLButtonElement>('[data-group-coordination]')));
+    expect([...f.element.querySelectorAll('[data-group-message^="speech-"]')].map(node => node.getAttribute('data-group-message')))
+      .toEqual(replies.map(row => row.id));
+  } finally { await f.close(); }
+});
+
+it('stops counting at an unconfirmed speech even if later speakers published', async () => {
+  const f = await fixture();
+  try {
+    const { turn, opening, speeches } = discussion(f.data);
+    const [first, second] = speeches;
+    for (const invalid of [
+      { state: 'failed' as const }, { reasonCode: 'member-reported-blocker' }, { stopReason: 'max-tokens' },
+      { ordinal: 6 }, { outputSeq: first?.outputSeq }, { outputSeq: undefined }, { outputMessageId: undefined }, { outputMessageId: first?.outputMessageId },
+      { memberId: opening.memberId }, { turnId: 'other' }, { automatic: false }, { id: 'group-message:receipt' },
+    ]) {
+      const rows = [required(first), { ...required(second), ...invalid }, ...speeches.slice(2)];
+      expect(completedSpeeches(turn, rows)).toBe(1);
+    }
+    opening.state = 'completed';
+    turn.state = 'partial';
+    f.data.deliveries.push(required(first), ...speeches.slice(2));
+    await f.refresh();
+    const panel = required(f.question('second').querySelector('[data-group-discussion-progress]'));
+    expect(panel.querySelector('progress')?.value).toBe(1);
+    expect(panel.textContent).toContain(f.t('execution.discussion.outstanding', { count: 3 }));
+    expect(panel.querySelector('[data-group-discussion-next]')).toBeNull();
+  } finally { await f.close(); }
+});
+
+it('stops the displayed turn from a visible control without opening details or stopping a single member', async () => {
+  const f = await fixture();
+  try {
+    const question = f.question('second');
+    const stop = button(question, f.t('execution.stopTurn'));
+    expect(stop.closest('[hidden]')).toBeNull();
+    expect(question.querySelector('[data-group-turn] > button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+    f.data.turns[1] = { ...f.data.turns[1] as GroupTurn, revision: 7 };
+    await click(stop);
+    expect(f.remote.cancel).toHaveBeenCalledExactlyOnceWith(f.key, 'second', 7);
+    expect(f.remote.stopMember).not.toHaveBeenCalled();
   } finally { await f.close(); }
 });
 
@@ -461,12 +597,12 @@ it.each(['en', 'zh'] as const)('%s distinguishes a queued guest question, native
 it('reports the outside answer as a handoff and only the exact member publication as a group reply', async () => {
   const f = await fixture('zh');
   try {
-    const turn = f.data.turns[1]!, member = f.data.deliveries[1]!;
+    const turn = required(f.data.turns[1]), member = required(f.data.deliveries[1]);
     const via = { bot: member.bot, memberId: member.memberId, name: 'Beta', presetId: member.presetId, botRevision: 1 };
     const guest = { name: 'Jarvis', bot: { botId: 'outside', botCreatedAt: 2 }, via };
     turn.guestQuestion = guest;
-    const source: GroupDelivery = { ...member, bot: guest.bot, memberId: 'guest:b', id: turn.id + ':0', state: 'running', acceptedAt: 5 };
-    member.ordinal = 1; member.id = turn.id + ':1'; member.state = 'pending';
+    const source: GroupDelivery = { ...member, bot: guest.bot, memberId: 'guest:b', id: `${turn.id}:0`, state: 'running', acceptedAt: 5 };
+    member.ordinal = 1; member.id = `${turn.id}:1`; member.state = 'pending';
     f.data.deliveries.push(source);
     const status = () => f.question('second').querySelector('[data-group-guest-status]')?.textContent;
     await f.refresh(); expect(status()).toContain('Beta 的问题已送达 Jarvis');

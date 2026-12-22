@@ -1,0 +1,346 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'">
+<title>DSH Bot · 执行引擎交互评审</title>
+<style>
+*{box-sizing:border-box}
+:root{color-scheme:light;--bg:#fff;--layer:#f6f7f9;--hover:#eef0f3;--ink:#202329;--dim:#656c78;--line:#e3e6ea;--blue:#365fc4;--tint:#edf3ff;--positive:#137553;--ok:#e9f7f0;--caution:#945200;--warn:#fff5e4;--shadow:0 10px 38px #1f304017,0 2px 5px #1f304009;--paper:#ebedf1;--veil:#1c243a4d}
+:root.dark{color-scheme:dark;--bg:#1a1b1f;--layer:#222429;--hover:#2c2e35;--ink:#f2f3f7;--dim:#a8aebb;--line:#35383f;--blue:#9fbcff;--tint:#263451;--positive:#75dfb3;--ok:#1d3930;--caution:#f1bc75;--warn:#3e3020;--shadow:0 10px 32px #0005;--paper:#121316;--veil:#0408139e}
+body{margin:0;background:var(--paper);color:var(--ink);font:14px/1.55 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border:0;background:transparent;min-height:32px;padding:6px 10px;display:inline-flex;align-items:center;justify-content:center;gap:7px;border-radius:8px;text-align:left;max-width:100%;transition:background .13s}
+button:hover{background:var(--hover)}button:disabled{opacity:.45;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
+button.primary{background:var(--ink);color:var(--bg);font-weight:550;padding-inline:15px}
+button.primary:hover{opacity:.86}.outline{border:1px solid var(--line);background:var(--bg)}
+svg{width:17px;height:17px;flex:none;vertical-align:middle;stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-width:1.7}
+h1,h2,h3,p{margin:0}h1{font-size:24px;letter-spacing:-.6px}h2{font-size:19px;line-height:1.45}h3{font-size:14px}
+.small,small{font-size:12px;color:var(--dim)}.muted{color:var(--dim)}.row{display:flex;align-items:center;gap:10px}.between{justify-content:space-between}.grow{flex:1;min-width:0}.wrap{flex-wrap:wrap}.truncate{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.stack{display:grid;gap:12px}.word{overflow-wrap:anywhere}
+nav{height:68px;max-width:1496px;margin:auto;padding:0 28px;display:flex;align-items:center;justify-content:space-between;gap:18px}
+nav button{font-size:13px;color:var(--dim);white-space:nowrap}nav button:hover,nav button.on{color:var(--ink);background:var(--bg)}nav button.on{box-shadow:0 1px 3px #0001;font-weight:550}
+nav b{letter-spacing:-.3px}.triggers{display:flex;gap:3px}.tag{font-size:12px;font-weight:500;display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:3px 9px;border-radius:20px;color:var(--dim);background:var(--hover)}
+.ok{color:var(--positive);background:var(--ok)}.warn{color:var(--caution);background:var(--warn)}.info{color:var(--blue);background:var(--tint)}
+#app{height:calc(100dvh - 108px);max-width:1440px;margin:0 auto;display:flex;background:var(--bg);border:1px solid var(--line);border-radius:16px;overflow:hidden;box-shadow:0 4px 22px #29334509}
+body>footer{font-size:12px;color:var(--dim);height:40px;display:grid;place-items:center;text-align:center}
+aside{width:205px;flex:none;border-right:1px solid var(--line);background:var(--layer);padding:0 12px 16px;display:flex;flex-direction:column;gap:4px}
+aside button,.pop button{width:100%;justify-content:flex-start;gap:10px;font-size:14px;min-height:38px}
+aside button.active,.active{background:var(--hover);font-weight:550}.section{font-size:12px;color:var(--dim);padding:24px 10px 6px}
+.brand{font-size:17px;padding:0 10px;height:62px;gap:9px;letter-spacing:-.4px}.brand svg{width:23px;height:23px;color:var(--blue);stroke-width:2}
+.face{height:27px;width:27px;border-radius:9px;background:var(--tint);color:var(--blue);display:inline-grid;place-content:center;flex:none}.face.alt{background:var(--hover);color:var(--dim)}
+main{min-width:0;flex:1;display:flex;flex-direction:column}
+header{height:59px;flex:none;border-bottom:1px solid var(--line);padding:0 24px}
+.chat{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}.thread{overflow:auto;flex:1;min-height:0;padding:28px 26px 10px}
+.stream,.base{max-width:790px;margin:auto}.stream{display:grid;gap:22px;line-height:1.8;font-size:15px;overflow-wrap:anywhere}
+.user{background:var(--hover);padding:10px 16px;border-radius:17px 17px 4px 17px;justify-self:end;max-width:88%;white-space:pre-wrap}
+.bot{display:grid;gap:8px}.bot .small{font-size:13px}.divider{display:flex;align-items:center;gap:16px;justify-content:center;text-align:center;color:var(--dim);font-size:12px}
+.divider:before,.divider:after{content:"";height:1px;flex:1;background:var(--line)}
+.base{width:calc(100% - 48px);padding:10px 0 22px}.box{position:relative;border:1px solid var(--line);border-radius:19px;background:var(--bg);box-shadow:0 3px 16px #2332550c;padding:10px 12px}
+textarea{border:0;outline:none;background:none;width:100%;resize:none;padding:6px 7px;font-size:15px;height:62px}
+.toolbar{display:flex;gap:9px;align-items:center}.toolbar button{font-size:13px}.toolbar span{font-size:13px;color:var(--dim)}
+.send{background:var(--blue);color:var(--bg);border-radius:50%;padding:9px;margin-left:auto}.send:hover{background:var(--ink)}
+.pop{width:min(284px,100%);position:absolute;left:0;bottom:52px;padding:7px;background:var(--bg);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:14px;max-height:calc(100dvh - 275px);overflow:auto;z-index:2}
+.pop .section{padding:6px 10px}.pop button{gap:9px}.pop button.current{color:var(--blue);background:var(--tint)}.pop hr{border:0;border-top:1px solid var(--line);margin:6px}
+.logo{display:inline-grid;place-content:center;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:10px;font:600 14px/1 ui-monospace,monospace;flex:none;height:34px;width:34px}
+.logo svg{width:19px;height:19px}.pop .logo{border:0;background:transparent;width:20px;height:20px;color:inherit}.pop .logo svg{width:17px;height:17px}
+.banner{display:flex;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;margin-bottom:10px;font-size:13px;flex-wrap:wrap}.banner button{min-height:24px;padding:3px 5px;font-size:13px;color:inherit;text-decoration:underline}
+.scroll{flex:1;overflow:auto;padding:30px clamp(20px,4vw,62px)}.settings{max-width:1024px;margin:auto}.sub{font-size:13px;color:var(--dim);margin-top:5px;line-height:1.7}
+.panes{display:grid;grid-template-columns:minmax(235px,32%) minmax(0,1fr);border:1px solid var(--line);border-radius:14px;overflow:hidden;margin-top:24px}
+.list{border-right:1px solid var(--line);padding:12px 10px;background:var(--layer)}.list .section{padding:8px 10px 6px}
+.list button{width:100%;margin:2px 0;justify-content:flex-start;min-height:57px}
+.list button.chosen{box-shadow:0 1px 5px #0000000b,inset 0 0 0 1px var(--line);background:var(--bg)}
+.dot{height:7px;width:7px;border-radius:100%;background:currentColor;display:inline-block}
+.detail>.end{margin:14px 0 20px;justify-content:flex-start}.detail{padding:26px;min-width:0;overflow-wrap:anywhere}.detail>.row .logo{width:43px;height:43px}
+.detail h3{margin:22px 0 7px}.detail .banner{margin:18px 0 0}
+.pair{display:flex;align-items:baseline;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--line);font-size:13px}
+.pair>:first-child{color:var(--dim);flex:none}.pair>:last-child{text-align:right;min-width:0;overflow-wrap:anywhere}
+.detail .pair:last-child{border:0}.pair svg{width:14px;height:14px}.yes{color:var(--positive)}.end{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin-top:22px;flex-wrap:wrap}
+summary{cursor:pointer;color:var(--dim);font-size:13px}details{margin-top:18px}
+dialog{max-height:calc(100dvh - 40px);overflow:auto;margin:auto;padding:24px;width:min(465px,calc(100% - 28px));color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow)}
+dialog::backdrop{background:var(--veil)}dialog .heading{margin-bottom:14px}dialog .heading button{padding:5px}dialog .sub{margin:0 0 14px}
+.card{padding:7px 15px;background:var(--layer);border-radius:11px;margin:14px 0}.card .pair:last-child{border:0}
+.choice{width:100%;border:1px solid var(--line);padding:13px;justify-content:flex-start;gap:12px;margin-top:9px}
+.choice small{display:block;margin-top:3px}
+.field{display:block;margin:13px 0;font-size:13px;font-weight:550}
+input[type=text]{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;width:100%;margin:5px 0 0;font-weight:400;min-width:0}
+.check{display:flex;align-items:flex-start;gap:8px;margin:10px 0;font-size:13px}.check input{margin:3px 0;accent-color:var(--blue)}
+.notice{border-radius:9px;padding:11px 13px;font-size:13px;line-height:1.65;margin-top:14px;overflow-wrap:anywhere}
+.mobile{display:none}#toast{position:fixed;top:76px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:9px 16px;border-radius:12px;box-shadow:var(--shadow);font-size:13px;z-index:5;max-width:90%}
+#toast:empty{display:none}
+@media(max-width:1495px){#app{margin-inline:24px}}
+@media(max-width:1080px){aside{width:167px;padding-inline:8px}.scroll{padding:24px 18px}.detail{padding:18px}nav{padding-inline:20px}}
+@media(max-width:900px){aside,nav b{display:none}.mobile{display:inline-flex}header{padding:0 14px}.panes{grid-template-columns:minmax(215px,35%) minmax(0,1fr)}}
+@media(max-width:680px){
+nav{height:auto;min-height:80px;flex-wrap:wrap;gap:5px;padding:6px 10px}nav b{display:block}.triggers{order:3;flex-basis:100%;justify-content:space-between}.triggers button{padding:4px 5px;font-size:12px}
+#app{margin:0 6px;border-radius:12px;height:calc(100dvh - 120px)}body>footer{font-size:11px;padding-inline:10px}header{height:50px;padding-inline:12px}.base{width:calc(100% - 20px);padding-bottom:12px}.thread{padding:18px 15px}.stream{font-size:14px}
+.wide,.hideSmall{display:none}.panes{display:block;margin-top:16px}.list{border:0}.pair{gap:9px}.scroll{padding:18px 12px}h1{font-size:20px}.detail{padding:14px}.detail .pair{font-size:12px}
+.detail .backList{display:inline-flex;margin-bottom:10px}.toolbar{gap:2px}.toolbar button{max-width:70%}.pop{max-height:calc(100dvh - 250px)}.toolbar .rightModel{display:none}.chat .small{font-size:11px}
+}
+@media(min-width:681px){.backList{display:none}}
+</style>
+</head>
+<body>
+<nav aria-label="评审场景">
+<div class="row"><b>DSH Bot</b><span class="tag info">交互评审</span></div>
+<div class="triggers">
+<button data-a="home">主会话</button><button data-a="manage">引擎管理</button><button data-a="add">添加 ACP</button>
+<button data-a="upgrade">升级恢复</button><button data-a="group">群聊跟随</button>
+</div>
+<div class="row"><button data-a="reset" title="重置示例">重置</button><button data-a="theme" aria-label="切换主题"></button></div>
+</nav>
+<div id="app"></div>
+<footer>离线模拟 · 所有检测和回复均为示例，不运行任何程序或模型</footer>
+<dialog aria-labelledby="title"></dialog>
+<div id="toast" role="status"></div>
+<script>
+'use strict'
+const $=q=>document.querySelector(q)
+const paths={
+ bot:'M5 6h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2M12 3v3m-4 5v3m8-3v3M1 11v3m22-3v3',
+ group:'M16 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M9 10a4 4 0 1 0 0-8 4 4 0 0 0 0 8m7-7a4 4 0 0 1 0 7m2 4q4 1 4 6',
+ draft:'M12 5H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M9 15l1-4 9-9 3 3-9 9Z',
+ engine:'M12 2 2 7l10 5 10-5-10-5ZM2 12l10 5 10-5M2 17l10 5 10-5',
+ check:'m4 12 5 5L20 6',close:'M6 6l12 12M18 6 6 18',up:'M12 20V4m-7 7 7-7 7 7',down:'m6 9 6 6 6-6',
+ next:'m9 6 6 6-6 6',back:'M20 12H4m7-7-7 7 7 7',plus:'M5 12h14M12 5v14',moon:'M21 13A9 9 0 1 1 11 3a7 7 0 0 0 10 10Z',
+ sun:'M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10M12 2v2m0 16v2M2 12h2m16 0h2M5 5l2 2m10 10 2 2m0-14-2 2M7 17l-2 2',
+ folder:'M2 6q0-2 2-2h5l3 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2Z',task:'M21 3 3 10l8 3 3 8ZM11 13 21 3',
+ tune:'M3 6h5m4 0h9M3 18h10m4 0h4M10 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4m5 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
+ terminal:'m4 6 6 6-6 6m9-1h7',square:'M5 4h14a1 1 0 0 1 1 1v14a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1ZM9 8h6v8H9Z',
+ shield:'M12 3 4 6v6q0 6 8 10 8-4 8-10V6ZM9 12l2 2 4-4',
+}
+const svg=key=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+paths[key]+'"/></svg>'
+const esc=s=>String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const b=(a,title,c='',attr='')=>'<button data-a="'+a+'" class="'+c+'" '+attr+'>'+title+'</button>'
+const tag=(text,cls='')=>'<span class="tag '+cls+'">'+text+'</span>'
+const pair=(n,v)=>'<div class="pair"><span>'+n+'</span><span>'+v+'</span></div>'
+const line=(title,text)=>'<div class="row between wrap"><b>'+title+'</b>'+text+'</div>'
+const box=text=>'<div class="card">'+text+'</div>'
+const note=(t,c='info')=>'<div class="notice '+c+'">'+t+'</div>'
+const face=alt=>'<span class="face '+(alt?'alt':'')+'">'+svg(alt?'group':'bot')+'</span>'
+const modal=$('dialog')
+let engines,current,selected,page,menu,detail,groupOverride,groupGrant,drafts,turns,form,source,timer,returnTo
+function init(){
+ engines={
+ dsh:{name:'DSH',kind:'系统内置',icon:'engine',model:'DSH 默认模型',state:'可用',group:true},
+ codex:{name:'Codex',kind:'本机 CLI',icon:'terminal',model:'CLI 已选模型',state:'可用',group:true},
+ open:{name:'OpenCode',kind:'本机 CLI · 2.5.1',icon:'square',model:'GLM-5.4',state:'可用',group:true},
+ claude:{name:'Claude Code',kind:'本机 CLI',icon:'bot',model:'未核对',state:'版本待支持'}
+ }
+ current='dsh';selected='open';page='home';menu=true;detail=false;groupOverride=false;groupGrant='';drafts={home:'',group:''};turns={home:[],group:[]};source='home';form=null;returnTo=null
+}
+const live=id=>engines[id].state==='可用'
+const nm=id=>esc(engines[id].name)
+const logo=id=>'<span class="logo">'+svg(engines[id].icon)+'</span>'
+const badge=id=>tag(engines[id].state,live(id)?'ok':'warn')
+function toast(text){clearTimeout(timer);$('#toast').textContent=text;timer=setTimeout(()=>$('#toast').textContent='',2600)}
+function heading(label,content){return '<header class="row between"><div class="row grow">'+label+'</div>'+content+'</header>'}
+function sidebar(){return '<aside><div class="brand row">'+svg('engine')+'DSH <span class="muted">/</span> Bots</div><div class="section">我的 Bot</div>'+
+ b('home',face(false)+'研究员',page==='home'?'active':'')+b('group',face(true)+'交叉核验组',page==='group'?'active':'')+
+ '<div class="grow"></div>'+b('manage',svg('tune')+'设置',page==='manage'?'active':'')+'</aside>'}
+function popup(){
+ const other=Object.keys(engines).filter(id=>live(id)&&id!=='dsh'&&id!==current)
+ const ids=['dsh',...(current==='dsh'?[]:[current]),...other.slice(0,3)]
+ return '<div class="pop" aria-label="切换执行引擎"><div class="section">执行引擎</div>'+ids.map(id=>b('pick:'+id,logo(id)+'<span class="grow truncate">'+nm(id)+'</span>'+(!live(id)?badge(id):id===current?svg('check'):''),current===id?'current':'')).join('')+
+ (other.length>3?b('more',svg('plus')+'更多引擎…'):'')+'<hr>'+b('manage',svg('tune')+'<span class="grow">管理执行引擎…</span>'+svg('next'))+b('task',svg('task')+'派个任务')+'</div>'
+}
+function answer(who,id,content){return '<div class="bot"><div class="row">'+face(who!=='研究员')+'<strong>'+who+'</strong><span class="small">'+nm(id)+'</span></div><div>'+content+'</div></div>'}
+function divider(text){return '<div class="divider">'+text+'</div>'}
+function chiefOnly(){return page==='group'&&drafts.group.trim().startsWith('@总管')&&!drafts.group.includes('@研究员')}
+function chat(){
+ const g=page==='group',id=g&&groupOverride?'dsh':current,e=engines[id]
+ const blocked=!live(id),limited=g&&id!=='dsh'&&!groupOverride
+ let status=''
+ if(blocked)status='<div class="banner warn"><span class="grow">'+nm(id)+' 已暂停，草稿已保留。</span>'+b('info:'+id,'核对程序')+(g?b('override','本群指定 DSH'):b('pick:dsh','切回 DSH'))+'</div>'
+ else if(limited&&!e.group)status='<div class="banner warn"><span class="grow">'+nm(id)+' 仅支持单聊。研究员暂停群回复，仍可 @总管 Bot。</span>'+b('override','本群指定 DSH')+'</div>'
+ else if(limited&&groupGrant!==id)status='<div class="banner info"><span class="grow">本群尚未授权研究员使用 '+nm(id)+'。</span>'+b('grant','核对群授权')+'</div>'
+ else if(!g&&e.basic)status='<div class="banner info">'+svg('shield')+'仅本次对话的新消息和 Bot 名称，不带入历史、记忆或文件。</div>'
+ const sample=g?'<div class="user">@总管 Bot 帮我安排一下交叉核验。</div>'+answer('总管 Bot','dsh','我来整理结论，研究员负责核对原始资料。')+divider(groupOverride?'本群已指定 DSH':'成员默认跟随各自的执行引擎')+
+ box(pair('总管 Bot','DSH')+pair('研究员',nm(id)+'　'+(status?tag('待处理','warn'):tag(groupOverride?'群模型':'跟随 Bot','ok')))):
+ '<div class="user">研究员，接下来我们一起核对这份报告。</div>'+answer('研究员','dsh','好的。我会把可核实的事实和推断分开，逐条标注出处和局限。')
+ return heading('<strong>'+(g?'交叉核验组':'研究员')+'</strong><span class="small">'+(g?'2 位成员':'主会话')+'</span>',b('manage',svg('tune')+'设置','muted mobile'))+
+ '<div class="chat"><div class="thread"><div class="stream">'+sample+turns[page].join('')+'</div></div><div class="base">'+status+'<div class="box">'+
+ '<textarea aria-label="消息草稿" placeholder="'+(g?'@研究员 发送消息…':'给研究员发消息…')+'">'+esc(drafts[page])+'</textarea><div class="toolbar">'+
+ (g?b('override',(groupOverride?'本群使用 DSH':'跟随各 Bot 的引擎')+svg('down')):b('menu',svg('engine')+'<b class="truncate">'+nm(id)+'</b>'+svg('down'),menu?'active':'','aria-expanded="'+menu+'"'))+
+ '<span class="row wide">'+svg('folder')+' bots</span><span class="grow"></span><span class="rightModel truncate">'+(g?'':e.model)+'</span>'+
+ b('send',svg('up'),'send','aria-label="模拟发送" '+((blocked||g&&status)&&!chiefOnly()||!drafts[page].trim()?'disabled':''))+'</div>'+(menu&&!g?popup():'')+'</div></div></div>'
+}
+function manage(){
+ const id=selected,e=engines[id],active=current===id
+ const list=(title,keys)=>!keys.length?'':'<div class="section">'+title+'</div>'+keys.map(k=>b('select:'+k,logo(k)+'<div class="grow"><div class="truncate">'+nm(k)+'</div><small>'+esc(live(k)?engines[k].kind:engines[k].state)+'</small></div><span class="dot '+(live(k)?'ok':'warn')+'"></span>',k===id?'chosen':'')).join('')
+ const keys=Object.keys(engines)
+ const cap=(n,t,ok)=>pair(n,ok?'<span class="yes">'+svg('check')+' '+t+'</span>':t)
+ let notice='',actions=''
+ if(e.state==='程序已变化'){
+ notice=note('<b>更新后需要你核对一次</b><br>OpenCode 2.5.0 → 2.5.1。已暂停研究员的旧连接，新消息不会发送。','warn')
+ actions=b('pick:dsh','切回 DSH','outline')+b('recheck','重新检测','primary')
+ }else if(id==='claude'){
+ notice=note('该版本还没有通过兼容性核验。终端的安装和登录不受影响。','warn')
+ actions=b('explain','查看兼容说明','outline')
+ }else if(e.state==='待试用'){
+ notice=note('已完成协议检测。还需要试用对话，才能将它设为执行引擎。')
+ actions=b('trialStored','试用对话','primary')
+ }else if(e.state==='已停用'){
+ notice=note('历史回复仍然可查。重新启用需再次核对。','warn')
+ actions=b('enable','核对并启用','primary')
+ }else{
+ actions=(id!=='dsh'?b('disable','停用','outline'):'')+(active?b('home','返回研究员','primary'):b('pick:'+id,'用于研究员','primary'))
+ }
+ const can=live(id)
+ return heading(b('return',svg('back')+'返回对话','muted')+'<span class="muted wide">/　Bots　/　设置</span>','')+
+ '<div class="scroll"><div class="settings"><div class="row between"><h1>执行引擎</h1>'+b('add',svg('plus')+'添加引擎','primary')+'</div><p class="sub">当前 DSH 环境 · 所有 Bot 共用。每个 Bot 单独选择和授权。</p>'+
+ '<div class="panes"><div class="list '+(detail?'hideSmall':'')+'">'+list('可用',keys.filter(live))+list('待处理',keys.filter(k=>!live(k)&&engines[k].state!=='已停用'))+list('已停用',keys.filter(k=>engines[k].state==='已停用'))+'</div>'+
+ '<div class="detail '+(detail?'':'hideSmall')+'">'+b('list',svg('back')+'所有引擎','backList')+'<div class="row">'+logo(id)+'<div class="grow"><h2>'+nm(id)+'</h2><small>'+esc(e.kind)+'</small></div>'+badge(id)+'</div>'+notice+
+ '<div class="end">'+actions+'</div><h3>可用范围</h3>'+cap('连续单聊',can?e.basic?'仅文字':'可用':'已暂停',can)+cap('普通群跟随',can&&e.group?'需各群授权':e.basic?'暂不开放':'已暂停',can&&e.group)+
+ pair('任务委派',e.basic||id==='dsh'?'不适用':can?'由 Bot 单独授权':'已暂停')+pair('项目修改',e.basic?'不开放':can?'需另行授权':'已暂停')+
+ '<h3>连接信息</h3>'+pair('使用此引擎',active?'研究员'+(groupGrant===id&&!groupOverride?' · 交叉核验组':''):'暂无 Bot')+
+ pair('登录',e.basic?'未核实':can?'沿用本机配置':'待核对')+pair('模型',e.model)+
+ '<details><summary>技术信息与诊断</summary><p class="sub">本机 · '+(id==='open'||e.added?'ACP v1 · stdio':id==='dsh'?'DSH 原生':'专用连接')+' · 示例数据</p></details>'+
+ '</div></div></div></div>'
+}
+function render(focus){
+ $('#app').innerHTML=sidebar()+'<main>'+(page==='manage'?manage():chat())+'</main>'
+ $('[data-a=theme]').innerHTML=svg(document.documentElement.classList.contains('dark')?'sun':'moon')
+ document.querySelectorAll('nav .triggers button').forEach(el=>el.classList.toggle('on',el.dataset.a===page))
+ if($('.thread'))$('.thread').scrollTop=$('.thread').scrollHeight
+ if(focus)$(focus)?.focus()
+}
+function show(title,body,buttons){
+ modal.innerHTML='<div class="row between heading"><h2 id="title" class="word">'+title+'</h2>'+b('close',svg('close'),'','aria-label="关闭"')+'</div>'+body+(buttons?'<div class="end">'+buttons+'</div>':'')
+ if(!modal.open)modal.showModal()
+ modal.scrollTop=0
+ modal.querySelector('button').focus()
+}
+const cancel=()=>b('close','取消')
+function go(next,focus){
+ modal.close();menu=false
+ if(page!=='manage'&&next==='manage')source=page
+ page=next;render(focus)
+}
+function add(){
+ const choice=(id,icon,title,copy)=>b(id,'<span class="logo">'+svg(icon)+'</span><span class="grow"><b>'+title+'</b><small>'+copy+'</small></span>'+svg('next'),'choice')
+ show('添加执行引擎','<p class="sub">选择运行在本机的程序。添加后，每个 Bot 仍可单独选择。</p>'+
+ choice('preset','terminal','Qwen Code','已找到本机安装 · 使用产品模板')+choice('custom','plus','自定义本机 ACP','选择支持 ACP 的程序，逐项填写参数')+note('此原型仅使用示例路径，不会读取电脑或启动实际程序。'))
+}
+function editor(){
+ const preset=form.preset
+ show(preset?'添加 Qwen Code':'自定义本机 ACP',
+ '<label class="field">显示名称<input type="text" id="nickname" maxlength="26" value="'+esc(form.name)+'"></label>'+
+ '<div class="field">可执行文件<div class="row"><span class="grow word muted">'+esc(form.path||'未选择')+'</span>'+(!preset?b('browse',svg('folder')+'选择程序','outline'):'')+'</div></div>'+
+ '<label class="field">启动参数 · 一项一个输入框<input type="text" id="arg" value="'+esc(form.arg)+'" '+(preset?'readonly':'')+'></label>'+
+ note(preset?'沿用受支持的 CLI 登录配置。检测只启动并核对协议，不建立对话。':'只选择你信任的独立程序。检测在临时目录运行，禁止联网，不提供账号、项目文件或 Bot 资料。','warn')+
+ '<label class="check"><input id="trust" type="checkbox">我确认这个程序和参数，允许启动并检测</label>',
+ b('add','返回')+b('probe','检测连接','primary','disabled'))
+}
+function tested(){
+ show('协议已连接',tag('已通过握手','ok')+box(pair('执行引擎',esc(form.name))+pair('协议','ACP v1 · stdio')+pair('本次对话','尚未创建'))+
+ note('试用将创建独立会话，发送一条随机代号和一次追问。可能消耗额度，也可能留在 CLI 历史里。不会发送你的草稿。','warn')+
+ '<details><summary>查看试用消息</summary><p class="sub">请记住临时代号 R-407。<br>刚才的代号是什么？</p></details>',
+ b('savePending','留待以后')+b('trial','试用两轮对话','primary'))
+}
+function finish(){
+ show('试用完成',tag('可用于单聊','ok')+box(pair('连续追问','已返回正确代号')+pair('关闭连接','进程已退出')+pair('模型',form.preset?'CLI 已选模型':'CLI 默认 · 未报告')+pair('群聊、委派及项目','尚未开放'))+
+ note('这个连接只可用于文字单聊。停止时将关闭连接，下次从新上下文开始。'),b('saveOnly','仅保存')+b('saveUse','保存并用于研究员','primary'))
+}
+function save(state){
+ const key=form.key||'custom'+Object.keys(engines).length
+ engines[key]={name:form.name,icon:'terminal',kind:form.preset?'Qwen Code · 本机 CLI':'自定义 ACP',model:form.preset?'CLI 已选模型':'CLI 默认 · 未报告',state,added:true,basic:true,form:{...form,key}}
+ selected=key;detail=true;go('manage')
+ return key
+}
+function pick(key,renew=false){
+ const e=engines[key]
+ if(!live(key)&&!renew){selected=key;detail=true;go('manage');return}
+ if(key===current&&!renew){go('home','[data-a=menu]');return}
+ if(menu){menu=false;render('[data-a=menu]')}
+ returnTo={key,renew}
+ const basic=e.basic,dsh=key==='dsh'
+ show(renew?'重新核对 '+nm(key):'研究员使用 '+nm(key),
+ '<p class="sub">'+(renew?'已核验示例版本。原来的群和项目授权需分别确认。':'仍在研究员的对话里。草稿会保留，确认后不会自动发送。')+'</p>'+
+ box((renew?pair('程序版本',key==='open'&&e.state==='程序已变化'?'2.5.0 → 2.5.1':'已核对'):'')+pair('模型',e.model)+pair('跟随的群',e.group?dsh?'使用 DSH':'各群单独授权':'研究员在群内暂停')+pair('项目写入','不授予'))+
+ (basic?note('只带入 Bot 名称和新消息。不给这个连接历史、角色说明、记忆或文件。模型与身份以实际程序为准。','warn'):dsh?note('关闭当前外部连接。已有回复保留，可手动引用给 DSH。'):
+ '<h3>带入新会话</h3><label class="check"><input type="checkbox" id="role" checked>角色说明和工作指令</label><label class="check"><input type="checkbox" id="history">最近 2 条消息</label><label class="check"><input type="checkbox" id="memory">已授权记忆 · 1 条</label>'),
+ cancel()+b('confirm',renew?'确认更新':current==='dsh'?'确认切换':'关闭原连接并切换','primary'))
+}
+function confirmChoice(){
+ const {key,renew}=returnTo
+ if(renew)engines[key].state='可用'
+ const flags=[['role','角色和指令'],['history','2 条历史'],['memory','1 条记忆']].filter(([n])=>$('#'+n)?.checked).map(([,name])=>name)
+ current=key;groupGrant=''
+ turns.home.push(divider((renew?'已重新连接 ':'改用 ')+nm(key)+(key==='dsh'?' · 原连接已关闭':' · '+(flags.join('、')||'仅新消息'))))
+ go('home','textarea')
+}
+function action(a){
+ const [op,k]=a.split(':')
+ switch(op){
+ case 'theme':document.documentElement.classList.toggle('dark');$('[data-a=theme]').innerHTML=svg(document.documentElement.classList.contains('dark')?'sun':'moon');break
+ case 'reset':modal.close();init();render();toast('已重置模拟数据');break
+ case 'home':go('home');menu=true;render();break
+ case 'group':go('group');break
+ case 'manage':detail=false;go('manage');break
+ case 'return':go(source,source==='home'?'[data-a=menu]':'textarea');break
+ case 'more':show('更多引擎','<input type="text" id="search" placeholder="搜索可用引擎" aria-label="搜索可用引擎">'+Object.keys(engines).filter(live).map(key=>b('pick:'+key,logo(key)+nm(key),'choice word')).join(''));$('#search').focus();break
+ case 'menu':menu=!menu;render(menu?'.pop .current':'[data-a=menu]');break
+ case 'list':detail=false;render();break
+ case 'select':case 'info':selected=k;detail=true;go('manage');break
+ case 'pick':pick(k);break
+ case 'confirm':confirmChoice();break
+ case 'close':modal.close();break
+ case 'task':show('派个任务','<p class="sub">示例中，研究员只获准委派给 Codex。切换单聊引擎不会修改这份名单。</p>'+box(pair('允许委派','Codex')+pair('当前单聊',nm(current))),b('close','知道了','primary'));break
+ case 'add':if(page!=='manage'){detail=false;go('manage')}add();break
+ case 'custom':case 'preset':{
+ const p=op==='preset';form={preset:p,name:p?'Qwen Code':'松果 ACP',path:p?'/示例/bin/qwen':'',arg:p?'--acp':'acp'}
+ editor();break}
+ case 'browse':form.path='/示例/bin/pine-agent';editor();$('#trust').focus();break
+ case 'probe':{
+ const name=$('#nickname').value.trim()
+ if(!name||!form.path||!$('#trust').checked)return
+ if(Object.values(engines).some(e=>e.name===name)){ $('#nickname').setCustomValidity('请加上用途，便于区分同名程序');$('#nickname').reportValidity();return }
+ form.name=name;tested();break}
+ case 'trial':finish();break
+ case 'trialStored':form=engines[selected].form;tested();break
+ case 'saveOnly':case 'savePending':case 'saveUse':{
+ const key=save(op==='savePending'?'待试用':'可用')
+ if(op==='saveUse')pick(key);else toast('已保存，研究员的选择未改变');break}
+ case 'upgrade':selected='open';current='open';engines.open.state='程序已变化';groupGrant='';drafts.home||='请核对报告里的第二条结论。';turns.home.push(divider('OpenCode 更新后已暂停'));go('home');break
+ case 'recheck':pick(selected,true);break
+ case 'enable':if(engines[selected].basic){form=engines[selected].form;tested()}else{engines[selected].state='可用';render();toast('示例连接已核对，未修改 Bot 选择')}break
+ case 'disable':show('停用 '+nm(selected)+'？',note(current===selected?'研究员将暂停使用这个连接。历史回复、草稿及 CLI 登录会保留。':'不会卸载本机程序，也不会删除账号和历史。','warn'),cancel()+b('disableNow','确认停用','primary'));break
+ case 'disableNow':engines[selected].state='已停用';if(groupGrant===selected)groupGrant='';go('manage');break
+ case 'explain':show('Claude Code 兼容性',note('先核对 CLI 版本和可用的认证方式。只有确认不兼容的具体原因后才提示下一步。这里展示的是模拟版本限制。'),b('close','关闭','primary'));break
+ case 'override':groupOverride=!groupOverride;render();break
+ case 'grant':show('仅授权交叉核验组',box(pair('成员','研究员')+pair('执行引擎',nm(current))+pair('上下文','本群的新消息')+pair('私聊、记忆、项目','不共享')),cancel()+b('granted','允许在本群回答','primary'));break
+ case 'granted':groupGrant=current;go('group');break
+ case 'send':{
+ const id=chiefOnly()||page==='group'&&groupOverride?'dsh':current
+ if(!drafts[page].trim()||!live(id))return
+ turns[page].push('<div class="user">'+esc(drafts[page])+'</div>'+answer(chiefOnly()?'总管 Bot':'研究员',id,'这是一条模拟回复。'+(page==='group'?'消息停留在交叉核验组。':'回复仍在研究员的原对话里。')))
+ drafts[page]='';menu=false;render('textarea');break}
+ }
+}
+document.addEventListener('input',ev=>{
+ if(ev.target.id==='search')modal.querySelectorAll('.choice').forEach(n=>n.style.display=n.textContent.toLowerCase().includes(ev.target.value.trim().toLowerCase())?'':'none')
+ if(ev.target.matches('textarea')){drafts[page]=ev.target.value;$('[data-a=send]').disabled=(!!$('.banner.warn')||page==='group'&&!!$('.banner'))&&!chiefOnly()||!drafts[page].trim()}
+ if($('#trust')){
+ $('#nickname').setCustomValidity('')
+ form.name=$('#nickname').value;form.arg=$('#arg').value
+ $('[data-a=probe]').disabled=!$('#trust').checked||!form.path||!form.name.trim()
+ }
+})
+document.addEventListener('click',ev=>{
+ const t=ev.target.closest('[data-a]')
+ if(t&&!t.disabled)action(t.dataset.a)
+ else if(menu&&!modal.open&&!ev.target.closest('.pop')){menu=false;$('.pop')?.remove();$('[data-a=menu]')?.setAttribute('aria-expanded','false');$('[data-a=menu]')?.classList.remove('active')}
+})
+document.addEventListener('keydown',ev=>{
+ if(modal.open||!menu)return
+ if(ev.key==='Escape')action('menu')
+ if(['ArrowDown','ArrowUp'].includes(ev.key)&&$('.pop')){
+ ev.preventDefault();const items=[...document.querySelectorAll('.pop button')]
+ items[(items.indexOf(document.activeElement)+(ev.key==='ArrowDown'?1:-1)+items.length)%items.length].focus()
+ }
+})
+init();render()
+</script>
+</body>
+</html>

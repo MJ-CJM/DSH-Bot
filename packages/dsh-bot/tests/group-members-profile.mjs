@@ -25,7 +25,7 @@ async function run(ctx, config, signal, disposers) {
       const value = await read(); if (value) return value;
       await delay(25, undefined, { signal });
     }
-    throw Error('Timed out: ' + phase);
+    throw Error(`Timed out: ${phase}`);
   };
   class Adapter extends LlmAdapter {
     async listModels(provider) { return [{ provider, id: 'fixture', name: 'Local membership acceptance' }]; }
@@ -102,7 +102,7 @@ async function run(ctx, config, signal, disposers) {
     const stored = await readFile(statePath, 'utf8').then(JSON.parse).catch(error => { if (error.code !== 'ENOENT') throw error; });
     const privateState = async (bots, baseline) => Promise.all(bots.map(async bot => {
       const entries = await ctx.dshBots.memoryFor(bot.botId).list();
-      assert.ok(entries.some(entry => entry.content === 'PRIVATE_FIXTURE_' + bot.botId));
+      assert.ok(entries.some(entry => entry.content === `PRIVATE_FIXTURE_${bot.botId}`));
       const conversation = await ctx.dshBots.openConversationExact(bot);
       const prior = baseline?.find(row => row.bot.botId === bot.botId);
       return { bot, sessionId: conversation.sessionId, memoriesSha256: digest(entries), log: await log(conversation.sessionId, prior?.log.count) };
@@ -135,10 +135,10 @@ async function run(ctx, config, signal, disposers) {
     }
     const bots = [], receipts = [];
     for (let i = 0; i < 7; i++) {
-      const bot = await ctx.dshBots.create({ id: 'members-fixture-' + i, name: 'Member fixture ' + i, template: 'minimal',
+      const bot = await ctx.dshBots.create({ id: `members-fixture-${i}`, name: `Member fixture ${i}`, template: 'minimal',
         memory: { enabled: true, injectLimit: 0 }, model: { provider: 'dp-loopback', model: 'fixture' } });
       bots.push({ botId: bot.id, botCreatedAt: bot.createdAt });
-      await ctx.dshBots.memoryFor(bot.id).save({ content: 'PRIVATE_FIXTURE_' + bot.id });
+      await ctx.dshBots.memoryFor(bot.id).save({ content: `PRIVATE_FIXTURE_${bot.id}` });
     }
     phase = 'private-history-seed';
     const privateChat = await ctx.dshBots.openConversationExact(bots[0]);

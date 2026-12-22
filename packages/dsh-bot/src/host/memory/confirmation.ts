@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-user-approval';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { FlowBinding } from '../../shared/data-flow.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
+import { canReadLabel } from '../data-flow/labels.js';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import type { MemoryKernel } from './op-log.js';
 import { memoryVersionSchema, payloadSchema } from '../../shared/memory-v2.js';
@@ -14,17 +15,21 @@ import zh from '../../../locale/zh.json' with { type: 'json' };
 /** Native open-turn approval only. No tool/UI endpoint is added in B6a. */
 export class MemoryConfirmation {
   readonly grants: OnceGrants;
+  // Egress also uses this grant registry. Only a native memory approval can authorize promotion.
+  private readonly approved = new WeakSet<OnceGrant>();
   private readonly lifetime = new AbortController();
   constructor(private readonly kernel: MemoryKernel, private readonly currentBot: (key: BotKey) => boolean,
     ttlMs = 300000, private readonly clock = Date.now) { this.grants = new OnceGrants(kernel, ttlMs, clock); }
   private source(id: string, owner: BotKey) {
     this.lifetime.signal.throwIfAborted();
     const version = this.kernel.snapshot.versions.get(id);
-    const payload = version && this.kernel.domain.table('payloads').get(version.contentRef);
-    if (!version || !payload || !this.currentBot(owner) ||
-      (version.scope === 'private' && !sameBot(version.ownerBotKey, owner)) ||
+    if (version?.scope !== 'private' || version.status !== 'active' || version.consolidation ||
+      (version.kind !== 'user_fact' && version.kind !== 'user_event') ||
+      !this.currentBot(owner) || !sameBot(version.ownerBotKey, owner) || !canReadLabel(version.labels, owner) ||
       version.labels.restrictions.some(r => ['secret', 'revoked', 'pending-cleanup'].includes(r)) ||
-      this.kernel.blocked || this.kernel.snapshot.retired.has(JSON.stringify(owner))) throw new Error('Confirmation source unavailable');
+      this.kernel.blocked || this.kernel.snapshot.retired.has(JSON.stringify(version.ownerBotKey))) throw new Error('Confirmation source unavailable');
+    const payload = this.kernel.domain.table('payloads').get(version.contentRef);
+    if (!payload) throw new Error('Confirmation source unavailable');
     rejectMemorySecrets(payload); return { version, payload };
   }
   binding(id: string, owner: BotKey, invocation: string): FlowBinding {
@@ -35,9 +40,9 @@ export class MemoryConfirmation {
   }
   async request(agent: Agent, id: string, owner: BotKey, invocation: string, signal: AbortSignal): Promise<OnceGrant> {
     signal = AbortSignal.any([signal, this.lifetime.signal]); signal.throwIfAborted();
-    const agentBot = getBotBinding(agent);
+    const agentBot = getBotBinding(agent), [sessionId, callId] = invocation.split('/', 2);
     if (!agentBot || !sameBot(agentBot, owner) || agent.session.header.parentSession ||
-      agent.session.id !== invocation.split('/')[0]) throw new Error('Confirmation invocation must bind the actual session/call');
+      agent.session.id !== sessionId || !callId?.trim()) throw new Error('Confirmation invocation must bind the actual session/call');
     const binding = this.binding(id, owner, invocation), { payload } = this.source(id, owner);
     const publicPayload = this.copy(payload), content = JSON.stringify(publicPayload);
     const reason = `${en.tools['bot_memory.confirm.approval']}\n${zh.tools['bot_memory.confirm.approval']}\n${content}`;
@@ -46,9 +51,11 @@ export class MemoryConfirmation {
     const outcome = await approval.request({ agent, toolName: 'bot_memory_confirm', reason, signal });
     signal.throwIfAborted();
     if (outcome !== 'allowed-once') throw new Error('Memory confirmation not approved');
-    if (JSON.stringify(this.binding(id, owner, invocation)) !== JSON.stringify(binding) ||
+    const current = getBotBinding(agent);
+    if (!current || !sameBot(current, owner) || JSON.stringify(this.binding(id, owner, invocation)) !== JSON.stringify(binding) ||
       JSON.stringify(this.copy(this.source(id, owner).payload)) !== content) throw new Error('Approval source changed');
-    return this.grants.issue(binding, content);
+    const grant = this.grants.issue(binding, content);
+    this.approved.add(grant); return grant;
   }
   private copy(payload: import('../../shared/memory-v2.js').MemoryPayload) {
     const { content, subject, factKey, qualifiers, valid } = payload;
@@ -57,6 +64,7 @@ export class MemoryConfirmation {
   async commit(id: string, owner: BotKey, invocation: string, grant: OnceGrant, signal: AbortSignal) {
     return this.kernel.transact(() => {
       signal.throwIfAborted();
+      if (!this.approved.has(grant)) throw new Error('Grant not issued by native memory confirmation');
       const binding = this.binding(id, owner, invocation), { version: old, payload: previous } = this.source(id, owner);
       const payload = this.copy(previous);
       this.grants.check(grant, binding, JSON.stringify(payload));

@@ -50,7 +50,7 @@ describe('exact native metadata classification and current-turn origin', () => {
     });
   it('does not trust PTC results, changed notices, extra data or a different tool as ambient', () => {
     const notice = ptcEvent(reset('cua_run_code'));
-    for (const data of [ptcEvent('tool result').data, ptcEvent(reset('unknown')).data, ptcEvent(reset('run_code') + '\nextra').data,
+    for (const data of [ptcEvent('tool result').data, ptcEvent(reset('unknown')).data, ptcEvent(`${reset('run_code')}\nextra`).data,
       { ...notice.data, source: { kind: 'ptc-mode', extra: 'payload' } },
       { ...notice.data, content: [{ type: 'text', text: reset('cua_run_code'), extra: 'payload' }] },
       { ...notice.data, content: [...notice.data.content, { type: 'image' }] }]) {

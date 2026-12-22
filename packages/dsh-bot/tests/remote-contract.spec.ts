@@ -73,6 +73,8 @@ describe('single-source Remote contract', () => {
     new RemoteError('bot/home-removal-review', 'Review the private directory before deleting it.',
       { path: '/profile/dsh-bot/bots/test-bot/home', token: 'a'.repeat(64) }),
     new RemoteError('bot/home-cleanup-failed', 'Cleanup incomplete', { recoveryPath: '/profile/retained-files' }),
+    new DshBotError('bot/session-removal-blocked', 'Cannot remove the native main session.'),
+    new DshBotError('bot/session-cleanup-failed', 'Bot deleted, session cleanup incomplete.'),
   ])('preserves $code details through the published Connection JSON response parser', async error => {
     const ctx = new Context();
     let omitDetails = false;
@@ -192,7 +194,7 @@ describe('single-source Remote contract', () => {
     expectTypeOf<DshBotRemoteMethods['delete']>()
       .toEqualTypeOf<(id: string, options: BotRemoveOptions | undefined) => Promise<RemoteResult<void>>>();
     expectTypeOf<keyof DshBotRemoteMethods>()
-      .toEqualTypeOf<'installBuiltin' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'resolveWorkspaceBlank' | 'ensureHome' | 'ensureBotsWorkspace'
+      .toEqualTypeOf<'installBuiltin' | 'workStatus' | 'teamUsage' | 'watch' | 'list' | 'status' | 'catalogInfo' | 'get' | 'openConversation' | 'openConversationExact' | 'resolveWorkspaceBlank' | 'ensureHome' | 'ensureBotsWorkspace'
         | 'create' | 'createForChat' | 'startOnboarding' | 'retryOnboarding' | 'onboardingStatus' | 'update' | 'dismissUnsavedRole' | 'duplicate' | 'delete' | 'memory' | 'activity'>();
     expectTypeOf<DshBotRemoteMethods['dismissUnsavedRole']>().toEqualTypeOf<(id: string, at: number) => Promise<RemoteResult<boolean>>>();
     expectTypeOf<keyof DshBotMemoryRemoteMethods>().toEqualTypeOf<'list' | 'search' | 'save' | 'update' | 'delete' | 'count'
@@ -206,7 +208,7 @@ describe('single-source Remote contract', () => {
     expect(() => require.resolve('dsh-botgroup/typert')).toThrow();
     expect(require.resolve('dsh-botgroup/remote')).toMatch(/lib\/typert\.remote-client\.js$/);
     expect(TYPERT.invocations).toBe(TYPERT_REMOTE.descriptors);
-    expect(TYPERT.invocations).toHaveLength(49);
+    expect(TYPERT.invocations).toHaveLength(50);
     expect(TYPERT.invocations.map((entry) => `${entry.namespace}/${entry.method}`))
       .toEqual(Object.keys(dshBotRemoteSpec.methods));
     for (const descriptor of TYPERT.invocations) {
@@ -310,12 +312,12 @@ describe('single-source Remote contract', () => {
       .toEqual({ id: 'test-bot', newId: 'clone-bot' });
     expect(input('delete', { id: 'test-bot' })).toEqual({ id: 'test-bot' });
     expect(input('delete', { id: 'test-bot', options: {} }))
-      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: false } });
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: false, deleteSession: false } });
     expect(input('delete', { id: 'test-bot', options: { deleteHome: true } }))
-      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: true } });
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteHome: true, deleteSession: false } });
     const reviewed = { reviewedHome: 'a'.repeat(64), deleteHome: true, expectedCreatedAt: 123, expectedUpdatedAt: 456 };
     expect(input('delete', { id: 'test-bot', options: reviewed }))
-      .toEqual({ id: 'test-bot', options: { deleteMemories: true, ...reviewed } });
+      .toEqual({ id: 'test-bot', options: { deleteMemories: true, deleteSession: false, ...reviewed } });
     for (const override of [{ deleteHome: false }, { expectedCreatedAt: undefined }, { expectedUpdatedAt: undefined }, { reviewedHome: 'typo' }]) {
       expect(() => input('delete', { id: 'test-bot', options: { ...reviewed, ...override } })).toThrow();
     }
@@ -325,6 +327,25 @@ describe('single-source Remote contract', () => {
     expect(() => input('update', { id: 'test-bot', patch: { id: 'other' } })).toThrow();
     expect(() => input('duplicate', { id: 'test-bot' })).toThrow();
     expect(() => input('delete', { id: 'test-bot', options: { deleteMemories: 'yes' } })).toThrow();
+  });
+  it('requires both reviewed Bot timestamps for native main session removal on Client and Host', () => {
+    const id = 'test-bot';
+    const client = TYPERT_REMOTE.methods['dshBot/delete']?.input({ strict: true }).create();
+    const codec = TYPERT.invocations.find(entry => entry.namespace === 'dshBot' && entry.method === 'delete')?.parameters[1]?.codec;
+    if (!client || codec?.mode !== 'strict') throw new Error('Missing Bot deletion codec');
+    const host = codec.create();
+    const options = { deleteSession: true, deleteMemories: false, expectedCreatedAt: 123, expectedUpdatedAt: 456 };
+    const parsed = client.parse({ id, options });
+    expect(parsed).toEqual({ id, options: { ...options, deleteHome: false } });
+    expect(host.parse(JSON.parse(JSON.stringify(parsed)).options)).toEqual({ ...options, deleteHome: false });
+    expect(host.parse({ deleteSession: false })).toEqual({ deleteSession: false, deleteMemories: true, deleteHome: false });
+    for (const invalid of [
+      { deleteSession: true }, { ...options, expectedCreatedAt: undefined }, { ...options, expectedUpdatedAt: undefined },
+      { ...options, deleteSession: 'true' }, { ...options, sessionId: 'unrelated' },
+    ]) {
+      expect(() => client.parse({ id, options: invalid })).toThrow();
+      expect(() => host.parse(invalid)).toThrow();
+    }
   });
   it('preserves explicit optional-field clears through strict Client codec, JSON and Host codec', () => {
     const descriptor = TYPERT_REMOTE.methods['dshBot/update'];
@@ -366,6 +387,9 @@ describe('single-source Remote contract', () => {
         if (!value) throw new Error(`Missing memory result case ${descriptor.method}`);
         expect(codec.parse(value[0])).toEqual(value[0]);
         expect(() => codec.parse(value[1])).toThrow();
+      } else if(descriptor.method==='workStatus'){
+        expect(codec.parse([])).toEqual([]);
+        expect(()=>codec.parse([{private:true}])).toThrow();
       } else if (descriptor.method === 'teamUsage') {
         expect(codec.parse('15 tokens')).toEqual('15 tokens');
         expect(() => codec.parse({ total: -1 })).toThrow();
@@ -441,6 +465,12 @@ describe('Groups portable recipe Remote contract', () => {
     setWorkingDirectory: { args: { group: key, expectedCwd: '/fixture', path: '/project' },
       valid: { sessionId: group.rootSessionId, cwd: '/project' }, invalid: { sessionId: group.rootSessionId, cwd: 'relative' } },
     closeStaleExports: { args: { group: key, expectedMembershipRevision: 1 }, valid: { closed: 2 }, invalid: { closed: -1 } },
+    revokeEngineAccess: { args: { group:key,scope:'1'.repeat(64) },valid:true,invalid:'true' },
+    setEngineAccess: { args: { group: key, input: { scope: '1'.repeat(64), proof: '2'.repeat(64), write: true, instructions: false, remember: true } },
+      valid: { scope: '3'.repeat(64), proof: '4'.repeat(64) }, invalid: { scope: '3'.repeat(64) } },
+    inspectEngine: { args: { group:key,scope:'1'.repeat(64) },valid:{proof:'2'.repeat(64),account:'fixture',model:'test',source:'local',version:'0.172.0'},invalid:{} },
+    setReplyMode: { args: { group: key, input: { expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:one' } } },
+      valid: { ...group, replyMode: { kind: 'all' } }, invalid: { ...group, replyMode: { kind: 'member' } } },
     setConcurrency: { args: { group: key, input: { concurrentMembers: 6, expectedConcurrentMembers: null } },
       valid: { ...group, concurrentMembers: 6 }, invalid: { ...group, concurrentMembers: 17 } },
     teamList: { args: {}, valid: [saved], invalid: [{ ...saved, authority: {} }] },
@@ -455,7 +485,7 @@ describe('Groups portable recipe Remote contract', () => {
     expect(GROUPS_REMOTE.descriptors.map(row => `${row.namespace}/${row.method}`)).toEqual(Object.keys(groupsSpec.methods));
     expect(GROUPS_REMOTE.descriptors.map(row => row.method).sort()).toEqual(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
       'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
-      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'setConcurrency', 'setWorkingDirectory'].sort());
+      'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'revokeEngineAccess', 'setEngineAccess', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].sort());
     for (const [name, value] of Object.entries(cases)) {
       const method = GROUPS_REMOTE.methods[`dshBot.groups/${name}`];
       if (!method) throw new Error(`Missing Groups method ${name}`);
@@ -480,5 +510,9 @@ describe('Groups portable recipe Remote contract', () => {
     expect(() => input('teamApply', { ...cases.teamApply?.args, expectedRevision: 0 })).toThrow();
     expect(() => input('closeStaleExports', { group: key })).toThrow();
     expect(() => input('closeStaleExports', { group: key, expectedMembershipRevision: 0 })).toThrow();
+    const access = { scope: '1'.repeat(64), proof: '2'.repeat(64), write: false, instructions: true, remember: false };
+    for (const patch of [{ text: 'message' }, { write: 'yes' }, { remember: undefined }, { scope: '' }, { proof: 'bad' }]) {
+      expect(() => input('setEngineAccess', { group: key, input: { ...access, ...patch } })).toThrow();
+    }
   });
 });

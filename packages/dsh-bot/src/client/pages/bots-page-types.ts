@@ -19,7 +19,7 @@ import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store';
 import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { BotCreateInput, BotPatch, BotRecord } from '../../shared/schema.js';
+import type { BotCreateInput, BotPatch, BotRecord, BotRemoveOptions } from '../../shared/schema.js';
 import type { ActivityCatalog } from '../activity-state.js';
 import type { MemoryPanelProps } from '../components/MemoryPanel.js';
 import type { BotDetailSource } from '../detail-state.js';
@@ -41,11 +41,13 @@ export interface BotsPageInjected extends ChatLauncherActions {
   pendingWork?: PendingWorkSource;
   followUp?: FollowUpSource;
   onOpenFollowUpWork?(owner: BotKey, id: string): void;
+  onReadFileLocations?(owner: BotKey): Promise<import('../../shared/capabilities-contract.js').BotFileLocations>;
   proactiveGovernance?:GovernanceActions;
   proactiveFeedback?:FeedbackWorkspaceActions;
   proactiveResponsibilities?:ResponsibilityActions;
   pageNavigation?: BotsPageNavigation;
   models?: ModelActions;
+  materialsWorkspace?: import('../components/BotMaterialsWorkspace.js').MaterialsWorkspaceActions;
   background?: BackgroundActions;
   messages?: MessageActions;
   management?: WorkspaceActions;
@@ -67,6 +69,7 @@ export interface BotsPageInjected extends ChatLauncherActions {
   createMemoryPanel(id: string): Omit<MemoryPanelProps, 'bot' | 't'> & { dispose(): void };
   onRefresh(): Promise<void>;
   getCatalogSnapshot?: BotCatalog['getSnapshot'];
+  isCatalogRefreshing?: () => boolean;
   onPollInterval(value: number): void;
   onInstallBuiltin?(input: import('../../shared/schema.js').InstallBuiltin): Promise<void>;
   onCreate(input: BotCreateInput): Promise<void>;
@@ -75,11 +78,13 @@ export interface BotsPageInjected extends ChatLauncherActions {
   onEditPersona?(bot: BotRecord): Promise<void>;
   onUpdate(id: string, input: BotPatch): Promise<void>;
   onDuplicate(id: string, newId: string): Promise<void>;
-  onDelete(id: string, deleteMemories: boolean, deleteHome: boolean, expected: { createdAt: number; updatedAt: number }, reviewedHome?: string): Promise<void>;
+  onDelete(id: string, options: BotRemoveOptions & {
+    deleteSession: boolean; expectedCreatedAt: number; expectedUpdatedAt: number;
+  }): Promise<void>;
   onEnsureHome(id: string): Promise<string>;
   onEnsureBotsWorkspace(): Promise<string>;
   onPickDirectory?: () => Promise<string | null>;
 }
 export type BotsPageProps = InjectFace<BotsPageInjected> & PropsLocale<'dsh-bot'> & { useSessionStatus?: NativeStatusHook };
 export type Dialog = { kind: 'create' } | { kind: 'edit' | 'duplicate' | 'memory'; bot: BotRecord }
-  | { kind: 'delete'; bot: BotRecord; homeReview?: 'blocked' | { path: string; token: string } };
+  | { kind: 'delete'; bot: BotRecord; sessionBlocked?: boolean; homeReview?: 'blocked' | { path: string; token: string } };

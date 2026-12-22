@@ -1,3 +1,4 @@
+import { required } from '../fixtures/required.js';
 import { expect, it } from 'vitest';
 import { flowFixture, alpha, beta } from './managed-flow-fixture.js';
 import { groupContextSession, autoExportAllowed, groupMessageDigests } from '../../src/host/groups/context-flow.js';
@@ -42,7 +43,7 @@ it('reconstructs a separate group context from exact published history without c
     expect(context).not.toBe('root'); expect(x.flow.label(context).readers).toEqual([alpha, beta]);
     expect(x.flow.label('root').readers).toEqual([alpha]);
     const renderedDigests = groupMessageDigests(g, root);
-    message.content[0]!.text = 'TAMPERED';
+    required(message.content[0]).text = 'TAMPERED';
     await expect(groupContextSession(state, g, root)).rejects.toMatchObject({ code: 'dsh-bot/group-data-blocked' });
     const changed = await x.flow.admit(x.flow.draft('group-input', alpha, 'clean', 'replacement', target, JSON.stringify(message)));
     await x.flow.dispatch(changed, async () => true);
@@ -105,5 +106,5 @@ it.each([10, 100, 1000])('indexes %s historical publications with one ledger sca
   process.stderr.write(`publication-index benchmark: ${count} messages, ${elapsed.toFixed(2)} ms, ${scans} ledger scan\n`);
   const index = groupPublicationIndex(state.registry);
   records.delete('flow-0');
-  expect(publishedGroupCopy(state.registry, g, events[0]!.data as never, target, index)).toEqual({ managed: true });
+  expect(publishedGroupCopy(state.registry, g, required(events[0]).data as never, target, index)).toEqual({ managed: true });
 });

@@ -5,7 +5,7 @@ import { groupKey, type GroupView } from '../../shared/groups.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
-import { teamRecipeInputSchema, type TeamRecipe, type TeamPreview } from '../../shared/team-recipes.js';
+import { teamRecipeSchema, type TeamRecipe, type TeamPreview } from '../../shared/team-recipes.js';
 import { unwrapGroup, type GroupActions } from '../groups-state.js';
 import { formatList } from '../format.js';
 import dialogStyles from '../styles/bots.module.css';
@@ -17,10 +17,10 @@ import { Modal } from './Modal.js';
 import { SettingsDrafts, useSettingsNavigation } from './SettingsNavigation.js';
 import { MemberChangeReview, RosterSaveNotice, rosterAddedMembers, rosterMemberName, rosterMembers, useRosterSave } from './RosterManagement.js';
 
-function parseRecipe(input: unknown): TeamRecipe {
-  if (typeof input === 'object' && input !== null && 'roles' in input && Array.isArray(input.roles) && input.roles.length > GROUP_MEMBER_LIMIT)
+function parseRecipe(input: unknown, limit: number): TeamRecipe {
+  if (typeof input === 'object' && input !== null && 'roles' in input && Array.isArray(input.roles) && input.roles.length > limit)
     throw Object.assign(new Error('Team member limit exceeded'), { code: 'dsh-bot/member-limit' });
-  return teamRecipeInputSchema.parse(input);
+  return teamRecipeSchema.parse(input);
 }
 
 export function TeamRecipes({ view, actions, bots = [], onClose, onSaved, t }: {
@@ -57,8 +57,8 @@ export function TeamRecipes({ view, actions, bots = [], onClose, onSaved, t }: {
     setBusy(true); setError(undefined);
     try { await work(); } catch (cause) { setError(hasOperationCode(cause, 'member-limit') ? 'member-limit' : 'failed'); } finally { setBusy(false); }
   };
-  const show = async (recipe: TeamRecipe) => {
-    parseRecipe(recipe);
+  const show = async (input: unknown) => {
+    const recipe = parseRecipe(input, limit);
     setPreview(unwrapGroup(await actions.remote().teamPreview(recipe, [])));
     setName(recipe.name);
     setDraft(JSON.stringify(recipe, null, 2));
@@ -108,10 +108,10 @@ export function TeamRecipes({ view, actions, bots = [], onClose, onSaved, t }: {
       const file = event.currentTarget.files?.[0]; event.currentTarget.value = '';
       if (file) void run(async () => {
         if (file.size > 65536) throw new Error('Recipe too large');
-        await show(parseRecipe(JSON.parse(await file.text())));
+        await show(JSON.parse(await file.text()));
       });
     }} /></label>
-    <Button disabled={busy || applying || !draft.trim()} onClick={() => void run(() => show(parseRecipe(JSON.parse(draft))))}>{t('teams.preview')}</Button></details>
+    <Button disabled={busy || applying || !draft.trim()} onClick={() => void run(() => show(JSON.parse(draft)))}>{t('teams.preview')}</Button></details>
     {preview && <div data-team-preview="">
       <p>{t('teams.version', { version: preview.recipe.version })} · {t(`groups.${preview.recipe.mode}`)}</p>
       <p>{t('teams.mappingHint')}</p>

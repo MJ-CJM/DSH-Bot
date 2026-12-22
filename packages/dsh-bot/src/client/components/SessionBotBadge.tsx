@@ -98,6 +98,7 @@ export function SessionBotBadge({
   return (
     <button
       type="button"
+      data-bot-conversation-badge={bot.id}
       aria-label={label}
       title={label}
       onClick={() => onOpenBot(bot.id)}

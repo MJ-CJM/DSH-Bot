@@ -9,13 +9,17 @@ export interface ForgetIO {
   drain(): Promise<void>;
   captureHeads?(preview: ForgetPreview): Promise<string[]>;
   history(sessionId: string, job: ForgetJob): Promise<CleanupReason[]>;
-  copies(): Promise<void>;
+  copies(targets: string[]): Promise<void>;
   verifyInventory(job: ForgetJob): Promise<CleanupReason[]>;
+  inspectLegacy?(job: ForgetJob): Promise<{ sourceVerified: boolean; pendingInbox: boolean }>;
 }
+export const needsLegacyProof = (job: Pick<ForgetJob, 'phase' | 'blockedHeads' | 'pendingInbox'>) =>
+  job.phase !== 'verified' && (job.blockedHeads === undefined || job.pendingInbox === undefined);
 export class ForgetRunner {
   private tail: Promise<unknown> = Promise.resolve();
   private stopped = false;
   private readonly choosing = new Set<Promise<CleanupStatus>>();
+  private readonly legacyInspections = new Map<string, { sourceVerified: boolean; pendingInbox: boolean }>();
   constructor(private readonly kernel: MemoryKernel, private readonly previews: ForgetPreviews, private readonly io: ForgetIO) {}
   choose(choice: ForgetChoice): Promise<CleanupStatus> {
     const task = this.chooseInternal(choice);
@@ -32,9 +36,11 @@ export class ForgetRunner {
       expectedRevision: preview.revision, forgetEpoch: this.kernel.epoch + 1 }, async () => {
       if (this.stopped) throw new Error('Memory cleanup is stopping');
       await this.previews.validate(input.previewRevision);
+      const blockedHeads = await this.io.captureHeads?.(preview) ?? [];
+      if (this.io.captureHeads) this.previews.validateExternal(input.previewRevision);
       await this.save({ id, targets: preview.targets, sessionIds: preview.sessionIds, epoch: this.kernel.epoch + 1,
         revision: preview.revision, choice: input.choice, phase: 'intent', reasons: [], historyVerified: [], copiesVerified: false,
-        blockedHeads: await this.io.captureHeads?.(preview), pendingInbox: preview.pendingMessages > 0 });
+        blockedHeads, pendingInbox: preview.pendingMessages > 0 });
     });
     this.previews.clear();
     if (input.choice === 'clean') await this.phase(id, 'stopped');
@@ -43,8 +49,10 @@ export class ForgetRunner {
   status(id: string): CleanupStatus {
     const job = this.job(id), committed = !!this.kernel.domain.table('ops').get(id);
     const released = this.kernel.domain.table('barriers').get(id)?.state === 'verified';
+    const legacy = committed && needsLegacyProof(job), inspection = legacy ? this.legacyInspections.get(id) : undefined;
+    const reasons = legacy ? [...new Set<CleanupReason>([...job.reasons, 'legacy-proof', ...(inspection?.pendingInbox ? ['inbox' as const] : [])])] : job.reasons;
     return { id, stopped: committed, strong: committed && released && job.phase === 'verified', phase: job.phase,
-      reasons: job.reasons, sessions: job.sessionIds.length };
+      reasons, sessions: job.sessionIds.length, ...(inspection ? { legacySourceVerified: inspection.sourceVerified } : {}) };
   }
   statuses(): CleanupStatus[] { return [...this.kernel.domain.table('forget_jobs').entries()].map(([id]) => this.status(id)); }
   resume(id: string): Promise<CleanupStatus> {
@@ -59,12 +67,13 @@ export class ForgetRunner {
           expectedRevision: job.revision, forgetEpoch: job.epoch });
       }
       if (job.choice === 'clean') await this.resume(id);
-      else await this.phase(id, 'stopped');
+      else if (job.phase !== 'stopped') await this.phase(id, 'stopped');
     }
   }
   async close(): Promise<void> {
     this.stopped = true; this.previews.clear();
     await Promise.allSettled([...this.choosing]); await this.tail;
+    this.legacyInspections.clear();
   }
   private job(id: string): ForgetJob {
     const job = this.kernel.domain.table('forget_jobs').get(id);
@@ -79,8 +88,16 @@ export class ForgetRunner {
   }
   private async run(id: string): Promise<CleanupStatus> {
     if (this.stopped) throw new Error('Memory cleanup is stopping');
-    if (this.job(id).phase === 'verified') { await this.release(this.job(id)); return this.status(id); }
+    const current = this.job(id);
+    if (current.phase === 'verified') { await this.release(current); return this.status(id); }
     if (!this.kernel.domain.table('ops').get(id)) throw new Error('Forget intent has not committed');
+    // Legacy jobs cannot pass inventory verification. Stop before rewriting history or removing copies.
+    if (needsLegacyProof(current)) {
+      const inspection = await this.io.inspectLegacy?.(current);
+      if (inspection) this.legacyInspections.set(id, inspection);
+      if (current.choice === 'clean' && current.phase !== 'blocked') await this.phase(id, 'blocked', [...current.reasons, 'inventory']);
+      return this.status(id);
+    }
     await this.kernel.serial(() => this.save({ ...this.job(id), phase: 'cleaning', reasons: [],
       historyVerified: [], copiesVerified: false }));
     const reasons: CleanupReason[] = [];
@@ -98,7 +115,7 @@ export class ForgetRunner {
         });
       }
       try {
-        await this.io.copies();
+        await this.io.copies(this.job(id).targets);
         await this.kernel.serial(() => this.save({ ...this.job(id), copiesVerified: true }));
       } catch { reasons.push('copies'); }
       reasons.push(...await this.io.verifyInventory(this.job(id)));

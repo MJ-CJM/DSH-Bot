@@ -1,4 +1,7 @@
 import { randomUUID } from 'node:crypto';
+import { lstatSync, realpathSync } from 'node:fs';
+import { realpath, stat } from 'node:fs/promises';
+import { isAbsolute } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type {} from '@deepseek-ai/dsh-api-session-controller';
@@ -17,6 +20,7 @@ import { OperationError } from './common/operations.js';
 import { DshBotError } from './errors.js';
 import { blankBotPreparation, getBotBinding } from './bot-context.js';
 import { assertBotRoute } from './common/model-routes.js';
+import { NativeSessionRemoval } from './registry/native-session-removal.js';
 
 const bindingSchema = z.strictObject({ botId: z.string(), botCreatedAt: z.number(), sessionId: z.string(),
   writableDirectory: z.object({ path: z.string(), sessionCreatedAt: z.number(), directorySeq: z.number() }).optional(),
@@ -31,8 +35,10 @@ export interface MainSession {
 }
 const keyOf = (bot: BotRecord) => JSON.stringify([bot.id, bot.createdAt]);
 
-/** Select a main by identity metadata. Never copy, delete or replay a conversation. */
+/** Normal resolution only selects by identity. Destructive actions require
+ * the separate, owner-authorized registry removal path. */
 export class MainSessions {
+  readonly removals: NativeSessionRemoval;
   private domain!: Domain<typeof mainSessionDomain>;
   private tail: Promise<unknown> = Promise.resolve();
   private stopped = false;
@@ -89,12 +95,28 @@ export class MainSessions {
     if (grant && grant.sessionCreatedAt === session.header.createdAt && this.isBoundLiveMain(owner.botId, owner.botCreatedAt, agent) &&
         grant.path === agent.ctx.get('workingDirectory')?.get(session) && grant.directorySeq === directoryRevision(session)) return grant.path;
   }
-  /** Restore only a folder chosen by the owner for this incarnation and this exact native cd. */
+  /** Restore only a folder chosen by the owner for this incarnation and this exact native cd.
+   * When managed-path checks are wired (production Host), fail closed on unnormalized symlinks,
+   * vanished targets, or managed DSH/Bot directories. */
   restoreWritableDirectory(agent: Agent, owner: BotKey): void {
     const { session } = agent;
     if (this.writableRoots.has(session)) return;
     const path = this.selectedDirectory(agent, owner), policy = writableRootPolicy(agent);
-    if (path && policy) this.writableRoots.set(session, { dispose: policy.registerWritableRoot(session, path), children: new Set() });
+    if (!path || !policy) return;
+    if (typeof this.bots.isManagedWorkspacePathSync === 'function') {
+      try {
+        const info = lstatSync(path);
+        if (!info.isDirectory() || info.isSymbolicLink()) return;
+        const canonical = realpathSync(path);
+        if (canonical !== path) return;
+        const headerCwd = session.header.cwd;
+        const canonicalHeader = headerCwd ? (() => { try { return realpathSync(headerCwd); } catch { return headerCwd; } })() : undefined;
+        if (canonical !== headerCwd && canonical !== canonicalHeader && this.bots.isManagedWorkspacePathSync(canonical)) return;
+      } catch {
+        return;
+      }
+    }
+    this.writableRoots.set(session, { dispose: policy.registerWritableRoot(session, path), children: new Set() });
   }
   /** DSH registers additional roots per Session. Forward only this owner's explicit
    * project selection, never the sandbox's aggregate roots or one-shot approvals. */
@@ -144,16 +166,99 @@ export class MainSessions {
       };
       control.throwIfAborted();
       if (!current() || working.get(session) !== expectedCwd) throw new OperationError('conflict');
-      const cwd = await working.set(agent, path, control);
-      if (!await this.ctx.sessions.flush(session)) throw new OperationError('unavailable');
-      control.throwIfAborted();
+      const hasManagedGuard = typeof this.bots.isManagedWorkspacePath === 'function';
+      const canonicalHeaderCwd = session.header.cwd
+        ? await realpath(session.header.cwd).catch(() => session.header.cwd)
+        : undefined;
+      const isOwnHeaderCwd = (target: string, canonical?: string) =>
+        (session.header.cwd !== undefined && target === session.header.cwd) ||
+        (canonical !== undefined && canonicalHeaderCwd !== undefined && canonical === canonicalHeaderCwd);
+      const isWellFormedAbsolute = (target: string) =>
+        isAbsolute(target) && !target.includes('\0') && !target.split(/[\\/]/u).includes('..');
+      const isProtectedDirectoryTarget = async (target: string, canonical?: string) => {
+        if (!hasManagedGuard) return false;
+        if (!isWellFormedAbsolute(target)) return true;
+        const resolvedTarget = canonical ?? await realpath(target).catch(() => undefined);
+        if (isOwnHeaderCwd(target, resolvedTarget)) return false;
+        if (!resolvedTarget) return true;
+        return this.bots.isManagedWorkspacePath(resolvedTarget).catch(() => true);
+      };
+      let nextPath = path;
+      if (hasManagedGuard) {
+        if (!isWellFormedAbsolute(path)) throw new OperationError('approval-denied');
+        const canonicalRequest = await realpath(path).catch(() => undefined);
+        const requestIsDir = canonicalRequest
+          ? (await stat(canonicalRequest).catch(() => undefined))?.isDirectory()
+          : false;
+        if (!canonicalRequest || !requestIsDir || await isProtectedDirectoryTarget(path, canonicalRequest)) {
+          throw new OperationError('approval-denied');
+        }
+        nextPath = canonicalRequest;
+      }
+      const initialRevision = directoryRevision(session);
+      const rollbackCwd = async (observedCwd?: string) => {
+        const live = working.get(session);
+        const revChanged = directoryRevision(session) !== initialRevision;
+        if (live === expectedCwd && !revChanged) return;
+        this.releaseWritableDirectory(session);
+        if (live === expectedCwd || !current()) return;
+        if (observedCwd !== undefined && (observedCwd === expectedCwd || live !== observedCwd)) return;
+        try {
+          await working.set(agent, expectedCwd, new AbortController().signal);
+        } catch {
+          /* Best-effort rollback when post-set validation, abort, or flush fails. */
+        }
+      };
+      let cwd: string;
+      try {
+        cwd = await working.set(agent, nextPath, control);
+      } catch (error) {
+        await rollbackCwd();
+        throw error;
+      }
+      if (control.aborted) {
+        await rollbackCwd(cwd);
+        control.throwIfAborted();
+      }
       if (!current() || working.get(session) !== cwd) throw new OperationError('conflict');
-      if (!allowWrite) return cwd;
+      let canonicalCwd: string | undefined;
+      if (hasManagedGuard) {
+        canonicalCwd = await realpath(cwd).catch(() => undefined);
+        const cwdIsDir = canonicalCwd
+          ? (await stat(canonicalCwd).catch(() => undefined))?.isDirectory()
+          : false;
+        if (
+          !canonicalCwd ||
+          !cwdIsDir ||
+          (canonicalCwd !== cwd && !isOwnHeaderCwd(cwd, canonicalCwd)) ||
+          await isProtectedDirectoryTarget(cwd, canonicalCwd)
+        ) {
+          await rollbackCwd(cwd);
+          throw new OperationError('approval-denied');
+        }
+      }
+      let flushed = false;
+      try {
+        flushed = await this.ctx.sessions.flush(session);
+      } catch (error) {
+        await rollbackCwd(cwd);
+        throw error;
+      }
+      if (!flushed) {
+        await rollbackCwd(cwd);
+        throw new OperationError('unavailable');
+      }
+      if (!allowWrite) {
+        if (cwd !== expectedCwd || directoryRevision(session) !== initialRevision) {
+          this.releaseWritableDirectory(session);
+        }
+        return cwd;
+      }
       const table = this.domain.table('bindings'), row = table.get(key);
       if (row?.sessionId !== session.id) throw new OperationError('conflict');
       this.releaseWritableDirectory(session);
       const policy = writableRootPolicy(agent);
-      const grant = policy && cwd !== session.header.cwd
+      const grant = policy && !isOwnHeaderCwd(cwd, canonicalCwd ?? cwd)
         ? { path: cwd, sessionCreatedAt: session.header.createdAt, directorySeq: directoryRevision(session) } : undefined;
       if (!grant && !row.writableDirectory) return cwd;
       // While maintenance excludes new model operations, stage the grant and commit the owner selection.
@@ -191,12 +296,30 @@ export class MainSessions {
   constructor(
     private readonly ctx: Context,
     private readonly bots: DshBotRegistry,
-  ) {}
+  ) {
+    this.removals = new NativeSessionRemoval(ctx, bots, owner => {
+      const table = this.domain.table('bindings');
+      const key = JSON.stringify([owner.botId, owner.botCreatedAt]);
+      const row = table.get(key);
+      if (!row) return;
+      if (!sameBot(row, owner) || [...table.entries()].some(([k, r]) => k !== key && r.sessionId === row.sessionId))
+        throw new Error('Ambiguous Bot session binding');
+      return row.sessionId;
+    }, (id, bot) => this.eligible(id, bot, true));
+  }
+  serializeRemoval<T>(work: () => Promise<T>) { return this.serialize(work); }
   async start() {
     await this.ctx.effect(async () => {
       this.domain = await this.ctx.storageDomain.open(mainSessionDomain);
+      try { await this.removals.start(); }
+      catch (error) { await this.domain.close(); throw error; }
       return () => this.close();
     }, 'dsh-bot: main session store');
+    this.ctx.effect(() => this.ctx.on('session/disposed', session => {
+      if (this.stopped) return;
+      void this.serialize(() => this.removals.retryReleased(session.id))
+        .catch(() => this.ctx.logger.warn('[dsh-bot] deferred session removal requires a restart or review'));
+    }, { global: true }), 'dsh-bot: retry committed native session removal after release');
     this.off = this.ctx.effect(
       () =>
         this.ctx.on('session/event', (session, event) => {
@@ -249,6 +372,7 @@ export class MainSessions {
       return;
     const session = this.ctx.sessions.get(id as SessionId);
     let selected: unknown;
+    let coldTitle: unknown;
     if (session) selected = this.ctx.get('sessionProjections')?.snapshot(session).values.agentPreset;
     else {
       if (typeof this.ctx.sessionController.projections !== 'function')
@@ -257,10 +381,11 @@ export class MainSessions {
       if (projection?.kind !== 'sequenced')
         throw new DshBotError('bot/unavailable', 'Current session identity is unconfirmed');
       selected = projection.values.agentPreset;
+      coldTitle = projection.values.title;
     }
-    return { meta, preset: selected ?? meta.agentPreset };
+    return { meta, preset: selected ?? meta.agentPreset, coldTitle };
   }
-  private async eligible(id: string, bot: BotRecord, persisted = false): Promise<boolean> {
+  private async eligible(id: string, bot: BotRecord, persisted = false, observeTitle = false): Promise<boolean> {
     const identity = await this.identity(id, bot);
     if (identity?.preset !== `${this.bots.config.presetIdPrefix}${bot.id}`) return false;
     const live = this.ctx.agents.get(id as SessionId);
@@ -275,6 +400,10 @@ export class MainSessions {
       if (!persisted) return false;
       return true;
     }
+    // A native rename resumes the Agent and takes a writer lease, even if
+    // the title is already correct. A directory refresh must not do this.
+    if (observeTitle && identity.coldTitle === bot.name)
+      this.pinned.set(id, { botId: bot.id, name: bot.name, title: bot.name });
     return true;
   }
   private async restoreBlankDefault(id: string, bot: BotRecord, afterRestore?: () => Promise<void>): Promise<boolean> {
@@ -380,7 +509,7 @@ export class MainSessions {
     const table = this.domain.table('bindings');
     const saved = table.get(key);
     let binding = saved;
-    if (binding && !(await this.eligible(binding.sessionId, bot, true)) &&
+    if (binding && !(await this.eligible(binding.sessionId, bot, true, !create)) &&
       !(create && expectedBotCreatedAt !== undefined && await this.restoreBlankDefault(binding.sessionId, bot))) {
       // Keep the durable pointer for explicit recovery and narrow native UI
       // guards. Opening it must not silently mint a different conversation.
@@ -413,7 +542,7 @@ export class MainSessions {
         const preset = (await this.ctx.agentPresets.list()).find((row) => row.id === presetId);
         if (!preset || preset.broken) throw new DshBotError('bot/unavailable', 'Bot preset is unavailable');
         await this.assertRunnable(bot);
-        const workspace = await this.bots.ensureBotsWorkspace();
+        const workspace = await this.bots.ensureBotWorkspace(bot.id, bot.createdAt);
         const created = await this.ctx.sessionController.create({
           workspaceId: workspace.workspaceId as WorkspaceId,
           agentPreset: presetId,
@@ -432,11 +561,15 @@ export class MainSessions {
     const current = await this.bots.get(botId);
     if (current.createdAt !== bot.createdAt) throw new DshBotError('bot/conflict', 'Bot identity changed');
     await this.pin(current, binding.sessionId);
-    if (!(await this.eligible(binding.sessionId, current, true)))
+    // Desktop can select its default on a newly attached blank while the
+    // binding and title are being persisted. Apply the same exact-open guard
+    // as above, including the durable pointer and empty inbox/history checks.
+    if (!(await this.eligible(binding.sessionId, current, true)) &&
+      !(create && expectedBotCreatedAt !== undefined && await this.restoreBlankDefault(binding.sessionId, current)))
       throw new DshBotError('bot/conflict', 'Native main identity changed');
     if ((await this.bots.get(botId)).createdAt !== bot.createdAt)
       throw new DshBotError('bot/conflict', 'Bot identity changed');
-    if (create) await this.joinBotsWorkspace(binding.sessionId);
+    if (create) await this.joinBotWorkspace(binding.sessionId, current);
     return { sessionId: binding.sessionId };
   }
   /** Refuse an unrunnable Bot model before native creation. The Bot preset refuses it during Agent
@@ -445,23 +578,36 @@ export class MainSessions {
     const llm = this.ctx.get('llm');
     if (bot.model && llm) await assertBotRoute(llm, bot.id, bot.model);
   }
-  /** Native creation attaches a new main to the shared Bots workspace. A main adopted after a failed
-   * creation never was, and showed as ungrouped. Attach only a main that no workspace accounts, whose
-   * cwd is the Bots workspace path, and that is not older than that workspace: an older main may have
-   * left with a deleted workspace, and that removal stays. Placement never blocks opening. */
-  private async joinBotsWorkspace(sessionId: string) {
+  /** Native creation attaches a new main to its Bot workspace (or the legacy shared Bots workspace
+   * for older sessions). Attach only a main that no workspace accounts, whose cwd matches an already
+   * registered workspace for this Bot, and that is not older than that workspace: an older main may
+   * have left with a deleted workspace, and that removal stays. Never create directories or new
+   * workspaces here, and never block opening. */
+  private async joinBotWorkspace(sessionId: string, bot: BotRecord) {
     const registry = this.ctx.get('workspaceRegistry');
     if (this.joinChecked.has(sessionId) || typeof registry?.list !== 'function' || typeof registry.get !== 'function') return;
     const id = SessionId(sessionId);
     try {
       if (registry.list().some(workspace => workspace.sessionIds.includes(id))) return;
       this.joinChecked.add(sessionId);
-      const { workspaceId } = await this.bots.ensureBotsWorkspace();
-      const workspace = registry.get(workspaceId as WorkspaceId), meta = await this.header(sessionId);
-      if (!workspace || !meta || meta.cwd !== workspace.path || meta.createdAt < Date.parse(workspace.createdAt)) return;
+      const meta = await this.header(sessionId);
+      if (!meta?.cwd) return;
+      const workspace = typeof registry.resolveByPath === 'function'
+        ? await registry.resolveByPath(meta.cwd)
+        : registry.list().find(entry => entry.path === meta.cwd);
+      if (!workspace || meta.cwd !== workspace.path || meta.createdAt < Date.parse(workspace.createdAt)) return;
+      let authorized = false;
+      if (typeof this.bots.matchesExistingWorkspace === 'function') {
+        authorized = await this.bots.matchesExistingWorkspace(bot, workspace.path);
+      } else {
+        const own = await this.bots.ensureBotWorkspace(bot.id, bot.createdAt).catch(() => undefined);
+        const shared = own?.workspaceId === workspace.id ? undefined : await this.bots.ensureBotsWorkspace().catch(() => undefined);
+        authorized = own?.workspaceId === workspace.id || shared?.workspaceId === workspace.id;
+      }
+      if (!authorized) return;
       await workspace.attachSession(id);
     } catch {
-      this.ctx.logger.warn('[dsh-bot] Bot main could not join the Bots workspace');
+      this.ctx.logger.warn('[dsh-bot] Bot main could not join its workspace');
     }
   }
   find(botId: string) {
@@ -534,7 +680,7 @@ export class MainSessions {
       const preset = (await this.ctx.agentPresets.list()).find(row => row.id === presetId);
       if (!preset || preset.broken) throw new DshBotError('bot/unavailable', 'Bot preset is unavailable');
       await this.assertRunnable(bot);
-      const workspace = await this.bots.ensureBotsWorkspace();
+      const workspace = await this.bots.ensureBotWorkspace(bot.id, bot.createdAt);
       const newId = SessionId(randomUUID());
       const created = await this.ctx.sessionController.create({ sessionId: newId, workspaceId: workspace.workspaceId as WorkspaceId, agentPreset: presetId });
       if (created.sessionId !== newId) throw new DshBotError('bot/conflict', 'Native conversation identity changed');
@@ -573,6 +719,8 @@ export class MainSessions {
       this.naming.clear();
       this.repairs.clear();
       this.joinChecked.clear();
+      try { await this.removals.close(); }
+      catch (error) { errors.push(error); }
       try {
         await this.domain?.close();
       } catch (error) {

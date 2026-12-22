@@ -1,143 +1,233 @@
-import { useContext, useState, useSyncExternalStore } from 'react';
-import type { Context } from '@deepseek-ai/cordis';
+import { useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { PropsLocale, StandardPropsOf } from '@deepseek-ai/dsh-client-ui-slots';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
-import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import { sameBot, type BotKey } from '../shared/identity.js';
-import type { FollowUpOrigin } from '../shared/proactive/follow-up.js';
-import { activityPageSchema, type ActivityPage } from '../shared/proactive/protocol.js';
-import type { BotCatalog, BotCatalogOptions, PollingCatalog } from './state.js';
-import { createPollingCatalog } from './state.js';
-import type { FollowUpSource } from './proactive/follow-up-state.js';
+import type { PendingWorkSource } from './work-source.js';
+import { sections, sources, withNative, workKey, type NativeMap, type PendingWorkRow, type WorkSection } from './work-items.js';
+import { executorNames } from '../shared/external-dispatch.js';
+import type { GroupActions } from './groups-state.js';
+import { DirectoryPending } from './pages/DirectoryPending.js';
 import { PageRestartContext } from './restart-required.js';
+import { useStyleSheet } from './use-style-sheet.js';
+import styles from './styles/work-review.module.css';
+import css from './styles/work-review.module.css?inline';
 
-export interface PendingWorkRow {
-  id: string; owner: BotKey; name: string; title: string; kind: 'input' | 'review' | 'unknown'; origin?: FollowUpOrigin;
-}
-interface NativeReference { id: string; owner: BotKey; name: string; origin?: FollowUpOrigin }
-interface PendingWorkSnapshot {
-  rows: PendingWorkRow[];
-  native: NativeReference[];
-  unavailable: { owner: BotKey; name: string }[];
-}
-export interface PendingWorkSource {
-  catalog: PollingCatalog<PendingWorkSnapshot>;
-  open(row: PendingWorkRow | NativeReference, native?: boolean): Promise<void>;
-}
+export { createPendingWorkSource, type PendingWorkSource } from './work-source.js';
+export type { PendingWorkRow } from './work-items.js';
 export type NativeStatusHook = StandardPropsOf<'main'>['useSessionStatus'];
-
-/** Read-only projection of existing owner Remote pages. No pending row is an execution authorization. */
-export function createPendingWorkSource(ctx: Context, bots: BotCatalog, followUp: FollowUpSource, io: {
-  work(owner: BotKey, cursor?: string): Promise<ActivityPage>;
-  openBot(owner: BotKey, ticketId?: string): void;
-  openSession(id: string): Promise<void>;
-}, options: BotCatalogOptions): PendingWorkSource {
-  async function readBot(owner: BotKey, name: string, signal: AbortSignal) {
-    const rows: PendingWorkRow[] = [], native: NativeReference[] = [];
-    const subject = { kind: 'bot', bot: owner } as const;
-    const state = await followUp.readSummary(subject);
-    if (state.state === 'unavailable') throw new Error('Pending follow-up service unavailable');
-    if (state.state !== 'ready') return { rows, native };
-    let cursor: string | undefined;
-    do {
-      signal.throwIfAborted();
-      const page = await followUp.page({ subject, ...(cursor ? { cursor } : {}) });
-      for (const card of page.rows) {
-        const origin = card.when?.origin ?? card.origin;
-        if (origin.kind === 'native-subagent') native.push({ id: origin.childSessionId, owner, name, origin });
-        if (card.state !== 'open' || !['waiting-input', 'needs-review', 'failed', 'approval-pending'].includes(card.condition.kind)) continue;
-        rows.push({ id: card.id, owner, name, title: card.title,
-          kind: card.condition.kind === 'waiting-input' ? 'input' : 'review', origin });
-      }
-      cursor = page.next;
-    } while (cursor);
-    do {
-      signal.throwIfAborted();
-      const page = activityPageSchema.parse(await io.work(owner, cursor));
-      if (page.collection !== 'work') throw new Error('Pending work collection mismatch');
-      for (const work of page.rows) if (sameBot(work.target.bot, owner) && work.state === 'unknown') rows.push({
-        id: work.assignmentId, owner, name, title: work.title, kind: 'unknown',
-        origin: { kind: 'work', ticketId: work.ticketId, assignmentId: work.assignmentId },
-      });
-      cursor = page.next;
-    } while (cursor);
-    return { rows, native };
-  }
-  const catalog = createPollingCatalog<PendingWorkSnapshot>(ctx, { rows: [], native: [], unavailable: [] }, async signal => {
-    const rows: PendingWorkRow[] = [], native: NativeReference[] = [], unavailable: PendingWorkSnapshot['unavailable'] = [];
-    for (const { bot, status } of bots.getSnapshot().entries) {
-      signal.throwIfAborted();
-      const owner = { botId: bot.id, botCreatedAt: bot.createdAt };
-      if (status?.mainSessionId) native.push({ id: status.mainSessionId, owner, name: bot.name });
-      try {
-        const result = await readBot(owner, bot.name, signal);
-        rows.push(...result.rows);
-        native.push(...result.native);
-      } catch {
-        signal.throwIfAborted();
-        unavailable.push({ owner, name: bot.name });
-      }
-    }
-    return { rows, native: [...new Map(native.map(row => [row.id, row])).values()], unavailable };
-  }, options);
-  let subscribers = 0;
-  ctx.effect(() => bots.watch?.(() => { if (subscribers) void catalog.refresh(); }) ?? (() => {}), 'dsh-bot: pending Bot identities');
-  const subscribedCatalog = { ...catalog, subscribe(listener: () => void) {
-    subscribers++;
-    const off = catalog.subscribe(listener);
-    let active = true;
-    return () => { if (!active) return; active = false; off(); subscribers--; };
-  } };
-  return { catalog: subscribedCatalog, async open(row, native = false) {
-    const current = bots.getSnapshot().entries.find(entry => sameBot({ botId: entry.bot.id, botCreatedAt: entry.bot.createdAt }, row.owner));
-    if (!current)
-      throw new Error('Pending Bot incarnation changed');
-    if (native && (row.origin?.kind === 'native-subagent' ? row.origin.sessionId : row.id) !== current.status?.mainSessionId)
-      throw new Error('Pending main conversation changed');
-    if (native && row.origin) { followUp.openSession(row.origin, new AbortController().signal); return; }
-    if (native) { await io.openSession(row.id); return; }
-    if (row.origin?.kind === 'work') io.openBot(row.owner, row.origin.ticketId);
-    else if (row.origin && row.origin.kind !== 'watch' && row.origin.kind !== 'group-turn')
-      followUp.openSession(row.origin, new AbortController().signal, true);
-    else io.openBot(row.owner);
-  } };
+type Locale = PropsLocale<'dsh-bot'>;
+type Props = Locale & {
+  source: PendingWorkSource; useSessionStatus?: NativeStatusHook; groups?: GroupActions;
+  mode?: 'global' | 'overview' | 'tasks'; removing?: BotKey; onShowAll?(): void;
+};
+const none = () => undefined;
+const idle = () => none;
+const label = (row: PendingWorkRow, t: Locale['t']) => row.receipt
+  ? `${executorNames[row.receipt.executor]} · ${t(row.receipt.chat ? 'workReview.chat' : 'workReview.dispatch')}`
+  : row.source === 'native' ? t('pendingWork.openNative') : row.title;
+function statusText(row: PendingWorkRow, t: Locale['t']) {
+  const receipt = row.receipt;
+  if (receipt) return t(receipt.resolvedAt !== undefined ? 'timeline.reconciled' : `dispatch.${receipt.state}`);
+  if (row.kind === 'unknown') return t('workReview.unknown');
+  if (row.suggestion) return t('botPanel.taskSuggestion');
+  if (row.workState) return t(`proactive.state.${row.workState}`);
+  if (row.condition === 'failed') return t('workReview.failed');
+  return t(`workReview.${row.kind === 'closed' ? 'recent' : row.kind}`);
+}
+function globalLabel(row: PendingWorkRow, t: Locale['t']) {
+  if (row.source === 'native') return `${row.name} · ${label(row,t)}`;
+  const kind = row.kind === 'unknown' || row.kind === 'input' || row.kind === 'review'
+    ? t(`pendingWork.${row.kind}`) : statusText(row,t);
+  return [row.name, kind, label(row,t)].join(' · ');
 }
 
-export function PendingWork({ source, useSessionStatus, t }: PropsLocale<'dsh-bot'> & {
-  source: PendingWorkSource; useSessionStatus?: NativeStatusHook;
-}) {
+export function PendingWork(props: Props) {
+  return props.useSessionStatus
+    ? <WithNative {...props} hook={props.useSessionStatus} />
+    : <WithStore {...props} />;
+}
+function WithNative({ hook, ...props }: Props & { hook: NativeStatusHook }) {
+  const statuses = hook(state => state);
+  return <WorkList {...props} statuses={statuses} />;
+}
+function WithStore(props: Props) {
+  const store = props.source.statuses;
+  const statuses = useSyncExternalStore(store?.subscribe ?? idle, store?.getSnapshot ?? none, none);
+  return <WorkList {...props} statuses={statuses} />;
+}
+function WorkList({ source, t, groups, removing, mode = 'global', onShowAll, statuses }: Props & { statuses?: NativeMap }) {
+  useStyleSheet('work-review', css);
   const snapshot = useSyncExternalStore(source.catalog.subscribe, source.catalog.getSnapshot, source.catalog.getSnapshot);
-  const [failed, setFailed] = useState(false);
-  // The page already shows the restart hint; a second "refresh" notice here would contradict it.
+  const groupState = useSyncExternalStore(groups?.catalog.subscribe ?? idle, groups?.catalog.getSnapshot ?? none, none);
   const quiet = useContext(PageRestartContext).notice;
-  const loadFailed = !quiet && Boolean(failed || snapshot.error);
-  return <>
-    {((!snapshot.error && snapshot.rows.length > 0) || snapshot.unavailable.length > 0 || loadFailed) && <section data-pending-follow-up="" aria-label={t('pendingWork.title')}>
-      <h2>{t('pendingWork.title')}</h2><p>{t('pendingWork.notice')}</p>
-      {!snapshot.error && snapshot.rows.map(row => <p key={JSON.stringify([row.owner, row.id])} data-pending-kind={row.kind} data-pending-id={row.id} data-pending-bot={row.owner.botId}><Button variant="ghost"
-        onClick={() => { void source.open(row).catch(() => setFailed(true)); }}>
-        {row.name} · {t(`pendingWork.${row.kind}`)} · {row.title}
-      </Button></p>)}
-      {snapshot.unavailable.map(({ owner, name }) => <p role="status" key={JSON.stringify(owner)}>{t('pendingWork.botUnavailable', { name })}</p>)}
-      {loadFailed && <p role="alert">{t('supergroup.unavailable')}</p>}
-      {!quiet && (loadFailed || snapshot.unavailable.length > 0) && <Button variant="ghost" onClick={() => {
-        setFailed(false); void source.catalog.refresh();
-      }}>{t('actions.retry')}</Button>}
-    </section>}
-    {useSessionStatus && <NativePending source={source} references={snapshot.native} useSessionStatus={useSessionStatus} t={t} />}
-  </>;
-}
-function NativePending({ source, references, useSessionStatus, t }: PropsLocale<'dsh-bot'> & {
-  source: PendingWorkSource; references: NativeReference[]; useSessionStatus: NativeStatusHook;
-}) {
-  const statuses = useSessionStatus(state => state), [failed, setFailed] = useState(false);
-  const rows = references.filter(row => statuses.get(row.id as SessionId)?.pendingInteraction != null);
-  if (!rows.length && !failed) return null;
-  return <section data-pending-native-interaction="" aria-label={t('pendingWork.native')}>
-    <h2>{t('pendingWork.native')}</h2><p>{t('pendingWork.nativeNotice')}</p>
-    {rows.map(row => <p key={row.id} data-pending-kind="native" data-pending-id={row.id} data-pending-bot={row.owner.botId}><Button variant="ghost" onClick={() => { void source.open(row, true).catch(() => setFailed(true)); }}>
-      {row.name} · {t('pendingWork.openNative')}
-    </Button></p>)}
-    {failed && <p role="alert">{t('supergroup.unavailable')}</p>}
-  </section>;
+  const global = mode === 'global', tasks = mode === 'tasks';
+  const [filter,setFilter] = useState('all'), [category,setCategory] = useState('all');
+  const [selected,setSelected] = useState<string>();
+  const [expanded,setExpanded] = useState<Partial<Record<WorkSection,boolean>>>({});
+  const [fold,setFold] = useState<Partial<Record<WorkSection,boolean>>>({});
+  const [failed,setFailed] = useState(false), [busy,setBusy] = useState(false);
+  const controller = useRef<AbortController>();
+  const list = useRef<HTMLDivElement>(null), heading = useRef<HTMLHeadingElement>(null);
+  const prior = useRef<{ key: string; top?: number }>();
+  const groupsLoading = groupState && !groupState.loaded && !groupState.error && groupState.loading;
+  const groupsMissing = groupState && !groupsLoading && (groupState.error || !groupState.loaded ||
+    groupState.groups.some(row => !row.group.archived && row.exportPendingCount === undefined));
+  const groupCount = groupState?.groups.filter(row => !row.group.archived && (row.exportPendingCount ?? 0) > 0).length ?? 0;
+  // The Host can retire this generation before the post-delete directory read
+  // completes. A rejected deletion ends the wait and exposes its errors again.
+  const problems = snapshot.unavailable.filter(item => !removing || !item.owner || !sameBot(removing, item.owner));
+  const waiting = snapshot.loading || snapshot.waitingForSource || groupsLoading || problems.length !== snapshot.unavailable.length;
+  const nativeMissing = snapshot.native.length > 0 && !statuses;
+  const partial = !!snapshot.error || !!groupsMissing || problems.length > 0 || nativeMissing;
+  const rows = snapshot.error ? [] : withNative(snapshot.rows, snapshot.native, statuses);
+  const pending = rows.filter(r => r.section === 'pending').length + snapshot.extraPending + groupCount;
+  const filtered = rows.filter(r => global ? r.section === 'pending' :
+    (filter === 'all' || r.section === filter) && (category === 'all' || r.source === category));
+  const current = filtered.findIndex(r => workKey(r) === selected);
+  const row = filtered[current];
+
+  useEffect(() => () => controller.current?.abort(), []);
+  useLayoutEffect(() => {
+    if (selected) heading.current?.focus({ preventScroll: false });
+    else if (prior.current) {
+      const { key,top } = prior.current;
+      const target = [...list.current?.querySelectorAll<HTMLElement>('[data-work-key]') ?? []].find(n => n.dataset.workKey === key);
+      const scroller = list.current?.closest<HTMLElement>('[data-bot-panel],[data-bots-page]');
+      if (scroller && top !== undefined) scroller.scrollTop = top;
+      (target ?? list.current)?.focus({ preventScroll: true });
+      prior.current = undefined;
+    }
+  }, [selected]);
+  function select(next?: PendingWorkRow) {
+    controller.current?.abort();
+    setBusy(false); setFailed(false);
+    if (next && !selected) prior.current = { key: workKey(next), top: list.current?.closest<HTMLElement>('[data-bot-panel],[data-bots-page]')?.scrollTop };
+    setSelected(next && workKey(next));
+  }
+  async function open(target: PendingWorkRow) {
+    if (busy) return;
+    const command = new AbortController();
+    controller.current?.abort(); controller.current = command;
+    setBusy(true); setFailed(false);
+    try { await source.open(target, target.source === 'native', command.signal); }
+    catch { if (!command.signal.aborted) { setFailed(true); void source.catalog.refresh(); } }
+    finally { if (!command.signal.aborted) setBusy(false); }
+  }
+
+  function renderSection(section: WorkSection) {
+    const items = filtered.filter(r => r.section === section);
+    if (!items.length) return null;
+    const approvals = items.filter(r => r.kind === 'approval' || r.kind === 'native').length;
+    const limit = tasks ? items.length : Math.max(5, approvals);
+    const canFold = items.length > limit + 1;
+    const focusedKey = prior.current?.key ?? (typeof document !== 'undefined' && list.current?.contains(document.activeElement)
+      ? (document.activeElement as HTMLElement)?.dataset.workKey : undefined);
+    const visible = !canFold || expanded[section] ? items :
+      items.filter((item, i) => i < limit || workKey(item) === focusedKey);
+    const closed = fold[section] ?? (!tasks && section === 'recent');
+    return <div key={section} className={styles.section} data-work-section={section}>
+      {!global && <button className={styles.sectionTitle} type="button" aria-expanded={!closed}
+        onClick={() => setFold({ ...fold, [section]: !closed })}>
+        <span aria-hidden="true">{closed ? '›' : '⌄'}</span>{t(`workReview.${section}`)}
+        <span>{items.length}{(section === 'pending' ? snapshot.extraPending > 0 : snapshot.more) ? '+' : ''}</span>
+      </button>}
+      {!closed && visible.map(item => {
+        const key = workKey(item), quick = (global && !item.receipt) || !!item.suggestion;
+        const time = item.at && new Date(item.at);
+        return <div key={key} data-pending-kind={item.kind} data-pending-id={item.id} data-pending-bot={item.owner.botId}>
+          <button type="button" className={styles.row} data-bot-work-row={item.id} data-work-key={key}
+            data-work-source={item.source} data-work-state={item.receipt?.state ?? item.workState ?? item.kind}
+            aria-label={global ? globalLabel(item,t) : undefined}
+            onClick={() => quick ? void open(item) : select(item)}>
+            <span className={styles.dot} aria-hidden="true" />
+            <span className={styles.copy}>
+              <span className={styles.title} title={label(item,t)}>{global && `${item.name} · `}{label(item,t)}</span>
+              <span className={styles.reason}>{statusText(item,t)}</span>
+            </span>
+            {!!time && <time title={time.toLocaleString()} dateTime={time.toISOString()}>
+              {time.toDateString() === new Date().toDateString() ? time.toLocaleTimeString(undefined, {hour:'2-digit',minute:'2-digit'}) : time.toLocaleDateString(undefined,{ month:'short',day:'numeric' })}
+            </time>}
+            <span className={styles.arrow} aria-hidden="true">›</span>
+          </button>
+        </div>;
+      })}
+      {!closed && canFold && <Button variant="ghost" size="sm" onClick={() => setExpanded({ ...expanded, [section]: !expanded[section] })}>
+        {t(expanded[section] ? 'workReview.less' : 'workReview.more')}
+      </Button>}
+    </div>;
+  }
+
+  const refresh = () => { setFailed(false); void source.catalog.refresh(); if (groupsMissing) void groups?.catalog.refresh(); };
+  if (selected) return <fieldset aria-label={t('timeline.details')} className={styles.root} data-bot-work-detail={row?.id ?? ''} onKeyDown={event => {
+    if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); select(); }
+  }}>
+    <div className={styles.nav}>
+      <Button variant="ghost" size="sm" onClick={() => select()}>‹ {t('workReview.back')}</Button>
+      <span className={styles.spacer} />
+      <button type="button" aria-label={t('workReview.previous')} disabled={current <= 0} onClick={() => select(filtered[current-1])}>↑</button>
+      <button type="button" aria-label={t('workReview.next')} disabled={current < 0 || current+1 >= filtered.length} onClick={() => select(filtered[current+1])}>↓</button>
+    </div>
+    <h3 ref={heading} tabIndex={-1} className={styles.heading}>{row ? label(row,t) : t(snapshot.loading ? 'workReview.quiet' : 'workReview.changed')}</h3>
+    {row && <>
+      <p className={styles.reason}>{row.name} · {statusText(row,t)}</p>
+      <dl className={styles.facts}>
+        <dt>{t('receipt.source')}</dt><dd>{t(`workReview.${row.source}`)}</dd>
+        {!!row.at && <><dt>{t('workReview.date')}</dt><dd>{new Date(row.at).toLocaleString()}</dd></>}
+      </dl>
+      {row.reason && <p>{row.reason}</p>}
+      {!!row.related?.length && <div className={styles.note}>
+        <strong>{t('workReview.blocked')}</strong>
+        {row.related.map(other => <p key={other.source + other.id}>{statusText(other,t)}{other.reason && ` · ${other.reason}`}</p>)}
+      </div>}
+      {row.receipt && <div className={styles.note}>
+        {row.receipt.historical && <strong>{t('workReview.old')}</strong>}
+        <p>{t(row.receipt.state === 'unknown' ? 'receipt.unknown' :
+          ['failed','stopped'].includes(row.receipt.state) ? 'receipt.interrupted' : 'workReview.readOnly')}</p>
+        {row.receipt.state === 'completed' && <p>{t('receipt.noEvidence')}</p>}
+        {(row.receipt.chat || row.receipt.historical) && !row.receipt.timelineCommandId && !row.receipt.messageId
+          ? <p>{t('workReview.noAnchor')}</p> : <p>{t('workReview.unmounted')}</p>}
+      </div>}
+      <Button size="sm" variant="outline" data-bot-work-locate="" disabled={busy || quiet}
+        onClick={() => void open(row)}>{t(!row.receipt ? 'workReview.origin' :
+          row.receipt.timelineCommandId || row.receipt.messageId ? 'workReview.locate' :
+            row.receipt.chat || row.receipt.historical ? 'workReview.fallback' : 'workReview.form')}</Button>
+    </>}
+    {(failed || !row && !snapshot.loading) && <p role="alert">{failed && t('workReview.changed')} <Button size="sm" variant="ghost" onClick={refresh}>{t('actions.retry')}</Button></p>}
+  </fieldset>;
+
+  return <div className={styles.root} data-bot-work-list={mode} ref={list} tabIndex={-1}
+    data-pending-follow-up={global ? '' : undefined} data-pending-native-interaction={global && filtered.some(r => r.source === 'native') ? '' : undefined}>
+    <div className={styles.nav}>
+      <strong>{t(global ? 'workReview.all' : tasks ? 'workReview.allBot' : 'workReview.summary')}</strong>
+      {!waiting && !partial && snapshot.loaded && <span className={styles.count} data-work-pending-count={pending}>{t('workReview.attention',{ count: pending })}</span>}
+      <span className={styles.spacer}/>
+      <button type="button" aria-label={t('workReview.refresh')} title={t('workReview.refresh')} onClick={refresh}>↻</button>
+    </div>
+    {tasks && <div className={styles.filters}>
+      <select aria-label={t('workReview.any')} value={filter} onChange={e => setFilter(e.target.value)}>
+        <option value="all">{t('workReview.any')}</option>
+        {sections.map(id => <option key={id} value={id}>{t(`workReview.${id}`)}</option>)}
+      </select>
+      <select aria-label={t('workReview.source')} value={category} onChange={e => setCategory(e.target.value)}>
+        <option value="all">{t('workReview.source')}</option>
+        {sources.map(id => <option key={id} value={id}>{t(`workReview.${id}`)}</option>)}
+      </select>
+    </div>}
+    {!quiet && (partial || failed) && <div role="status" className={styles.note}>
+      {t(failed ? 'workReview.changed' : 'workReview.partial')}
+      {problems.map(item => <div key={JSON.stringify([item.source,item.owner])}>{item.name && t('pendingWork.botUnavailable',{ name: item.name })} {t(`workReview.${item.source}`)}</div>)}
+      {nativeMissing && <div>{t('workReview.native')}</div>}
+      {groupsMissing && <div>{t('workReview.queue')}</div>}
+      <Button size="sm" variant="ghost" onClick={refresh}>{t('actions.retry')}</Button>
+    </div>}
+    {waiting && <p className={styles.reason} role="status">{t('workReview.quiet')}</p>}
+    {sections.map(renderSection)}
+    {groupCount > 0 && !groupState?.error && <p className={styles.reason}>{t('workReview.countHint')}</p>}
+    {groups && <DirectoryPending groups={groups} t={t} />}
+    {!filtered.length && !groupCount && !waiting && !partial && snapshot.loaded &&
+      <p className={styles.reason}>{t(filter !== 'all' || category !== 'all' ? 'workReview.filtered' : tasks ? 'workReview.emptyTasks' : 'workReview.empty')}</p>}
+    {snapshot.more && (tasks || global || snapshot.extraPending > 0) && <Button variant="ghost" size="sm"
+      onClick={() => void source.more()}>{t('workReview.moreHistory')}</Button>}
+    {onShowAll && <Button variant="ghost" size="sm" onClick={onShowAll}>{t('workReview.focus')} ›</Button>}
+  </div>;
 }

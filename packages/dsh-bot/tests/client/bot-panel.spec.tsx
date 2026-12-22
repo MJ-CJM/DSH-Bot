@@ -6,11 +6,16 @@ import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 import { BOT_PANEL_ID, BOT_PANEL_KIND, BotRightPanel, panelEntry, type BotRightPanelProps } from '../../src/client/components/BotRightPanel.js';
 import type { SessionBotBadgeProps } from '../../src/client/components/SessionBotBadge.js';
+import { BotMaterialsWorkspace, type MaterialsWorkspaceActions, ChatEngineProfile } from '../../src/client/components/BotMaterialsWorkspace.js';
+import { mainChatState } from '../../src/client/main-chat-state.js';
+import type { DispatchActions } from '../../src/client/components/ExternalDispatch.js';
+import type { DispatchPage } from '../../src/shared/external-dispatch.js';
 import type { BotCatalogEntry } from '../../src/client/state.js';
+import { capabilityRequest } from '../../src/shared/capabilities-contract.js';
 import { botKeySchema } from '../../src/shared/identity.js';
 import { capabilities, type ProactiveStatus, type Suggestion } from '../../src/shared/proactive/protocol.js';
 import { workSchema, type ProactiveWork } from '../../src/shared/proactive/work.js';
-import { bot, button, click, mountClient } from './helpers.js';
+import { bot, button, click, field, fill, mountClient } from './helpers.js';
 
 const cleanups: Array<() => Promise<void>> = [];
 const statuses = [
@@ -51,6 +56,129 @@ afterEach(async () => {
 });
 
 describe('Compact Bot details preview', () => {
+  it('waits for the new file and catalog revision before reviewing Codex, without sending', async () => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const container = document.createElement('div'), root = createRoot(container);
+    document.body.append(container);
+    cleanups.push(async () => { await act(async () => root.unmount()); container.remove(); });
+    const record = bot({ id: 'alpha-bot', name: 'Alpha Bot', workInstructions: 'Original instructions' });
+    const page: DispatchPage = { kind: 'dispatch', enabled: true, online: true, previewChars: 50, connections: [], rows: [],
+      sessionId: 'alpha-main', chatAvailable: true, preference: { id: 'codex-1', directory: '/approved',
+        bot: { botId: record.id, botCreatedAt: record.createdAt } } };
+    const operations: string[] = [];
+    let revision = record.updatedAt;
+    let text = record.workInstructions ?? '';
+    const actions: MaterialsWorkspaceActions = {
+      dispatch: { request: async (_, op) => { operations.push(op.op); return page; }, watch: () => () => {}, allow: async () => {} },
+      work: {} as MaterialsWorkspaceActions['work'], read: vi.fn(), onSaveRole: vi.fn(), onDismissUnsavedRole: vi.fn(),
+      files: async (_, op) => {
+        if (op.op === 'write') { revision++; text = op.content; }
+        return { kind: 'files', root: '/private', paths: ['AGENTS.md'], file: op.op === 'list' ? undefined :
+          { path: 'AGENTS.md', generated: true, revision, content: text, workInstructions: text, hash: `version-${revision}` } };
+      },
+    };
+    const render = () => act(async () => root.render(<BotMaterialsWorkspace actions={actions}
+      entry={{ bot: { ...record, updatedAt: revision, workInstructions: text }, status: statuses[0] }}
+      t={key => (en.ui as Record<string,string>)[key] ?? key} />));
+    await render();
+    await click(button(container, 'AGENTS.md'));
+    await fill(field(container, en.ui['files.workInstructions']), 'Reviewed change');
+    expect(container.textContent).toContain('Original instructions');
+    await click(button(container, en.ui['materials.saveReview']));
+    expect(text).toBe('Reviewed change');
+    expect(document.querySelector('dialog')).toBeNull();
+    await render();
+    expect(document.querySelector('dialog')?.textContent).toContain(en.ui['engine.settings']);
+    expect(new Set(operations)).toEqual(new Set(['list']));
+  });
+
+  it.each(['en', 'zh'] as const)('checks the selected ACP revision and live chat in the overview (%s)', async language => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const labels = language === 'zh' ? zh.ui : en.ui;
+    const record = bot({ id: 'researcher', name: 'Researcher' });
+    const container = document.createElement('div'), root = createRoot(container);
+    cleanups.push(async () => { await act(async () => root.unmount()); });
+    const connection = { id: 'acp:one', name: 'Offline', option: 'generation1', state: 'ready' as const };
+    const preference = { id: 'chat', bot: { botId: record.id, botCreatedAt: record.createdAt }, directory: '/private',
+      engine: 'acp' as const, connectionId: connection.id, runtimeFingerprint: connection.option, engineName: connection.name };
+    const runtime = { source: 'local' as const, engine: 'acp' as const, version: 'v1', location: '/private', connectionId: connection.id };
+    const chat = { id: preference.id, runtime, account: 'anonymous', directory: '/private', model: 'local',
+      sources: [], access: 'read-only' as const, includeRole: false, includeInstructions: false };
+    let page: DispatchPage = { kind: 'dispatch', enabled: true, online: true, previewChars: 50, connections: [], rows: [],
+      sessionId: 'main', chatAvailable: false, products: [], preference, chat, acp: [connection] };
+    const actions: DispatchActions = { request: async () => page, watch: () => () => {}, allow: async () => {} };
+    const store = mainChatState(actions, record, 'main');
+    await act(async () => { root.render(<ChatEngineProfile bot={record} sessionId="main" actions={actions}
+      t={key => (labels as Record<string, string>)[key] ?? key} />); });
+    expect(container.textContent).toContain(labels['acp.ready']);
+    expect(container.textContent).toContain(labels['acp.limit']);
+    expect(container.textContent).not.toContain(labels['engine.changed']);
+    expect(container.textContent).not.toContain('/private');
+    expect(container.textContent).not.toContain(labels['profile.codexContext']);
+    const live = { endpoint:'local', provider:'provider', variable:'TEST', models:[
+      { id:'default', option: connection.option }, {id:'alternate',option:'second'}] };
+    for(const {id:model,option} of live.models) {
+      page = { ...page, preference:{...preference,runtimeFingerprint:option}, acp:[{...connection,live}],
+        chat:{...chat,live:true,model,includeRole:true} };
+      await act(async () => { await store.refresh(); });
+      expect(container.textContent).toContain(model);
+      expect(container.textContent).not.toContain(labels['acp.limit']);
+      expect(container.textContent).not.toContain(labels['engine.changed']);
+    }
+    page = { ...page, preference, acp:[connection] };
+    for (const inactive of [undefined, { ...chat, id: 'other' },
+      { ...chat, runtime: { ...runtime, connectionId: 'acp:other' } }]) {
+      page = { ...page, chat: inactive };
+      await act(async () => { await store.refresh(); });
+      expect(container.textContent).toContain(labels['acp.idle']);
+      expect(container.textContent).not.toContain(labels['acp.ready']);
+    }
+    for (const unavailable of [[], [{ ...connection, option: 'replaced' }], [{ ...connection, state: 'disabled' as const }]]) {
+      page = { ...page, chat, acp: unavailable };
+      await act(async () => { await store.refresh(); });
+      expect(container.textContent).toContain(labels['engine.changed']);
+      expect(container.textContent).not.toContain(labels['acp.ready']);
+    }
+  });
+
+  it.each(['en', 'zh'] as const)('distinguishes the current Codex grants, stale preference and DSH defaults (%s)', async language => {
+    Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+    const labels = language === 'zh' ? zh.ui : en.ui;
+    const record = bot({ id: 'researcher', name: 'Researcher', allowedExecutors: ['codex'],
+      persona: { prefix: 'role details' }, workInstructions: 'work details' });
+    const container = document.createElement('div'), root = createRoot(container);
+    cleanups.push(async () => { await act(async () => root.unmount()); });
+    const chat = { id: 'codex-1', account: 'owner@example.invalid', model: 'connected-model', directory: '/chosen-project',
+      sources: [], access: 'workspace-write' as const, includeRole: true, includeInstructions: false, contextSent: false };
+    let page: DispatchPage = { kind: 'dispatch', enabled: true, online: true, previewChars: 50, connections: [], rows: [], sessionId: 'main',
+      chatAvailable: true, chat, preference: { id: chat.id, directory: chat.directory, bot: { botId: record.id, botCreatedAt: record.createdAt } } };
+    const actions: DispatchActions = { request: async () => page, watch: () => () => {}, allow: async () => {} };
+    const store = mainChatState(actions, record, 'main');
+    await act(async () => { root.render(<ChatEngineProfile bot={record} sessionId="main" actions={actions}
+      t={key => (labels as Record<string, string>)[key] ?? key} />); });
+    expect(container.textContent).toContain(chat.model);
+    expect(container.textContent).toContain(chat.directory);
+    expect(container.textContent).toContain(labels['dispatch.workspace-write']);
+    expect(container.textContent).toContain(labels['profile.shareOnFirstTurn']);
+    expect(container.textContent).toContain(labels['profile.notShared']);
+    expect(container.textContent).not.toContain(chat.account);
+    page = { ...page, chat: { ...chat, contextSent: true } };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain(labels['profile.sharedOnFirstTurn']);
+    page = { ...page, chat: undefined };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain(labels['engine.reconnect']);
+    expect(container.textContent).not.toContain(chat.directory);
+    expect(container.textContent).not.toContain(labels['dispatch.workspace-write']);
+    page = { ...page, chatAvailable: false };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain(labels['engine.codexUnavailable']);
+    expect(container.querySelector('button')).not.toBeNull();
+    page = { ...page, preference: undefined };
+    await act(async () => { await store.refresh(); });
+    expect(container.textContent).toContain('DSH');
+    expect(container.textContent).not.toContain('Codex');
+  });
   it.each(['en', 'zh'] as const)('opens native details for its own Bot from history and the blank composer (%s)', async language => {
     const dictionary = language === 'zh' ? zh.ui : en.ui;
     const app = await mount(language);
@@ -194,6 +322,116 @@ describe('Bot details in the native right sidebar', () => {
     await panel.unmount();
   });
 
+  it('discards a late file tree after changing Bot and defers private memory until opened', async () => {
+    const app = await mount();
+    const service = app.ctx.get('remote.dshBot.capabilities');
+    if (!service) throw new Error('Missing capabilities remote');
+    let release!: () => void;
+    const read = vi.spyOn(service, 'request').mockImplementation(async raw => {
+      const input = capabilityRequest.parse(raw);
+      if (input.action !== 'files') return { ok: true, value: { kind: 'models', providers: [] } };
+      if (input.bot.botId === 'alpha-bot') await new Promise<void>(resolve => { release = resolve; });
+      const filename = `${input.bot.botId}.md`;
+      return { ok: true, value: { kind: 'files', root: `/private/${input.bot.botId}`,
+        paths: ['MEMORY.md', `memory/notes/${filename}`, `memory/archive/${filename}`],
+        unavailable: [{ folder: 'memory', name: filename, reason: 'location' }],
+        ...(input.operation.op === 'read' ? { file: { path: 'MEMORY.md', content: 'Index', hash: 'one', revision: 1, generated: false } } : {}) } };
+    });
+    const runtime = (botId: string, revision: number) => ({ sessionId: botId === 'alpha-bot' ? 'alpha-main' : 'beta-main',
+      useTabInfo: navigation({ botId, botCreatedAt, section: 'materials' }, revision) });
+    const pane = await app.mountEntry('sidebar.right.pane.tab', isPanel, runtime('alpha-bot', 1));
+    cleanups.push(pane.unmount);
+    await pane.rerender(runtime('beta-bot', 2));
+    await act(async () => release());
+    await click(button(pane.container, 'memory'));
+    const topic = (path: string) => pane.container.querySelector(`[data-path="${path}"]`);
+    expect(topic('memory/beta-bot.md')).toBeNull();
+    expect(pane.container.querySelector('[data-unavailable="beta-bot.md"]')?.textContent).toContain(en.ui['files.finder.location']);
+    expect(topic('memory/notes/beta-bot.md')).toBeNull();
+    expect(topic('memory/archive/beta-bot.md')).toBeNull();
+    await click(button(pane.container, 'notes'));
+    expect(topic('memory/notes/beta-bot.md')?.getAttribute('aria-level')).toBe('3');
+    await click(button(pane.container, 'archive'));
+    expect(topic('memory/archive/beta-bot.md')?.getAttribute('aria-level')).toBe('3');
+    expect(button(pane.container, en.ui['profile.memory'])).toBeDefined();
+    expect(pane.container.textContent).not.toContain('alpha-bot.md');
+    expect(read.mock.calls.map(([input]) => capabilityRequest.parse(input)).some(input => input.action === 'files' && input.operation.op === 'read')).toBe(false);
+    await click(button(pane.container, 'MEMORY.md'));
+    await click(button(pane.container, en.ui['files.manageFacts']));
+    await app.remountPage();
+    expect(app.remote.methods.memory.list).toHaveBeenCalledWith('beta-bot', expect.any(Object));
+  });
+
+  it('edits only the custom AGENTS.md section, protects stale drafts, and reads legacy hosts', async () => {
+    const app = await mount();
+    const service = app.ctx.get('remote.dshBot.capabilities');
+    if (!service) throw new Error('Missing capabilities remote');
+    const instructionsOverview = '# Alpha Bot\nGenerated from the Bot configuration.';
+    let workInstructions = 'Use primary sources.';
+    let revision = 1;
+    let legacy = false;
+    let drifted = false;
+    const writes: string[] = [];
+    vi.spyOn(service, 'request').mockImplementation(async raw => {
+      const input = capabilityRequest.parse(raw);
+      if (input.action !== 'files') return { ok: true, value: { kind: 'models', providers: [] } };
+      const op = input.operation;
+      if (op.op === 'restore') drifted = false;
+      if (op.op === 'write') {
+        expect(op.revision).toBe(revision);
+        writes.push(op.content);
+        workInstructions = op.content;
+        revision++;
+      }
+      const content = `${instructionsOverview}\n\n${workInstructions}`;
+      return { ok: true, value: { kind: 'files', root: '/private/alpha-bot', paths: ['AGENTS.md'],
+        ...(op.op === 'list' ? {} : { file: { path: 'AGENTS.md', generated: true, revision,
+          content: drifted ? 'Finder edit' : content, hash: drifted ? 'external' : content,
+          ...(drifted ? { canonical: content } : {}), ...(legacy ? {} : { workInstructions, instructionsOverview }) } }) } };
+    });
+    const pane = await app.mountEntry('sidebar.right.pane.tab', isPanel,
+      { sessionId: 'alpha-main', useTabInfo: navigation({ botId: 'alpha-bot', botCreatedAt, section: 'materials' }) });
+    cleanups.push(pane.unmount);
+    const root = pane.container;
+    await click(button(root, 'AGENTS.md'));
+    const input = () => field(root, en.ui['files.workInstructions']);
+    const save = () => button(root, en.ui['files.save']);
+    const refresh = () => act(async () => { window.dispatchEvent(new Event('focus')); });
+    const shortcut = () => act(async () => { input().dispatchEvent(new KeyboardEvent('keydown', { key: 's', metaKey: true, bubbles: true })); });
+    expect(root.querySelector('pre')?.textContent).toBe(instructionsOverview);
+    expect(input().value).toBe(workInstructions);
+    expect(root.textContent).toContain(en.ui['files.workInstructionsHelp']);
+    await fill(input(), '研'.repeat(6000));
+    expect(save().disabled).toBe(true);
+    await shortcut();
+    expect(writes).toEqual([]);
+
+    await fill(input(), 'List references.');
+    revision++;
+    await refresh();
+    expect(save().disabled).toBe(true);
+    expect(input().value).toBe('List references.');
+    await click(button(root, en.ui['files.rebase']));
+    drifted = true;
+    await refresh();
+    expect(root.textContent).toContain('Finder edit');
+    expect(save().disabled).toBe(true);
+    await click(button(root, en.ui['files.restore']));
+    expect(input().value).toBe('List references.');
+    await shortcut();
+    expect(writes).toEqual(['List references.']);
+    expect(save().disabled).toBe(true);
+    await fill(input(), '');
+    await click(save());
+    expect(writes).toEqual(['List references.', '']);
+
+    legacy = true;
+    await refresh();
+    expect(root.querySelector('textarea')).toBeNull();
+    expect(root.textContent).toContain(en.ui['files.generated']);
+    expect(root.querySelector('pre')?.textContent).toContain(instructionsOverview);
+  });
+
   it.each([1360, 390])('shares live work, focuses the exact item, and releases hidden views at %s px', async width => {
     vi.useFakeTimers();
     vi.stubGlobal('innerWidth', width);
@@ -232,16 +470,18 @@ describe('Bot details in the native right sidebar', () => {
     suggestions = [suggestion];
     await tick();
     expect(panel.container.textContent).toContain(suggestion.title);
-    expect(panel.container.textContent).toContain(en.ui['botPanel.taskGroup.decide']);
+    expect(panel.container.textContent).toContain(en.ui['workReview.pending']);
     await click(button(panel.container, en.ui['botPanel.overview']));
     const overview = panel.container.querySelector('[data-bot-panel-overview]');
-    expect(overview?.textContent).toContain(en.ui['botPanel.taskGroup.decide']);
+    expect(overview?.textContent).toContain(en.ui['workReview.pending']);
     expect(overview?.querySelector('details')?.open).toBe(false);
-    await click(button(panel.container, en.ui['botPanel.viewTasks']));
+    await click(button(panel.container, `${en.ui['workReview.focus']} ›`));
     expect(selectedTab(panel.container)).toBe(en.ui['botPanel.tasks']);
     expect(status).toHaveBeenCalledTimes(2);
 
-    await click(button(panel.container, `${suggestion.title}${en.ui['botPanel.taskSuggestion']}`));
+    const decisionRow = panel.container.querySelector<HTMLButtonElement>('[data-bot-work-row="alpha-decision"]');
+    if (!decisionRow) throw new Error('Missing alpha-decision');
+    await click(decisionRow);
     await app.remountPage();
     expect(app.container.querySelector('[data-bot-detail]')?.getAttribute('data-bot-detail')).toBe(alpha.botId);
     expect(selectedTab(app.container)).toBe(en.ui['detail.work']);
@@ -267,19 +507,24 @@ describe('Bot details in the native right sidebar', () => {
     expect(app.container.querySelector('[data-proactive-ci-feed]')?.textContent).toContain(en.ui['proactive.feed.revoked']);
     expect(panel.container.textContent).toContain(delivery.title);
     expect(panel.container.textContent).not.toContain('Other Bot private work');
-    await click(button(panel.container, `${delivery.title}${en.ui['proactive.state.delivered']}`));
+    const deliveryRow = panel.container.querySelector<HTMLButtonElement>('[data-bot-work-row="alpha-assignment"]');
+    if (!deliveryRow) throw new Error('Missing alpha-assignment');
+    await click(deliveryRow);
+    await click(button(panel.container, en.ui['workReview.origin']));
     expect(document.activeElement?.getAttribute('data-proactive-ticket')).toBe(delivery.ticketId);
+    await click(button(panel.container, `‹ ${en.ui['workReview.back']}`));
 
     unavailable = true;
     await tick();
-    expect(panel.container.textContent).toContain(delivery.title);
-    expect(panel.container.textContent).toContain('Refresh failed.');
+    expect(panel.container.textContent).not.toContain(delivery.title);
+    expect(panel.container.textContent).toContain(en.ui['workReview.partial']);
+    expect(panel.container.querySelector('[data-work-pending-count]')).toBeNull();
     const reads = status.mock.calls.length;
     await panel.rerender(runtime(alpha.botId, 1, false));
     await click(button(app.container, en.ui['detail.overview']));
     await tick();
     expect(status).toHaveBeenCalledTimes(reads);
-    expect(panel.container.textContent).toContain(delivery.title); // retained DOM with no active lease
+    expect(panel.container.querySelector('[data-bot-work-list]')).toBeNull(); // release hidden summary
 
     unavailable = false;
     let complete!: (value: Awaited<ReturnType<typeof proactive.status>>) => void;
@@ -287,7 +532,7 @@ describe('Bot details in the native right sidebar', () => {
     await panel.rerender(runtime(alpha.botId, 1));
     await panel.rerender(runtime(beta.botId, 2));
     expect(panel.container.textContent).toContain('Other Bot private work');
-    expect(panel.container.textContent).toContain(en.ui['botPanel.taskGroup.check']);
+    expect(panel.container.textContent).toContain(en.ui['workReview.unknown']);
     expect(panel.container.textContent).not.toContain(delivery.title);
     const suggestionsReads = suggestionsRead.mock.calls.length;
     await act(async () => complete({ ok: true, value: { state: 'ready', capabilities } }));

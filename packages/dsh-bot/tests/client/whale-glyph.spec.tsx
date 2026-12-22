@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import type { ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
@@ -28,7 +29,7 @@ function expectColorfulBrandSvg(svg: Element, size?: number) {
   const groups = [...svg.querySelectorAll('g[data-bot-brand-part]')];
   expect(groups.map((group) => group.getAttribute('data-bot-brand-part'))).toEqual(['glasses', 'sleeping', 'classic']);
   groups.forEach((group, index) => {
-    const part = BOT_BRAND_PARTS[index]!;
+    const part = required(BOT_BRAND_PARTS[index]);
     const paths = [...group.querySelectorAll('path')];
     expect(paths).toHaveLength(2);
     expect(paths.map((path) => path.getAttribute('d'))).toEqual([

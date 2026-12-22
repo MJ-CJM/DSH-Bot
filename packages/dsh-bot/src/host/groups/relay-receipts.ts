@@ -30,9 +30,9 @@ export async function projectGroupRelay(state: GroupState, group: GroupRecord, t
       turn.group.groupId !== current.id || turn.group.groupCreatedAt !== current.createdAt ||
       !sameBot(stored.guestQuestion.bot, guest.bot) || !sameBot(stored.guestQuestion.via.bot, via.bot) ||
       !members.some(row => row.enabled && row.id === via.memberId && sameBot(row.bot, via.bot)) || members.some(row => sameBot(row.bot, guest.bot)) ||
-      !received || received.id !== turn.id + ':0' || received.turnId !== turn.id || received.ordinal !== 0 ||
+      !received || received.id !== `${turn.id}:0` || received.turnId !== turn.id || received.ordinal !== 0 ||
       received.memberId !== guestDeliveryKey(guest.bot) || !sameBot(received.bot, guest.bot) || received.acceptedAt === undefined ||
-      (kind === 'reply' && (received.answeredAt === undefined || !reply || reply.id !== turn.id + ':1' ||
+      (kind === 'reply' && (received.answeredAt === undefined || !reply || reply.id !== `${turn.id}:1` ||
         reply.turnId !== turn.id || reply.ordinal !== 1 ||
         reply.acceptedAt === undefined || reply.memberId !== via.memberId || !sameBot(reply.bot, via.bot)))) return false;
     return true;

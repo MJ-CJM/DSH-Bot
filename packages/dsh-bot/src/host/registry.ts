@@ -1,6 +1,8 @@
 import { roleAliases } from '../shared/builtin-team.js';
 import { builtinTeam } from './registry/builtin-seed.js';
 import { installBuiltinSchema, type InstallBuiltin } from '../shared/schema.js';
+import { workStatus } from './work-status.js';
+import type { WorkQuery } from '../shared/work-status.js';
 import { teamUsage } from './messaging/team-usage.js';
 import { MemoryConsolidation } from './memory/consolidation.js';
 import { nativeConsolidation } from './memory/consolidation-native.js';
@@ -27,14 +29,15 @@ import {
   botPatchSchema, botRemoveOptionsSchema, botSchema, normalizeBotPatch,
 } from '../shared/schema.js';
 import { DshBotError, parseInput } from './errors.js';
-import { HomeCleanupRecovery, HomeRemovalReview, validateDefaultCwd } from './home.js';
+import { HomeCleanupRecovery, HomeRemovalReview, isManagedWorkspacePath, isManagedWorkspacePathSync, resolveUserCwd } from './home.js';
+import { capturePrivateWorkspace, cleanupDeletedPrivateWorkspace, finalizePrivateHomeRemoval } from './registry/private-workspace.js';
 import { BotMemoryService } from './memory/service.js';
 import type { ActivityListResult, ActivitySession } from '../shared/activity.js';
 import { activitySessionIdSchema } from '../shared/activity.js';
 import type { ActivityStore } from './store.js';
 import { RegistryMutations } from './registry/mutations.js';
 import { messageOf } from './registry/identity.js';
-import { redactedErrorMetadata } from './common/operations.js';
+import { need, redactedErrorMetadata } from './common/operations.js';
 import type { BotChanged } from './registry/types.js';
 export type { BotChanged } from './registry/types.js';
 export { Config } from './registry-config.js';
@@ -47,6 +50,7 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     'dsh-bot/changed'(change: BotChanged): void;
     'dsh-bot/supergroup-changed'(): void;
+    'dsh-bot/engines-changed'(): void;
   }
 }
 
@@ -63,6 +67,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     });
   }
   onboarding?: Onboarding;
+  sessionRecovery?: Promise<void>;
   supergroup?: Supergroup;
   private readonly personaListeners = new Set<() => void>();
   /** Role descriptions proposed in chat that were not written. Process-local: a Host restart
@@ -139,6 +144,16 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       row => row.id === botId && (createdAt === undefined || row.createdAt === createdAt),
     );
     return bot ? structuredClone(bot) : undefined;
+  }
+
+  /** Host-only. A synchronous access check for a whole dispatch page must not
+   * enumerate and clone the Bot directory again for every receipt owner. */
+  dispatchAccessSnapshot(botId?: string) {
+    this.assertReady();
+    if (this.failed) throw new DshBotError('bot/unavailable', 'Bot registry needs recovery');
+    const records = botId === undefined ? this.stores.bots.list() : [this.stores.bots.get(botId)];
+    return new Map(records.map(({ id, createdAt, updatedAt, allowedExecutors }) =>
+      [id, { createdAt, updatedAt, allowedExecutors }]));
   }
 
   /** Synchronous final onboarding admission after its durable dispatch receipt. */
@@ -335,6 +350,8 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
 
   @Remote
   async catalogInfo(): Promise<CatalogInfo> {
+    // Recovery itself needs the registry queue. Never wait inside enqueue.
+    await this.sessionRecovery;
     return this.enqueue(() => ({ presetIdPrefix: this.config.presetIdPrefix }));
   }
 
@@ -365,6 +382,12 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   @Remote
   async openConversation(botId: string) {
     return this.openMainConversation(botId);
+  }
+
+  @Remote
+  async workStatus(query: WorkQuery) {
+    if (this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
+    return workStatus(this.ctx,this,query);
   }
 
   @Remote
@@ -451,8 +474,88 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     return this.enqueue(() => this.ensureWorkspace());
   }
 
+  /** Host-internal per-Bot workspace resolver for main sessions.
+   * Uses the Bot's configured `defaultCwd` when set (validated and canonicalized, never created/modified);
+   * otherwise binds to the Bot's own private home (`$DSH_HOME/dsh-bot/bots/<botId>/home`)
+   * with a dedicated native DSH Workspace entry so each Bot has an isolated cwd and sandbox root.
+   */
+  async ensureBotWorkspace(botId: string, expectedBotCreatedAt?: number): Promise<BotsWorkspace> {
+    return this.enqueue(async () => {
+      const bot = this.stores.bots.get(botId);
+      if (expectedBotCreatedAt !== undefined && bot.createdAt !== expectedBotCreatedAt) {
+        throw new DshBotError('bot/conflict', 'Bot identity changed');
+      }
+      const registry = this.ctx.get('workspaceRegistry');
+      if (!registry) throw new DshBotError('bot/unavailable', 'Workspace registry is unavailable');
+      if (bot.defaultCwd) {
+        const canonical = await resolveUserCwd(bot.defaultCwd, this.cwdOptions());
+        try {
+          const workspace = (await registry.resolveByPath(canonical)) ?? (await registry.create(canonical));
+          return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspace.path });
+        } catch (error) {
+          if (error instanceof DshBotError) throw error;
+          throw new DshBotError('bot/unavailable', `Cannot ensure the Bot workspace: ${messageOf(error)}`, { cause: error });
+        }
+      }
+      const { path } = await this.homes.ensure(bot.id);
+      try {
+        const title = bot.name.trim() || bot.id;
+        const workspace = (await registry.resolveByPath(path)) ?? (await registry.create(path, title));
+        return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspace.path });
+      } catch (error) {
+        if (error instanceof DshBotError) throw error;
+        throw new DshBotError('bot/unavailable', `Cannot ensure the Bot workspace: ${messageOf(error)}`, { cause: error });
+      }
+    });
+  }
+
+  /** Host-internal per-group default workspace allocator (`$DSH_HOME/dsh-bot/groups/<dir>`). */
+  async ensureGroupWorkspace(groupId: string, groupName?: string): Promise<BotHome> {
+    this.assertReady();
+    return this.groupWorkspaces.ensure(groupId, groupName);
+  }
+
+  /** Host-internal validator returning the canonical realpath of a user-selected directory. */
+  resolveUserCwd(path: string): Promise<string> {
+    return resolveUserCwd(path, this.cwdOptions());
+  }
+
+  /** Host-internal fail-closed check for managed DSH/Bot directories (including symlinks and errors). */
+  isManagedWorkspacePath(path: string): Promise<boolean> {
+    return isManagedWorkspacePath(path, this.cwdOptions());
+  }
+
+  /** Synchronous fail-closed check for managed DSH/Bot directories (used during writable-root restoration). */
+  isManagedWorkspacePathSync(path: string): boolean {
+    return isManagedWorkspacePathSync(path, this.cwdOptions());
+  }
+
+  /** Backward-compatible alias for fail-closed managed-path check. */
+  isManagedBotsDirectory(path: string): Promise<boolean> {
+    return this.isManagedWorkspacePath(path);
+  }
+
+  /** Host-internal check for whether a directory is a managed per-group default workspace. */
+  isManagedGroupDirectory(path: string): Promise<boolean> {
+    return this.groupWorkspaces.isManagedGroupDirectory(path);
+  }
+
+  /** Read-only check for whether an existing workspace path belongs to this Bot without creating directories. */
+  async matchesExistingWorkspace(bot: BotRecord, candidatePath: string): Promise<boolean> {
+    if (bot.defaultCwd) {
+      const canonicalDefault = await resolveUserCwd(bot.defaultCwd, this.cwdOptions()).catch(() => undefined);
+      if (canonicalDefault && canonicalDefault === candidatePath) return true;
+    }
+    const existingHome = await this.homes.existingDirectory(bot.id).catch(() => undefined);
+    if (existingHome && existingHome === candidatePath) return true;
+    const existingShared = await this.homes.existingRoot().catch(() => undefined);
+    if (existingShared && existingShared === candidatePath) return true;
+    return false;
+  }
+
   @Remote
   async create(input: BotCreateInput): Promise<BotRecord> {
+    if (input.allowedExecutors !== undefined && this.ctx.invocation?.peer.principal.kind !== 'owner') throw new Error('Owner access required');
     return this.enqueue(() => this.createRecord(input, 'create'), true);
   }
 
@@ -462,7 +565,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     const { role, id, existing, language } = parseInput(installBuiltinSchema, input);
     return this.enqueue(async () => {
       if (this.stores.bots.list().some(bot => bot.builtinRole === role)) throw new DshBotError('bot/conflict', 'Role already installed');
-      const { builtinRole, ...card } = builtinTeam(language).find(entry => entry.builtinRole === role)!;
+      const { builtinRole, ...card } = need(builtinTeam(language).find(entry => entry.builtinRole === role));
       if (!existing) return this.createRecord({ ...card, id }, 'create', undefined, builtinRole);
       const previous = this.stores.bots.get(id);
       if (previous.builtinRole || previous.createdAt !== existing.createdAt || previous.updatedAt !== existing.updatedAt)
@@ -521,28 +624,87 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     return this.onboarding.dispatch(input, true);
   }
 
+  async cleanBotFileReferences(ids: string[]) {
+    return this.enqueue(async () => {
+      const targets = new Set(ids);
+      for (const bot of this.stores.bots.list()) await this.files.cleanReferences(bot, targets);
+    });
+  }
+
+  async botFileLocations(owner: BotKey) {
+    return this.enqueue(async () => {
+      const bot = this.stores.bots.get(owner.botId);
+      if (bot.createdAt !== owner.botCreatedAt) throw new DshBotError('bot/conflict', 'Bot identity changed');
+      const [home, files] = await Promise.all([this.homes.existingDirectory(bot.id), this.files.existingDirectory(bot)]);
+      return { kind: 'fileLocations' as const, home: home ?? null, files: files ?? null };
+    });
+  }
+
+  async botFiles(owner: BotKey, operation: import('../shared/bot-files.js').FileOperation) {
+    return this.enqueue(async () => {
+      const bot = this.stores.bots.get(owner.botId);
+      if (bot.createdAt !== owner.botCreatedAt) throw new DshBotError('bot/conflict', 'Bot changed');
+      const memory = this.memoryKernel && new MemoryManagement(this.memoryKernel, this.stores.bots, this.config.journalDays);
+      const result = await this.files.run(bot, operation, (text, file) => this.updateRecord(bot.id, {
+        ...(file === 'AGENTS.md' ? { workInstructions: text || undefined } : { persona: { ...bot.persona, prefix: text } }),
+        expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt,
+      }), memory);
+      if (operation.op === 'write' && operation.path === 'SOUL.md' && operation.seenProposal !== undefined &&
+        this.unsavedRoles.get(bot.id)?.at === operation.seenProposal) {
+        this.unsavedRoles.delete(bot.id);
+        this.invalidate();
+      }
+      if (['remember', 'revise', 'promote'].includes(operation.op)) this.invalidate();
+      return result;
+    }, true);
+  }
+
+  private async updateRecord(id: string, patch: BotPatch) {
+    const reviewed = parseInput(botPatchSchema, patch);
+    const fields = normalizeBotPatch(reviewed);
+    if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
+    const previous = this.stores.bots.get(id);
+    if ((reviewed.expectedCreatedAt !== undefined && reviewed.expectedCreatedAt !== previous.createdAt)
+      || (reviewed.expectedUpdatedAt !== undefined && reviewed.expectedUpdatedAt !== previous.updatedAt)) {
+      throw new DshBotError('bot/conflict', 'Bot changed; get its current details and review the update again');
+    }
+    if (fields.defaultCwd !== undefined) fields.defaultCwd = await resolveUserCwd(fields.defaultCwd, this.cwdOptions());
+    const candidate = parseInput(botSchema, { ...previous, ...fields });
+    const record = await this.transition(id, candidate, () =>
+      this.stores.bots.update(id, fields, previous.updatedAt),
+    );
+    // Saving the proposed text resolves an unsaved chat draft. A different text leaves it for the
+    // user: it may have arrived while they edited; the panel dismisses the draft it showed them.
+    if (fields.persona && this.unsavedRoles.get(id)?.prefix === fields.persona.prefix) this.unsavedRoles.delete(id);
+    this.changed(id, 'update');
+    return record;
+  }
+
   @Remote
   async update(id: string, patch: BotPatch): Promise<BotRecord> {
+    if (patch.allowedExecutors !== undefined && (this.ctx.invocation?.peer.principal.kind !== 'owner' ||
+      patch.expectedCreatedAt === undefined || patch.expectedUpdatedAt === undefined)) throw new Error('A versioned owner update is required');
     const updated = await this.enqueue(async () => {
-      const reviewed = parseInput(botPatchSchema, patch);
-      const fields = normalizeBotPatch(reviewed);
-      if (fields.tools) fields.tools = { ...fields.tools, deny: migrateMemoryDeny(fields.tools.deny) };
-      const previous = this.stores.bots.get(id);
-      if ((reviewed.expectedCreatedAt !== undefined && reviewed.expectedCreatedAt !== previous.createdAt)
-        || (reviewed.expectedUpdatedAt !== undefined && reviewed.expectedUpdatedAt !== previous.updatedAt)) {
-        throw new DshBotError('bot/conflict', 'Bot changed; get its current details and review the update again');
-      }
-      const candidate = parseInput(botSchema, { ...previous, ...fields });
-      await validateDefaultCwd(candidate.defaultCwd);
-      const record = await this.transition(id, candidate, () =>
-        this.stores.bots.update(id, fields, previous.updatedAt),
-      );
-      // Saving the proposed text resolves an unsaved chat draft. A different text leaves it for the
-      // user: it may have arrived while they edited; the panel dismisses the draft it showed them.
-      if (fields.persona && this.unsavedRoles.get(id)?.prefix === fields.persona.prefix) this.unsavedRoles.delete(id);
-      this.changed(id, 'update');
+      const record = await this.updateRecord(id, patch);
+      await this.syncBotFiles(record);
       return record;
     }, true);
+    if (patch.name !== undefined) {
+      try {
+        const latest = this.botSnapshot(updated.id, updated.createdAt);
+        if (latest) {
+          const homePath = await this.homes.existingDirectory(latest.id);
+          const ws = homePath ? await this.ctx.get('workspaceRegistry')?.resolveByPath?.(homePath) : undefined;
+          const live = this.botSnapshot(updated.id, updated.createdAt);
+          if (live && ws && typeof ws.setTitle === 'function') {
+            const title = live.name.trim() || live.id;
+            if (ws.title !== title) await ws.setTitle(title);
+          }
+        }
+      } catch {
+        /* Managed private workspace title sync is best-effort and never blocks Bot updates. */
+      }
+    }
     try {
       await this.mainSessions?.find(id);
     } catch (error) {
@@ -565,6 +727,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
         builtinRole: _builtinRole,
         onboarding: _onboarding,
         townCardId: _townCardId,
+        allowedExecutors: _allowedExecutors,
         ...fields
       } = original;
       const duplicate = await this.createRecord({ ...fields, id: newId }, 'duplicate');
@@ -587,9 +750,12 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   @Remote('delete')
   async remove(id: string, options?: BotRemoveOptions): Promise<void> {
     const owner = this.ctx.invocation?.peer.principal.kind === 'owner';
-    return this.enqueue(async () => {
+    const fields = parseInput(botRemoveOptionsSchema, options ?? {});
+    const mains = fields.deleteSession ? this.mainSessions : undefined;
+    if (fields.deleteSession && (!owner || !mains))
+      throw new DshBotError('bot/session-removal-blocked', 'A ready owner session is required');
+    const remove = () => this.enqueue(async () => {
       const key = parseInput(botIdSchema, id);
-      const fields = parseInput(botRemoveOptionsSchema, options ?? {});
       if (fields.reviewedHome && !owner) throw new Error('Owner access required');
       const removedBot = this.stores.bots.get(key);
       if ((fields.expectedCreatedAt !== undefined && fields.expectedCreatedAt !== removedBot.createdAt)
@@ -608,21 +774,39 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
         throw new DshBotError('bot/home-removal-blocked',
           'Cannot verify the private directory for removal. Keep the directory to delete the Bot.', { cause });
       }) : undefined;
-      if (fields.deleteMemories) await this.stores.memories.removeByBot(key);
-      if (this.memoryKernel) await retireShard(this.memoryKernel, { botId: key, botCreatedAt: removedBot.createdAt });
-      await this.transition(key, undefined, () => this.stores.bots.remove(key, fields));
+      const mainId = mains?.boundSessionId(key, removedBot.createdAt);
+      const privateHomePath = removeHome?.path ?? (mainId ? await this.homes.existingDirectory(key).catch(() => undefined) : undefined);
+      const privateWorkspace = await capturePrivateWorkspace(this.ctx.get('workspaceRegistry'), privateHomePath);
+      const commit = async () => {
+        if (fields.deleteMemories) await this.stores.memories.removeByBot(key);
+        if (this.memoryKernel) await retireShard(this.memoryKernel, { botId: key, botCreatedAt: removedBot.createdAt });
+        await this.transition(key, undefined, () => this.stores.bots.remove(key, fields));
+      };
+      const failed = mains ? await mains.removals.run(removedBot, commit) : await commit();
       this.unsavedRoles.delete(key);
       this.changed(key, 'remove');
       try {
-        await removeHome?.();
+        await finalizePrivateHomeRemoval({
+          removeHome,
+          removeFiles: fields.deleteHome ? () => this.files.remove(removedBot) : undefined,
+          wsRegistry: this.ctx.get('workspaceRegistry'),
+          privateHomePath,
+          privateWorkspace,
+        });
+        if (!failed && !removeHome && mainId && privateWorkspace)
+          await cleanupDeletedPrivateWorkspace(this.ctx.get('workspaceRegistry'), privateHomePath, privateWorkspace);
       } catch (error) {
         throw new RemoteError(
           'bot/home-cleanup-failed',
           'Bot was deleted, but its private home cleanup failed; its remaining private files may need manual cleanup',
-          owner && error instanceof HomeCleanupRecovery ? { recoveryPath: error.path } : {},
+          { ...(owner && error instanceof HomeCleanupRecovery && { recoveryPath: error.path }),
+            ...(failed && { sessionCleanupFailed: true }) },
           { cause: error },
         );
       }
+      if (failed) throw new DshBotError('bot/session-cleanup-failed', 'Bot removed but session cleanup is incomplete');
     }, true);
+    // MainSessions.open/find already take the main queue before the registry queue.
+    return mains ? mains.serializeRemoval(remove) : remove();
   }
 }

@@ -12,7 +12,7 @@ export function consolidationReadable(kernel: MemoryKernel, version: MemoryVersi
     version.status === 'proposed' && now >= proof.expiresAt) return false;
   return proof.sourceIds.every(id => {
     const source = [...kernel.snapshot.versions.values()].find(v => v.versionId === id);
-    if (!source || source.status !== 'active' || source.scope !== 'private' || !sameBot(source.ownerBotKey, version.ownerBotKey) ||
+    if (source?.status !== 'active' || source.scope !== 'private' || !sameBot(source.ownerBotKey, version.ownerBotKey) ||
       !canReadLabel(source.labels, version.ownerBotKey) || source.labels.restrictions.some(r => ['revoked', 'secret', 'pending-cleanup'].includes(r))) return false;
     const payload = kernel.domain.table('payloads').get(source.contentRef);
     return !!payload && (payload.valid.from === null || payload.valid.from <= now) &&

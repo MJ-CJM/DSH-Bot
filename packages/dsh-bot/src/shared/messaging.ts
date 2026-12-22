@@ -1,3 +1,4 @@
+import { engineUsage } from './engine-usage.js';
 import { z } from 'zod';
 import { botKeySchema } from './identity.js';
 import { botIdSchema } from './ids.js';
@@ -32,11 +33,20 @@ export const messageInputSchema = z.discriminatedUnion('action', [
 export type MessageInput = z.output<typeof messageInputSchema>;
 // The result operation only reads already delivered copies and cannot enter a send or reply path.
 export const peerResultInputSchema = z.strictObject({ action: z.literal('result'), to: botIdSchema, requestId: id.optional() });
-export const peerQueryTopic = z.enum(['capabilities', 'progress', 'previous-result']);
+export const peerQueryTopic = z.enum(['capabilities', 'progress', 'previous-result', 'runtime', 'tasks', 'team-overview', 'report']);
 export const peerQueryInputSchema = z.strictObject({ action: z.literal('query'), to: botIdSchema, topic: peerQueryTopic });
 export type PeerQueryInput = z.output<typeof peerQueryInputSchema>;
 export const messageToolInputSchema = z.union([messageInputSchema, peerResultInputSchema, peerQueryInputSchema]);
 export type MessageToolInput = z.output<typeof messageToolInputSchema>;
+/** The host can list the live directory or route a current, explicitly addressed ask after context recovery. */
+export function retainedHistoryMessageInput(input: unknown) {
+  const parsed = messageToolInputSchema.safeParse(input);
+  if (!parsed.success) return;
+  const value = parsed.data;
+  if (value.action === 'list') return value;
+  if (value.action === 'send' && value.mode === 'ask' && value.priority === 'normal' &&
+      !value.sharePrivate && !value.inReplyToContext) return value;
+}
 const display = z.strictObject({
   name: z.string(),
   avatarVariant: avatarVariantSchema.optional(),
@@ -91,6 +101,9 @@ export const messageSourceSchema = z.strictObject({
   kind: z.enum(['dsh-bot-message', 'dsh-bot-message-sent']),
   form: z.enum(['relay', 'notice']),
   summary: z.string().optional(),
+  peerEngine: z.string().min(1).max(128).optional(),
+  peerModel: z.string().min(1).max(128).optional(),
+  peerUsage: engineUsage.optional(),
   groupRelayReceipt: z.literal(true).optional(),
   messageId: id,
   threadId: id,

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 // SG00 only: published assembler + existing card contracts, not browser/Host proof.
+import { required } from '../fixtures/required.js';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { Context } from '@deepseek-ai/cordis';
@@ -108,6 +109,14 @@ it.each(['en', 'zh'] as const)('%s existing card embeds beside a main-chat compo
     const disclosure = element.querySelector('button[aria-expanded]') as HTMLButtonElement;
     expect(disclosure.getAttribute('aria-expanded')).toBe('false');
     expect(disclosure.textContent).toContain(t('groups.turnSummary', { count: 2, state: t('groups.running') }));
+    const original = data.deliveries;
+    data.deliveries = (['opencode', 'claude-code', 'opencode', undefined] as const).map((engine, i) => ({
+      id: `external-${i}`, turnId: turn.id, memberId: `test-${i}`, bot: required(data.members[0]).bot,
+      state: 'completed', codex: { engine, memberId: `test-${i}`, instructions: false, write: false, once: false, scope: 'test' },
+    } as (typeof data)['deliveries'][number]));
+    await render();
+    expect(disclosure.textContent).toContain('OpenCode / Claude Code / Codex · ');
+    data.deliveries = original;
     // A new linked turn's roster can replace the projection without replacing
     // native input/composer. Dynamic admission itself is outside this probe.
     turn.orderedMemberIds = [...turn.orderedMemberIds, 'member:expert']; await render();

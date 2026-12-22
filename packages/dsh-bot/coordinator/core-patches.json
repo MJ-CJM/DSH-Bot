@@ -1,0 +1,17 @@
+{
+  "revision": "8c32a9dc5d72c033816c6a8110b37f40cf94fba4",
+  "files": {
+    "src/core/assignments.ts": "69b8ee471d7508f518638a148309846d5e8cfbfdfd114730ebeba3d0f37c3515",
+    "src/core/engine.ts": "85dbe273d2c93d068aaed9ca9ce1f9f1a08e5606c774c4c25c6c95af7ef21d9b",
+    "src/core/evals.ts": "16c21f26b85bdb42ae66db6ce6c7f62a65a452e3431b18ec0f46d2bc7cbe0fd0",
+    "src/core/index.ts": "4ae34d563fba4e87d18df1dcb386ba464e675d1c119a5e67e0e3a888f2214ba9",
+    "src/core/intake.ts": "8f8e5223004d7ad8dec2e2d0f348150e5e0f5eb37c09101161b91d8dead3a18b",
+    "src/core/memory.ts": "9656616adcd5d855f0c9783082dd6247799413cbee22eb48663f250cbc5a91df",
+    "src/core/model.ts": "6b3c43e6b11ec6137474582cecc2d16dbbd19ebae53acffbf90e340fb1553f25",
+    "src/core/part.ts": "c5819300c51115faa792e5a604fb78d7b3ed3ee6e5bf057f1747adecf77afb71",
+    "src/core/ports.ts": "06154332ebe007700489b8b15c29e99913a6ee588bdad529ff15217553e25e4b",
+    "src/core/replies.ts": "988541eacb52ba19631bd27984bcca57a4867225f3cc9bb0a50c06f16326626a",
+    "src/core/stage.ts": "4d446fd1bc0546139539961f124c7d37b71edaa99e4251234eaaf0e8244654dd",
+    "src/core/tickets.ts": "a0e7979ab586abb44f656f325439ecb77c39215ed9771aba6624a4d5f2c2e910"
+  }
+}

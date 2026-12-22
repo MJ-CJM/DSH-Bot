@@ -20,16 +20,16 @@ try {
   host = await webHost(dir, suite, resolve(artifactPath), resolve('packages/dsh-bot/tests/six-members-profile.mjs'), fixtureConfig, { artifactAudit });
   artifactAudit ??= JSON.parse(await readFile(join(dir, 'artifact-manifest.json'), 'utf8'));
   const report = JSON.parse(await readFile(join(dir, 'result.json'), 'utf8'));
-  assert.equal(report.status, 'PASS'); assert.equal(host.requests(), 6); assert.equal(report.fixtureRequests, 6);
+  assert.equal(report.status, 'PASS'); assert.equal(host.requests(), 16); assert.equal(report.fixtureRequests, 16);
   if (legacy) {
     const patch = await readFile(join(host.env.DSH_HOME, 'profiles/b4-browser/cordis.patch.yml'), 'utf8');
     assert.match(patch, /groupMaxMembers: 16/); assert.match(patch, /maxMembers: 16/);
     console.log('LEGACY_CONFIG_PRESERVED effective values are capped without rewriting the supplied settings');
   }
-  console.log('SIX_MEMBERS_HOST_PASS', report.checks);
+  console.log('SIXTEEN_MEMBERS_HOST_PASS', report.checks);
   await host.stop(); host = undefined;
   host = await webHost(dir, suite, resolve(artifactPath), resolve('packages/dsh-bot/tests/six-members-profile.mjs'), fixtureConfig, { preserveProfile: true, artifactAudit });
   const cold = JSON.parse(await readFile(join(dir, 'cold-result.json'), 'utf8'));
   assert.equal(cold.status, 'PASS'); assert.equal(host.requests(), 0);
-  console.log('SIX_MEMBERS_COLD_PASS', cold.checks);
+  console.log('SIXTEEN_MEMBERS_COLD_PASS', cold.checks);
 } finally { await host?.stop(); }

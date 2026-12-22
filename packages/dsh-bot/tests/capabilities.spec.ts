@@ -1,3 +1,7 @@
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import { bindings } from '../src/host/data-flow/agent-binding.js';
+import { vault, vaultName } from '../src/host/owned-skills/vault.js';
+import { CapabilitiesRemote } from '../lib/host/capabilities/remote.js';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
@@ -23,6 +27,33 @@ async function setup() {
   const service = new Capabilities(ctx, registry); return { root, ctx, bot, registry, llm, agents, service, skillsPath: join(root, 'bots/alpha/skills') };
 }
 describe('public capability bridge and own skill management', () => {
+  it('reads workspace metadata without loading skills, memory bodies or starting a session', async () => fixture(async f => {
+    const expected = { provider: 'fixture', model: 'default' };
+    const pending = { ...expected, model: 'selected' };
+    const logged = { ...expected, model: 'last' };
+    const bound = vi.fn<() => { sessionId: string } | undefined>(() => ({ sessionId: 'main' }));
+    Object.assign(f.registry.mainSessions ?? {}, { boundMainSnapshot: bound });
+    f.ctx.provide('agentDefaultModel', { currentSelection: () => expected } as never);
+    const stateOf = vi.fn<() => { pending: typeof pending | null }>(() => ({ pending }));
+    f.ctx.provide('sessionProjections', { stateOf } as never);
+    const get = vi.fn(() => ({ header: { cwd: '/project' }, requestHeader: () => ({ config: logged }) }));
+    f.ctx.provide('sessions', { get } as never);
+    const read = () => f.service.request({ action: 'workspace', bot: key });
+    expect(await read()).toMatchObject({ kind: 'workspace', defaultModel: expected, mainSessionId: 'main', sessionCwd: '/project',
+      sessionModel: { ...pending, source: 'pending' }, roots: { files: expect.arrayContaining([
+        { path: expect.stringMatching(/AGENTS[.]md$/), state: expect.stringMatching(/present|absent|unknown/) },
+      ]) }, homeLocation: expect.stringMatching(/alpha[/]home$/) });
+    stateOf.mockReturnValue({ pending: null });
+    expect(await read()).toMatchObject({ sessionModel: { ...logged, source: 'lastUsed' } });
+    bound.mockReturnValue(undefined);
+    expect(await read()).toMatchObject({ sessionModel: undefined });
+    expect(get).toHaveBeenCalledTimes(2);
+    expect(f.agents.get).not.toHaveBeenCalled();
+    expect(f.llm.generate).not.toHaveBeenCalled();
+    await expect(readFile(f.skillsPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    vi.spyOn(f.registry, 'get').mockResolvedValueOnce(f.bot as never).mockResolvedValueOnce({ ...f.bot, createdAt: 2 } as never);
+    await expect(read()).rejects.toThrow();
+  }));
   it('lists only registered adapters and advertised models without discovery or generation', async () => fixture(async f => {
     expect(await f.service.request({ action: 'models' })).toMatchObject({ kind: 'models', providers: [{ id: 'mock', available: true, models: [{ id: 'small' }] }] });
     expect(await f.service.request({ action: 'modelInfo', provider: 'mock', model: 'small' })).toMatchObject({ kind: 'modelInfo', model: { reasoning: { efforts: [{ id: 'high' }] } } });
@@ -97,4 +128,52 @@ describe('public capability bridge and own skill management', () => {
     f.bot.createdAt = 2; await expect(f.service.request({ action: 'inspect', bot: key })).rejects.toThrow();
     expect(await readFile(join(outside, 'SKILL.md'), 'utf8')).toBe('SECRET');
   }));
+});
+
+describe('owner-only Bot skill previews', () => {
+  it('loads verified entries only and never opens drafts, stale identities, or private editing', async () => fixture(async f => {
+    f.registry.config.selfSkillBotIds = [key.botId];
+    const store = vault(f.registry.config, key);
+    const agent = { session: { id: 'test' } } as unknown as Agent;
+    bindings.set(agent, key);
+    const skill = { name: `1-${'x'.repeat(70)}`, description: 'Sample description', content: 'Sample body' };
+    const id = await store.draft(agent, skill, 'test');
+    const list = { action: 'ownedSkills', bot: key } as const;
+    const preview = { action: 'previewSkill', bot: key, name: skill.name } as const;
+    expect(await f.service.request(list)).toEqual({ kind: 'ownedSkills', readOnly: true, items: [] });
+    await expect(f.service.request(preview)).rejects.toThrow();
+    await store.activate(skill.name, id, 'verified');
+    const items = await f.service.request(list);
+    expect(items).toEqual({ kind: 'ownedSkills', readOnly: true, items: [{ name: skill.name, description: skill.description }] });
+    expect(await f.service.request(preview)).toEqual({ kind: 'previewSkill', name: skill.name, content: skill.content });
+    expect(await f.service.request({ action: 'inspect', bot: key })).toMatchObject({ privateSkills: true, ownSkills: [skill.name] });
+    await expect(f.service.request({ ...preview, bot: { ...key, botCreatedAt: 2 } })).rejects.toThrow();
+    await expect(f.service.request({ action: 'skillRead', bot: key, name: 'foo' })).rejects.toThrow();
+    await expect(f.service.request({ action: 'skillWrite', bot: key, name: 'foo', content, expectedHash: null })).rejects.toThrow();
+    await writeFile(join(f.root, vaultName, 'alpha', '1', `${skill.name}.active`), '{}');
+    await expect(f.service.request(preview)).rejects.toThrow();
+    await expect(f.service.request(list)).rejects.toThrow();
+    expect(f.llm.generate).not.toHaveBeenCalled();
+  }));
+  it('does not read another location or invent a directory when previewing ordinary skills', async () => fixture(async f => {
+    const list = { action: 'ownedSkills', bot: key } as const;
+    expect(await f.service.request(list)).toMatchObject({ items: [], readOnly: false });
+    await expect(readFile(f.skillsPath)).rejects.toMatchObject({ code: 'ENOENT' });
+    await mkdir(join(f.skillsPath, 'review'), { recursive: true });
+    await writeFile(join(f.skillsPath, 'review', 'SKILL.md'), content);
+    await symlink(join(f.skillsPath, 'review'), join(f.skillsPath, 'redirect'));
+    expect(await f.service.request(list)).toMatchObject({ items: [{ name: 'review', description: 'Review changes' }] });
+    expect(await f.service.request({ action: 'previewSkill', bot: key, name: 'review' })).toMatchObject({ content });
+    for (const name of ['../review', 'redirect', 'absent'])
+      await expect(f.service.request({ action: 'previewSkill', bot: key, name })).rejects.toThrow();
+  }));
+  it('rejects preview requests without an owner principal', async () => {
+    const request = vi.fn();
+    const remote = Object.assign(Object.create(CapabilitiesRemote.prototype), {
+      ctx: { invocation: { peer: { principal: { kind: 'guest' } } } }, capabilities: { request },
+    }) as CapabilitiesRemote;
+    await expect(remote.request({ action: 'ownedSkills', bot: key })).rejects.toThrow();
+    await expect(remote.request({ action: 'previewSkill', bot: key, name: 'review' })).rejects.toThrow('Owner access required');
+    expect(request).not.toHaveBeenCalled();
+  });
 });

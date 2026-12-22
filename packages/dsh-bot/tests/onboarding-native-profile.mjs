@@ -78,7 +78,7 @@ export function apply(ctx, config) {
       await ctx.sessionController.prompt({sessionId:agent.id,requestId:'after-onboarding',mode:'queue',content:[{type:'text',text:'USER_TASK'}]},new AbortController().signal); await agent.whenIdle();
       assert.ok(agent.session.snapshotEvents().some(e=>e.type==='assistant/message'&&JSON.stringify(e.data).includes('NORMAL_USER_REPLY')));
       assert.ok(await ctx.sessions.flush(agent.session));
-      assert.equal(caps[0],256);
+      assert.equal(caps[0],1024);
       assert.equal(switchedCalls.length,2);
       for (const call of switchedCalls) {
         assert.equal(call.provider,newProvider);
@@ -115,6 +115,8 @@ export function apply(ctx, config) {
         await ctx.sessionController.prompt({sessionId:agent.id,requestId:`assemble-${kind}-user`,mode:kind==='steer'?'steer':'queue',content},new AbortController().signal);
         releaseGate();await starting;await agent.whenIdle();off();
         const events=agent.session.snapshotEvents();await save(`assemble-${kind}-events`,events);
+        assert.ok(events.filter(e=>e.type==='turn/start').length<=2,`${kind} should not restart the superseded greeting`);
+        assert.ok(![...agent.inbox.nextTurn,...agent.inbox.nextStep].some(m=>m.source.kind==='dsh-bot-onboarding'));
         assert.equal(events.filter(e=>e.type==='user/message'&&e.data.source.kind==='user').length,1);
         assert.ok(events.some(e=>e.type==='assistant/message'&&JSON.stringify(e.data).includes('NORMAL_USER_REPLY')),`${kind} user response missing`);
         assert.equal(events.filter(e=>e.type==='user/message'&&e.data.source.kind==='dsh-bot-onboarding').length,0);

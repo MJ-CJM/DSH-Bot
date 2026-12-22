@@ -60,6 +60,7 @@ export class NativeSchedules {
     const schedule = this.ctx.get('schedule');
     if (!schedule) return [];
     const catalog = await schedule.catalog();
+    if (!catalog.length) return [];
     const bots = await this.bots.list();
     const statuses = await this.bots.status();
     const table = this.bindings.table('bindings');

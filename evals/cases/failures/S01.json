@@ -13,21 +13,21 @@
     ]
   },
   "evidenceLevel": "UNIT",
-  "status": "OPEN",
+  "status": "FIXED",
   "precondition": "Alpha knows Beijing; later trusted Beta input corrects it to Shanghai.",
-  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -F dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/shared-contracts.spec.ts -t \"S01 \"",
+  "command": "DSH_HOME=\"$PWD/.dsh-dev\" scripts/pnpm -C packages/dsh-bot exec vitest run --config ../../vitest.config.ts tests/deepening/shared-contracts.spec.ts -t \"S01 \"",
   "expected": "Alpha no longer injects Beijing; a shared correction propagates without revealing private content.",
   "observed": {
     "original": "Current v1 Alpha snapshot still contains Beijing.",
     "beforeFix": "Current v1 Alpha snapshot still contains Beijing.",
-    "afterFix": "NOT_RUN: future v2 behavior remains OPEN."
+    "afterFix": "An owner-confirmed, same-key correction shared from Beta supersedes Alpha’s private fact at the explicit boundary. Beta cannot read the private original. Verified after reopening."
   },
   "regressions": [
     {
       "testId": "S01",
       "testFile": "packages/dsh-bot/tests/deepening/shared-contracts.spec.ts",
       "testName": "S01 a cross-Bot correction suppresses the old conflicting local fact",
-      "status": "OPEN",
+      "status": "PASS",
       "receipt": ".dsh-dev/deepening/b2/receipts/S01.json"
     }
   ]

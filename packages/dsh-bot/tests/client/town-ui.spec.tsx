@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { required } from '../fixtures/required.js';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Context } from '@deepseek-ai/cordis';
@@ -73,6 +74,22 @@ describe('Bot & Group Town Client UI', () => {
       );
     });
   });
+
+  it.each([['T01', undefined], ['T05', 'role-1'], ['T09', 'role-3']] as const)(
+    'previews the actual group mode and supervised role for %s', async (cardId, leaderRole) => {
+      const app = await mount([], 'en');
+      await click(button(app.container, en.ui['navigation.town']));
+      await fill(app.container.querySelector('[data-town-search]') as HTMLInputElement, cardId);
+      await click(app.container.querySelector(`[data-town-action="${cardId}"]`) as HTMLElement);
+      const modal = required(document.querySelector(`[data-town-group-modal="${cardId}"]`));
+      await vi.waitFor(() => expect(modal.querySelector('[data-town-slot]')).not.toBeNull());
+      expect(modal.textContent).toContain(en.ui[leaderRole ? 'groups.leader' : 'groups.natural']);
+      expect(modal.textContent).not.toContain(en.ui[leaderRole ? 'groups.natural' : 'groups.leader']);
+      const supervised = [...modal.querySelectorAll('[data-town-slot]')]
+        .filter(slot => slot.textContent?.includes(en.ui['groups.supervision']));
+      expect(supervised.map(slot => slot.getAttribute('data-town-slot'))).toEqual(leaderRole ? [leaderRole] : []);
+    },
+  );
 
   it('assembles a Bot Group through TownGroupModal, shows starterPrompt in FirstChatHint, and fills group starter prompt', async () => {
     const chief = { ...bot({ id: 'assistant', name: 'Chief' }), builtinRole: 'chief' as const };
@@ -229,7 +246,7 @@ describe('Bot & Group Town Client UI', () => {
     const saveBotBtn = app.container.querySelector('[data-bot-save-town]') as HTMLButtonElement | null;
     expect(saveBotBtn).not.toBeNull();
     expect(saveBotBtn?.textContent).toBe(en.ui['town.saveBotToTown']);
-    await click(saveBotBtn!);
+    await click(required(saveBotBtn));
     await vi.waitFor(() => {
       expect(app.remote.town.captureBot).toHaveBeenCalledTimes(2);
     });

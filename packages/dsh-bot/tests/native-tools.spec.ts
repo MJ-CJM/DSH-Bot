@@ -254,6 +254,15 @@ describe('R02 native task association and retired storage', () => {
     expect((await reopened.aggregate()).bindings).toEqual([]);
     expect(await f.ctx.schedule.catalog()).toEqual([]);
   }));
+  it('skips Bot status and native main resolution when the scheduler has no tasks', async () => fixture(async f => {
+    const bots = { list: vi.fn(async () => []), status: vi.fn(async () => []) };
+    const native = new NativeSchedules(f.ctx, bots);
+    await native.start();
+    try {
+      expect((await native.aggregate()).bindings).toEqual([]);
+      expect(bots.status).not.toHaveBeenCalled();
+    } finally { await native.close(); }
+  }));
   it('reconciles reliable cold session headers only, skips old/foreign/unreadable sessions and bad legacy rows', async () => fixture(async f => {
     const p = await f.preset('minimal');
     const native = new NativeSchedules(f.ctx, f.ctx.dshBots);

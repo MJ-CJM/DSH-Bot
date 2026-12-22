@@ -1,3 +1,4 @@
+import { required } from './fixtures/required.js';
 import { expect, test } from 'vitest';
 import { observeGithubCi, githubCiSchema } from '../src/host/proactive/sources/github-ci.js';
 import { observeCiPage } from '../src/host/proactive/sources/ci.js';
@@ -90,10 +91,11 @@ test('a legacy 256-run checkpoint catches up, resumes partial commits, and revis
   };
   const request: typeof fetch = async input => {
     const url = new URL(String(input));
-    const created = url.searchParams.get('created')!;
+    const created = required(url.searchParams.get('created'));
     const [from, through] = created.startsWith('>=') ? [Date.parse(created.slice(2)), Infinity]
       : created.split('..').map(value => Date.parse(value));
-    const eligible = rows.filter(row => Date.parse(row.created_at) >= from! && Date.parse(row.created_at) <= through!).reverse();
+    if (from === undefined || through === undefined) throw new Error('Missing CI time range');
+    const eligible = rows.filter(row => Date.parse(row.created_at) >= from && Date.parse(row.created_at) <= through).reverse();
     const offset = (Number(url.searchParams.get('page')) - 1) * 32;
     return Response.json({ total_count: eligible.length, workflow_runs: eligible.slice(offset, offset + 32) });
   };
@@ -112,8 +114,8 @@ test('a legacy 256-run checkpoint catches up, resumes partial commits, and revis
     await poll();
     expect(await worker.read({ kind: 'snapshot' })).toMatchObject({ snapshot: { triggerCount: 257 } });
     // A native rerun of an old workflow and a formerly-unfinished run are both observations.
-    Object.assign(rows[0]!, { run_attempt: 2, updated_at: iso(start + 8000) });
-    Object.assign(rows.at(-1)!, { status: 'completed', updated_at: iso(start + 8000) });
+    Object.assign(required(rows[0]), { run_attempt: 2, updated_at: iso(start + 8000) });
+    Object.assign(required(rows.at(-1)), { status: 'completed', updated_at: iso(start + 8000) });
     for (let i = 0; i < 5; i++) await poll();
     expect(await worker.read({ kind: 'snapshot' })).toMatchObject({ snapshot: { triggerCount: 259, ticketCount: 0 } });
   } finally { await worker.close(); }

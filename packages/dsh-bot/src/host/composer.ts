@@ -9,6 +9,7 @@ import { DshBotError } from './errors.js';
 
 export interface ComposerConfig {
   dataDir: string;
+  selfSkillBotIds?: readonly string[];
   presetIdPrefix: string;
   presetOrder: number;
 }
@@ -92,6 +93,26 @@ export async function composeBotPreset(
     else {
       if (rows.some((row) => row.id === skillsRow.id)) throw new Error('Template skill-filesystem id collision');
       rows.push(configuredSkills);
+    }
+    if (config.selfSkillBotIds?.includes(bot.id)) {
+      // A separate Cordis layer prevents host runtime and bundled providers
+      // from participating in either model or explicit user lookup.
+      const inner: Row[] = [
+        { id: 'bot-skill-boundary', name: 'dsh-botgroup/owned-skill-scope', config: { botId: bot.id } },
+        { id: 'bot-skill-shell', name: '@deepseek-ai/dsh-bash-sandbox' },
+      ];
+      const moved = new Set(['tool-skill','tool-bash','tool-fs','tool-fs-search','tool-present','agent-instructions']);
+      for (const row of rows.slice()) {
+        if (row === configuredSkills) rows.splice(rows.indexOf(row),1);
+        else if (moved.has(row.name.replace('@deepseek-ai/dsh-', ''))) {
+          rows.splice(rows.indexOf(row), 1);
+          inner.push(row);
+        }
+      }
+      if (flattenRows(rows).some(r => /dsh-(?:tool-skill|skill-|tool-bash|tool-fs)/.test(r.name)))
+        throw new Error('Unexpected inherited skill or workspace provider');
+      rows.push({id:'bot-owned-skills',name:'cordis:group',group:true,
+        isolate:{skills:true,subprocess:true,shell:true,fs:true},config:inner});
     }
     // The generation captures tools/model from registry.presetBot() at activation;
     // its only public row parameter is the bound identity.

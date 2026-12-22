@@ -1,4 +1,5 @@
 import { onlyProactiveChanged, ProactiveLifecycle } from './proactive/lifecycle.js';
+import { registerMainChatTimelineCommand } from './external-dispatch/timeline.js';
 import { mountFollowUpEvents } from './proactive/follow-up-events.js';
 import { Onboarding } from './onboarding/coordinator.js';
 import { Capabilities } from './capabilities/service.js';
@@ -37,6 +38,7 @@ import { startAutomation } from './automation/coordinator.js';
 import { startShadow } from './shadow/service.js';
 import { Supergroup, supergroupDomain } from './supergroup/service.js';
 import { SupergroupRemote, SUPERGROUP_HOST } from './supergroup/remote.js';
+import { onlyEngineSwitchChanged } from './external-dispatch/settings.js';
 import { onlySupergroupChanged } from './supergroup/config.js';
 import { redactedErrorMetadata } from './common/operations.js';
 export const Config = RegistryConfig.volatile();
@@ -64,6 +66,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     return structuredClone(validated) as RegistryConfig;
   };
   let applied = snapshot();
+  let engineOwner: Capabilities | undefined;
   let supergroup: Supergroup | undefined;
   const proactive = new ProactiveLifecycle(ctx, () => applied);
   proactive.install();
@@ -71,8 +74,14 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     const next = snapshot();
     const hot = onlyProactiveChanged(applied, next);
     const supergroupHot = onlySupergroupChanged(applied, next);
+    const engineHot = onlyEngineSwitchChanged(applied, next);
     applied = next;
-    if (supergroupHot) {
+    if (engineHot) {
+      registry.config.externalDispatch.enabled = next.externalDispatch.enabled;
+      engineOwner?.engineChanged();
+      ctx.emit('dsh-bot/engines-changed');
+      registry.invalidate();
+    } else if (supergroupHot) {
       registry.config.supergroup = structuredClone(next.supergroup);
       void supergroup?.configChanged().catch(error => ctx.logger.error('[dsh-bot] Supergroup settings update failed', {
         phase: 'supergroup-config-update', ...redactedErrorMetadata(error),
@@ -93,6 +102,9 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   new AutomationStatusRemote(ctx, () => structuredClone(status));
   ctx.effect(() => ctx.typert.register(TYPERT), 'dsh-bot: Host Remote contract');
   const registry = new DshBotRegistry(ctx, structuredClone(applied), () => ctx.loader.await());
+  // The registry is reachable before main and group removal journals replay.
+  let recoveryFinished!: () => void;
+  registry.sessionRecovery = new Promise<void>(resolve => { recoveryFinished = resolve; });
   new DshBotMemoryRemote(ctx);
   new DshBotActivityRemote(ctx);
   if (registry.config.enableBotManageInStandard) registerStandardBotManage(ctx);
@@ -113,6 +125,8 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       if (stopping) return;
       registry.shadow = await startShadow(ctx, registry.config);
       const capabilities = new Capabilities(ctx, registry);
+      engineOwner = capabilities;
+      registerMainChatTimelineCommand(ctx);
       ctx.effect(() => () => capabilities.close(), 'dsh-bot: capabilities');
       await proactive.start(capabilities);
       const sidecars = await openIntegrationStores(ctx);
@@ -242,6 +256,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       }, 'dsh-bot: groups');
       if (!groups) throw new Error('Groups startup failed');
       await groups.start();
+      recoveryFinished();
       ctx.effect(() => ctx.provide('dshBotGroups', groups as Groups), 'dsh-bot: groups service');
       await ctx.effect(async () => {
         const domain = await ctx.storageDomain.open(supergroupDomain);
@@ -282,7 +297,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
     .catch((error) => {
       status = { state: 'failed', reason: 'startup-failed' };
       ctx.logger.error('[dsh-bot] startup failed', { phase: 'startup', ...redactedErrorMetadata(error) });
-    });
+    }).finally(recoveryFinished);
   ctx.effect(
     () => async () => {
       stopping = true;
