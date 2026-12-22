@@ -6,17 +6,205 @@
 
 English · [中文](README.md)
 
-**Your personal agent workspace.** Create Bots with their own roles, memory and tools in DeepSeek Harness. Keep working in ongoing conversations, collaborate, and receive results in the original chat.
+**Build a team of Bots in DeepSeek Harness.** Keep a running conversation with one Bot, or give a group a task. A developer and a tester can check each other’s work until the leader brings the result back to the group. Each Bot can use its own engine.
 
-**Download and install:** [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [Installation guide](#installation-and-compatibility)
+[Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/main/CHANGELOG.md)
 
-**0.8.0 is an unpublished local candidate (npm package `dsh-botgroup`).** See the [0.8.0 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/docs/releases/v0.8.0.md) for features and verification scope. [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/CHANGELOG.md). Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm latest](https://www.npmjs.com/package/dsh-botgroup) for publication status and the available download version.
+## New in 0.8.0
 
-> **Back up the full profile before upgrading.** Read the rollback guidance below before using ACP.
+| What you want to do | Where to start |
+| --- | --- |
+| Give several Bots one task | [Group collaboration](#group-collaboration) supports up to 16 members in an ordinary group. Members can exchange feedback repeatedly. A leader can assign work, request fixes, arrange retests and give a verdict. |
+| Find a delivery or a pending decision | [Tasks and work overview](#tasks-and-work-overview) groups questions, fixes and retests under the original request. Open pending items in the conversation where they started. |
+| Work on the same project | [Working directories and files](#working-directories-and-files) give each new Bot and group its own directory. Edit roles, instructions and topic notes. Review facts a model wants to remember. |
+| Connect different coding agents | [Engines and permissions](#engines-and-permissions) covers Claude Code, OpenCode, Codex and Antigravity. [Connect more agents through ACP](#add-more-coding-agents-through-acp) using 15 presets or a custom connection. |
+
+See the [0.8.0 release notes in Chinese](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.8.0.md) for changes since 0.7.10 and verification coverage. Check GitHub Releases and npm for available versions. **Make a full backup before upgrading.** Review [ACP rollback requirements](#upgrade-and-migration) and [what happens to sessions on deletion](#delete-a-bot-or-an-ordinary-group).
+
+## Group collaboration
+
+### Try a red-blue review
+
+1. Open **Bots → Town**, search for `T09` and select **Assemble Team** on **Red-Blue Adversarial Review**. Check the two sides and the referee, reuse or add Bots, then select **Assemble & Open Group**. The new group starts with the referee as leader and supervision enabled.
+2. Use a native DSH model for the leader and enable at least two other members. Under **Replies** below the composer, choose **Group default** or just the leader. You can leave external engines off.
+3. Put the round count at the start. Send the following to the leader alone, without attachments.
+
+> Host a 3-round debate on whether stores should let AI approve refunds automatically. Blue proposes a plan and Red challenges it. End with a verdict to accept, accept with conditions or reject the plan.
+
+After the opening, members speak in group order. Each receives the previous speaker’s actual reply. **Two speakers over three rounds give six speeches.** Progress counts only replies published in order. The opening and verdict are separate. You can see who is speaking, who is next and choose **Stop entire discussion**.
+
+**For an open-ended review**, try the message below instead. The leader can ask for evidence, request revisions or deliver a verdict. Progress shows how many members have replied, with no estimated completion percentage.
+
+> Review a proposal to let AI approve refunds. Blue should explain the benefits and pilot scope. Red should test the risks with concrete examples. Ask both sides for more evidence on unresolved issues, then give a verdict with reasons.
+
+### Configure an existing group
+
+Existing groups keep their settings. Open **Manage group → Collaboration rules** and save your choice. To build your own team, select **New Bot** in **Bots** and set a role and model. Then use **Groups → Create group** to add members, assign roles and choose a project directory.
+
+Five built-in Town templates start **new groups** with a leader and supervision enabled. These are T02 Multi-Platform Distributor, T05 Daily Budget Trio, T06 Deep Research & Fact-Check Crew, T09 Red-Blue Adversarial Review and T10 Meeting Action Dispatch Crew. Custom and imported templates retain their own settings.
+
+| Goal | Setting and behavior |
+| --- | --- |
+| Have the best match respond first | Choose **Natural conversation**. New groups without a leader default to **Without an @mention, ask only the most relevant member to reply first**. Local matching uses group roles, names and descriptions, falling back to the first member. Turn it off to reach everyone first. |
+| Give one member responsibility for the answer | Choose **Leader first** and select a leader. The leader can answer directly or delegate and summarize. |
+| Track development, testing and delivery | Also enable **Continuous leader supervision** and use a native DSH model for the leader. The leader can use a task plan, replies and files to decide what happens next. |
+| Ask everyone for an initial response | Use `@everyone` once or select **All Bots** under **Replies**. Ordinary groups default to 16 members, up to 16 initial recipients and four running concurrently. Lower host limits still apply. |
+
+**If only one Bot answers, check Replies below the composer.** This choice persists per group and takes precedence over routing rules. Select **Group default** to restore leader routing. An explicit @mention can target a member for one message. With **Leader first**, ordinary quoted follow-ups still go to the leader. **Only when mentioned** keeps unaddressed messages in group history without calling a model. Choosing a responder grants no file access.
+
+**Local matching only decides who goes first.** DSH members with the group messaging tool can ask the same peer for input and review repeatedly. Spell out who delivers, who checks and who handles failures. Try this in a natural group or send it to a supervised leader.
+
+> Have the developer build a tool that finds free time slots. Have the tester independently write and run tests. Investigate failures, fix the cause and send the result back to the same tester. List the files delivered, test results and remaining issues.
+
+There is no need to keep typing “continue” during normal execution. Approvals, missing permissions or inputs, unknown outcomes, execution limits and manual stops can pause or end work. Check execution details before repeating an operation.
+
+<details>
+<summary>Task plans, independent review and text handoffs</summary>
+
+- **Task plans** can specify owners, dependencies, required files and acceptance criteria. Independent steps can run in parallel. Blocked prerequisites, missing files or changed deliveries prevent downstream steps from using stale results. For independent review, a DSH member other than the owner or leader checks the current revision and provides evidence.
+- **Supervision and limits.** The leader can check early on failure, a reported blocker or inactivity. By default, 180 seconds without a new execution event can trigger one notice while the original task keeps running. Set `groupLeaderStallNoticeMs` to `0` to disable it. For a fixed debate, `groupMaxContinuations` (default 32) must cover the number of rounds times the number of speakers plus one verdict.
+- **Text handoffs** allow a single responder to send a reply made up entirely of assignment lines such as `@PPT Bot: Prepare three slides`, one per recipient. Recipients can pass work on. Each member receives at most one text handoff and the first responder summarizes. Casual mentions, quotes, code, ambiguous names and nonmembers do not trigger assignments. Rounds, broadcasts, attachments and supervised tasks have their own rules.
+
+</details>
+
+<details>
+<summary>Membership, team recipes, guest questions and private replies</summary>
+
+- **Members & roles** lets you add, remove and reorder members, assign group roles and control direct replies. Save routing, the playbook and the starter prompt together under **Collaboration rules**. The playbook guides work after pickup. User instructions and permissions take priority.
+- **Settings → Team recipes** lets you preview, save, import or export preferences, or save the team to **My Town**. Review the role mapping and confirm membership changes first. Recipes exclude chats, memories, credentials and execution grants. New members see only records authorized for the current audience.
+- **Group tools** use each member’s search, file, Shell and MCP settings with native approval and sandbox rules. New ordinary groups allow initial members to reply directly after using tools or memory. Turn off direct replies for a member to review sensitive results above the composer. Select replies to send once or choose **Send and always allow in this group**. New arrivals wait for the next batch.
+- **Guest questions.** The @ menu lists group members and `@everyone`. To ask a nonmember, write “Ask Jarvis which migration tasks are still open.” You can also ask a group member to check with Jarvis and report back. Edit quoted excerpts before sending. Expand the relay or select delivery markers to inspect the text you can access.
+- **Guest permissions.** Shared material is the default. Confirm both the handoff and the return of private material. You can authorize the same route for future questions after reviewing recipients, with a separate choice for private memory. Revoke access under **Members & roles**. Membership changes reset it. Earlier pending requests still need approval.
+- **Group notes.** Write “Just note this down: …”, use the memory-only option under `+`, or quote a message and write “Just note this down”. Members save private memories individually. The group sees only the status.
+
+You can expand or collapse each question and reply. In multi-member rounds, long replies start as a single line. Short replies and individually addressed answers start open. Once two Bot replies have arrived, you can expand or collapse all replies in that round.
+
+![Ordinary group collaboration and member execution example](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-group.png)
+
+This earlier screenshot shows a custom group with its own members.
+
+</details>
+
+## Tasks and work overview
+
+- **Task history** in a group keeps follow-ups, revisions and retests under the original request. Search, jump, merge, move or split tasks, or mark them as casual chat. The right-hand scale jumps to each user message. Execution details show assignments, models, duration, tokens, tools and approvals, including gaps in usage data.
+- **Bots → Needs your attention** collects pending decisions. Open **Work overview** for a Bot to see running, queued, approval, review and failed items. Filter by source and return to the original chat.
+- **In a direct chat**, type `Team overview` or `What model is Chief using?` for a private local status card. Compare the configured model with the one last used. **Request report** prepares a draft for review.
+
+<details>
+<summary>Form a team from a direct chat, add materials or follow a task</summary>
+
+Enable Supergroup under **Bots → My Bots → Automatic collaboration**. It forms a team of up to six existing Bots around a task using native DSH subtasks, models, tools and approvals. Members can ask other experts for help. Results return to the original chat. Inspect members, progress, usage and public results, add input or stop work. Shared inputs are task text, selected materials and authorized results.
+
+### Add missing materials or connections, then continue the same work
+
+Open the materials view for the Bot or group to check the original task and authorized readers, then select text files within the stated limits. When a connection blocks a task, open its connection and credential settings from that work. **A ready connection still requires an explicit continuation**. Saving configuration does not automatically replay the task.
+
+Check existing actions before continuing if the outcome is unknown. Opening a card grants no approval and does not replay the task.
+
+### Optional, unscheduled follow-up
+
+Use **Bots → the Bot/group → Tasks → Turn on follow-up** for the current Bot or group. Viewing and refreshing locally makes no model requests and requires no GitHub account or external credentials. Following and executing work are separately authorized.
+
+Supported task cards offer **Follow this task**, prefilling the name, available condition and an editable deadline. Observe completion of a native subtask or the next GitHub CI result from an already configured source, or register an item with a manual completion condition. **Edit or cancel before saving. Opening the form creates no watch.** A matching result becomes a review card without automatically starting a model or repeating the task.
+
+Registration through a personal Bot chat uses native tool approval. A group-chat proposal takes effect only after explicit confirmation. Stop an item or pause observation for its Bot/group. Follow-up needs a running local DSH Host. Ordinary schedules continue to use native DSH facilities.
+
+Native background tasks, result review, schedules, Bot messages, document snapshot analysis and working method evaluation remain available through task or management views.
+
+</details>
+
+## Working directories and files
+
+New Bots and groups each get their own working directory. Members of a group work in its directory. You can also select an existing project when creating a group. Changing a Bot’s default affects new or reset sessions. Existing sessions keep their paths. **Selecting a directory grants no additional access.** Tool and sandbox rules still apply.
+
+Open a Bot under **Bots → My Bots** to check its role, groups, directory, skills and model. The **Files** tab brings these files together.
+
+| Files | What you can do |
+| --- | --- |
+| `SOUL.md` and `AGENTS.md` | Edit the role and custom working instructions. Conflicts preserve the draft. Saved edits apply on the next native DSH chat turn. Review and reauthorize external engines separately. |
+| `CLAUDE.md` and `bot.json` | Inspect the generated instruction reference and configuration snapshot. Generated sections are read-only. |
+| `MEMORY.md` and topic notes | Browse the index. Create, search, rename and archive notes. Register selected notes as private Bot memories. |
+
+### Review a fact saved by a model
+
+When the model saves a private memory with `kind=fact`, it stays under review, even when pinned. Open **Private candidates & history** in the Bot’s memory settings and switch to the candidates tab. Choose **Review privately** to check the text, tags and pin status before confirming for this Bot only. Workspace exports and memory graph copies omit these facts until confirmation. Sharing with other Bots requires a separate decision.
+
+### Trace and review memory changes
+
+Each Bot has independent memory. Open **Recent memory changes** in its memory page to inspect sources, timestamps and before/after differences. For an eligible historical version, explicitly choose **Restore as new revision**. This cannot revive forgotten, revoked or currently inaccessible content.
+
+With the Bot's memory enabled, use **Memory → Group work this Bot joined** to find work it actually participated in and can still access, and open its source. **Ask in direct chat** in a group member's menu prepares a referenced draft for you to send. Finding group work does not automatically save it as long-term memory, and private memories are not automatically shared.
+
+Preview affected Bots, sessions, external conversations and delegated tasks before forgetting. The interface reports deactivation and copy removal separately. Copies stay in place when a session is busy or older records lack reliable source information.
+
+## Engines and permissions
+
+Choose Claude Code, OpenCode, Codex or Antigravity for individual Bots. You can keep a native DSH model as group leader. External engines are disabled by default. **Back up everything before using ACP for the first time.** See [Upgrade and migration](#upgrade-and-migration).
+
+1. Open **Bots → Advanced settings → Execution engine → Enable external engines**. The switch covers all Bots in the current DSH profile. Finish active external work before switching it off. Settings and history stay in place.
+2. Check CLI versions in **Setup guide**. After installation or sign-in, select **Detect again**. Choose and authorize an engine in each Bot’s direct chat. Switch, follow up, stop or inspect usage in the same conversation. For a single coding task, choose an executor that supports dispatch and check the task, directory and permissions. The main chat keeps its engine. A temporary read-only grant covers forwarding your exact words. Rewriting or editing files requires confirmation.
+3. Review the role, instructions, history and memories under **Context**. Preview the materials supported by the engine before sharing. A one-turn grant closes its thread after that turn. Changing the selection cannot recall material already sent. On returning to DSH, copy selected text into a draft for review.
+4. **Authorize ordinary groups separately.** They follow each member’s engine by default. Explicit group or member model overrides use DSH. Group threads do not automatically import private chats or memories. To involve external teammates, choose one responder, draft the task and click **@ External team**. Review each recipient before sending. **All external participants are read-only for this turn.** Check execution details for actual deliveries and results.
+
+### Built-in connections for coding agents
+
+Direct local integration requires an **Apple silicon Mac** with DSH subagent `0.3.0-rc.2`, `0.3.0-rc.3` or `0.3.0-rc.4`. Availability depends on program, account, model and permission checks. Program detection makes no model requests. External services may charge for use.
+
+| Engine | Availability |
+| --- | --- |
+| Codex | Verified local program or supported official extension. Dispatch through the official DSH subagent requires separate extension and permission checks. |
+| Claude Code | Automated use needs API configuration. The local `ANTHROPIC_API_KEY` setting is supported. Subscription sign-in is for the official CLI only. |
+| OpenCode | Reuse supported local settings. Verify the account and model for a direct chat or a separately authorized group. |
+| Antigravity | Select a model and reasoning level in direct chats and ordinary groups. Single-task dispatch and custom gateways are unavailable. |
+
+<details>
+<summary>Antigravity sign-in and troubleshooting</summary>
+
+Antigravity accepts `agy` 1.6.0 or 1.6.1 only after file permissions and SHA-256 verification pass. Check Google sign-in with `agy login --status` or sign in with `agy login`. A configured `GEMINI_API_KEY` or `DSH_BOT_ANTIGRAVITY_API_KEY` takes priority. Keep keys out of chats.
+
+If unavailable after an account change or restart, open **Execution engine → Manage engines → Antigravity → Check sign-in and models**. The CLI checks the account online and retrieves models without sending chat content. Once **Ready**, review the recipients in the group again. Check inference permissions and quota separately.
+
+</details>
+
+### Add more coding agents through ACP
+
+In a Bot’s direct chat, open **Execution engine → Manage engines → Add engine**. For local programs that support the Agent Client Protocol (ACP), choose **Common engines** or **Custom local ACP**. The 15 presets supply launch settings. Available features depend on connection and chat tests.
+
+| Connection | What it supports |
+| --- | --- |
+| Qwen Code `0.29.8` and Goose `1.63.0` | After the offline check, select **Review CLI profile**, verify the provider and model, then choose **Connect and test**. Verified connections support text chats and separately authorized ordinary groups. They have no project file or dispatch access. |
+| Other 13 presets | Auggie, Cline, CodeBuddy, Cursor Agent, DevEco Code, Droid, Gemini CLI, GitHub Copilot, Kilo Code, Kimi Code, Kiro CLI, MiMo and Qoder CN. Find local installations and try isolated text conversations. |
+| Custom local ACP | Enter a display name, absolute program path and one argument per line. Omit secrets and shell commands. The program must be a supported standalone Apple silicon executable. |
+
+**On first use**, select **Find installation** or supply a path. Verify that you trust the program, select **Check connection** and follow the **Test two turns** prompt. The offline test sends a random code and one follow-up. Use **Test role and instruction support** to enable optional sharing for a direct chat turn. Repeat this check after restarting.
+
+Isolated connections have no network, group, project, history, memory or dispatch access. Online tests for Qwen Code and Goose require separate confirmation and send two test messages to the chosen service. Charges may apply.
+
+### File access and persistent Codex permissions
+
+Single-task dispatch depends on the host version, verified official integration and Bot permissions. For engines that support project edits, check the allowed files and access for the turn. Only Codex offers the persistent group grant described below.
+
+1. Choose one Codex member under **Replies**. **Click Codex · Read only even with an empty composer.** In a draft you can also mention just that member.
+2. If the Bot and directory permit edits, keep read-only access, allow changes for the next turn or choose **Always allow changes in this directory**. Select **Save access**. The draft stays unsent.
+3. **Codex · Can edit** indicates persistent access. The group remembers the grant and instruction selection for that member, account and directory after reopening. Multi-member replies, rounds and **@ External team** do not inherit it. Click again to return to read-only or revoke access. Completed edits stay on disk.
+
+Recheck access after an account, directory or engine change. When upgrading DSH from rc.3 to rc.4 with the same local Codex program and model, verify the account here and reauthorize the group. Direct chat settings stay unchanged. If a disconnect leaves edits uncertain, inspect the process and project changes before releasing the directory.
+
+<details>
+<summary>Advanced settings for Bot skills, dispatch and HarmonyOS builds</summary>
+
+- `selfSkillBotIds` enables isolated skills and pre-execution knowledge checks for selected Bots. It defaults to an empty list and is independent of group supervision. Validate and enable drafts before use. Task details explain skill selection, skips and fallback.
+- `supergroup.leaderDispatch` allows explicit assignments or leader selection from an approved list. Separately configure `supergroup.leaderWorkspace` for task-directory file access without general Shell permission.
+- `supergroup.leaderHarmony` supports Hvigor debug HAP builds in an isolated macOS project copy. Device checks require an explicit request and a matching preset. Release signing and publishing are outside its scope.
+
+See [configuration and API notes](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/dsh-api-notes.md).
+
+</details>
 
 ## Meet Chief, Sidekick and Tally
 
-Starting with 0.7.6, open **Bots** in a fresh installation to meet your three teammates. In **My Bots** or **Groups**, select a row to inspect details, roles and settings, or select **Chat** on the right to jump straight into the conversation (**Recent conversations** still opens chats on click); each empty chat introduces the Bot’s role with a prompt to try.
+Open **Bots** in a fresh installation to meet your three teammates. In **My Bots** or **Groups**, select a row to inspect details, roles and settings, or select **Chat** on the right to jump straight into the conversation (**Recent conversations** still opens chats on click). Each empty chat introduces the Bot’s role with a prompt to try.
 
 ![Fresh Bot directory showing Chief, Sidekick and Tally](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-team.png)
 
@@ -43,48 +231,47 @@ Starting with 0.7.6, open **Bots** in a fresh installation to meet your three te
 
 These screenshots come from an isolated DSH profile with a scripted model. The numbers illustrate a single task. Tally reports the available measurements and identifies missing usage or provider charges.
 
-**Upgrading an existing installation?** Your Bots, conversations and memories stay in place. The top of **My Bots** lists any default teammates you're missing; click **Add missing teammates** to add them in one step, or open "Give an existing Bot one of these roles" to hand a role such as Chief to a Bot you already have.
+**Upgrading an existing installation?** Your Bots, conversations and memories stay in place. The top of **My Bots** lists any default teammates you're missing. Click **Add missing teammates** to add them in one step, or open "Give an existing Bot one of these roles" to hand a role such as Chief to a Bot you already have.
 
 ### Browse Bot & Group Town for one-click Bots and teams
 
-Open **Bots → Town** to browse and search **126 built-in offline cards** (116 individual Bot cards and 10 team group cards, also adapted with permission from [Grok Bot 小镇 (Grok Bot Town)](https://www.mdldm.club/grok-bots)) across 10 districts (Teams, Essentials, Compute & Data, Office, Creator, Daily Life, E-commerce, Design, Finance and Coding):
+Open **Bots → Town** to search 126 offline cards across 10 districts, including 116 individual Bots and 10 teams. Thanks to 麦当 mdldm for permission to adapt cards from [Grok Bot Town](https://www.mdldm.club/grok-bots).
 
-- **One-click Bot setup**: fill in any card parameters to create a dedicated Bot. Its empty chat displays a starter prompt for one-click draft fill without sending messages or calling models automatically.
-- **Reuse-first team assembly**: team previews automatically match and reuse compatible Bots you already have, create only the missing teammates, and save per-group roles, the collaboration playbook and a starter prompt.
-- **My Town and portable bundles**: view lit cards alongside your saved custom Bots and teams. Save any Bot or ordinary group to **My Town** from its detail view or `···` menu, and export or import credential-checked portable JSON bundles (excluding chat history, private memories and execution authority).
+- **Add a Bot.** Search for `L02`, choose **Install Bot** on **Fridge Recipe Planner**, fill in dietary preferences and select **Install & Open Chat**.
+- **Assemble a group.** Search for `T05` and select **Assemble Team** on **Daily Budget Trio**. Review matches for Chief, Sidekick and Tally, fill missing roles and choose **Assemble & Open Group**.
+- **Talk to a member.** After assembly, select **Chat** for that member under **My Bots** and send the first message directly. Selecting a starter prompt fills a draft for you to send.
+- **Reuse a team.** **My Town** lists installed Bots and groups. Save your own Bot or ordinary group as a template. Export custom cards to JSON or preview additions and replacements before importing. Imports skip built-in cards. Templates omit chat history, private memories, credentials and execution grants.
 
-Chat requires an available DSH model, and model services may charge for usage. Follow-up and collaboration have separate settings; opening Bots enables neither.
+Chat requires an available model and may incur charges. Follow-up and automatic collaboration have separate settings. Opening Bots enables neither.
 
-## Find everyday features
+## Installation and compatibility
 
-In 0.8.0 you can choose an engine per Bot and continue, stop or review usage in the same conversation. Ordinary groups follow each member’s engine after separate approval. Group or member model overrides use DSH.
+The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup). The plugin ID and data directory remain `dsh-bot`. Use the official web-app with a single copy of the plugin. The development baseline is DSH `0.2.1-rc.2`. The manifest declares `>=0.2.1-rc.2 <0.3.0`. Prereleases are subject to host installer checks. Support for stable `0.3.0` or later has not been declared.
 
-**Enable external engines** (off by default). Back up DSH data and custom storage locations. Go to **Bots → Advanced settings → Execution engine → Enable external engines**. DSH saves the switch in your active profile for all Bots. Switching alone takes effect immediately. Finish active external tasks before disabling. Settings and history are retained.
+### Install or upgrade
 
-Open **Setup guide** for verified CLI versions. After installation or sign-in, choose **Detect again**. You can check login from the engine details. Detection makes no model requests. Select and authorize the engine separately in each Bot chat. Direct local integration requires an Apple silicon Mac with DSH subagent 0.3.0-rc.2, 0.3.0-rc.3 or 0.3.0-rc.4. Availability depends on the verified program, login method, model and permissions. Providers may charge for usage. Private chats pass the history and materials you approve. Groups use separate threads with optional work instructions and do not automatically receive private conversations or memories.
+1. **Back up first.** Before upgrading, finish tasks, save drafts, note queued messages and quit all clients and Hosts using the profile. Back up the plugin and dependencies, complete DSH profile and data, sessions, memories, custom storage and external projects.
+2. **Check versions.** Read the compatibility notes on [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases). Download the prebuilt plugin and its checksum file from the same release. Skip the source archives. The community listing may update later.
+3. **Install the plugin.** Use **Plugins → Add plugin → Install third-party plugin** to select the verified tgz. Enable it as prompted, fully quit DSH and reopen it. Keep your existing storage path, Bots, groups and data.
+4. **Check the upgrade.** Verify the version, existing chats, members, working directories, memories and reply settings. Send a test message. External connections, paid execution and sharing still require separate authorization.
 
-**Antigravity** accepts only `agy` 1.6.0 or 1.6.1 binaries that pass file permission checks and match a recorded SHA-256 digest. Run `agy login --status` in a terminal to check your existing Google sign-in. If signed out, run `agy login`. In the engine details, choose **Check sign-in and models**. The CLI goes online to verify sign-in and list models and reasoning levels without sending chat content. Check again after switching accounts. A configured `GEMINI_API_KEY` or `DSH_BOT_ANTIGRAVITY_API_KEY` takes precedence over Google sign-in. Keep keys out of chat. This check does not verify inference access or quota. Antigravity supports private and ordinary group chats. One-off dispatch is unavailable.
+| Download | Checksum from the same release | macOS verification |
+| --- | --- | --- |
+| Versioned, e.g. `dsh-botgroup-0.8.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| Fixed name `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
-**Before rolling back**, keep a copy of the upgraded data. First use of an ACP engine writes an `acp-fence` marker that older builds may reject. Restore the previous plugin, settings, sessions and data together from the same backup. Never delete the marker or replace only the plugin.
+### Upgrade and migration
 
-| What you want to do | Where and what happens |
-| --- | --- |
-| Browse Town or save your lineup | Bots → Town. Install from 126 offline Bot and team cards, or manage, import and export custom cards in My Town. |
-| Use search, files, Shell or MCP in a group | Use the selected Bot’s configured tools under native approval and sandbox rules; private results still pass checked return boundaries. |
-| Ask a Bot outside the group | In an ordinary group, ask the Bot directly or ask a member to consult it and report back. Expand the relay to inspect the actual exchange. |
-| Review and read group replies | Held private-memory or local-tool replies auto-expand above the composer for batch approval or one-click always-allow. Fold individual replies or the whole round while keeping your reading position. |
-| Record a group message as memory | Use “Just note this down: …” or select **Record memory only** from `+`. Members save separate private memories; the group receives status only. |
-| Set up automatic collaboration | Bots → My Bots → Automatic collaboration. View the current state and expand the setting to change it. |
-| View tasks and follow-up | Bots → select the Bot (Tasks & messages) or group (Activity). Explicitly enable follow-up for that Bot/group. |
-| Add materials and continue | The Bot/group → Materials. Select the exact task and text file; the original question is kept by default, with optional additional requirements. |
-| Find pending work | Bots → Tasks needing your attention. Return to the original conversation to provide input, verify results or use native questions/approvals. |
-| Manage roles, groups and memory | Bots → My Bots → select a Bot for its details (or select Chat on the row to open its chat), inspect Groups & roles in Overview, and manage its persona and saved memories. |
-| Manage groups and collaboration | Bots → Groups → select a group row (or Manage group / right-side Materials and details in chat). Use the unified Members & roles, Collaboration rules, Activity and Settings tabs to edit members and per-group roles inline, manage direct reply permissions, save routing and playbooks in one step, or use Team recipes and Save Team to My Town. |
-| Configure optional services | Advanced settings in Bots. Continue everyday tasks in the Bot/group conversation. |
+**ACP rollback.** Selecting ACP for the first time writes `acp-fence`. Older plugins may be unable to open that storage. Keep the marker even after disabling ACP. Before rolling back, stop DSH and separately save the complete upgraded state. Restore the plugin, dependencies, profile and data from the same pre-upgrade backup. If the profile has changed, review the differences and migrate them selectively. New history will not merge automatically. Project files stay as edited.
 
-### Review a fact saved by a model
+<details>
+<summary>Moving from the old package name or a replacement web-app</summary>
 
-When the model saves a private memory with `kind=fact`, it stays under review, even when pinned. Open **Private candidates & history** in the Bot’s memory settings and switch to the candidates tab. Choose **Review privately** to check the text, tags and pin status before confirming for this Bot only. Workspace exports and memory graph copies omit these facts until confirmation. Sharing with other Bots requires a separate decision.
+Migrate the legacy `dsh-bot-web-app` to the official web-app in a staged copy, keeping current settings and data. Enable only one web-app. No extra Client adapters or Bot-mode switch are required.
+
+For the old `dsh-bot` package, stop the Host, make a backup, remove the old package in native plugin management and install `dsh-botgroup`. Before restarting, inspect the profile’s `cordis.patch.yml`. If the `id: dsh-bot` override includes `name: dsh-bot`, change only that field to `name: dsh-botgroup`. Keep id, config and dataDir. Leave an absent name absent. Check custom includes and templates for old references and keep only one dependency and bundle. See the [migration notes](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7).
+
+</details>
 
 ### Delete a Bot or an ordinary group
 
@@ -93,98 +280,15 @@ Stop active work or wait for it to finish. Back up any data you want to keep.
 - **Also delete this Bot’s native DSH main session** is selected by default. Only the session uniquely bound to that Bot’s identity is eligible. Names are never used to find a match. Clear the checkbox to keep the session. Memory and private files have separate controls.
 - **Delete group** also removes the ordinary group’s native main session. Member Bots, private chats, private memories and work subsessions remain. Choose **Archive group** to keep the entire group.
 
-The session normally disappears from the list immediately. If DSH still holds it open, the plugin checks again on release or at the next startup. Removal requires a local JSONL v4 session with verifiable ownership on macOS or Linux. Unverified data stays in place. Recheck the group and native session lists after restarting. The plugin moves the session to `dsh-bot-session-recovery` under the DSH data directory. Protect this potentially sensitive copy. There is no automatic purge or one-click restore. The copy contains only the main session and cannot restore the entire Bot or group.
+Removal requires a local JSONL v4 main session with verifiable ownership on macOS or Linux, including zstd-compressed sessions. Windows session removal is unavailable. Busy sessions are checked again on release or restart. Unverified data stays in place. Recheck the group and native session lists after restarting.
 
-### Automatic collaboration, results in the original chat
-
-Supergroup reuses DSH's native subtasks, models, tools and approvals. Existing Bots can form a team for the task and request support from other existing experts during collaboration. You do not need to select every member in advance. Inspect real members, execution, usage and public results in the group, add task input or stop collaboration.
-
-Shared inputs are the current task text, explicitly selected materials and authorized results. Private chats and private memories are not automatically handed to teammates in full. A working directory is not a file sandbox. Actual answers and delegation depend on the model, tools, permissions and task materials.
-
-### Add missing materials or connections, then continue the same work
-
-The Materials page shows the original task and authorized readers, and lets you select bounded text files directly. When a connection blocks a task, open its connection and credential settings from that work. **A ready connection still requires an explicit continuation**; saving configuration does not automatically replay the task.
-
-The work directory collects items needing input or review, unknown outcomes and available native question/approval entry points. Opening or reading an item does not resolve it. Approvals remain in native controls. If execution or delivery is uncertain, verify the existing operation before continuing; it is not automatically rerun.
-
-### Optional, unscheduled follow-up
-
-Use **Bots → the Bot/group → Tasks → Turn on follow-up** for the current Bot or group. Viewing and refreshing locally makes no model requests and requires no GitHub account or external credentials. Following and executing work are separately authorized.
-
-Supported task cards offer **Follow this task**, prefilling the name, available condition and an editable deadline. Observe completion of a native subtask or the next GitHub CI result from an already configured source, or register an item with a manual completion condition. **Edit or cancel before saving; opening the form creates no watch.** A matching result becomes a review card without automatically starting a model or repeating the task.
-
-Registration through a personal Bot chat uses native tool approval. A group-chat proposal takes effect only after explicit confirmation. Stop an item or pause observation for its Bot/group. This feature **does not provide timed reminders** and needs a running local DSH Host. Ordinary schedules continue to use native DSH facilities.
-
-### Trace and review memory changes
-
-Each Bot has independent memory. Open **Recent memory changes** in its memory page to inspect sources, timestamps and before/after differences. For an eligible historical version, explicitly choose **Restore as new revision**. This cannot revive forgotten, revoked or currently inaccessible content.
-
-With the Bot's memory enabled, use **Memory → Group work this Bot joined** to find work it actually participated in and can still access, and open its source. **Ask in direct chat** in a group member's menu prepares a referenced draft for you to send. Finding group work does not automatically save it as long-term memory, and private memories are not automatically shared.
-
-### Save team preferences and use ordinary groups on demand
-
-In a group’s **Members & roles** tab, select **Edit members & roles** to add, remove, reorder members and edit **per-group roles** inline (without a modal dialog, with unsaved-changes leave protection), and manage per-member **direct group reply permissions** in the same tab. **Team recipes** and **Save Team to My Town** live under **Settings**; Team recipes previews the current team automatically so you can save directly, with import and JSON editing under advanced controls and export in the preview. Preview role mappings and explicitly confirm membership changes before applying. Recipes contain team preferences without chats, memories, credentials or execution authorization. **New members may read only records explicitly authorized for the current audience; joining does not grant all earlier history.**
-
-In **Collaboration rules**, configure routing mode, local on-demand speaker selection, the **collaboration playbook** (shared workflow guidance that never overrides user instructions or permissions) and the **starter prompt** in one draft saved together. Newly created ordinary groups (including Town assemblies) default to local on-demand selection: when no member is @mentioned, the group matches keywords across per-group roles, Bot names and descriptions locally without calling a decider model, and if nobody matches the first member in the list replies; type `@everyone` when every member should answer. The playbook guides how teammates split work after pickup. Explicit mentions, replies and rounds take priority, and member answers still use models. Existing groups keep their preferences. Automatic Supergroup teams collaborate around the task without ordinary-group routing configuration.
-
-In an ordinary group, use **Replies** below the composer to choose one Bot, **All Bots**, or **Only when mentioned**. The choice is saved per group. Select **Group default** to restore the original rule. An explicit @mention or a reply to a member takes precedence for that message. In mentions-only mode, unaddressed messages stay in the group history without calling a model. Choosing a responder does not grant permission to edit files.
-
-Ordinary groups support up to 16 members by default, with up to 4 responding concurrently. Lower member or per-turn limits configured on the host still apply.
-
-The group @ menu lists available members and @everyone. In an ordinary group, write “Ask Jarvis: which migration tasks are still open?” for a reply from Jarvis in the group. To have a member report back, reply to that member’s message with “Ask Jarvis which migration tasks are still open.” Jarvis answers the member, who then replies in the group. Expand the relay in the group to inspect the delivered question, intermediate answer, and final report within the current readers’ permissions. Jarvis’s incoming and outgoing markers open the original text for that delivery. If the question refers to “this,” enter the topic you want to share, or select “Use the quoted excerpt” and edit it before sending. Guest queries use shared material by default. If an answer uses private material, you normally confirm each step separately.
-
-You can approve both steps for this and future requests through the same member in this group. Check the recipients before confirming. For tool results, the default covers local tools only. You can also opt in to replies containing private memories. If this reply already uses private memory, you can still approve it just once. Revoke this permission at any time under “Members & roles” in group details. Changing the group membership resets it. Earlier pending requests still need your approval.
-
-Newly created ordinary groups (including Town teams) enable direct group replies for initial members by default so they can reply directly after using local tools or memory while private chats and private memory stores remain isolated; adjust any member’s permission anytime in **Members & roles**. When unapproved private-memory or local-tool replies are held for owner review, the composer review queue expands automatically so you can preview same-round replies together, deselect any replies to hold back, send once, or choose one-click **Send and always allow in this group**. Replies that arrive during review wait for the next batch. In an ordinary group, write “Just note this down: …” or reply to a message with “Just note this down” to save it in members’ own memories and report the write status in the group.
-
-You can expand or collapse each question and reply. In multi-member rounds, long replies start as a single line. Short replies and individually addressed answers start open. Once two Bot replies have arrived, you can expand or collapse all replies in that round.
-
-![Ordinary group collaboration and member execution example](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-group.png)
-
-This earlier screenshot shows a custom group with its own members.
-
-Native background tasks, result review, ordinary schedules, Bot messages, and optional document-snapshot analysis and working-method evaluation remain available through task/management entry points. Configure advanced execution and external connections when needed; neither is required to start a Bot conversation.
-
-## Installation and compatibility
-
-| Scope | Current status |
-| --- | --- |
-| This version | `0.8.0` is an unpublished local candidate. Check [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) and [npm](https://www.npmjs.com/package/dsh-botgroup) for publication status and available assets. |
-| Candidate archive | `dsh-botgroup-0.8.0.tgz`. Use SHA-256 to tell local builds of the same version apart. |
-| Host setup | Use the official web-app with one copy of dsh-botgroup. The DSH 0.3.0-rc.2 development checks and Desktop 0.3.0-rc.4 checks covered different features. See the release notes for details. |
-| Host range | Manifest: `>=0.2.1-rc.2 <0.3.0`. Development baseline: `0.2.1-rc.2`. A prerelease may be filtered by the installer. No claim of support for 0.3.0 stable or later. |
-
-The native design needs no replacement web-app, three-Client adapter package or Bot-mode switch. The previous rc.3-specific `dsh-bot-web-app` belongs to the older delivery. Active legacy installations must be migrated to the official composition in a staged copy, retaining current settings and data. Never select both web-app bundles or exempt the old adapter for an unreviewed host version.
-
-### Download versions
-
-Open [DSH-Bot in the DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) for the plugin listing, download entry and npm installation information. Check the version shown there against the matching GitHub Release before installing.
-
-The public npm package is **[dsh-botgroup](https://www.npmjs.com/package/dsh-botgroup)**. The DSH-Bot product brand, plugin ID and data directory remain DSH-Bot/`dsh-bot`. The local candidate archive is `dsh-botgroup-0.8.0.tgz`. The fixed download name `dsh-bot.tgz` points to the actual latest release archive; check the version after downloading.
-
-Open the relevant [Release](https://github.com/MJ-CJM/DSH-Bot/releases), read its compatibility notes, and download the plugin tgz and checksum file from that same release. On macOS, for example:
-
-```sh
-shasum -a 256 -c dsh-bot.tgz.sha256
-```
-
-In DSH, use **Plugins → Add plugin → Install third-party plugin**, select the tgz, enable it as instructed, then fully quit and reopen DSH. Source-code archives are not prebuilt plugins. Community listings may update later than a release. Check the displayed version and use the matching archive and checksum.
-
-### Upgrade and migration
-
-See the [0.8.0 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/docs/releases/v0.8.0.md) for installation and migration requirements. Verify the download using the matching checksum and install in the validated host configuration.
-
-To migrate from the old `dsh-bot` package, stop the Host and back up the complete profile and data. Remove the old package through native plugin management, then install `dsh-botgroup`. Before restarting, inspect the profile's `cordis.patch.yml`: if the original `id: dsh-bot` override has `name: dsh-bot`, change only that name to `dsh-botgroup`. Keep its ID, config and dataDir; do not add a name where none exists. Keep only one package dependency/bundle selected, and review old references in custom includes/templates separately. See the [migration notes](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.6.7).
-
-Before upgrading, back up the original profile and complete data and keep the storage location. Do not delete Bots or reset data as an upgrade step. Keep history and settings written after upgrading. Restore this transaction’s profile snapshot only if its installed state is unchanged; otherwise use a targeted reverse migration, never overwrite current data with an old full backup. Upgrading does not automatically authorize external connections, paid execution or sharing.
+Removed sessions go to `$DSH_HOME/dsh-bot-session-recovery/`. Protect these potentially sensitive copies. There is no automatic purge or one-click restore. A main session alone cannot restore the full Bot, group or project files.
 
 ## Validation and limits
 
-See the [0.8.0 release notes](https://github.com/MJ-CJM/DSH-Bot/blob/v0.8.0/docs/releases/v0.8.0.md) for archive verification instructions and upgrade coverage.
-
-On an Apple silicon Mac running DSH Desktop 0.3.0-rc.4, separate checks removed the empty main session of a duplicate test Bot and the native main session of an ordinary test group. Both recovery copies were verified after restart. The original Bot with the same name remained. A separate local build verified Google sign-in, the model list and reasoning levels with `agy` 1.6.1 without sending a message.
-
-These checks do not verify live inference or quota for this candidate, paid-model quality, external IM messaging, Windows compatibility or other untested host combinations. Tasks need a running local Host. Cloud hosting, execution after system exit, and system/mobile push are not provided. Uncertain execution outcomes are not automatically replayed.
+- Development builds of 0.8.0 on DSH Desktop `0.3.0-rc.4` on Apple silicon were used to check Town direct chats, repeated group handoffs, a three-round debate with a verdict, open-ended review with revisions, development fixes and retests, and main session removal.
+- Isolated upgrade and rollback checks used simulated models and offline ACP. CI covers builds and automated checks across three platforms. See the [0.8.0 release notes in Chinese](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.8.0.md) for exact desktop and engine coverage.
+- Tasks and follow-up need a running local Host. Cloud hosting, continued execution after exit and system or mobile push are unavailable. Uncertain outcomes are never replayed automatically.
 
 ## Updates and feedback
 
