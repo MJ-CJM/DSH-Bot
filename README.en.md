@@ -10,6 +10,10 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](CHANGELOG.md)
 
+## 0.8.1 restores replies and delegation in older chats
+
+If a memory cleanup warning blocked a chat after upgrading, save pending messages and back up your data before updating the plugin in place. Fully quit and reopen DSH. Keep your Bots and memories. See the [upgrade notes in Chinese](docs/releases/v0.8.1.md).
+
 ## New in 0.8.0
 
 | What you want to do | Where to start |
@@ -257,7 +261,7 @@ The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup).
 
 | Download | Checksum from the same release | macOS verification |
 | --- | --- | --- |
-| Versioned, e.g. `dsh-botgroup-0.8.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| Versioned, e.g. `dsh-botgroup-0.8.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | Fixed name `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### Upgrade and migration

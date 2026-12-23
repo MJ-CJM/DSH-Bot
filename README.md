@@ -10,6 +10,10 @@
 
 [安装与升级](#安装与兼容性) · [首次使用](#认识总管杂活哥和额度管家) · [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [更新记录](CHANGELOG.md)
 
+## 0.8.1 旧会话兼容性修复
+
+如果升级后旧会话提示“旧记忆清理缺少验证记录”，无法回复或派发任务，请先保存待处理消息并备份数据，再原位更新插件，完全退出并重新打开 DSH。无需删除 Bot 或清空记忆。详见[升级说明](docs/releases/v0.8.1.md)。
+
 ## 0.8.0 新功能
 
 | 你想做什么 | 从这里开始 |
@@ -272,7 +276,7 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
 | 下载的安装包 | 同一 Release 的校验文件 | macOS 校验命令 |
 | --- | --- | --- |
-| 版本名，例如 `dsh-botgroup-0.8.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| 版本名，例如 `dsh-botgroup-0.8.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | 固定名 `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### 升级与迁移
