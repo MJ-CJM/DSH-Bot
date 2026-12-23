@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.1
+
+[升级与回退说明](docs/releases/v0.8.1.md) · [PR #104](https://github.com/MJ-CJM/DSH-Bot/pull/104)
+
+- 识别旧版 `bot_message` 的参数校验错误，恢复受影响的旧主会话回复和任务派发。保留现有记忆清理与权限检查。
+- 仅当当前主会话确有用户消息因历史核验未通过而排队时显示清理提示。队列变化后刷新提示。
+- 修复 DSH 0.3 生成 Supergroup 和 Harmony 工具目录时可能触发的递归查询。
+
 ## 0.8.0
 
 [完整发版说明、协作示例、兼容范围与升级回退](docs/releases/v0.8.0.md) · [上一正式版 0.7.10](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.7.10)
