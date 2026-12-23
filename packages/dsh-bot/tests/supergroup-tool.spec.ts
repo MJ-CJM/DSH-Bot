@@ -3,7 +3,8 @@ import { expect, test } from 'vitest';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
 import { bindings } from '../src/host/data-flow/agent-binding.js';
-import { registerSupergroupTool } from '../src/host/supergroup/tool.js';
+import { describeRegistrations } from '../src/host/data-flow/tool-definition.js';
+import { ownsSupergroupTool, registerSupergroupTool } from '../src/host/supergroup/tool.js';
 
 function fixture() {
   const listeners = new Map<string, Set<() => void>>(), tools = new Map<string, ToolDefinition>(), prompts = new Map<string, unknown>(), contexts = new Map<string, unknown>();
@@ -26,6 +27,26 @@ function fixture() {
     exec: (override: object = {}) => ({ agent, name: 'bot_supergroup', arguments: { action: 'start', memberIds: ['alpha', 'beta'] }, signal: new AbortController().signal, ...override }) as unknown as ToolRunContext,
     close: () => cleanup?.(), listeners };
 }
+
+test('a native root reads only its scoped registrations, and dispatch rechecks the live tool', () => {
+  const f = fixture();
+  f.activate(); f.emit();
+  const name = 'bot_supergroup', tool = required(f.tools.get(name));
+  const owns = () => ownsSupergroupTool(f.agent, name);
+  const replacement = { ...tool };
+  const live = f.agent.ctx.tools;
+  const get = live.get;
+  try {
+    live.get = () => { throw new Error('recursive root lookup'); };
+    expect(describeRegistrations(f.agent, [tool], owns)).toBe(true);
+    expect(describeRegistrations(f.agent, [], owns)).toBe(false);
+    expect(describeRegistrations(f.agent, [replacement], owns)).toBe(false);
+  } finally { live.get = get; }
+  expect(owns()).toBe(true);
+  f.tools.set(name, replacement);
+  expect(owns()).toBe(false);
+  f.close();
+});
 
 test('late service and volatile changes register/remove the exact tool and scope prompt without a new Bot session', () => {
   const f = fixture();

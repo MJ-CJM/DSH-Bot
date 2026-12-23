@@ -114,10 +114,10 @@ export class MemoryAdmission {
   }
   get restrictsHistory(): boolean { return !!this.kernel?.contextsRecovered && !this.kernel.blocked; }
   private recoveredTool(agent: Agent, name: string) {
-    return this.agents.get(agent.session.id) === agent &&
+    return this.restrictsHistory && this.agents.get(agent.session.id) === agent &&
       (ownsSupergroupTool(agent, name) || isOwnedGroupTool(agent, name) ||
        hasAssignmentFileTool(agent, name) || ownsHarmonyTool(agent, name) ||
-       name === 'bot_message' && ownsWorkerCapability(agent, name)) && this.restrictsHistory;
+       name === 'bot_message' && ownsWorkerCapability(agent, name));
   }
   assertToolAllowed(exec: { agent?: Agent; callId: string; name: string } & Partial<Omit<ToolExecution, 'callId'>>): void {
     if (this.stopped || !this.ready) throw new Error('Memory admission stopped');
@@ -288,6 +288,15 @@ export class MemoryAdmission {
       this.agents.get(agent.session.id) === agent && !!boundMemoryOwner(this.ctx, agent, kernel, this.presetPrefix) &&
       this.offersToolDuringCleanup(agent, 'subagent');
   }
+  /** The cleanup barrier is global. Only describe a queued main as blocked
+   * when that session itself lacks a valid independent history. This hint
+   * never supplies a proof to the native step or tool guards. */
+  hasBlockedInput(sessionId: string): boolean {
+    const agent = this.agents.get(sessionId);
+    if (!agent || !this.kernel?.blocked ||
+        ![...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(m => m.source.kind === 'user')) return false;
+    try { return this.isStoppedChat(agent); } catch { return true; }
+  }
   isStoppedChat(agent: Agent): boolean {
     return !!this.kernel?.blocked && !this.memoryFilterDuringCleanup(agent);
   }
@@ -354,6 +363,19 @@ export class MemoryAdmission {
       const inbox = preserveInbox(agent, () => {
         try { admission.assertChatAllowed(agent); return false; } catch { return true; }
       });
+      // Refresh only when a human input remains queued at idle, or that
+      // queue drains. Restored inboxes may already have entries at attachment.
+      let queued = false;
+      const refreshQueue = () => {
+        const pending = !!admission.kernel?.blocked && !agent.session.header.parentSession &&
+          [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(m => m.source.kind === 'user');
+        if (pending === queued) return;
+        queued = pending;
+        admission.ctx.get('dshBots')?.invalidate?.();
+      };
+      refreshQueue();
+      const offIdle = agent.ctx.on('agent/status', ({ status }) => { if (status === 'idle') refreshQueue(); });
+      const offDiscard = agent.ctx.on('agent/inbox/discarded', refreshQueue);
       const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
         if (payload.agent === agent && admission.kernel?.settlingStop) await admission.kernel.settlingStop;
         if (payload.agent === agent && admission.kernel) {
@@ -451,7 +473,7 @@ export class MemoryAdmission {
         return next();
       }, { prepend: true });
       return () => {
-        offStep(); offStream(); offTools(); offPrepare(); inbox.dispose();
+        offStep(); offStream(); offTools(); offPrepare(); offIdle(); offDiscard(); inbox.dispose();
         if (admission.agents.get(id) === agent) {
           admission.agents.delete(id);
           admission.seen.delete(id);
