@@ -1,3 +1,4 @@
+import { registeredTool } from '../data-flow/tool-definition.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import en from '../../../locale/en.json' with { type: 'json' };
@@ -10,7 +11,7 @@ export const SUPERGROUP_TOOL = 'bot_supergroup';
 const ownedSupergroupTools = new WeakMap<Agent, ToolDefinition>();
 export function ownsSupergroupTool(agent: Agent, name: string): boolean {
   const definition = ownedSupergroupTools.get(agent);
-  return name === SUPERGROUP_TOOL && !!definition && agent.ctx.tools.get(name, agent) === definition;
+  return name === SUPERGROUP_TOOL && !!definition && registeredTool(agent, name) === definition;
 }
 /** Agent-owned watcher survives late Host service activation and volatile mode updates. */
 export function registerSupergroupTool(agent: Agent) {

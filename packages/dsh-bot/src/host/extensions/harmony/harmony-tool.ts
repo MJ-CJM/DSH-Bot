@@ -1,3 +1,4 @@
+import { registeredTool } from '../../data-flow/tool-definition.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
@@ -13,7 +14,7 @@ const request = z.strictObject({ action: z.enum(['build', 'verify']) });
 export function ownsHarmonyTool(agent: Agent, name: string) {
   const grant = registered.get(agent);
   return name === HARMONY_TOOL && !!grant?.active() && hasAssignmentFileTool(agent, 'write') &&
-    agent.ctx.tools.get(name, agent) === grant.definition;
+    registeredTool(agent, name) === grant.definition;
 }
 
 export function registerHarmonyTool(agent: Agent, work: HarmonyWork,

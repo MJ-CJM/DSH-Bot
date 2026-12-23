@@ -87,10 +87,10 @@ describe('workspace calls during or after an unrelated private memory stop', () 
       expect(visible()).toEqual(['bot_delegate']);
     } finally { await v.close(); }
   });
-  it('accepts a completed native directory listing before an unrelated stop and keeps unsupported tool results blocked', async () => {
+  it('accepts the exact legacy send rejection and directory listing but rejects unverified history', async () => {
     const v = await v2Fixture();
     try {
-      const transcript = (name: string, args: object, text: string) => {
+      const transcript = (name: string, args: object, text: string, isError = false) => {
         const f = main(), turn = 1, step = 1, callId = ToolCallId('historical');
         const block = { type: 'tool-call' as const, id: callId, name, arguments: JSON.stringify(args) };
         f.session.append('step/start', { turn, step });
@@ -98,10 +98,26 @@ describe('workspace calls during or after an unrelated private memory stop', () 
           source: { provider: 'mock', model: 'mock' }, content: [block],
         }) }, { surfaceOp: 'append' });
         const call = f.session.append('tool/call', { turn, step, name, callId, arguments: block.arguments });
-        const message = createToolResultMessage({ callId, isError: false, content: [{ type: 'text', text }] });
+        const message = createToolResultMessage({ callId, isError, content: [{ type: 'text', text }] });
         f.session.append('tool/result', { turn, step, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
         return independentSurface(f.ctx, f.agent, owner, [], false, v.kernel);
       };
+      // v0.7.10 recorded this exact Zod error for a send with a stray title.
+      const args = { action: 'send', to: 'plugin', mode: 'ask', content: 'hello', title: 'extra' };
+      const keys = ['mode', 'content', 'title'];
+      const unknown = { code: 'unrecognized_keys', keys, path: [], message: 'Unrecognized keys: "mode", "content", "title"' };
+      const expected = (v: string) => ({ code: 'invalid_value', values: [v], path: ['action'], message: `Invalid input: expected "${v}"` });
+      const error = `Error: ${JSON.stringify([{ code: 'invalid_union', errors: [
+        [{ code: 'unrecognized_keys', keys: ['title'], path: [], message: 'Unrecognized key: "title"' }],
+        [expected('result'), unknown],
+        [expected('query'), { code: 'invalid_value', values: ['capabilities', 'progress', 'previous-result'],
+          path: ['topic'], message: 'Invalid option: expected one of "capabilities"|"progress"|"previous-result"' }, unknown],
+      ], path: [], message: 'Invalid input' }], null, 2)}`;
+      expect(transcript('bot_message', args, error, true)).toBe(true);
+      expect(transcript('bot_message', args, error)).toBe(false);
+      expect(transcript('bot_message', { ...args, extra: 1 }, error, true)).toBe(false);
+      expect(transcript('bot_message', args, `${error} extra`, true)).toBe(false);
+      expect(transcript('bot_delegate', args, error, true)).toBe(false);
       const listed = 'Found 0 Bot(s).\n{"action":"list","bots":[]}';
       expect(transcript('bot_manage', { action: 'list' }, listed)).toBe(true);
       expect(transcript('bot_manage', { action: 'get', id: 'alpha' }, listed)).toBe(false);
@@ -349,8 +365,15 @@ describe('workspace calls during or after an unrelated private memory stop', () 
       expect(f.text()).not.toContain('ALPHA_OTHER_SESSION');
       expect(f.text()).not.toContain('BETA_PRIVATE_TARGET');
       expect(admission.isStoppedChat(f.agent)).toBe(false);
+      const pending = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'hello?' }] });
+      Object.assign(f.agent.inbox, { nextTurn: [pending] });
+      expect(admission.hasBlockedInput(f.id)).toBe(false);
       admission.observed(f.id, [version.versionId]);
       expect(admission.isStoppedChat(f.agent)).toBe(true);
+      expect(admission.hasBlockedInput(f.id)).toBe(true);
+      expect(admission.hasBlockedInput('other-main')).toBe(false);
+      Object.assign(f.agent.inbox, { nextTurn: [] });
+      expect(admission.hasBlockedInput(f.id)).toBe(false);
       expect(f.text()).toBe('');
       off(); await admission.close();
       const newAdmission = new MemoryAdmission(f.ctx); newAdmission.start(v.kernel); newAdmission.protect(f.agent);

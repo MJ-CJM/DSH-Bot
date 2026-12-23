@@ -74,10 +74,11 @@ export abstract class RegistryPresets extends RegistryLifecycle {
       : undefined;
     return bots.map((bot): BotStatus => {
       const presetId = `${this.config.presetIdPrefix}${bot.id}`;
+      const mainId = memoryBlock && this.mainSessions?.boundSessionId?.(bot.id, bot.createdAt);
       const identity = {
         id: bot.id,
         presetId,
-        ...(memoryBlock ? { memoryBlock } : {}),
+        ...(mainId && this.memoryAdmission.hasBlockedInput(mainId) ? { memoryBlock } : {}),
         ...(avatarWarnings.has(bot.id) ? { warnings: ['avatar/invalid' as const] } : {}),
       };
       const row = roster.get(presetId);
