@@ -574,6 +574,7 @@ export function apply(ctx: Context, config: Config): void {
               ),
             );
           }
+          if (admission) releases.push(admission.registerToolReplay(agent));
           return cleanup;
         } catch (error) {
           cleanup();

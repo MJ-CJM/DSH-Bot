@@ -19,6 +19,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm';
+import { ToolReplay } from '../messaging/tool-replay.js';
 import { observeReport } from './timeline-health.js';
 import { TimelineRequests, timelineRequest } from './timeline-request.js';
 import { matchesNativeAuxiliary } from './native-auxiliary.js';
@@ -89,6 +90,8 @@ export class MemoryAdmission {
   private startupFailed = false;
   private readonly agents = new Map<string, Agent>();
   private readonly timeline = new TimelineRequests();
+  private readonly replay = new ToolReplay();
+  registerToolReplay(agent: Agent) { return this.replay.register(agent); }
   private readonly archivedChildren = new WeakSet<Agent>();
   private readonly releaseGuards = new WeakMap<Agent, () => Promise<void>>();
   // A stop can commit while the native provider is streaming an ordinary step.
@@ -526,6 +529,7 @@ export class MemoryAdmission {
   }
   private async *stream(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>,
     capturedEpoch: number | undefined): AsyncIterable<StreamChunk> {
+    if (this.replay.resume(options)) { yield* next(); return; }
     const owner = options.sessionId && this.agents.get(options.sessionId);
     if (owner && timelineRequest(options)) {
       let admitted = false;
@@ -607,7 +611,14 @@ export class MemoryAdmission {
       if (epoch !== kernel.epoch) throw new Error('Stale memory request epoch');
       this.assertSurface(agent, options, true);
       if (kernel.snapshot.forgotten.size) this.timeline.admitted(agent, options, epoch, contextSeq);
-      yield* next();
+      yield* this.replay.admitted(options, agent, () => {
+        options.signal?.throwIfAborted();
+        if (!this.leases.has(id) || kernel !== this.kernel || epoch !== kernel.epoch)
+          throw new Error('Stale memory request epoch');
+        this.assertChatAllowed(agent); this.assertDerivedSources(agent.session.id);
+        // Auxiliary records were consumed once, on the original request.
+        if (options.purpose === undefined) this.assertSurface(agent, options);
+      }, next);
     } catch (error) { this.denied++; throw error; }
     finally { this.leases.delete(id); finish(); }
   }
