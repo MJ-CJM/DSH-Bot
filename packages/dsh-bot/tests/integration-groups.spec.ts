@@ -2717,10 +2717,14 @@ it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervi
         return;
       }
       const start = need(s.start.getMockImplementation());
+      let notifyHeld!: () => void;
+      const held = new Promise<void>(resolve => { notifyHeld = resolve; });
       s.start.mockImplementation(async request => {
-        if (s.calls.length === 2 && scenario === 'cancel') s.setBehavior('hold');
+        const holdForCancel = s.calls.length === 2 && scenario === 'cancel';
+        if (holdForCancel) s.setBehavior('hold');
         if (s.calls.length === 2 && scenario === 'quota') s.setBehavior('quota-empty');
         const activation = await start(request);
+        if (holdForCancel) notifyHeld();
         if (s.calls.length === 3 && ['allow','reject','approved-blocker','expired'].includes(scenario)) {
           await flow.flow.inherit(need(request.childId),{readers:[beta],originTrust:'candidate',sourceVersions:[],grants:[],restrictions:['no-egress']});
         }
@@ -2730,7 +2734,9 @@ it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervi
       });
       const t = await s.groups.sendOwner(key,input);
       if (scenario === 'cancel') {
-        await vi.waitFor(()=>expect(s.calls).toHaveLength(3));
+        // Earlier deliveries persist receipts. Wait for the held activation, not a fixed disk latency.
+        await Promise.race([held, s.groups.waitForTurn(t.id)]);
+        expect(s.calls).toHaveLength(3);
         await s.groups.cancel(key,t.id,need(s.domain.table('turns').get(t.id)).revision);
       }
       await s.groups.waitForTurn(t.id);
