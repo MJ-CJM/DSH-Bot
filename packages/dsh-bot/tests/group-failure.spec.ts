@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { Session, type SessionId } from '@deepseek-ai/dsh-session';
+import { createToolResultMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { groupFailureCode, groupFailureText } from '../src/client/group-failure.js';
+import { groupFailureCode, groupFailureText, groupStopText } from '../src/client/group-failure.js';
 import { memberRunFailure } from '../src/host/groups/failure.js';
 import { GROUP_FAILURE_MESSAGE_MAX, groupFailureSchema } from '../src/shared/groups.js';
 import en from '../locale/en.json';
@@ -17,6 +18,40 @@ const fail = (agent: ReturnType<typeof child>, turn: number, error: { message: s
 };
 
 describe('member run failure', () => {
+  it('attributes only an exact memory hook cancellation to this member attempt', () => {
+    const agent = child();
+    agent.session.append('turn/start', { turn: 1 });
+    agent.session.append('turn/end', { turn: 1, reason: { kind: 'aborted', reason: { kind: 'hook', reason: 'Memory admission blocked' } } });
+    const failure = memberRunFailure(agent, 0, 'aborted');
+    expect(failure?.code).toBe('DSH_BOT_MEMORY_ADMISSION');
+    const t = ((key: keyof typeof zh.ui) => zh.ui[key]) as PropsLocale<'dsh-bot'>['t'];
+    expect(groupStopText('aborted', failure, t)).toBe(zh.ui['groups.failure.memoryAdmission']);
+    expect(memberRunFailure(agent, 0, 'refusal')).toBeUndefined();
+    agent.session.append('turn/start', { turn: 2 });
+    expect(memberRunFailure(agent, 0, 'aborted')).toBeUndefined();
+    agent.session.append('turn/end', { turn: 2, reason: { kind: 'aborted', reason: { kind: 'user' } } });
+    expect(memberRunFailure(agent, 0, 'aborted')).toBeUndefined();
+  });
+  it('reports the last workspace guard failure without copying unrelated tool output', () => {
+    const agent = child();
+    const blocked = (turn: number, message: string, isError: boolean) => {
+      agent.session.append('turn/start', { turn });
+      const callId = ToolCallId(`read-${turn}`);
+      const call = agent.session.append('tool/call', { turn, step: 1, name: 'read', callId, arguments: '{}' });
+      agent.session.append('tool/result', { turn, step: 1, message: createToolResultMessage({ callId, isError,
+        content: [{ type: 'text', text: message }] }) }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+      agent.session.append('step/end', { turn, step: 1 });
+      agent.session.append('turn/end', { turn, reason: { kind: 'blocked' } });
+      return memberRunFailure(agent, 0, 'refusal');
+    };
+    const text = 'Error: Memory cleanup pending; tool access blocked';
+    const failure = blocked(1, text, true);
+    expect(failure?.code).toBe('DSH_BOT_MEMORY_TOOL_BLOCKED');
+    const t = ((key: keyof typeof en.ui) => en.ui[key]) as PropsLocale<'dsh-bot'>['t'];
+    expect(groupStopText('refusal', failure, t)).toBe(en.ui['groups.failure.memoryToolBlocked']);
+    expect(blocked(2, text, false)).toBeUndefined();
+    expect(blocked(3, `${text} SECRET`, true)).toBeUndefined();
+  });
   it('reads the native LlmFailure facts from the child turn/end', () => {
     const agent = child(), startedAt = Date.now();
     fail(agent, 1, { message: 'Insufficient Balance (request_id: r-1)', code: 'QUOTA', status: 402 });

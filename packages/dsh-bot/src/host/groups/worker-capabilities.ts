@@ -43,6 +43,27 @@ export function ownsWorkerCapability(agent: Agent, name: string): boolean {
   return definition !== undefined && definitions.get(agent)?.has(definition) === true;
 }
 
+// rc.5 resolves Web readiness per route after the worker mask is installed.
+// restrict() accepts a registered inherited candidate before it is visible
+// to this Agent. Leave readiness, other masks and pinned identity checks intact.
+function workerMask(agent: Agent, mode: GroupWorkerMode | undefined) {
+  if (!executionWorkerMode(mode)) return agent.ctx.tools.restrict({ allow: [] });
+  const visible = NATIVE_TOOL_NAMES.filter(name => name !== 'send_message' && registeredTool(agent, name) !== undefined);
+  const deferred = (['web_search', 'web_fetch'] as const).filter(name => !visible.includes(name));
+  // Some presets register only one or neither. Try successively narrower
+  // masks; a failure to apply even the original restriction must propagate.
+  if (mode === 'member' || mode === 'guest') {
+    const candidates = deferred.length > 1 ? [deferred, ...deferred.map(name => [name])] : deferred.map(name => [name]);
+    for (const names of candidates) {
+      try { return agent.ctx.tools.restrict({ allow: [...visible, ...names] }); }
+      catch (error) {
+        if (!(error instanceof Error) || !/^tools\.restrict\(\) names unknown (?:global|inherited) tool/u.test(error.message)) throw error;
+      }
+    }
+  }
+  return agent.ctx.tools.restrict({ allow: visible });
+}
+
 /** The agent owns the guard through unload and loss of the worker reservation. */
 export function protectWorkerCapabilities(agent: Agent, currentMode: () => GroupWorkerMode | undefined, initialMode = currentMode(),
   executionPermitted: (name: string) => boolean = () => true,
@@ -56,8 +77,7 @@ export function protectWorkerCapabilities(agent: Agent, currentMode: () => Group
     return executionWorkerMode(mode) && executionPermitted(name) && externalCapabilities.get(agent)?.(name) === true;
   };
   agent.ctx.effect(() => {
-    const mask = agent.ctx.tools.restrict({ allow: executionWorkerMode(initialMode)
-      ? NATIVE_TOOL_NAMES.filter(name => name !== 'send_message' && registeredTool(agent, name) !== undefined) : [] });
+    const mask = workerMask(agent, initialMode);
     // rc.2 has selectable PTC presentation. rc.5 moved presentation off ToolRuntime.
     // Dispatch and nested-call isolation are enforced independently on both hosts.
     const presentation = agent.ctx.tools.presentAs?.('native');

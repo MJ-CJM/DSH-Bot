@@ -1,3 +1,4 @@
+import { promptGroupFollowup } from './worker-tool.js';
 import { engines } from './engines.js';
 import { discussionInstructions, discussionOrder } from './discussion.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
@@ -15,6 +16,7 @@ import { groupSendSchema, groupUploadedAttachment, ownerFollowUpBindingSchema, s
 import { OperationError, digest, need, parse, redactedErrorMetadata } from '../common/operations.js';
 import { memoryOnlyIntent } from '../../shared/group-memory-intent.js';
 import { hasExplicitBotAddress, isAddressedQuestion, isGroupDelegation, matchGroupAddress, relayNeedsTopic } from '../../shared/addressed-bot.js';
+import { jointRecipient } from '../../shared/group-joint-request.js';
 import { resolveGroupMentions } from '../../shared/group-mentions.js';
 import { sameBot } from '../../shared/identity.js';
 import { guestDeliveryKey, guestPrompt } from './guest-question.js';
@@ -280,6 +282,19 @@ export class GroupTurns {
         await this.state.validateMembers(memberRows.filter(m => discussion.memberIds.includes(m.id)).map(m => m.bot));
         if ((await this.state.bot(need(g.leader))).tools.deny.includes('group_message')) throw new OperationError('approval-denied');
       }
+      // Resolve a joint request once from the owner's original text, never from a
+      // model response, quoted history, file, or a previously published result.
+      const coordinator = mentionHandoff && !input.replyTo && mentions?.memberIds.length === 1 && !codex.size
+        ? roster.find(row => row.member.id === selected[0]?.id) : undefined;
+      const partnerId = coordinator && jointRecipient(input.text, coordinator.member.id,
+        roster.map(({ member, bot }) => ({ id: member.id, name: bot.name })));
+      const partner = partnerId ? need(roster.find(row => row.member.id === partnerId)) : undefined;
+      if (coordinator && partner) {
+        if (coordinator.bot.tools.deny.includes('group_message') || isolated(this.state.registry.config, coordinator.bot.id))
+          throw new OperationError('approval-denied');
+        if (this.state.registry.config.groupMaxContinuations < 2) throw new OperationError('invalid');
+        await this.state.validateMembers([partner.member.bot]);
+      }
       const provider = this.state.ctx.subagents.getProvider('spawn');
       if (proactive) await proactive.check();
       else if (!owner && selected.length && (
@@ -397,7 +412,8 @@ export class GroupTurns {
       } else {
         const participantNames = await preflightParticipantNames();
         const preflightQuestion = makePreflightQuestion();
-        for (const m of selected) {
+        if (partner) this.runner.delegatedPermission(turn, g, partner.member);
+        for (const m of partner ? [...selected, partner.member] : selected) {
           const bot = await this.state.bot(m.bot);
           const targetRole = g.memberRoles?.find(row => sameBot(row.bot, m.bot))?.role;
           groupContext(
@@ -412,7 +428,8 @@ export class GroupTurns {
             Boolean(turn.memoryStatusOnly),
             undefined,
             g.playbook,
-            memberPhase(turn, g, codex.has(m.id), bot.tools.deny) ?? (leaderMemberId ? 'lead' : undefined),
+            partner ? (m.id === partner.member.id ? 'joint' : { joint: true, reports: [] }) :
+              memberPhase(this.state, turn, g, m.bot, codex.has(m.id), bot.tools.deny) ?? (leaderMemberId ? 'lead' : undefined),
             discussion && discussionInstructions(discussion, 0, false),
           );
         }
@@ -435,8 +452,13 @@ export class GroupTurns {
       let phase: 'deliveries' | 'dispatch' | 'flush' | 'finalize' | 'schedule' = 'deliveries';
       let inputSeq: number | undefined;
       try {
-        const statuses = await this.state.registry.status();
-        for (const [ordinal, m] of selected.entries()) {
+        // The first @ is the coordinator. Reserve its only call for the
+        // approved report. Enqueue through the normal permission and budget
+        // checks before the scheduler can start any worker or local tool.
+        if (partner) await this.runner.enqueue(turn, partner.member.id, message.id,
+          `group-handoff:${digest([turn.id, message.id, partner.member.id])}`);
+        const statuses = partner ? [] : await this.state.registry.status();
+        for (const [ordinal, m] of (partner ? [] : selected).entries()) {
           const bot = await this.state.bot(m.bot);
           if ((proactive && bot.updatedAt !== proactive.review.botRevisions[ordinal]) ||
             (owner && bot.updatedAt !== owner.binding.botRevision))
@@ -613,10 +635,11 @@ export class GroupTurns {
       const childMessageId = await followupInput(this.state, g, root.agent, d.bot, childId,
         input.text, `followup:${input.operationId}`, admissionSignal, () => {
           assertInputOpen();
-          return this.state.ctx.subagents.prompt({
-          requestId: input.operationId as SubagentPromptRequestId, parentSessionId: root.agent.session.id,
-          childSessionId: SessionId(childId), mode: 'continuable', delivery: 'steer', content: blocks(input.text),
-        }, admissionSignal);
+          const content = blocks(input.text);
+          return promptGroupFollowup(worker, input.operationId, content, () => this.state.ctx.subagents.prompt({
+            requestId: input.operationId as SubagentPromptRequestId, parentSessionId: root.agent.session.id,
+            childSessionId: SessionId(childId), mode: 'continuable', delivery: 'steer', content,
+          }, admissionSignal));
         }, [message.id]);
       phase = 'finalize';
       const current = need(this.state.table('turns').get(t.id));

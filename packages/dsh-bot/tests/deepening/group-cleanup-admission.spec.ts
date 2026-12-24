@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { createUserMessage, createAssistantMessage, createToolResultMessage, ToolCallId, type UserMessage } from '@deepseek-ai/dsh-llm';
-import { Session, SessionId } from '@deepseek-ai/dsh-session';
+import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session';
 import { scopeTarget } from '@deepseek-ai/dsh-scope';
 import { defineTool } from '@deepseek-ai/dsh-tools';
 import { need, Serial } from '../../src/host/common/operations.js';
@@ -14,7 +14,7 @@ import { groupChild, groupInput, groupResult } from '../../src/host/groups/data-
 import { beginMemberStep, cleanMember, cleanMemberTool } from '../../src/host/groups/cleanup-admission.js';
 import type { GroupState } from '../../src/host/groups/state.js';
 import type { GroupTurnRunner } from '../../src/host/groups/turn-runner.js';
-import { installWorkerTools, workerReservations, type WorkerBinding } from '../../src/host/groups/worker-tool.js';
+import { installWorkerTools, isAdmittedGroupInput, promptGroupFollowup, workerReservations, type WorkerBinding } from '../../src/host/groups/worker-tool.js';
 import { assertWorkerExecution } from '../../src/host/groups/worker-capabilities.js';
 import { GROUP_ROOT_PRESET, type GroupDelivery, type GroupRecord } from '../../src/shared/groups.js';
 import { withIntegrations } from '../integration-support.js';
@@ -114,6 +114,8 @@ it('checks live child calls, then keeps the workspace usable and closes public c
     const local = vi.fn(async () => 'local');
     f.ctx.tools.register(defineTool({ name: 'bash', description: 'workspace fixture', parameters: {},
       output: { schema: { type: 'string' }, render: () => [] }, execute: local }));
+    f.ctx.tools.register(defineTool({ name: 'read', description: 'workspace fixture', parameters: { file_path: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: () => [] }, execute: local }));
     child.value.session = Session.create(agent.id, undefined, { version: 4, id: agent.id, createdAt: 4, origin: 'subagent',
       isSeeded: false, parentSession: SessionId(g.rootSessionId), agentPreset: binding.presetId });
     const parent = f.createAgent(g.rootSessionId);
@@ -158,27 +160,84 @@ it('checks live child calls, then keeps the workspace usable and closes public c
         content: [{ type: 'text', text: 'fixture' }] }) }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
       expect((await step([], 2)).kind).toBe('enter');
       const run = ToolCallId('pwd');
+      const args = { file_path: '/workspace/docs/方案.md' };
+      const read = { type: 'tool-call' as const, id: ToolCallId('doc'), name: 'read', arguments: JSON.stringify(args) };
       agent.session.append('step/start', { turn: 1, step: 2 });
       agent.session.append('assistant/message', { turn: 1, step: 2, stream: [], message: createAssistantMessage({
-        source: { provider: 'mock', model: 'mock' }, content: [{ type: 'tool-call', id: run, name: 'bash', arguments: '{}' }],
+        source: { provider: 'mock', model: 'mock' }, content: [{ type: 'tool-call', id: run, name: 'bash', arguments: '{}' }, read],
       }) }, { surfaceOp: 'append' });
       const command = agent.session.append('tool/call', { turn: 1, step: 2, name: 'bash', callId: run, arguments: '{}' });
       expect((await f.ctx.tools.execute({ agent, name: 'bash', arguments: {}, callId: run, signal })).isError).toBe(false);
       expect(local).toHaveBeenCalledOnce();
+      // A native shell call exceeded the foreground timeout. Its later notice
+      // belongs to this private worker, not the group or any sibling session.
+      const job = { owner: agent.session.id, kind: 'bash', label: 'pwd', startedAt: Date.now(),
+        jobId: 'bash-1' as SessionEvent<'job/registered'>['data']['jobId'], toolCall: { callId: run, rootCallId: run } };
+      agent.session.append('job/registered', job);
       agent.session.append('tool/result', { turn: 1, step: 2, message: createToolResultMessage({ callId: run, isError: false,
-        content: [{ type: 'text', text: 'local' }] }) }, { surfaceOp: 'append', sourceEventSeqs: [command.seq] });
-      expect((await step([], 3)).kind).toBe('enter');
+        content: [{ type: 'text', text: '[still running after 120000ms; moved to background job bash-1]' }] }) },
+        { surfaceOp: 'append', sourceEventSeqs: [command.seq] });
+      const readCall = agent.session.append('tool/call', { turn: 1, step: 2, name: read.name, callId: read.id, arguments: read.arguments });
+      expect((await f.ctx.tools.execute({ agent, name: read.name, arguments: args, callId: read.id, signal })).isError).toBe(false);
+      expect(local).toHaveBeenCalledTimes(2);
+      agent.session.append('tool/result', { turn: 1, step: 2, message: createToolResultMessage({ callId: read.id, isError: false,
+        content: [{ type: 'text', text: 'local' }] }) }, { surfaceOp: 'append', sourceEventSeqs: [readCall.seq] });
+      agent.session.append('job/settled', { ...job, finishedAt: Date.now(), cause: 'producer', status: 'completed', producerReported: true });
+      const notice = createUserMessage({ source: { kind: 'tool-jobs', form: 'notice', summary: 'bash pwd [status: completed]' } as unknown as UserMessage['source'],
+        content: [{ type: 'text', text: 'background job bash-1 (bash: pwd) finished [status: completed]. Output:\nlocal' }] });
+      agent.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, inserted: [notice] });
+      agent.session.append('agent/inbox/spliced', { target: 'next-step', start: 0, removedCount: 1, inserted: [] });
+      expect(isAdmittedGroupInput(agent, { ...notice, content: [{ type: 'text', text: 'substituted' }] })).toBe(false);
+      expect((await step([notice], 3)).kind).toBe('enter');
       expect(x.flow.label(agent.id).readers).toEqual([alpha]);
       expect(admission.offersToolDuringCleanup(agent, 'bash')).toBe(true);
       expect(admission.offersToolDuringCleanup(agent, 'web_search')).toBe(false);
       expect(admission.offersToolDuringCleanup(agent, 'group_message')).toBe(false);
       expect(() => assertWorkerExecution(agent, 'web_search')).toThrow();
-      expect((await step([input('substituted')], 3)).kind).toBe('reject');
+      agent.session.append('step/start', { turn: 1, step: 3 });
+      agent.session.append('user/message', notice, { surfaceOp: 'append' });
+      const again = { ...read, id: ToolCallId('continued') };
+      agent.session.append('assistant/message', { turn: 1, step: 3, stream: [], message: createAssistantMessage({
+        source: { provider: 'mock', model: 'mock' }, content: [again],
+      }) }, { surfaceOp: 'append' });
+      const follow = agent.session.append('tool/call', { turn: 1, step: 3, name: again.name, callId: again.id, arguments: again.arguments });
+      expect((await f.ctx.tools.execute({ agent, name: again.name, arguments: args, callId: again.id, signal })).isError).toBe(false);
+      const continued = { turn: 1, step: 3, message: createToolResultMessage({ callId: again.id, isError: false, content: [{ type: 'text', text: 'continued' }] }) };
+      agent.session.append('tool/result', continued, { surfaceOp: 'append', sourceEventSeqs: [follow.seq] });
+      expect((await step([], 4)).kind).toBe('enter');
+      const supplement = (rpcId: string, text = 'approved note') => createUserMessage({
+        source: { kind: 'user', rpcId }, content: [{ type: 'text', text }],
+      });
+      const note = supplement('send:owner');
+      expect(isAdmittedGroupInput(agent, note)).toBe(false);
+      await promptGroupFollowup(binding, 'send:owner', note.content, async () => {
+        expect(isAdmittedGroupInput(agent, supplement('send:owner', 'changed'))).toBe(false);
+        expect(isAdmittedGroupInput(agent, supplement('send:other'))).toBe(false);
+        expect((await step([note], 4)).kind).toBe('enter');
+        return { messageId: note.id };
+      });
+      expect(isAdmittedGroupInput(agent, note)).toBe(true);
+      expect(isAdmittedGroupInput(agent, supplement('send:owner'))).toBe(false);
+      expect(isAdmittedGroupInput(agent, { ...note, content: input('private').content })).toBe(false);
+      expect(x.flow.label(agent.id).readers).toEqual([alpha]);
+      expect(admission.offersToolDuringCleanup(agent, 'group_message')).toBe(false);
+      const refused = supplement('send:refused');
+      await expect(promptGroupFollowup(binding, 'send:refused', refused.content, async () => {
+        throw new Error('prompt failed');
+      })).rejects.toThrow('prompt failed');
+      expect(isAdmittedGroupInput(agent, refused)).toBe(false);
+      const mismatch = supplement('send:mismatch');
+      await expect(promptGroupFollowup(binding, 'send:mismatch', mismatch.content, async () => {
+        expect(isAdmittedGroupInput(agent, mismatch)).toBe(true);
+        return { messageId: note.id };
+      })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+      expect(isAdmittedGroupInput(agent, mismatch)).toBe(false);
+      expect((await step([input('substituted')], 4)).kind).toBe('reject');
       agent.session.append('user/message', input('unadmitted'), { surfaceOp: 'append' });
-      agent.session.append('tool/result', { turn: 1, step: 2, message: createToolResultMessage({ callId: run, isError: false,
-        content: [{ type: 'text', text: 'local' }] }) }, { surfaceOp: 'append', sourceEventSeqs: [command.seq] });
-      expect((await step([], 3)).kind).toBe('reject');
+      agent.session.append('tool/result', continued, { surfaceOp: 'append', sourceEventSeqs: [follow.seq] });
+      expect((await step([], 4)).kind).toBe('reject');
       workerReservations.delete(agent.id);
+      expect(isAdmittedGroupInput(agent, notice)).toBe(false);
       expect(cleanMember(x.f.kernel, agent, [])).toBeUndefined();
     } finally { bindings.delete(agent); workerReservations.delete(agent.id); child.scope.dispose(); parent.scope.dispose(); }
   } finally { stop(); await x.close(); }

@@ -46,10 +46,25 @@ export function apply(ctx, config) { ctx.effect(() => {
     assert.equal(memory.deliveries.length,6);assert.ok(memory.deliveries.every(d=>d.memoryWriteStatus==='saved'&&d.state==='completed'),JSON.stringify(memory.deliveries));assert.ok(!JSON.stringify(memory.view.messages).includes('PRIVATE_NARRATIVE_MUST_NOT_BE_SHARED'));assert.ok(memory.deliveries.every(d=>!d.outputMessageId&&!d.failure&&!d.exportFlowId));
     for(const bot of bots)assert.ok((await ctx.dshBots.memoryFor(bot.botId).list()).some(m=>m.content==='The owner prefers jasmine tea.'));
     await assert.rejects(groups.continueTurn(memoryKey,memory.turn.id,memory.turn.revision));
-    phase='proactive';const proactiveKey=await make('Proactive exact cleanup',bots.slice(0,2)),before=await groups.view(proactiveKey);
+    assert.ok(calls.filter(c=>c.phase==='memory').every(c=>!c.tools.includes('cua_run_code')));
+    phase='proactive';
+    const reviewCatalogs = new Map();
+    releases.push(ctx.on('agent/created', ({ agent }) => {
+      const tools = agent.ctx.tools;
+      const catalog = typeof tools.schemas === 'function' ? tools.schemas(agent) : tools.getAll(agent);
+      reviewCatalogs.set(agent.id, catalog.map(entry => entry.name));
+    }));
+    const proactiveKey=await make('Proactive exact cleanup',bots.slice(0,2)),before=await groups.view(proactiveKey);
     const records=await ctx.dshBots.list();const t=await groups.startProactiveReview(proactiveKey,{operationId:crypto.randomUUID(),text:'PROACTIVE_NATIVE_INPUT',memberIds:before.members.map(m=>m.id),expectedMembershipRevision:before.group.membershipRevision},{ticketId:'ticket-native',assignmentId:'assignment-native',provider:'group-safety',model:'fixture',botRevisions:before.members.map(m=>records.find(b=>b.id===m.bot.botId).updatedAt)},async()=>{});
-    const end=await wait(async()=>{const v=await groups.view(proactiveKey);return v.turns.some(row=>row.id===t.id&&row.state==='completed')&&v;});
-    const ds=end.deliveries.filter(d=>d.turnId===t.id);assert.ok(ds.every(d=>d.inputFlowId&&d.inputFlowSessionId.startsWith('group-context-')));
+    const end=await wait(async()=>{const v=await groups.view(proactiveKey);return v.turns.some(row=>row.id===t.id&&!['accepted','running'].includes(row.state))&&v;});
+    const ds=end.deliveries.filter(d=>d.turnId===t.id);
+    assert.equal(end.turns.find(row=>row.id===t.id).state, 'completed', JSON.stringify(ds.map(d => ({
+      state:d.state, reasonCode:d.reasonCode, tools:reviewCatalogs.get(d.childSessionId),
+    }))));
+    const reviewCalls = calls.filter(c => c.phase === 'proactive');
+    assert.equal(reviewCalls.length, 2);
+    assert.ok(reviewCalls.every(c => c.tools.length === 0));
+    assert.ok(ds.every(d=>d.inputFlowId&&d.inputFlowSessionId.startsWith('group-context-')));
     const ownedCalls=new Set([t.id,...ds.flatMap(d=>[d.id,`${d.id}:result`])]);
     const ownedCopies=[...ctx.dshBots.memoryKernel.domain.table('flows').entries()].filter(([,row])=>ownedCalls.has(row.envelope?.binding.invocation.split('/').at(-1)));assert.equal(ownedCopies.length,5);
     const nativeBefore=JSON.stringify(end.messages);assert.equal(await groups.purgeProactiveCopies(['assignment-native']),true);assert.equal(JSON.stringify((await groups.view(proactiveKey)).messages),nativeBefore);

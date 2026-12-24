@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { resolve, join } from 'node:path';
 import { readFile, writeFile } from 'node:fs/promises';
 import { webHost } from './deepening/b4-web-host.mjs';
 import { scratch } from './proactive/worker.mjs';
 const [artifact, manifest] = process.argv.slice(2).filter(value => !value.startsWith('--'));
-const runtime = process.argv.includes('--rc2') ? 'rc2' : 'rc3';
+const legacy = process.argv.includes('--rc2');
 assert.ok(artifact);
-process.env.DSH_BOT_DSH_BIN = runtime === 'rc2' ? resolve('.dsh-dev/proactive-bot/host-runtime/node_modules/.bin/dsh')
+process.env.DSH_BOT_DSH_BIN = legacy ? resolve('.dsh-dev/proactive-bot/host-runtime/node_modules/.bin/dsh')
  : '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
+const runtime = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
+assert.match(runtime, /^\d+\.\d+\.\d+(?:[-+][a-z0-9.-]+)?$/i);
 const dir = await scratch(`group-safety-${runtime}`); console.log(dir);
 let host, artifactAudit = manifest ? JSON.parse(await readFile(manifest,'utf8')) : undefined;
 try {

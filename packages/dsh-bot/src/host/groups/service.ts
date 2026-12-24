@@ -69,7 +69,7 @@ export class Groups {
     this.messages = new GroupMessages(this.state, this.roots);
     const runner = new GroupTurnRunner(this.state, this.roots, this.messages);
     this.exportReview = new GroupExportReview(this.state, this.roots, t => this.turns.resumeRelay(t),
-      t => runner.queueLeaderSummary(t, this.state.deliveries(t.id)));
+      t => runner.queueLeaderSummary(t, this.state.deliveries(t.id)), (t, id) => runner.queueReviewedReturns(t, id));
     this.state.offWorkers = installWorkerTools(this.state, runner);
     this.turns = new GroupTurns(this.state, this.roots, this.messages, runner);
     this.recallReader = new GroupRecall(this.state);

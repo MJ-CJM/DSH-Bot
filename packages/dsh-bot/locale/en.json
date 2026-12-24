@@ -1545,6 +1545,8 @@
     "groups.failure.accountSignedOut": "Stopped because you signed out of DeepSeek.",
     "groups.failure.accountSignInRequired": "Sign in to DeepSeek and ensure the request destination supports account authentication.",
     "groups.failure.interrupted": "The DSH process exited before this turn finished (for example, it was killed, crashed, or timed out while shutting down), so the turn was closed when DSH restarted. Unfinished tool calls have unknown outcomes.",
+    "groups.failure.memoryAdmission": "A memory protection check stopped this member. Check the Bot’s memory cleanup status and any actions already taken before retrying.",
+    "groups.failure.memoryToolBlocked": "Pending memory cleanup blocked this member’s last tool call. Check the Bot’s memory cleanup status and any actions already taken before retrying.",
     "groups.stop.error": "The run failed",
     "groups.stop.aborted": "Stopped",
     "groups.stop.maxTokens": "Reached the output length limit",

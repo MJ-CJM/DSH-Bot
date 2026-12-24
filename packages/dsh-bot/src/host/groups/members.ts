@@ -350,8 +350,17 @@ export class GroupMembers {
         updatedAt: at,
         state: 'recovery_needed' as const,
       };
-      if (operation && operationKey) await this.state.table('member_edits').put(operationKey, { group: key, ...operation, status: 'unknown' });
       const nameChanged = next.name !== g.name;
+      // A settings-only edit has no second table to reconcile. Publishing
+      // recovery_needed here would reject otherwise valid in-flight tools.
+      if (!operation && !g.supergroup && !nameChanged && !membershipChanged && existing.length === input.members.length &&
+          input.members.every((bot, index) => existing[index]?.order === index && sameBot(existing[index].bot, bot))) {
+        const ready: GroupRecord = { ...next, state: 'ready' };
+        await this.state.putGroup(ready);
+        for (const turn of this.state.turns(g)) this.state.wakeTurns.get(turn.id)?.();
+        return ready;
+      }
+      if (operation && operationKey) await this.state.table('member_edits').put(operationKey, { group: key, ...operation, status: 'unknown' });
       let phase: 'persist' | 'rename' | 'receipt' = 'persist';
       let readyCommitted = false;
       try {

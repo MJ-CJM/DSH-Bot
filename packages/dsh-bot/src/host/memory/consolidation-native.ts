@@ -1,3 +1,4 @@
+import { restrictLocalPrograms } from '../common/restricted-tools.js';
 import { visibleTools } from '../common/visible-tools.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { SessionId } from '@deepseek-ai/dsh-session';
@@ -43,6 +44,7 @@ export function nativeConsolidation(ctx: Context, registry: DshBotRegistry): Gen
     const { agent } = handle;
     try {
       check();
+      await restrictLocalPrograms(agent);
       if (visibleTools(agent).length) throw new Error('Consolidation tool restriction failed');
       registry.memoryAdmission.protect(agent);
       await registry.memoryAdmission.recordRead(agent.id, run.sourceIds);

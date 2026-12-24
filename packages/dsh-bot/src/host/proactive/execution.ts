@@ -1,3 +1,4 @@
+import { restrictLocalPrograms } from '../common/restricted-tools.js';
 import { visibleTools } from '../common/visible-tools.js';
 import { registerMethodSkill, loadMethodSkill } from "./method-skill.js";
 import type { MethodLoadEvidence } from "../../shared/proactive/method-evaluation.js";
@@ -512,6 +513,7 @@ export class DirectExecution {
 				restrictions: ["no-egress"],
 				grants: [],
 			});
+			await restrictLocalPrograms(agent);
 			if (visibleTools(agent, this.ctx.tools).length !== 0)
 				throw new Error("Tool restriction failed");
 			const source = {

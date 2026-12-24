@@ -1,7 +1,7 @@
 import type { StepSpec } from '../../shared/task-plan.js';
 import { discussionComplete } from '../../shared/discussion-progress.js';
 import { checkLaunch, addSteps, advancePlan, commitSteps, planContext, refreshPlan, reservedSteps, scopedProgress, stepHash, validateSteps } from './task-plan.js';
-import { canCoordinate, live, needsAttention, nextReview, remaining, supervised } from './supervision.js';
+import { canCoordinate, jointIncomplete, live, needsAttention, nextReview, remaining, supervised } from './supervision.js';
 import { guestActivity } from './guest-activity.js';
 import { markRelay, readRelayAnswer, assertRelayMember } from './relay-answer.js';
 import { bindRelayPrompt } from './cleanup-admission.js';
@@ -259,7 +259,7 @@ export class ConcurrentGroups {
             const plan=this.state.taskRecords && supervised(this.state,t) ? await refreshPlan(this.state,t) : undefined;
             const held=plan && [...plan.latest.values()].some(s=>s.turnId===id && s.state!=='submitted');
             const missingVerdict = t.discussion && !discussionComplete(t, rows);
-            const state = outcome==='idle' && (missingVerdict || held || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
+            const state = outcome==='idle' && (missingVerdict || held || jointIncomplete(t, rows) || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
             await this.state.putTurn({ ...t, state }); return true;
           });
           if (settled) break;
@@ -363,7 +363,11 @@ export class ConcurrentGroups {
       if (timeout) timer = setTimeout(() => controller.abort('configured-timeout'), timeout);
       const g = prepared.group;
       if(prepared.d.codex)return await this.runner.runEngine(t,prepared,controller.signal);
-      const prior = t.guestQuestion || t.leaderMemberId || d0.id.startsWith('group-summary:') ? undefined : this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && !d.codex && d.childSessionId && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
+      // A late owner review can restart a drained turn. Its old worker no
+      // longer owns a reservation. Use a fresh, verified projection instead.
+      const prior = t.guestQuestion || t.leaderMemberId || d0.id.startsWith('group-summary:') ? undefined :
+        this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && !d.codex && d.childSessionId &&
+          this.state.workers.has(d.childSessionId) && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
       if (!prior && !await this.runner.checkDefaultModel(prepared, controller.signal)) return;
       const flow = outlets(this.state.registry);
       const input = t.guestQuestion && d0.ordinal === 0 ? await guestQuestionInput(this.state, g, prepared.root.agent, t, d0, prepared.context.text, controller.signal)

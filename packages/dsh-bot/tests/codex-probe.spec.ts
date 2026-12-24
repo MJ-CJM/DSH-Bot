@@ -122,9 +122,18 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     await older.discover(makeContext('0.3.0-rc.3'), { ...config, codexModel: 'different-model' }, true);
     expect(older.get('local')?.generation).not.toBe(previous);
 
+    const next = new CodexRuntimeResolver();
+    await next.discover(makeContext('0.3.0-rc.5'), config);
+    expect(next.get('local')?.version).toBe('0.172.0');
+    expect(next.get('local')?.previousHostFingerprint).toBe(resolver.get('local')?.generation);
+    expect(next.get('local')?.generation).not.toBe(resolver.get('local')?.generation);
+    expect(next.get('local')?.previousHostFingerprint).not.toBe(previous);
+    expect(next.get('bundled')).toBeUndefined();
+
     // Mutating/replacing the symlink after discovery invalidates the runtime and marks it changed/unsupported.
     await unlink(link);
     await symlink(decoy.file, link);
+    expect(next.get('local')).toBeUndefined();
     expect(resolver.get('local')).toBeUndefined();
     expect(resolver.view()).toMatchObject({ runtimes: [], engineIssue: 'changed' });
 
@@ -163,7 +172,7 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     const good = await makeExecutable('codex-unreviewed-host', '#!/bin/sh\necho ok\n', 0o755);
     const verifySpy = vi.spyOn(programs, 'verifyProgram');
     const providers = new DispatchProviders(() => undefined);
-    const ctx = makeContext('0.3.0-rc.5', async () => good.file);
+    const ctx = makeContext('0.3.0-rc.6', async () => good.file);
     const config = { ...Config({}).externalDispatch, enabled: true, codexRuntime: { source: 'auto' as const } };
 
     await providers.runtime.discover(ctx, config, true);
@@ -172,9 +181,9 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     expect(providers.runtime.view()).toMatchObject({
       runtimes: [],
       engineIssue: 'unsupported',
-      codexDiagnostic: { host: '0.3.0-rc.5', reason: 'unreviewed' },
+      codexDiagnostic: { host: '0.3.0-rc.6', reason: 'unreviewed' },
     });
-    expect(providers.runtime.codexDiagnostic()).toEqual({ host: '0.3.0-rc.5', reason: 'unreviewed' });
+    expect(providers.runtime.codexDiagnostic()).toEqual({ host: '0.3.0-rc.6', reason: 'unreviewed' });
     // DispatchProviders.list() remains dedicated to official single-task extensions and does not mix in runtime diagnostics.
     expect(providers.list().find(c => c.executor === 'codex')?.diagnostic).toBeUndefined();
   });
@@ -193,11 +202,11 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     expect(resolver.codexDiagnostic()).toBeUndefined();
 
     // Unreviewed host with explicit source:'local' still reports unreviewed host diagnostic.
-    await resolver.discover(makeContext('0.3.0-rc.5'), { ...config, codexRuntime: { source: 'local' } }, true);
+    await resolver.discover(makeContext('0.3.0-rc.6'), { ...config, codexRuntime: { source: 'local' } }, true);
     expect(resolver.view()).toMatchObject({
       runtimes: [],
       engineIssue: 'unsupported',
-      codexDiagnostic: { host: '0.3.0-rc.5', reason: 'unreviewed' },
+      codexDiagnostic: { host: '0.3.0-rc.6', reason: 'unreviewed' },
     });
 
     // Missing subprocess reports host issue for both auto and bundled modes.
@@ -410,9 +419,9 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     expect(providers.runtime.view().codexDiagnostic).toBeUndefined();
 
     // Even without re-running mount() (target:'engine' refresh), runtime.discover() clears/updates codexDiagnostic cleanly.
-    const ctxUnreviewed = makeContext('0.3.0-rc.5');
+    const ctxUnreviewed = makeContext('0.3.0-rc.6');
     await providers.runtime.discover(ctxUnreviewed, config, true);
-    expect(providers.runtime.view().codexDiagnostic).toEqual({ host: '0.3.0-rc.5', reason: 'unreviewed' });
+    expect(providers.runtime.view().codexDiagnostic).toEqual({ host: '0.3.0-rc.6', reason: 'unreviewed' });
     // Unexpected scan() failure clears prior cache and diagnostic rather than leaving stale state.
     const ctxThrows = { get: () => { throw new Error('pluginPackages crashed'); } } as unknown as Context;
     await providers.runtime.discover(ctxThrows, config, true);

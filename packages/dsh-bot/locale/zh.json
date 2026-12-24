@@ -1545,6 +1545,8 @@
     "groups.failure.accountSignedOut": "任务已因退出 DeepSeek 登录而停止。",
     "groups.failure.accountSignInRequired": "请先登录 DeepSeek，并确认请求地址支持账号认证。",
     "groups.failure.interrupted": "DSH 进程在本轮完成前退出（例如被强制结束、崩溃或关闭超时），重新启动后本轮已中止。未完成的工具调用结果未知。",
+    "groups.failure.memoryAdmission": "记忆保护检查未通过，成员已停止本轮处理。请核对该 Bot 的记忆清理状态和已完成的操作，再决定是否重试。",
+    "groups.failure.memoryToolBlocked": "记忆清理尚未完成，成员最后一次工具调用被拦截。请核对该 Bot 的记忆清理状态和已完成的操作，再决定是否重试。",
     "groups.stop.error": "运行出错",
     "groups.stop.aborted": "已停止",
     "groups.stop.maxTokens": "输出达到长度上限",
