@@ -7,6 +7,28 @@ export function supervised(state: GroupState, t: GroupTurn) {
   return t.supervised === true && !state.record(t.group).supergroup;
 }
 
+// A joint assignment is bound to the owner's own root message. The usual
+// @ handoff is bound to a different, published Bot message.
+export function isJointAssignment(turn: GroupTurn, delivery: GroupDelivery) {
+  return turn.mentionHandoff && delivery.automatic && delivery.id.startsWith('group-handoff:') &&
+    delivery.triggerMessageId === turn.inputMessageId;
+}
+export function jointIncomplete(turn: GroupTurn, rows: GroupDelivery[]) {
+  const partner = rows.find(row => isJointAssignment(turn, row));
+  if (!partner) return false;
+  const summary = rows.find(row => row.id.startsWith('group-summary:') && row.memberId === turn.orderedMemberIds[0]);
+  return [partner, summary].some(row => row?.state !== 'completed' || !row.outputMessageId ||
+    row.reasonCode === 'member-reported-blocker');
+}
+
+export function reportBlocked(state: GroupState, turn: GroupTurn, delivery: GroupDelivery, text: string) {
+  if (turn.discussion && !text.trim()) return true;
+  if (!reportsBlocker(text)) return false;
+  return isJointAssignment(turn, delivery) ||
+    delivery.id.startsWith('group-summary:') && state.deliveries(turn.id).some(row => isJointAssignment(turn, row)) ||
+    supervised(state, turn) && Boolean(turn.discussion || delivery.automatic && delivery.memberId !== turn.leaderMemberId);
+}
+
 // An approved report can be delivered successfully while its work is blocked.
 // A marker is a request for review only, never evidence of completion.
 export function reportsBlocker(text: string) {

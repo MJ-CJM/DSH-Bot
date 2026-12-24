@@ -265,6 +265,82 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       expect(current.deliveries.at(-1)?.contextTruncated).toBe(true);
     } finally { await s.close(); await flow.close(); }
   }));
+  it.each(['public', 'approve', 'reject', 'blocked', 'nested'])('dispatches an owner joint request once before local reads (%s)', mode => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), flow = await flowFixture();
+    try {
+      const gamma = { botId: 'gamma', botCreatedAt: 1 };
+      f.bots.set('alpha', { ...need(f.bots.get('alpha')), name: 'demo-lead' });
+      f.bots.set('gamma', { ...need(f.bots.get('alpha')), id: 'gamma', name: 'field-research' });
+      flow.current.set('gamma', 1);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()], botSnapshot: (id: string) => f.bots.get(id) });
+      const original = await s.createGroup(), key = groupKey(original);
+      const g = await s.groups.edit(key, { name: original.name, mode: original.mode, members: [alpha, gamma],
+        expectedRevision: original.revision, expectedMembershipRevision: 1, historyConfirmed: true });
+      await s.groups.exportSettings.set(key, alpha, true, g.revision, g.membershipRevision);
+      await flow.f.beta.save({ content: 'REMOVED_PRIVATE' });
+      await flow.f.store.removeByBot('beta');
+      const request = { text: '@demo-lead 你能否和 field-research 再联合调研下？',
+        operationId: 'owner-joint', expectedMembershipRevision: g.membershipRevision };
+      const report = mode === 'blocked' ? '[BLOCKED] Missing evidence' : mode === 'nested' ? '@demo-lead：send again' : 'Evidence 42';
+      const review = mode === 'approve' || mode === 'reject';
+      s.setOnStart(async (input, index) => {
+        const prompt = need(input.request.prompt[0]).text;
+        expect(prompt).not.toMatch(/REMOVED_PRIVATE|botId=beta/u);
+        const data = JSON.parse(need(prompt.split('\n').at(-1)));
+        expect(data.question).toBe(request.text);
+        if (index === 1) {
+          expect(prompt).toContain('named partner');
+          if (review) await flow.flow.inherit(input.childId, { ...flow.flow.label(input.childId), readers: [gamma] });
+          return answer(report);
+        }
+        expect(prompt).toContain('final synthesis');
+        expect(data.history).toContainEqual(expect.objectContaining({ currentReport: true, text: report, speaker: 'field-research' }));
+        return answer('Summary');
+      });
+      const turn = await s.groups.sendOwner(key, request);
+      const before = await s.settle(g);
+      if (review) {
+        expect(s.calls.map(c => c.preset)).toEqual(['bot-gamma']);
+        expect(before.turns[0]?.state).toBe('partial');
+        expect(before.messages.map(m => m.text)).toEqual([request.text]);
+        const held = need(before.deliveries.find(d => d.reasonCode === 'export-approval-required'));
+        const preview = await s.groups.exportReview.review(key, held.id);
+        await s.groups.exportReview.decide(key, held.id, preview.token, mode === 'approve');
+        await s.groups.waitForTurn(turn.id);
+        await expect(s.groups.exportReview.decide(key, held.id, preview.token, true)).rejects.toThrow();
+      }
+      expect((await s.groups.sendOwner(key, request)).id).toBe(turn.id);
+      const v = await s.settle(g);
+      expect(v.deliveries.filter(d => d.id.startsWith('group-handoff:'))).toHaveLength(1);
+      expect(v.deliveries[0]?.triggerMessageId).toBe(turn.inputMessageId);
+      expect(v.deliveries.filter(d => d.id.startsWith('group-summary:'))).toHaveLength(mode === 'reject' ? 0 : 1);
+      expect(s.calls.map(c => c.preset)).toEqual(mode === 'reject' ? ['bot-gamma'] : ['bot-gamma', 'bot-alpha']);
+      expect(v.turns[0]?.state).toBe(mode === 'reject' || mode === 'blocked' ? 'partial' : 'idle');
+      expect(flow.f.kernel.blocked).toBe(true);
+    } finally { await s.close(); await flow.close(); }
+  }));
+  it.each(['deny', 'budget', 'ordinary', 'untrusted'])('guards deterministic joint delivery (%s)', mode => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.createGroup(), key = groupKey(g);
+      if (mode === 'budget') f.registry.config.groupMaxContinuations = 1;
+      if (mode === 'deny') need(f.bots.get('alpha')).tools.deny = ['group_message'];
+      const request = { operationId: 'joint', text: mode === 'ordinary' ? '@alpha 你了解 beta 吗？' : '@alpha 你能否和 beta 再联合调研下？',
+        expectedMembershipRevision: g.membershipRevision };
+      const sent = mode === 'untrusted' ? s.groups.send(key, { ...request, memberIds: [need((await s.groups.view(key)).members[0]).id] })
+        : s.groups.sendOwner(key, request);
+      if (mode === 'budget' || mode === 'deny') {
+        await expect(sent).rejects.toThrow();
+        expect((await s.settle(g)).messages).toHaveLength(0);
+        expect(s.calls).toHaveLength(0);
+      } else {
+        await sent;
+        await s.settle(g);
+        expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha']);
+      }
+    } finally { await s.close(); }
+  }));
   it.each(['public', 'approve', 'reject', 'tool-approve', 'tool-reject', 'tool-no-return'])('routes one authorized handoff to a replacement member during cleanup (%s)', review => withIntegrations(async f => {
     const s = await fixture(f, 30_000), flow = await flowFixture(), scopes: Array<{ dispose(): void }> = [];
     const tool = review.startsWith('tool-'), approved = review.endsWith('approve') || review === 'tool-no-return';

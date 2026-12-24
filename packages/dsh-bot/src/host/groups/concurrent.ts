@@ -1,7 +1,7 @@
 import type { StepSpec } from '../../shared/task-plan.js';
 import { discussionComplete } from '../../shared/discussion-progress.js';
 import { checkLaunch, addSteps, advancePlan, commitSteps, planContext, refreshPlan, reservedSteps, scopedProgress, stepHash, validateSteps } from './task-plan.js';
-import { canCoordinate, live, needsAttention, nextReview, remaining, supervised } from './supervision.js';
+import { canCoordinate, jointIncomplete, live, needsAttention, nextReview, remaining, supervised } from './supervision.js';
 import { guestActivity } from './guest-activity.js';
 import { markRelay, readRelayAnswer, assertRelayMember } from './relay-answer.js';
 import { bindRelayPrompt } from './cleanup-admission.js';
@@ -259,7 +259,7 @@ export class ConcurrentGroups {
             const plan=this.state.taskRecords && supervised(this.state,t) ? await refreshPlan(this.state,t) : undefined;
             const held=plan && [...plan.latest.values()].some(s=>s.turnId===id && s.state!=='submitted');
             const missingVerdict = t.discussion && !discussionComplete(t, rows);
-            const state = outcome==='idle' && (missingVerdict || held || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
+            const state = outcome==='idle' && (missingVerdict || held || jointIncomplete(t, rows) || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
             await this.state.putTurn({ ...t, state }); return true;
           });
           if (settled) break;

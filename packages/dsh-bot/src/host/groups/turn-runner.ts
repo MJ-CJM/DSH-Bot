@@ -7,7 +7,7 @@ import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
 import type { StepSpec } from '../../shared/task-plan.js';
 import { reviewVerdict } from './supervision.js';
 import { advancePlan, checkLaunch, checkStart, planContext, prepareDiscussion, refreshPlan, reservedSteps, scopedProgress } from './task-plan.js';
-import { delayed, nextReview, obsoleteWatch, remaining, reportsBlocker, reviewing, supervised, watching } from './supervision.js';
+import { delayed, isJointAssignment, nextReview, obsoleteWatch, remaining, reportBlocked, reviewing, supervised, watching } from './supervision.js';
 import { mayDeliver } from '../owned-skills/gate.js';
 import { isolated } from '../owned-skills/vault.js';
 import { releaseRelayAnswer, readRelayAnswer } from './relay-answer.js';
@@ -175,6 +175,7 @@ export class GroupTurnRunner {
     }
     const assignments = rows.filter(row => row.automatic && row.memberId !== leader);
     if (!assignments.length || assignments.some(row => row.reasonCode === 'export-approval-required')) return false;
+    if (assignments.some(row => isJointAssignment(t, row) && (row.state !== 'completed' || !row.outputMessageId))) return false;
     if (t.discussion) {
       const total = t.discussion.rounds * t.discussion.memberIds.length;
       if (t.stoppedMemberIds?.length || assignments.length !== total || completedSpeeches(t, rows) !== total) return false;
@@ -340,12 +341,14 @@ export class GroupTurnRunner {
     const earlier = t.discussion && ownStep ? this.state.deliveries(t.id)
       .filter(row => row.id.startsWith('work:') && row.ordinal < d.ordinal - 1)
       .flatMap(row => messages.filter(m => m.turnId === t.id && m.id === row.outputMessageId && m.seq === row.outputSeq)) : [];
+    const joint = assignments.some(row => isJointAssignment(t, row));
+    if (joint && reports.length !== 1) throw new OperationError('group-data-blocked');
     if (t.discussion && summary && reports.length !== t.discussion.rounds * t.discussion.memberIds.length)
       throw new OperationError('group-data-blocked');
     const phase = t.discussion && ownStep
       ? { reports: prerequisites.map(m => ({member:m.speaker?.bot.botId ?? '',state:'completed',outputId:m.id})) }
       : summary
-      ? { reports: assignments.map(row => ({ member: row.bot.botId, state: forwarded(row)
+      ? { joint, reports: assignments.map(row => ({ member: row.bot.botId, state: forwarded(row)
           ? row.reasonCode === 'handoff-blocked' ? 'handoff-blocked' : 'delegated' : row.state,
           ...(supervise ? { ordinal: row.ordinal, reason: delayed(d) && d.requestDigest === digest(row.id) && row.state === 'running'
             ? 'no-recent-activity' : row.reasonCode, request: row.triggerMessageId } : {}),
@@ -372,7 +375,7 @@ export class GroupTurnRunner {
       g.membershipRevision > 1 && allMessages.some(m => m.seq <= t.contextThroughSeq && !readable.has(m.id)),
     );
     if (prerequisites.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
-    if (t.discussion && reports.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
+    if ((joint || t.discussion) && reports.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
     const attachmentBlocks = [...new Map(messages.filter(m => context.messageIds.includes(m.id))
       .flatMap(m => m.attachments ?? []).map(block => [`${block.type}:${block.attachment.attachmentId}`, block])).values()] as import('@deepseek-ai/dsh-llm').ContentBlock[];
     return { context, attachmentBlocks, messageDigests };
@@ -504,7 +507,7 @@ export class GroupTurnRunner {
   // output, approvals, tool traces or an answer that already dispatched work.
   private async handoff(t: GroupTurn, g: GroupRecord, d: GroupDelivery, bot: BotRecord,
     text: string, messageId: string, signal: AbortSignal) {
-    if (!t.mentionHandoff || !/^[@＠]/u.test(text.trimStart()) || t.protocol !== 2 ||
+    if (isJointAssignment(t, d) || !t.mentionHandoff || !/^[@＠]/u.test(text.trimStart()) || t.protocol !== 2 ||
         (d.automatic && !d.id.startsWith('group-handoff:')) || d.codex?.once) return;
     const rows = this.state.deliveries(t.id);
     if (rows.some(row => row.id.startsWith('group-message:') && row.memberId === d.memberId)) return;
@@ -665,8 +668,7 @@ export class GroupTurnRunner {
         ...output,
         ...(decision?{reviewVerdict:decision}:{}),
         ...(rejected ? {reasonCode:'plan-rejected'} : {}),
-        ...(state === 'completed' && output && (t.discussion || d.automatic && d.memberId !== t.leaderMemberId) &&
-          supervised(this.state, t) && reportsBlocker(text) ? { reasonCode: 'member-reported-blocker' } : {}),
+        ...(state === 'completed' && output && reportBlocked(this.state, t, d, text) ? { reasonCode: 'member-reported-blocker' } : {}),
         stopReason: result.stopReason,
         ...(failure ? { failure } : {}),
         ...(state !== 'completed' && state !== 'skipped'

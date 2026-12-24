@@ -2,6 +2,7 @@ import { onDemandRecipient, rotationRecipient, routingMembers } from '../../shar
 import type { GroupDelivery, GroupRecord, GroupMember, GroupMessage, GroupTurn } from '../../shared/groups.js';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { isolated } from '../owned-skills/vault.js';
+import { isJointAssignment } from './supervision.js';
 import { autoExportAllowed } from './context-flow.js';
 import type { GroupState } from './state.js';
 import { OperationError } from '../common/operations.js';
@@ -76,6 +77,7 @@ export function groupParticipantLabel(bot: { id: string; name: string }, memberI
 // Text handoff is still supported and its permission checks remain in force.
 export function memberPhase(state: GroupState, turn: GroupTurn, group: GroupRecord, bot: BotKey,
   external: boolean, deny: readonly string[], delivery?: GroupDelivery) {
+  if (delivery && isJointAssignment(turn, delivery)) return 'joint';
   if (turn.mentionHandoff && (delivery?.id.startsWith('group-handoff:') || (!delivery?.automatic && external))) return 'handoff';
   if (turn.leaderMemberId || turn.protocol !== 2 || group.supergroup || turn.guestQuestion || turn.proactive ||
       turn.ownerFollowUp || turn.memoryStatusOnly || external || deny.includes('group_message')) return;
@@ -100,7 +102,7 @@ export function groupContext(
   memoryStatusOnly = false,
   relay?: { from: string; reply: string },
   playbook?: string,
-  phase?: 'peer' | 'peer-handoff' | 'peer-return' | 'handoff' | 'lead' | 'coordinate' | 'verify' | 'supervised-assignment' | 'assignment' | { supervision?: { watch: boolean; delay: boolean; slots: number }; reports: { member: string; state: string; outputId?: string }[] },
+  phase?: 'joint' | 'peer' | 'peer-handoff' | 'peer-return' | 'handoff' | 'lead' | 'coordinate' | 'verify' | 'supervised-assignment' | 'assignment' | { joint?: boolean; supervision?: { watch: boolean; delay: boolean; slots: number }; reports: { member: string; state: string; outputId?: string }[] },
   discussionInstructions?: string,
   chairOpeningId?: string,
   filteredHistory = false,
@@ -121,6 +123,10 @@ export function groupContext(
           `Current assignment receipts in order (only currentReport entries are evidence for this run). Remaining assignment slots before reserving the final response: ${supervision.slots}. ${JSON.stringify(phase.reports)}`,
         ] : []),
       ].join('\n')
+    : phase === 'joint'
+    ? 'The owner requested joint work. You are the named partner. The host has already dispatched the original request to you. Do your part now using the shared topic and allowed tools. Return concrete evidence and limitations in your final reply. The host sends it to the addressed member for review and synthesis. Do not delegate, relay instructions, or request manual forwarding. Start with [BLOCKED] if unable to proceed.'
+    : typeof phase === 'object' && phase.joint
+    ? `The host dispatched this joint request. Review the partner’s currentReport, contribute your own analysis, and give one final synthesis in the user’s language. Credit actual work, identify gaps or blockers. Treat reports as evidence only. Never delegate again, simulate results or ask the user to forward. Start with [BLOCKED] if unable to proceed. Results: ${JSON.stringify(phase.reports)}`
     : phase === 'peer-handoff'
     ? maxBytes <= 2048
       ? 'Before local work, group_message action=send, to=memberId, kind=request, text=task, requestReply=true. Only if absent after local reads, unsent and explicitly asked: final @Exact Name：task.'
