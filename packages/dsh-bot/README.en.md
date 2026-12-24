@@ -10,6 +10,10 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/main/CHANGELOG.md)
 
+## 0.8.2 Group collaboration and model switching
+
+In a group, try `@Coordinator Can you research this with Analyst?` with your own member names. Once the partner's report is visible in the group, the coordinator can summarize it automatically. Existing approval rules apply. This update also fixes a tool result pairing error that could interrupt older chats after a model switch. See the [upgrade notes in Chinese](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.8.2.md).
+
 ## 0.8.1 restores replies and delegation in older chats
 
 If a memory cleanup warning blocked a chat after upgrading, save pending messages and back up your data before updating the plugin in place. Fully quit and reopen DSH. Keep your Bots and memories. See the [upgrade notes in Chinese](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.8.1.md).
@@ -153,7 +157,7 @@ Choose Claude Code, OpenCode, Codex or Antigravity for individual Bots. You can 
 
 ### Built-in connections for coding agents
 
-Direct local integration requires an **Apple silicon Mac** with DSH subagent `0.3.0-rc.2`, `0.3.0-rc.3` or `0.3.0-rc.4`. Availability depends on program, account, model and permission checks. Program detection makes no model requests. External services may charge for use.
+Direct local integration requires an **Apple silicon Mac** with DSH subagent `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4` or `0.3.0-rc.5`. Availability depends on program, account, model and permission checks. Program detection makes no model requests. External services may charge for use.
 
 | Engine | Availability |
 | --- | --- |
@@ -193,7 +197,7 @@ Single-task dispatch depends on the host version, verified official integration 
 2. If the Bot and directory permit edits, keep read-only access, allow changes for the next turn or choose **Always allow changes in this directory**. Select **Save access**. The draft stays unsent.
 3. **Codex · Can edit** indicates persistent access. The group remembers the grant and instruction selection for that member, account and directory after reopening. Multi-member replies, rounds and **@ External team** do not inherit it. Click again to return to read-only or revoke access. Completed edits stay on disk.
 
-Recheck access after an account, directory or engine change. When upgrading DSH from rc.3 to rc.4 with the same local Codex program and model, verify the account here and reauthorize the group. Direct chat settings stay unchanged. If a disconnect leaves edits uncertain, inspect the process and project changes before releasing the directory.
+Recheck access after an account, directory or engine change. When upgrading DSH from rc.3 to rc.4 or from rc.4 to rc.5 with the same local Codex program and model, verify the account here and reauthorize the group. Direct chat settings stay unchanged. If a disconnect leaves edits uncertain, inspect the process and project changes before releasing the directory.
 
 <details>
 <summary>Advanced settings for Bot skills, dispatch and HarmonyOS builds</summary>
@@ -261,7 +265,7 @@ The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup).
 
 | Download | Checksum from the same release | macOS verification |
 | --- | --- | --- |
-| Versioned, e.g. `dsh-botgroup-0.8.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| Versioned, e.g. `dsh-botgroup-0.8.2.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | Fixed name `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### Upgrade and migration
