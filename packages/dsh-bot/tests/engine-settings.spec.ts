@@ -65,12 +65,12 @@ describe('owner engine switch', () => {
     const f = profile();
     const [row] = f.services.pluginPackages.resolution.entries;
     assert.isDefined(row);
-    for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4']) {
+    for (const version of ['0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0-rc.5']) {
       row.version = version;
       expect(engineEnvironment(f.ctx, false)).toMatchObject({ enabled: false, available: false, host: version, compatible: true });
       expect(engineEnvironment(f.ctx, true).available).toBe(process.platform === 'darwin' && process.arch === 'arm64');
     }
-    for (const version of ['0.3.0-rc.1', '0.3.0-rc.5', '0.2.2-rc.5']) {
+    for (const version of ['0.3.0-rc.1', '0.3.0-rc.6', '0.2.2-rc.5']) {
       row.version = version;
       expect(engineEnvironment(f.ctx, true)).toMatchObject({ compatible: false, available: false });
     }
