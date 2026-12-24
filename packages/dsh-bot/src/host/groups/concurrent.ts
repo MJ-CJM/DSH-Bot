@@ -363,7 +363,11 @@ export class ConcurrentGroups {
       if (timeout) timer = setTimeout(() => controller.abort('configured-timeout'), timeout);
       const g = prepared.group;
       if(prepared.d.codex)return await this.runner.runEngine(t,prepared,controller.signal);
-      const prior = t.guestQuestion || t.leaderMemberId || d0.id.startsWith('group-summary:') ? undefined : this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && !d.codex && d.childSessionId && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
+      // A late owner review can restart a drained turn. Its old worker no
+      // longer owns a reservation. Use a fresh, verified projection instead.
+      const prior = t.guestQuestion || t.leaderMemberId || d0.id.startsWith('group-summary:') ? undefined :
+        this.state.deliveries(t.id).find(d => d.memberId === d0.memberId && !d.codex && d.childSessionId &&
+          this.state.workers.has(d.childSessionId) && !d.joinedDeliveryId && ['completed', 'skipped'].includes(d.state));
       if (!prior && !await this.runner.checkDefaultModel(prepared, controller.signal)) return;
       const flow = outlets(this.state.registry);
       const input = t.guestQuestion && d0.ordinal === 0 ? await guestQuestionInput(this.state, g, prepared.root.agent, t, d0, prepared.context.text, controller.signal)

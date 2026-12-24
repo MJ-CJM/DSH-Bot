@@ -23,9 +23,14 @@ import { reportsBlocker, supervised } from './supervision.js';
  * this stored copy; it does not alter native approval policy or memory readers. */
 export class GroupExportReview {
   constructor(private state: GroupState, private roots: GroupRoots, private resumeRelay: (t: GroupTurn) => void,
-    private resumeLeader?: (t: GroupTurn) => Promise<boolean>) {}
-  private async settle(turnId: string) {
+    private resumeLeader?: (t: GroupTurn) => Promise<boolean>,
+    private resumePeer?: (t: GroupTurn, deliveryId: string) => Promise<boolean>) {}
+  private async settle(turnId: string, approvedId?: string) {
     const t = need(this.state.table('turns').get(turnId));
+    if (approvedId && await this.resumePeer?.(t, approvedId)) {
+      if (t.state === 'partial') this.resumeRelay(t);
+      return;
+    }
     if (['accepted', 'running', 'cancelled', 'paused'].includes(t.state)) return;
     if (t.discussion && t.state === 'recovery_needed') return;
     if ((t.leaderMemberId || t.mentionHandoff) && t.state === 'partial' && await this.resumeLeader?.(t)) {
@@ -168,8 +173,8 @@ export class GroupExportReview {
       return { closed };
     });
   }
-  private async settleAfterDecision(turnId: string) {
-    try { await this.settle(turnId); }
+  private async settleAfterDecision(turnId: string, approvedId?: string) {
+    try { await this.settle(turnId, approvedId); }
     catch { this.state.ctx.logger.warn('[dsh-bot] Could not update group turn summary after export decision'); }
   }
   decide(key: GroupKey, deliveryId: string, token: string, allow: boolean | 'always' | 'relay-always' | 'relay-tools', signal?: AbortSignal) {
@@ -281,7 +286,7 @@ export class GroupExportReview {
       } catch {
         throw new OperationError('group-export-preference-failed');
       } finally {
-        await this.settleAfterDecision(p.t.id);
+        await this.settleAfterDecision(p.t.id, p.d.id);
       }
       return true;
     });

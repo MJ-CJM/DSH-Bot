@@ -1,6 +1,19 @@
 import { roleAliases, type BuiltinRole } from './builtin-team.js';
 export interface MentionTarget { builtinRole?: BuiltinRole; id: string; name: string; botId: string }
 export interface MentionBinding { start: number; end: number; text: string; memberId: string }
+// A forwarded line in an already addressed message is reference material. Keep
+// its offsets so editor bindings and the host's unbound parse agree. Leave normal
+// task lists ("分工：@A ... @B ...") and subsequent lines addressable.
+const forwarded = /(?:(?:发(?:送)?|转发|转述|引用)(?:给[^：:\n]{1,80}?)?的(?:原文|消息|内容)|(?:引用|转发|转述)(?:原文|消息|内容)?|原文(?:如下)?|(?:original|forwarded|quoted) message)\s*[:：][ \t]*/iu;
+function addressText(text: string) {
+  if (!/^\s*[@＠]/u.test(text)) return text;
+  return text.split('\n').map(line => {
+    const match = forwarded.exec(line);
+    if (!match) return line;
+    const end = match.index + match[0].length;
+    return line.slice(0, end) + ' '.repeat(line.length - end);
+  }).join('\n');
+}
 export function ignoredMentionPosition(text: string, position: number) {
   const prefix = text.slice(0, position), line = prefix.slice(prefix.lastIndexOf('\n') + 1);
   return (prefix.match(/```/g)?.length ?? 0) % 2 === 1 || /^\s*>/.test(line) || (line.match(/`/g)?.length ?? 0) % 2 === 1;
@@ -9,9 +22,9 @@ export function ignoredMentionPosition(text: string, position: number) {
 export function resolveGroupMentions(text: string, targets: MentionTarget[], selected: string[] = [], bindings: MentionBinding[] = []) {
   const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase('und');
   const memberIds = new Set<string>(), issues: Array<{ mention: string; reason: 'unknown' | 'ambiguous' }> = [];
-  let unbound = text;
+  let unbound = addressText(text);
   for (const binding of bindings) {
-    if (binding.start < 0 || text.slice(binding.start, binding.end) !== binding.text) continue;
+    if (binding.start < 0 || unbound.slice(binding.start, binding.end) !== binding.text || ignoredMentionPosition(text, binding.start)) continue;
     if (binding.memberId === 'everyone') for (const target of targets) memberIds.add(target.id);
     else if (targets.some(target => target.id === binding.memberId)) memberIds.add(binding.memberId);
     else issues.push({ mention: binding.text.slice(1), reason: 'unknown' });

@@ -13,12 +13,13 @@ import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
 import { OperationError, digest, need } from '../common/operations.js';
 import { nativeRelayContent } from '../common/subagent-activation.js';
+import { hasJobSource, isWorkspaceChildJobNotice } from '../common/workspace-job-notice.js';
 import { GROUP_ROOT_SESSION_PREFIX, type GroupModelSelection } from '../../shared/groups.js';
 import type { GroupState } from './state.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { checkSupergroup, reserveSupergroupRequest } from './supergroup-admission.js';
 import { executionWorkerMode, protectWorkerCapabilities, registerWorkerCapability, type GroupWorkerMode } from './worker-capabilities.js';
-export interface WorkerBinding { planRejected?:boolean; turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
+export interface WorkerBinding { planRejected?:boolean; turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; followupInputs?: Map<string, { digest: string; id?: string }>; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
 const bindings = new WeakMap<Agent, WorkerBinding>();
 const modes = new WeakMap<WorkerBinding, { mode: GroupWorkerMode; state: GroupState }>();
 export const workerReservations = new Map<string, WorkerBinding>();
@@ -95,6 +96,30 @@ export function isAdmittedGroupInput(agent: Agent, message: import('@deepseek-ai
   if (binding.restrictedInputId)
     return message.id === binding.restrictedInputId && message.source.kind === 'dsh-bot-group-owner-followup' &&
       message.source.turnId === binding.turnId;
+  // Native steer keeps the user's attribution. It is not an agent relay.
+  // Only a dispatched group supplement may extend the current worker's proof.
+  if (message.source.kind === 'user') {
+    const rpcId = 'rpcId' in message.source && message.source.rpcId;
+    const entry = rpcId && binding.followupInputs?.get(rpcId);
+    if (!entry || !message.id || binding.guestQuestion || entry.digest !== digest(message.content)) return false;
+    entry.id ??= message.id; // The inbox can run before prompt returns its receipt.
+    return entry.id === message.id;
+  }
+  // A long shell call can complete in a later step of this same run. Keep
+  // its already-private audience only for the exact native job receipt.
+  if (hasJobSource(message)) {
+    const live = liveMemberState(agent);
+    if (!live || binding.guestQuestion) return false;
+    const { state } = live;
+    const delivery = state.table('deliveries').get(binding.deliveryId);
+    const turn = state.table('turns').get(binding.turnId);
+    const readers = state.registry.memoryOutlets?.label(binding.childId).readers;
+    return !!turn && !!delivery && delivery.turnId === turn.id && delivery.childSessionId === binding.childId &&
+      turn.membershipRevision === state.table('groups').get(turn.group.groupId)?.membershipRevision &&
+      !state.cancelledTurns.has(turn.id) && !turn.stoppedMemberIds?.includes(delivery.memberId) &&
+      Array.isArray(readers) && readers.length === 1 && !!readers[0] && sameBot(readers[0], delivery.bot) &&
+      isWorkspaceChildJobNotice(agent, message);
+  }
   if (!message.id || message.source.kind !== 'agent-message' || message.source.form !== 'relay' ||
       message.source.senderSessionId !== binding.rootId || !binding.approvedInputs) return false;
   // DSH may consume the message before the sender gets its receipt. Bind
@@ -106,6 +131,28 @@ export function isAdmittedGroupInput(agent: Agent, message: import('@deepseek-ai
   if (!pending) return false;
   pending.id = message.id;
   return true;
+}
+/** Called only inside the admitted group-input dispatch. Retain the exact
+ * native identity for subsequent steps which recheck prior user messages. */
+export async function promptGroupFollowup<T extends { messageId: string }>(
+  binding: WorkerBinding | undefined, operationId: string, content: readonly import('@deepseek-ai/dsh-llm').ContentBlock[],
+  prompt: () => Promise<T>,
+): Promise<T> {
+  if (!binding) return prompt(); // Legacy activations have no worker reservation.
+  binding.followupInputs ??= new Map();
+  const entries = binding.followupInputs;
+  if (entries.has(operationId)) throw new OperationError('conflict');
+  const entry: { digest: string; id?: string } = { digest: digest(content) };
+  entries.set(operationId, entry);
+  try {
+    const receipt = await prompt();
+    if (!receipt.messageId || (entry.id && entry.id !== receipt.messageId)) throw new OperationError('conflict');
+    entry.id = receipt.messageId;
+    return receipt;
+  } catch (error) {
+    entries.delete(operationId);
+    throw error;
+  }
 }
 export function admitGroupInput(binding: WorkerBinding, content: readonly import('@deepseek-ai/dsh-llm').ContentBlock[], sender: Agent) {
   if (sender.id !== binding.rootId || sender.session.id !== binding.rootId || sender.ctx.get('agents')?.get(sender.id) !== sender)

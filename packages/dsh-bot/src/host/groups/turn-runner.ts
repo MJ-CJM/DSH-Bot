@@ -1,3 +1,4 @@
+import { restrictLocalPrograms } from '../common/restricted-tools.js';
 import { visibleTools } from '../common/visible-tools.js';
 import { parseGroupHandoff } from '../../shared/group-handoff.js';
 import { engines } from './engines.js';
@@ -105,6 +106,44 @@ export class GroupTurnRunner {
       contextOutputMessageIds: [], contextTruncated: false, state: 'pending', ...(t.protocol === 2 ? { automatic: true } : {}) };
     await this.state.putDelivery(row);
     return row;
+  }
+  /** A one-time review publishes an exact result. Resume only requestReply
+   * receipts already accepted for that worker. Never parse an approved message
+   * as a new request, replay an assignment or retry a prior return. */
+  async queueReviewedReturns(t: GroupTurn, deliveryId: string) {
+    if (t.protocol !== 2 || t.leaderMemberId || t.guestQuestion || t.proactive || t.ownerFollowUp || t.memoryStatusOnly ||
+        (t.state !== 'partial' && t.state !== 'running') || this.state.stopped || this.state.cancelledTurns.has(t.id)) return false;
+    const g = this.state.record(t.group), rows = this.state.deliveries(t.id);
+    const result = rows.find(row => row.id === deliveryId);
+    if (g.supergroup || g.archived || g.membershipRevision !== t.membershipRevision || this.state.reasons.has(g.id) ||
+        result?.state !== 'completed' || !result.outputMessageId || t.stoppedMemberIds?.includes(result.memberId)) return false;
+    const recipients = new Map<string, string>();
+    for (const request of [result, ...rows.filter(row => row.joinedDeliveryId === result.id && row.reasonCode === 'inbox-accepted')]) {
+      const to = request.returnMemberId;
+      if (!to || to === result.memberId || t.stoppedMemberIds?.includes(to) || recipients.has(to) || !request.automatic ||
+          request.memberId !== result.memberId || request.childSessionId !== result.childSessionId || !request.triggerMessageId ||
+          !rows.some(row => row.state === 'skipped' && row.reasonCode === 'message-published' && row.id.startsWith('group-message:') &&
+            row.memberId === to && row.triggerMessageId === request.triggerMessageId && request.id === `${row.id}:${digest(result.memberId)}`)) continue;
+      recipients.set(to, `group-return:${digest(request.id)}`);
+    }
+    const pending = [...recipients].filter(([, id]) => !this.state.table('deliveries').get(id));
+    if (!pending.length) return false;
+    const drained = t.state === 'partial';
+    if (drained) await this.state.putTurn({ ...t, state: 'accepted' });
+    try {
+      for (const [to, id] of pending) await this.enqueue(t, to, result.outputMessageId, id);
+    } catch (error) {
+      if (drained) {
+        await this.state.putTurn({ ...t, state: 'recovery_needed' });
+        for (const [, id] of pending) {
+          const row = this.state.table('deliveries').get(id);
+          if (row?.state === 'pending') await this.state.putDelivery({ ...row, state: 'cancelled', endedAt: Date.now() });
+        }
+      }
+      throw error;
+    }
+    this.state.wakeTurns.get(t.id)?.();
+    return true;
   }
   /** Called under the group queue only once all assignments have settled. The
    * deterministic ID also covers late approvals and a resumed, paused task. */
@@ -313,7 +352,7 @@ export class GroupTurnRunner {
           outputId: reports.find(m => m.id === row.outputMessageId)?.id })),
           ...(reviewing(d) ? { supervision: { watch: watching(d), delay: delayed(d),
             slots: Math.max(0, remaining(t, this.state.deliveries(t.id)) - 1 - (currentPlan ? reservedSteps(t, currentPlan.latest) : 0)) } } : {}) }
-      : memberPhase(t, g, !!d.codex, bot.tools.deny, d) ?? (!t.leaderMemberId ? undefined
+      : memberPhase(this.state, t, g, d.bot, !!d.codex, bot.tools.deny, d) ?? (!t.leaderMemberId ? undefined
         : reviewingStep ? 'verify' as const : t.leaderMemberId === d.memberId ? supervise ? 'coordinate' as const : 'lead' as const
         : supervise ? 'supervised-assignment' as const : 'assignment' as const);
     const context = groupContext(
@@ -328,6 +367,9 @@ export class GroupTurnRunner {
       t.memoryStatusOnly, relay, g.playbook, phase,
       t.discussion && discussionInstructions(t.discussion, d.ordinal, !!summary),
       chair[0]?.id,
+      // A roster change can exclude earlier copies even when the token budget
+      // fits. Indicate a gap without revealing the excluded rows or their count.
+      g.membershipRevision > 1 && allMessages.some(m => m.seq <= t.contextThroughSeq && !readable.has(m.id)),
     );
     if (prerequisites.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
     if (t.discussion && reports.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
@@ -566,9 +608,9 @@ export class GroupTurnRunner {
         : result.stopReason === 'completed' && hasContent
           ? 'completed'
           : 'failed';
-      // Native local results carry no failure detail; read the child's own failed turn/end.
-      const failure = !t.guestQuestion && state === 'failed' && result.stopReason === 'error'
-        ? memberRunFailure(this.state.workers.get(childId)?.agent ?? this.state.ctx.agents.get(SessionId(childId)), d.startedAt ?? 0)
+      // Native local results carry no failure detail. Read only this child's failed turn.
+      const failure = !t.guestQuestion && state === 'failed' && ['error', 'aborted', 'refusal'].includes(result.stopReason)
+        ? memberRunFailure(this.state.workers.get(childId)?.agent ?? this.state.ctx.agents.get(SessionId(childId)), d.startedAt ?? 0, result.stopReason)
         : undefined;
       let output: { outputMessageId: string; outputSeq: number } | undefined;
       if (hasContent) {
@@ -629,7 +671,8 @@ export class GroupTurnRunner {
         ...(failure ? { failure } : {}),
         ...(state !== 'completed' && state !== 'skipped'
           ? {
-              reasonCode: signal.aborted ? String(signal.reason ?? 'user-stop') : text.trim() ? 'partial-output' : 'empty-or-failed',
+              reasonCode: signal.aborted ? String(signal.reason ?? 'user-stop') : failure?.code === 'DSH_BOT_MEMORY_TOOL_BLOCKED' ||
+                failure?.code === 'DSH_BOT_MEMORY_ADMISSION' ? 'memory-admission-blocked' : text.trim() ? 'partial-output' : 'empty-or-failed',
             }
           : {}),
       });
@@ -778,6 +821,7 @@ export class GroupTurnRunner {
       const flow = outlets(this.state.registry);
       child = input ? await need(flow).dispatch(input.id, (_envelope, s) => create(s), signal, () => checkGroupDispatch(this.state, group)) : await create(signal);
       setSandboxMode(child.agent.session, 'read-only');
+      await restrictLocalPrograms(child.agent);
       if (visibleTools(child.agent, this.state.ctx.tools).length) throw new OperationError('approval-denied');
 
       await this.state.queue.run(async () => {

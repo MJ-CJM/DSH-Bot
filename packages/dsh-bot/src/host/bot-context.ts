@@ -1,3 +1,4 @@
+import { restrictLocalPrograms } from './common/restricted-tools.js';
 import { workEvidencePolicy, workReceipts } from './work-evidence.js';
 import { asksAboutOwnWork } from './groups/guest-question.js';
 import { registerAgentDispatch } from './external-dispatch/tool.js';
@@ -606,6 +607,7 @@ export function apply(ctx: Context, config: Config): void {
       // Publish cleanup first so teardown also joins late installation.
       agents.set(agent, cleanup);
       starting = (async () => {
+        if (workerMode === 'memory') await restrictLocalPrograms(agent, true);
         const releaseConnector = (cleanTask || groupChild) && !executionWorker ? undefined : await connectors?.attach(agent, binding);
         const groupCatalog = (workerMode === 'member' || workerMode === 'guest') && requiresScopedExchange(ctx.dshBots.memoryKernel);
         if (!current() || (child && !groupCatalog) || !ctx.dshBots.memoryOutlets) return releaseConnector;

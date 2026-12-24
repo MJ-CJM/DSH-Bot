@@ -20,6 +20,23 @@ describe('typed group mentions resolve against the current membership', () => {
       issues: [],
     });
   });
+  it('keeps forwarded mentions out of the audience, including picked identities and removed members', () => {
+    const text = '@研究员 这是我给 assistant 发的内容：@assistant 你来主导，等他给你派发';
+    const start = text.indexOf('@assistant');
+    const bindings = [{ start: 0, end: 4, text: '@研究员', memberId: 'member:cn' },
+      { start, end: start + 10, text: '@assistant', memberId: 'member:space' }];
+    const direct = { memberIds: ['member:cn'], issues: [] };
+    expect(resolveGroupMentions(text, targets)).toEqual(direct);
+    expect(resolveGroupMentions(text, targets, [], bindings)).toEqual(direct);
+    expect(resolveGroupMentions(text, targets.slice(0, 1), [], bindings)).toEqual(direct);
+    expect(resolveGroupMentions('@研究员 原文：＠everyone 等待', targets)).toEqual(direct);
+    expect(resolveGroupMentions('@研究员 Forwarded message: @old wait\n@assistant act', targets).memberIds)
+      .toEqual(['member:cn', 'member:space']);
+    expect(resolveGroupMentions('@研究员 分工：@assistant 写代码', targets).memberIds)
+      .toEqual(['member:cn', 'member:space']);
+    expect(resolveGroupMentions('@研究员 请通知：@missing', targets).issues).toHaveLength(1);
+  });
+
   it('reports missing and duplicate names without silently selecting a recipient', () => {
     expect(resolveGroupMentions('@missing hello', targets)).toMatchObject({
       memberIds: [],

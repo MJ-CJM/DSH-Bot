@@ -25,7 +25,8 @@ it('isolates group members, guests and resumed sessions in the native tool runti
   const capability = (name: string) => defineTool({ name, description: 'inert fixture', parameters: {},
     output: { schema: { type: 'string' }, render: () => [] }, execute: called });
   const generalTools = ['bash', 'read', 'grep', 'fixture_session_reader', 'fixture_connector'];
-  for (const name of generalTools) f.ctx.tools.register(capability(name));
+  const deferred = ['web_search', 'web_fetch', 'write'];
+  for (const name of [...generalTools, ...deferred]) f.ctx.tools.register(capability(name));
   try {
     for (const mode of ['member', 'guest', 'memory', 'resumed', 'failed-start'] as const) {
       const child = f.createAgent(mode);
@@ -47,10 +48,22 @@ it('isolates group members, guests and resumed sessions in the native tool runti
         agent.ctx.tools.register(capability('bot_memory_search'));
         for (const name of ['bot_memory_list', 'bot_memory_save', 'bot_follow_up'])
           registerWorkerCapability(agent, capability(name));
+        // Simulate a new Host whose Web readiness arrives after the worker mask.
+        const ready = agent.ctx.tools.restrict({ deny: deferred });
         await f.ctx.serial(scopeTarget(agent, agent), 'agent/created', { agent, source: mode === 'resumed' ? 'resume' : 'startup' });
         const execute = (name: string) => f.ctx.tools.execute({ agent, name, arguments: {},
           callId: ToolCallId(crypto.randomUUID()), signal: new AbortController().signal });
         called.mockClear();
+        for (const name of deferred) expect(agent.ctx.tools.get(name, agent)).toBeUndefined();
+        ready();
+        for (const name of deferred) {
+          expect(Boolean(agent.ctx.tools.get(name, agent)), name).toBe(['member', 'guest'].includes(mode) && name !== 'write');
+          // Availability alone is never execution authority without the data-flow guard.
+          expect((await execute(name)).isError, name).toBe(true);
+        }
+        const denyWeb = agent.ctx.tools.restrict({ deny: ['web_search'] });
+        expect(agent.ctx.tools.get('web_search', agent)).toBeUndefined();
+        denyWeb();
         for (const name of generalTools) {
           if (!['member', 'guest'].includes(mode) || !['bash', 'read', 'grep'].includes(name))
             expect(agent.ctx.tools.get(name, agent), name).toBeUndefined();

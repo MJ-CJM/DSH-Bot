@@ -1,3 +1,4 @@
+import { promptGroupFollowup } from './worker-tool.js';
 import { engines } from './engines.js';
 import { discussionInstructions, discussionOrder } from './discussion.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
@@ -412,7 +413,7 @@ export class GroupTurns {
             Boolean(turn.memoryStatusOnly),
             undefined,
             g.playbook,
-            memberPhase(turn, g, codex.has(m.id), bot.tools.deny) ?? (leaderMemberId ? 'lead' : undefined),
+            memberPhase(this.state, turn, g, m.bot, codex.has(m.id), bot.tools.deny) ?? (leaderMemberId ? 'lead' : undefined),
             discussion && discussionInstructions(discussion, 0, false),
           );
         }
@@ -613,10 +614,11 @@ export class GroupTurns {
       const childMessageId = await followupInput(this.state, g, root.agent, d.bot, childId,
         input.text, `followup:${input.operationId}`, admissionSignal, () => {
           assertInputOpen();
-          return this.state.ctx.subagents.prompt({
-          requestId: input.operationId as SubagentPromptRequestId, parentSessionId: root.agent.session.id,
-          childSessionId: SessionId(childId), mode: 'continuable', delivery: 'steer', content: blocks(input.text),
-        }, admissionSignal);
+          const content = blocks(input.text);
+          return promptGroupFollowup(worker, input.operationId, content, () => this.state.ctx.subagents.prompt({
+            requestId: input.operationId as SubagentPromptRequestId, parentSessionId: root.agent.session.id,
+            childSessionId: SessionId(childId), mode: 'continuable', delivery: 'steer', content,
+          }, admissionSignal));
         }, [message.id]);
       phase = 'finalize';
       const current = need(this.state.table('turns').get(t.id));
