@@ -219,7 +219,8 @@ it('keeps an import draft separate from exported JSON and ignores a late file re
     const input = field(app.container, t['manage.document']);
     await fill(input, 'Keep my import draft');
     await click(button(app.container, t['manage.export']));
-    const exportForm = app.container.querySelector('fieldset') as HTMLFieldSetElement;
+    const exportForm = app.container.querySelector<HTMLFieldSetElement>('[role="tabpanel"][id$="-export-panel"]:not([hidden]) fieldset');
+    if (!exportForm) throw new Error('Expected visible export form');
     await click(button(exportForm, t['manage.export']));
     expect(app.container.textContent).toContain(t['manage.exportJson']);
     await click(button(app.container, t['manage.import']));

@@ -1,7 +1,7 @@
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import type { GroupRecord } from '../../shared/groups.js';
+import { generatedGroupName, GROUP_NAME_MAX_CHARS, type GroupRecord } from '../../shared/groups.js';
 import { botIdSchema } from '../../shared/ids.js';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { BotRecord } from '../../shared/schema.js';
@@ -13,7 +13,7 @@ import { Modal } from '../components/Modal.js';
 import dialogStyles from '../styles/bots.module.css';
 import styles from '../styles/town.module.css';
 import type { TownActions } from '../town-state.js';
-import { townParamLabel, visibleTownParams } from './TownInstallModal.js';
+import { townParamLabel, TownTemplateComparison, visibleTownParams } from './TownInstallModal.js';
 
 function newOperationId(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -51,7 +51,8 @@ export function TownGroupModal({
   }, [card.params]);
 
   const [preview, setPreview] = useState<TownGroupPreview>();
-  const [groupName, setGroupName] = useState(() => card.name[language]);
+  const [groupName, setGroupName] = useState(() => generatedGroupName(card.name[language]));
+  const nameOverLimit = [...groupName.trim()].length > GROUP_NAME_MAX_CHARS;
   const [params, setParams] = useState<Record<string, string>>(defaultParams);
   const [editedPlaybook, setEditedPlaybook] = useState<string>();
   const [slotDrafts, setSlotDrafts] = useState<Record<string, SlotDraft>>({});
@@ -120,7 +121,7 @@ export function TownGroupModal({
       const draft = slotDrafts[slot.roleId];
       if (!draft) return false;
       if (draft.mode === 'reuse') {
-        if (!draft.botKey || usedReused.has(draft.botKey)) return false;
+        if (!slot.candidates.some(c => `${c.bot.botId}:${c.bot.botCreatedAt}` === draft.botKey) || usedReused.has(draft.botKey)) return false;
         usedReused.add(draft.botKey);
       } else {
         const cleanId = draft.newBotId.trim();
@@ -132,10 +133,12 @@ export function TownGroupModal({
     return true;
   }, [preview, slotDrafts, existingIds]);
 
-  const hasSecret = hasCredential(playbookValue) || Object.values(params).some((v) => hasCredential(v));
+  const hasSecret = hasCredential(groupName) || hasCredential(playbookValue) || Object.values(params).some((v) => hasCredential(v));
+  const issue = hasSecret ? t('town.errorSecret') : !slotsValid ? t('town.invalidSlot') :
+    !playbookValue.trim() ? t('town.errorInvalidInstall') : undefined;
 
   const submit = async () => {
-    if (busy || !preview || !slotsValid || hasSecret) return;
+    if (busy || loading || !preview || issue || nameOverLimit) return;
     setBusy(true);
     setError(undefined);
     try {
@@ -157,7 +160,7 @@ export function TownGroupModal({
 
       const request = {
         cardId: card.id,
-        groupName: groupName.trim() || card.name[language],
+        groupName: groupName.trim() || generatedGroupName(card.name[language]),
         language,
         params,
         playbookOverride: playbookValue.trim() || undefined,
@@ -180,6 +183,12 @@ export function TownGroupModal({
 
   const prep = language === 'en' ? (card.prep?.en ?? card.prep?.zh) : card.prep?.zh;
   const leaderRole = townLeaderRole(card);
+  const created = preview?.slots.filter(slot => slotDrafts[slot.roleId]?.mode === 'create').length ?? 0;
+  const leaderSlot = preview?.slots.find(slot => slot.roleId === leaderRole);
+  const leaderDraft = leaderSlot && slotDrafts[leaderSlot.roleId];
+  const leaderName = leaderDraft?.mode === 'reuse'
+    ? leaderSlot?.candidates.find(candidate => `${candidate.bot.botId}:${candidate.bot.botCreatedAt}` === leaderDraft.botKey)?.name
+    : leaderDraft?.newBotName;
 
   return (
     <Modal title={`${card.id} · ${card.name[language]}`} busy={busy} onClose={onClose} t={t}>
@@ -190,10 +199,22 @@ export function TownGroupModal({
           <span className={styles.badge}>{t(`town.readiness.${card.readiness}`)}</span>
         </div>
         <p className={styles.oneLiner}>{card.oneLiner[language]}</p>
+        {!loading && preview && <div className={styles.impact} data-town-group-impact="">
+          <strong role="status">{t('town.groupScope', { create: created, reuse: preview.slots.length - created })}</strong>
+          {leaderSlot && <span>{t('town.leaderSummary', { name: leaderName || leaderSlot.role })}</span>}
+          <span>{t('town.groupWorkspace')}</span>
+          <label className={styles.starterToggle} data-town-auto-allow-export="">
+            <input type="checkbox" checked={autoAllowExport} disabled={busy}
+              aria-describedby={`${uid}-export-impact`} onChange={event => setAutoAllowExport(event.currentTarget.checked)} />
+            <span>{t('town.postDirectly')}</span>
+          </label>
+          <span id={`${uid}-export-impact`}>{t(autoAllowExport ? 'town.exportOn' : 'town.exportOff')}</span>
+        </div>}
 
         <label htmlFor={`${uid}-group-name`} className={styles.field}>
           <span className={styles.fieldLabel}>{t('town.groupName')}</span>
-          <Input id={`${uid}-group-name`} value={groupName} maxLength={64} onChange={(event) => setGroupName(event.currentTarget.value)} />
+          <Input id={`${uid}-group-name`} value={groupName} aria-invalid={nameOverLimit} onChange={(event) => setGroupName(event.currentTarget.value)} />
+          {nameOverLimit && <span role="alert">{t('groups.nameLimit', { max: GROUP_NAME_MAX_CHARS })}</span>}
         </label>
 
         {shownParams.length > 0 && (
@@ -224,14 +245,18 @@ export function TownGroupModal({
               {preview?.slots.map((slot) => {
                 const draft = slotDrafts[slot.roleId];
                 const canReuse = slot.candidates.length > 0;
+                const reused = draft?.mode === 'reuse'
+                  ? slot.candidates.find(candidate => `${candidate.bot.botId}:${candidate.bot.botCreatedAt}` === draft.botKey) : undefined;
+                const originalMatch = reused && slot.bot && reused.bot.botId === slot.bot.botId && reused.bot.botCreatedAt === slot.bot.botCreatedAt;
                 return (
                   <div key={slot.roleId} className={styles.slotRow} data-town-slot={slot.roleId}>
                     <div className={styles.slotLead}>
                       <BotAvatar
                         bot={{
-                          id: draft?.mode === 'create' ? draft.newBotId : (slot.bot?.botId ?? slot.roleId),
-                          avatarColor: slot.avatarColor,
-                          avatarVariant: slot.avatarVariant,
+                          id: draft?.mode === 'create' ? draft.newBotId : (reused?.bot.botId ?? slot.roleId),
+                          avatar: reused?.avatar,
+                          avatarColor: reused?.avatarColor ?? slot.avatarColor,
+                          avatarVariant: reused?.avatarVariant ?? slot.avatarVariant,
                         }}
                         size={32}
                       />
@@ -239,7 +264,7 @@ export function TownGroupModal({
                         <strong>{slot.role}</strong>
                         {slot.roleId === leaderRole && <span className={styles.badge}>{t('groups.supervision')}</span>}
                         <span className={styles.districtCount}>
-                          {draft?.mode === 'reuse' ? t(`town.slotMatch.${slot.match === 'create' ? 'manual' : slot.match}`) : t('town.slotMatch.create')}
+                          {draft?.mode === 'reuse' ? t(`town.slotMatch.${originalMatch ? slot.match : 'manual'}`) : t('town.slotMatch.create')}
                         </span>
                       </div>
                     </div>
@@ -248,6 +273,7 @@ export function TownGroupModal({
                       {canReuse && (
                         <select
                           aria-label={slot.role}
+                          disabled={busy}
                           className={styles.selectInput}
                           value={draft?.mode === 'reuse' ? `reuse:${draft.botKey}` : 'create'}
                           onChange={(event) => {
@@ -283,6 +309,7 @@ export function TownGroupModal({
                         <Input
                           aria-label={`${slot.role} ${t('town.newBotId')}`}
                           data-town-slot-newid={slot.roleId}
+                          disabled={busy}
                           value={draft.newBotId}
                           onChange={(event) => {
                             const nextId = event.currentTarget.value;
@@ -305,31 +332,24 @@ export function TownGroupModal({
           <span className={styles.fieldLabel}>{t('town.playbookPreview')}</span>
           <textarea
             className={styles.textArea}
+            data-town-playbook-input=""
             value={playbookValue}
             onChange={(event) => setEditedPlaybook(event.currentTarget.value)}
           />
         </label>
 
+        {editedPlaybook !== undefined && editedPlaybook !== computedPlaybook && !hasSecret &&
+          <TownTemplateComparison generated={computedPlaybook} restore={() => setEditedPlaybook(undefined)} busy={busy} t={t} />}
         <div className={styles.field}>
-          <span className={styles.fieldLabel}>{t('town.starterPreview')}</span>
+          <span className={styles.fieldLabel}>{t('town.draftStarter')}</span>
           <div className={styles.infoBox}>{starterPreview}</div>
         </div>
 
         {prep && <div className={styles.infoBox}>{prep}</div>}
 
-        <label className={styles.starterToggle} data-town-auto-allow-export="">
-          <input
-            type="checkbox"
-            checked={autoAllowExport}
-            disabled={busy}
-            onChange={(event) => setAutoAllowExport(event.currentTarget.checked)}
-          />
-          <span>{t('groups.autoAllowExport')}</span>
-        </label>
-
-        {(error || (!loading && (!slotsValid || hasSecret))) && (
+        {(error || (!loading && issue)) && (
           <p role="alert" className={styles.errorText}>
-            {error ?? t('town.errorConflict')}
+            {error ?? issue}
           </p>
         )}
       </div>
@@ -341,7 +361,7 @@ export function TownGroupModal({
         <Button
           variant="primary"
           data-town-group-submit=""
-          disabled={busy || loading || !slotsValid || hasSecret}
+          disabled={busy || loading || Boolean(issue) || nameOverLimit}
           onClick={() => void submit()}
         >
           {t('town.assembleAndOpen')}

@@ -1,11 +1,11 @@
 import type { StepSpec } from '../../shared/task-plan.js';
 import { discussionComplete } from '../../shared/discussion-progress.js';
-import { checkLaunch, addSteps, advancePlan, commitSteps, planContext, refreshPlan, reservedSteps, scopedProgress, stepHash, validateSteps } from './task-plan.js';
-import { canCoordinate, jointIncomplete, live, needsAttention, nextReview, remaining, supervised } from './supervision.js';
+import { artifactVersion, checkLaunch, addSteps, advancePlan, commitSteps, planContext, refreshPlan, reservedSteps, scopedProgress, stepHash, validateSteps } from './task-plan.js';
+import { canCoordinate, jointIncomplete, live, needsAttention, nextReview, ordinaryLeaderIncomplete, remaining, supervised } from './supervision.js';
 import { guestActivity } from './guest-activity.js';
 import { markRelay, readRelayAnswer, assertRelayMember } from './relay-answer.js';
 import { bindRelayPrompt } from './cleanup-admission.js';
-import { workerResult } from './worker-result.js';
+import { nativeApprovalDenied, workerResult } from './worker-result.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
@@ -44,14 +44,20 @@ export class ConcurrentGroups {
         d = need(this.state.table('deliveries').get(binding.deliveryId));
       await checkSupergroup(this.state, g);
       if (this.state.workers.get(agent.session.id) !== binding || !binding.isActive?.() || !['starting', 'running'].includes(d.state)) throw new OperationError('approval-denied');
-      if (t.leaderMemberId && (!canCoordinate(this.state, t, d) || input.action === 'skip'))
+      if (t.leaderMemberId && (!canCoordinate(this.state, t, d) || input.action === 'skip' ||
+          (d.childMessageId && nativeApprovalDenied(agent.session.snapshotEvents(), d.childMessageId))))
         throw new OperationError('approval-denied');
       if (input.action === 'skip') { await this.state.putDelivery({ ...d, skipped: true }); return { status: 'skipped' }; }
       if (d.skipped) throw new OperationError('invalid');
       const all = this.messages.messages(g), reply = input.replyTo ? all.find(m => m.id === input.replyTo) : undefined;
       if (input.replyTo && (!reply || (reply.seq > t.contextThroughSeq && reply.turnId !== t.id))) throw new OperationError('invalid');
       const target = input.to ?? (reply?.speaker && this.state.members(g).find(m => m.bot.botId === reply.speaker?.bot.botId && m.bot.botCreatedAt === reply.speaker.bot.botCreatedAt)?.id);
-      const requested = [...new Set(input.targets ?? (target ? [target] : []))];
+      const aliases = binding.recipientAliases;
+      if (aliases && (specs || t.supervised || d.memberId !== t.leaderMemberId ||
+          t.membershipRevision !== g.membershipRevision)) throw new OperationError('conflict');
+      const resolve = (id: string) => aliases?.get(id) ?? id;
+      const requested = [...new Set((input.targets ?? (target ? [target] : [])).map(resolve))];
+      if (aliases && input.to && input.targets && !requested.includes(resolve(input.to))) throw new OperationError('invalid');
       const progress = input.kind === 'progress' || !requested.length;
       if (t.leaderMemberId && (progress || requested.some(id => t.stoppedMemberIds?.includes(id)))) throw new OperationError('invalid');
       if (input.requestReply && progress) throw new OperationError('invalid');
@@ -63,6 +69,16 @@ export class ConcurrentGroups {
       const controlled=supervised(this.state,t) && !!this.state.taskRecords;
       const plan=controlled ? await refreshPlan(this.state,t) : undefined;
       if (plan && (!plan.row || t.membershipRevision!==g.membershipRevision || t.state!=='running')) throw new OperationError('conflict');
+      const review = binding.repair?.review;
+      if (review) {
+        const build = plan?.latest.get('build'), test = plan?.latest.get('qa');
+        if (!specs || !binding.planRejected || binding.planAccepted || binding.followupInputs?.size || binding.restrictedInputId ||
+            build?.state !== 'submitted' || build.version !== review.version || test?.state !== 'blocked' ||
+            test.delivery !== review.delivery || test.reason !== 'member-reported-blocker' ||
+            await artifactVersion(g.cwd,review.suite) !== review.suiteVersion ||
+            await artifactVersion(g.cwd,review.file) !== review.artifact) throw new OperationError('conflict');
+        signal.throwIfAborted();
+      }
       if (plan?.history.some(x=>x.state==='unknown')) throw new OperationError('recovery-needed');
       const tasks:StepSpec[]=specs??recipients.map(to=>{
         const last=plan && [...plan.latest.values()].reverse().find(x=>x.automatic && x.to===to && x.state==='blocked');
@@ -95,6 +111,18 @@ export class ConcurrentGroups {
       }
       if (t.leaderMemberId) {
         const assigned = this.state.deliveries(t.id).filter(row => row.automatic);
+        if (!t.supervised) {
+          // A leader may repeat an accepted tool call with a fresh call ID.
+          // Match only this turn's exact task and reply context, before writing
+          // another public request or joining a running specialist's inbox.
+          const replyTo = input.replyTo ?? d.triggerMessageId ?? t.inputMessageId;
+          const duplicates = new Set(assigned.filter(row => requested.includes(row.memberId) && all.some(m =>
+            m.id === row.triggerMessageId && m.replyTo === replyTo && m.text.trim() === input.text.trim(),
+          )).map(row => row.memberId));
+          if (duplicates.size === requested.length) return { status: 'duplicate' };
+          // Keep a mixed request atomic. Do not silently drop any of its targets.
+          if (duplicates.size) throw new OperationError('conflict');
+        }
         if (!specs && supervised(this.state, t)) {
           // A second call ID must not duplicate completed work or write into a
           // running worker's inbox. A repair needs new evidence/instructions.
@@ -130,14 +158,17 @@ export class ConcurrentGroups {
           () => root.agent.session.append('user/message', message, { surfaceOp: 'append' }), signal);
         await this.roots.flush(root);
         await this.state.putDelivery({ ...receipt, state: 'skipped', reasonCode: 'message-published' });
+        let expectsReply = false;
         if (!plan) for (const memberId of recipients) {
           if (t.stoppedMemberIds?.includes(memberId)) continue;
           const active = this.active(t.id, memberId);
           if (progress && !active) continue;
           const next = await this.runner.enqueue(t, memberId, message.id, `${id}:${digest(memberId)}`, !t.leaderMemberId && input.requestReply ? d.memberId : undefined);
+          if (next.returnMemberId === d.memberId) expectsReply = true;
           const joined = active && await this.bridge(t, next, active, input.text, d.memberId, signal);
           if (progress && !joined) await this.state.putDelivery({ ...next, state: 'skipped', reasonCode: 'progress-peer-idle' });
         }
+        if (expectsReply) binding.waitingForReplyFromDelivery = d.id;
         this.state.wakeTurns.get(t.id)?.();
         return { status: 'accepted', messageId: message.id };
       } catch (error) {
@@ -259,7 +290,8 @@ export class ConcurrentGroups {
             const plan=this.state.taskRecords && supervised(this.state,t) ? await refreshPlan(this.state,t) : undefined;
             const held=plan && [...plan.latest.values()].some(s=>s.turnId===id && s.state!=='submitted');
             const missingVerdict = t.discussion && !discussionComplete(t, rows);
-            const state = outcome==='idle' && (missingVerdict || held || jointIncomplete(t, rows) || rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
+            const state = outcome==='idle' && (missingVerdict || held || ordinaryLeaderIncomplete(t, rows) || jointIncomplete(t, rows) ||
+              rows.some(r=>r.reasonCode==='plan-rejected' || r.reasonCode==='handoff-blocked')) ? 'partial' : outcome;
             await this.state.putTurn({ ...t, state }); return true;
           });
           if (settled) break;
@@ -382,7 +414,22 @@ export class ConcurrentGroups {
       const previous = this.state.workers.get(childId);
       const binding: WorkerBinding = previous ?? { turnId: t.id, deliveryId: d0.id, childId, rootId: g.rootSessionId, presetId: prepared.d.presetId, audience: [] };
       if (prepared.relayAnswer) bindRelayPrompt(binding, prepared.relayAnswer.id, prepared.context.text);
-      Object.assign(binding, { deliveryId: d0.id, guestQuestion: t.guestQuestion ? true : undefined,
+      Object.assign(binding, {
+        planAccepted: undefined,
+        development: 'development' in prepared.context ? prepared.context.development : undefined,
+        firstBuildEntry: 'firstBuildEntry' in prepared.context ? prepared.context.firstBuildEntry : undefined,
+        repairEntry: 'repairEntry' in prepared.context ? prepared.context.repairEntry : undefined,
+        buildDirectory: 'firstBuildEntry' in prepared.context && (prepared.context.firstBuildEntry || prepared.context.repairEntry)
+          ? g.cwd : undefined,
+        suite: 'suite' in prepared.context ? prepared.context.suite : undefined,
+        verifyDevelopment: 'verifyDevelopment' in prepared.context ? prepared.context.verifyDevelopment : undefined,
+        repair: 'repair' in prepared.context ? prepared.context.repair : undefined,
+        recipientAliases: 'recipientAliases' in prepared.context ? prepared.context.recipientAliases : undefined,
+        coordination: 'coordination' in prepared.context ? prepared.context.coordination : undefined,
+        replyFormat: 'replyFormat' in prepared.context ? prepared.context.replyFormat : undefined,
+        standaloneQuestionId: !prior && !previous && 'standaloneQuestionId' in prepared.context
+          ? prepared.context.standaloneQuestionId : undefined,
+        deliveryId: d0.id, guestQuestion: t.guestQuestion ? true : undefined,
         ownWork: ownWork ? true : undefined, recentActivity,
         guestIdentity: t.guestQuestion ? { bot: d0.bot, revision: d0.botRevision } : undefined, modelSelection: prepared.modelSelection, audience: groupReaders(this.state, g),
         resumeAllowed: Boolean(prior), isActive: () => !this.state.stopped && !this.state.cancelledTurns.has(t.id) && !controller.signal.aborted &&

@@ -6,6 +6,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { expect, it, vi } from 'vitest';
 import type { ISessions, SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import type { GroupActions } from '../../src/client/groups-state.js';
 import type { ExecutionBridge } from '../../src/client/group-execution.js';
 import { GroupStatsSource } from '../../src/client/group-statistics.js';
 import { GroupStatisticsBar, GroupMemberStatistics } from '../../src/client/components/GroupStatistics.js';
@@ -46,7 +47,8 @@ async function fixture() {
     let text = en.ui[key as keyof typeof en.ui] ?? common[key] ?? key;
     for (const [name, value] of Object.entries(params)) text = text.replace(`{${name}}`, String(value)); return text;
   }) as PropsLocale<'dsh-bot'>['t'];
-  const render = async (sent?: { turnId: string; followup: boolean; sequence: number }) => act(async () => root.render(<GroupStatisticsBar view={data} bridge={bridge} sent={sent} t={t} />));
+  const render = async (sent?: { turnId: string; followup: boolean; sequence: number }, actions?: GroupActions) =>
+    act(async () => root.render(<GroupStatisticsBar view={data} bridge={bridge} actions={actions} sent={sent} t={t} />));
   await render();
   return { data, element,
     async renderMember(state: GroupDelivery['state'] = 'cancelled') { await act(async () => root.render(<GroupMemberStatistics bridge={bridge} parentId="p" workers={data.deliveries.slice(0, 2).map(delivery => ({ delivery: { ...delivery, memberId: 'legacy', state }, conflict: false }))} t={t} />)); },
@@ -58,6 +60,76 @@ async function fixture() {
     async select(text: string) { await click(element.querySelector('[aria-haspopup="menu"]') as HTMLButtonElement); const target = [...element.querySelectorAll('[role="menuitem"]')].find(b => b.querySelector('[data-statistics-question] span')?.textContent === text); assert.ok(target); await click(target as HTMLButtonElement); },
     async close() { await act(async () => root.unmount()); statistics.dispose(); await ctx.fiber.dispose(); element.remove(); } };
 }
+function publishing() {
+  const draft = { sending: true, error: false };
+  const snapshot: { error?: { code: string } } = {};
+  const actions = { draft: () => draft, messageView: () => ({ getSnapshot: () => snapshot }) } as unknown as GroupActions;
+  return { draft, snapshot, actions };
+}
+
+it.each(['empty', 'previous'])('keeps details accessible while the send receipt precedes the %s timeline refresh', async mode => {
+  const f = await fixture(), pending = publishing();
+  const sent = { turnId: 't99', followup: false, sequence: 1 };
+  try {
+    const latest = f.data.turns.pop();
+    assert.ok(latest);
+    if (mode === 'empty') f.data.turns.length = 0;
+    else await f.select('Question 0');
+    await f.render(sent, pending.actions);
+    expect(f.lease.now).toBe(0);
+    expect(f.element.textContent).not.toContain(en.ui['statistics.unavailable']);
+    expect(f.element.querySelector('[data-group-usage]')).toBeNull();
+    expect(f.element.querySelector('[role="status"]')?.textContent).toBe(en.ui['statistics.loading']);
+    const button = f.element.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]');
+    assert.ok(button); await click(button);
+    expect(f.element.querySelector('dialog')?.textContent).toContain(en.ui['statistics.loading']);
+    expect(f.element.querySelector('dialog')?.textContent).not.toContain('Question 0');
+    f.data.turns.push(latest); pending.draft.sending = false;
+    await f.render(sent, pending.actions);
+    expect(f.element.querySelector('dialog')?.textContent).toContain('Question 99');
+    expect(f.element.querySelector('[data-group-token-total="2560"]')).not.toBeNull();
+    expect(f.lease.now).toBe(16);
+  } finally { await f.close(); }
+});
+
+it.each(['read-denied', 'send-failed', 'still-absent'])('does not extend a pending statistics state after %s', async reason => {
+  const f = await fixture(), pending = publishing();
+  const sent = { turnId: 'unseen', followup: false, sequence: 1 };
+  try {
+    await f.render(sent, pending.actions);
+    expect(f.element.textContent).toContain(en.ui['statistics.loading']);
+    const button = f.element.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]');
+    assert.ok(button); await click(button);
+    if (reason === 'read-denied') pending.snapshot.error = { code: 'approval-denied' };
+    else if (reason === 'send-failed') pending.draft.error = true;
+    else pending.draft.sending = false;
+    await f.render({ ...sent }, pending.actions);
+    expect(f.element.textContent).toContain(en.ui['statistics.unavailable']);
+    expect(f.element.querySelector('dialog')).toBeNull();
+    expect(f.element.querySelector('[aria-haspopup="dialog"]')).toBeNull();
+    expect(f.lease.now).toBe(0);
+    // Another send starts before its own receipt; do not resurrect the old loading state.
+    pending.draft.sending = true; pending.draft.error = false; delete pending.snapshot.error;
+    await f.render(sent, pending.actions);
+    expect(f.element.textContent).toContain(en.ui['statistics.unavailable']);
+    await f.select('Question 0');
+    expect(f.element.querySelector('dialog')).toBeNull();
+  } finally { await f.close(); }
+});
+
+it('keeps a manual choice made while a different question is still publishing', async () => {
+  const f = await fixture(), pending = publishing();
+  const sent = { turnId: 'newest', followup: false, sequence: 1 };
+  try {
+    await f.render(sent, pending.actions);
+    await f.select('Question 0');
+    pending.draft.sending = false;
+    await f.render({ ...sent }, pending.actions);
+    expect(f.trigger().textContent).toBe('Question 0');
+    expect(f.element.querySelector('[data-statistics-turn="t0"]')).not.toBeNull();
+  } finally { await f.close(); }
+});
+
 it('only shows waiting for queued dispatches without a child session, including member and whole-group details', async () => {
   const f = await fixture();
   try {
@@ -134,7 +206,13 @@ it('follows accepted native preference changes without displaying stale tokens',
   try {
     expect(f.element.querySelector('[data-group-token-total="2560"]')).not.toBeNull();
     await act(async () => { f.form.preference = { value: { performanceUsage: 'compact' } }; for (const listener of f.listeners) listener(); });
-    expect(f.element.querySelector('[data-group-token-total]')).toBeNull(); expect(f.element.textContent).toContain('Cache hit 28.6%');
+    expect(f.element.querySelector('[data-group-token-total]')).toBeNull();
+    expect(f.element.querySelector('[data-group-usage]')).toBeNull();
+    expect(f.element.textContent).toContain(en.ui['statistics.latestShort']);
+    expect(f.element.textContent).not.toContain('Cache hit 28.6%');
+    const details = f.element.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]'); assert.ok(details);
+    await click(details);
+    expect(f.element.querySelector('[data-statistics-engines]')?.textContent).toContain('Cache hit 28.6%');
   } finally { await f.close(); }
 });
 

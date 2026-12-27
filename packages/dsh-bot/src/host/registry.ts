@@ -778,7 +778,11 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       const privateHomePath = removeHome?.path ?? (mainId ? await this.homes.existingDirectory(key).catch(() => undefined) : undefined);
       const privateWorkspace = await capturePrivateWorkspace(this.ctx.get('workspaceRegistry'), privateHomePath);
       const commit = async () => {
-        if (fields.deleteMemories) await this.stores.memories.removeByBot(key);
+        if (fields.deleteMemories) {
+          if (fields.reviewedMemories && !this.stores.memories.removalScope)
+            throw new DshBotError('bot/conflict', 'Memory store changed after review');
+          await this.stores.memories.removeByBot(key, fields.reviewedMemories);
+        }
         if (this.memoryKernel) await retireShard(this.memoryKernel, { botId: key, botCreatedAt: removedBot.createdAt });
         await this.transition(key, undefined, () => this.stores.bots.remove(key, fields));
       };

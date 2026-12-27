@@ -1,7 +1,13 @@
 import { engines, type GroupEngines } from '../src/host/groups/engines.js';
 import { flowFixture } from './deepening/managed-flow-fixture.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
-import { mkdir } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { mkdir, readdir, readFile, unlink, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+import { defineTool } from '@deepseek-ai/dsh-tools';
+import { protectDataFlow } from '../src/host/data-flow/tool-guard.js';
 import { need } from '../src/host/common/operations.js';
 import { describe, expect, it, vi } from 'vitest';
 import { Session, type SessionId } from '@deepseek-ai/dsh-session';
@@ -11,12 +17,13 @@ import { scopeTarget } from '@deepseek-ai/dsh-scope';
 import type { AgentOptions } from '@deepseek-ai/dsh-agent';
 import { groupMemberModelSelectionsSchema, groupTurnSchema, groupRecordSchema, groupSetModelSchema } from '../src/shared/groups.js';
 import { groupsSpec } from '../src/shared/groups-contract.js';
-import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm';
+import { createAssistantMessage, createToolResultMessage, createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { withIntegrations, alpha, beta } from './integration-support.js';
 import { Config } from '../lib/host/registry.js';
 import { Groups, groupsDomain } from '../src/host/groups/service.js';
 import { groupKey, type GroupRecord } from '../src/shared/groups.js';
 import { isOwnedGroupTool, getGroupWorkerBinding } from '../src/host/groups/worker-tool.js';
+import { coordinationScope, coordinationTool } from '../src/host/groups/leader-dispatch.js';
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], groupRoundTimeoutMs = 1000) {
   const roots = new Map<string, AgentHandle>(); const persisted = new Map<string, AgentHandle>(); const sequence: string[] = [];
   const config = Config({ dataDir: `${f.root}/data`, seedExamples: false, groupRoundTimeoutMs, groupTaskTimeoutMs: groupRoundTimeoutMs });
@@ -243,6 +250,122 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       }
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
+  it.each(['repair', 'no-request', 'export-denied', 'progress', 'no-report', 'stale-request'])(
+    'accepts an empty peer response only after handing off work (%s)', scenario => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), flow = await flowFixture(), scopes: Array<{ dispose(): void }> = [];
+    try {
+      flow.current.set('beta', beta.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()], botSnapshot: (id: string) => f.bots.get(id) });
+      f.registry.config.groupMaxContinuations = 4;
+      const group = await s.groups.create({ operationId: 'sum-workspace', name: 'Sum', members: [alpha, beta],
+        mode: 'natural', historyConfirmed: true, autoAllowExport: true });
+      const key = groupKey(group), { members } = await s.groups.view(key);
+      const dev = need(members.find(m => m.bot.botId === 'alpha')).id;
+      const qa = need(members.find(m => m.bot.botId === 'beta')).id;
+      if (scenario === 'export-denied') await s.groups.exportSettings.set(key, alpha, false, group.revision, group.membershipRevision);
+      const file = join(group.cwd, 'sum.cjs'), calls: string[] = [];
+      const broken = 'console.log(Number(process.argv[2]) - Number(process.argv[3]))';
+      const fixed = broken.replace(' - ', ' + ');
+      // Keep the tool bodies local and deterministic. Both workers share the actual group file,
+      // ToolRuntime, native data-flow guard and group export approvals.
+      for (const name of ['write', 'read', 'edit', 'bash']) {
+        f.ctx.tools.register(defineTool({ name, description: 'Sum workspace fixture', parameters: {},
+          output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
+          execute: async () => {
+            calls.push(name);
+            if (name === 'read') return readFile(file, 'utf8');
+            if (name === 'bash') return (await promisify(execFile)(process.execPath, [file, '2', '3'])).stdout.trim();
+            await writeFile(file, name === 'write' ? broken : fixed);
+            return name;
+          } }));
+      }
+      const questions = ['Implement sum.cjs and have beta verify it until it passes', 'Run sum.cjs 2 3, expect 5',
+        'FAIL expected 5, got -1', 'Retest sum.cjs 2 3, expect 5', 'PASS got 5'];
+      const empty: SubagentResult = { output: [], stopReason: 'completed' };
+      s.setOnStart(async (input, index) => {
+        const agent = await s.activatePeer(input, scopes);
+        const isDev = input.request.agentPreset === 'bot-alpha';
+        protectDataFlow(agent, isDev ? alpha : beta, f.registry);
+        const invoke = (name: string, args: Record<string, unknown> = {}) => agent.ctx.tools.execute({
+          agent, name, arguments: args, callId: ToolCallId(`sum-${index}-${name}`), signal: input.signal });
+        const local = async (name: string) => {
+          const result = await invoke(name);
+          expect(result.isError, JSON.stringify(result)).toBe(false);
+          expect(flow.flow.label(input.childId).readers).toEqual([isDev ? alpha : beta]);
+          return result.value;
+        };
+        const data = JSON.parse(need(need(input.request.prompt[0]).text.split('\n').at(-1)));
+        expect(data.question).toBe(questions[index - 1]);
+        if (!isDev) {
+          // Return to a settled developer, not to an overlapping native inbox.
+          await vi.waitFor(async () => expect((await s.groups.view(key)).deliveries.filter(d =>
+            d.memberId === dev && !d.id.startsWith('group-message:') && !['running', 'starting'].includes(d.state)))
+            .toHaveLength(index / 2), { timeout: 3000 });
+          if (scenario === 'no-report') return empty;
+          const actual = await local('bash');
+          return answer(actual === '5' ? 'PASS got 5' : `FAIL expected 5, got ${actual}`);
+        }
+        if (index === 5) return answer('Verified sum.cjs');
+        expect([1, 3]).toContain(index);
+        if (index === 3) expect(await local('read')).toBe(broken);
+        await local(index === 1 ? 'write' : 'edit');
+        // An accepted request in the same child session belongs to its original delivery only.
+        if (scenario === 'no-request' || (scenario === 'stale-request' && index === 3)) return empty;
+        const result = await invoke('group_message', scenario === 'progress'
+          ? { action: 'send', kind: 'progress', text: 'Working on sum' }
+          : { action: 'send', kind: 'request', to: qa, requestReply: true, text: need(questions[index]) });
+        if (scenario === 'export-denied') expect(result.isError).toBe(true);
+        else expect(result.value, JSON.stringify(result)).toMatchObject({ status: 'accepted' });
+        return empty;
+      });
+      await s.groups.sendOwner(key, { operationId: 'sum', text: need(questions[0]), memberIds: [dev],
+        expectedMembershipRevision: group.membershipRevision });
+      const view = await s.settle(group);
+      if (scenario !== 'repair') {
+        expect(view.turns[0]?.state).toBe('partial');
+        const failed = view.deliveries.find(d => scenario === 'stale-request' ? d.id.startsWith('group-return:')
+          : d.memberId === (scenario === 'no-report' ? qa : dev));
+        expect(failed).toMatchObject({
+          state: 'failed', reasonCode: 'empty-or-failed' });
+        if (scenario === 'export-denied') expect(view.deliveries.some(d => d.reasonCode === 'export-blocked')).toBe(true);
+        expect(s.calls).toHaveLength(scenario === 'stale-request' ? 3 : scenario === 'no-report' ? 2 : 1);
+        return;
+      }
+      expect(calls).toEqual(['write', 'bash', 'read', 'edit', 'bash']);
+      expect(await readFile(file, 'utf8')).toBe(fixed);
+      expect(view.messages.map(m => m.text)).toEqual([...questions, 'Verified sum.cjs']);
+      expect(view.turns).toMatchObject([{ state: 'idle', automaticExecutions: 4 }]);
+      expect(view.deliveries.filter(d => d.id.startsWith('group-return:'))).toHaveLength(2);
+      expect(new Set(s.start.mock.calls.map(([input]) => input.childId)).size).toBe(2);
+    } finally { await s.close(); for (const scope of scopes) scope.dispose(); await flow.close(); }
+  }), 30_000);
+  it('isolates fresh questions, then follows only the immediately preceding or quoted turn', () => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const group = await s.createGroup(), key = groupKey(group);
+      const memberIds = [need((await s.groups.view(key)).members[0]).id];
+      const ask = async (operationId: string, text: string, replyTo?: string) => {
+        const turn = await s.groups.sendOwner(key, { operationId, expectedMembershipRevision: 1, memberIds, text, replyTo });
+        const view = await s.settle(group);
+        const prompt = need(s.calls.at(-1)).prompt;
+        expect(prompt.startsWith('Group: ')).toBe(true);
+        const data = JSON.parse(need(prompt.split('\n').at(-1)));
+        expect(data.question).toBe(text);
+        expect(data.questionSource.id).toBe(turn.inputMessageId);
+        return { question: turn.inputMessageId, answer: need(view.messages.find(m => m.turnId === turn.id && m.speaker)).id,
+          included: data.history.map((row: { id: string }) => row.id) };
+      };
+      const first = await ask('prior-window', 'A short meeting lasts 50 minutes.');
+      const current = await ask('new-window', 'Only the start time is known. Which endpoint is missing?');
+      expect(current.included).toEqual([]);
+      expect(s.calls.at(-1)?.prompt).not.toMatch(/50 minutes|reply-1/u);
+      expect((await ask('expand', '请继续。')).included).toEqual([current.question, current.answer]);
+      expect((await ask('quote', 'Please expand.', first.answer)).included).toEqual([first.question, first.answer]);
+      expect(s.calls).toHaveLength(4);
+    } finally { await s.close(); }
+  }));
+
   it('marks the context gap after a replacement without relaying the prior audience’s history', () => withIntegrations(async f => {
     const s = await fixture(f, 30_000), flow = await flowFixture();
     try {
@@ -265,7 +388,7 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       expect(current.deliveries.at(-1)?.contextTruncated).toBe(true);
     } finally { await s.close(); await flow.close(); }
   }));
-  it.each(['public', 'approve', 'reject', 'blocked', 'nested'])('dispatches an owner joint request once before local reads (%s)', mode => withIntegrations(async f => {
+  it.each(['public', 'approve', 'reject', 'blocked', 'blocked-zh', 'nested'])('dispatches an owner joint request once before local reads (%s)', mode => withIntegrations(async f => {
     const s = await fixture(f, 30_000), flow = await flowFixture();
     try {
       const gamma = { botId: 'gamma', botCreatedAt: 1 };
@@ -281,7 +404,7 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       await flow.f.store.removeByBot('beta');
       const request = { text: '@demo-lead 你能否和 field-research 再联合调研下？',
         operationId: 'owner-joint', expectedMembershipRevision: g.membershipRevision };
-      const report = mode === 'blocked' ? '[BLOCKED] Missing evidence' : mode === 'nested' ? '@demo-lead：send again' : 'Evidence 42';
+      const report = mode === 'blocked-zh' ? '[阻塞] 缺少依据' : mode === 'blocked' ? '[BLOCKED] Missing evidence' : mode === 'nested' ? '@demo-lead：send again' : 'Evidence 42';
       const review = mode === 'approve' || mode === 'reject';
       s.setOnStart(async (input, index) => {
         const prompt = need(input.request.prompt[0]).text;
@@ -315,10 +438,150 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       expect(v.deliveries[0]?.triggerMessageId).toBe(turn.inputMessageId);
       expect(v.deliveries.filter(d => d.id.startsWith('group-summary:'))).toHaveLength(mode === 'reject' ? 0 : 1);
       expect(s.calls.map(c => c.preset)).toEqual(mode === 'reject' ? ['bot-gamma'] : ['bot-gamma', 'bot-alpha']);
-      expect(v.turns[0]?.state).toBe(mode === 'reject' || mode === 'blocked' ? 'partial' : 'idle');
+      expect(v.turns[0]?.state).toBe(mode === 'reject' || mode.startsWith('blocked') ? 'partial' : 'idle');
+      if (mode.startsWith('blocked')) expect(v.deliveries[0]?.reasonCode).toBe('member-reported-blocker');
       expect(flow.f.kernel.blocked).toBe(true);
     } finally { await s.close(); await flow.close(); }
   }));
+  it.each(['question', 'answer'])('binds both joint reviewers to one published %s across unrelated turns', source => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.createGroup(), key = groupKey(g);
+      expect((await s.groups.view(key)).jointReply).toBeUndefined();
+      const owner = await s.groups.view(key, {}, true);
+      expect(owner.jointReply).toBe(true);
+      expect((await s.groups.historyPage(key, { scope: 'messages' }, true)).view.jointReply).toBe(true);
+      const a = need(owner.members[0]).id, b = need(owner.members[1]).id;
+      const ask = async (text: string, memberIds = [a]) => {
+        const sent = await s.groups.sendOwner(key, { operationId: text.replace(' ', '-'), text, memberIds, expectedMembershipRevision: 1 });
+        return { sent, view: await s.settle(g) };
+      };
+      s.setOnStart(async input => {
+        const data = JSON.parse(need(input.request.prompt[0]).text.split('\n').at(-1) ?? '{}');
+        return answer(data.question === '60 minutes' ? `answer-60-${input.request.agentPreset}` : 'unrelated answer');
+      });
+      await ask('50 minutes');
+      const prior = await ask('60 minutes', [a, b]);
+      expect(prior.view.turns.find(turn => turn.id === prior.sent.id)?.state).toBe('idle');
+      const replies = prior.view.messages.filter(m => m.turnId === prior.sent.id && m.authorKind === 'bot');
+      expect(replies).toHaveLength(2);
+      const chosen = need(replies.find(m => m.speaker?.bot.botId === 'alpha'));
+      await ask('70 minutes');
+      const baseline = s.calls.length;
+      s.setOnStart(async (_, index) => answer(index === baseline + 1 ? 'independent result' : 'checked result'));
+      const request = { text: '@alpha 请和beta一起复核这个方案。', operationId: 'joint-anchored',
+        expectedMembershipRevision: 1, memberIds: [a], jointPartnerId: b,
+        replyTo: source === 'question' ? prior.sent.inputMessageId : chosen.id };
+      const joint = await s.groups.sendOwner(key, request);
+      const result = await s.settle(g);
+      const evidence = [prior.sent.inputMessageId, ...(source === 'question' ? replies.map(m => m.id) : [chosen.id])];
+      const reviewCalls = s.calls.slice(baseline);
+      expect(reviewCalls.map(c => c.preset)).toEqual(['bot-beta', 'bot-alpha']);
+      for (const [index, call] of reviewCalls.entries()) {
+        expect(call.prompt).not.toMatch(/50 minutes|70 minutes|unrelated answer/u);
+        expect(call.prompt).toContain('Review ONLY the exact user problem');
+        expect(call.prompt).toContain(index ? 'final reviewer' : 'independent reviewer');
+        expect(call.prompt).toContain('For a self-contained question, check the evidence directly without tools.');
+        const data = JSON.parse(need(call.prompt.split('\n').at(-1)));
+        expect(data.history[0]).toMatchObject({ id: prior.sent.inputMessageId, reviewQuestion: true, text: '60 minutes' });
+        expect(data.history.slice(1, evidence.length).every((m: { reviewAnswer?: boolean }) => m.reviewAnswer)).toBe(true);
+        expect(data.history.slice(0, evidence.length).map((m: { id: string }) => m.id)).toEqual(evidence);
+        expect(data.history).toHaveLength(evidence.length + index);
+        if (index) expect(data.history.at(-1)).toMatchObject({ currentReport: true, text: 'independent result' });
+      }
+      expect(result.turns.find(t => t.id === joint.id)).not.toHaveProperty('jointReplyDigest');
+      expect((await s.groups.sendOwner(key, request)).id).toBe(joint.id);
+      await expect(s.groups.sendOwner(key, { ...request, replyTo: source === 'question' ? chosen.id : prior.sent.inputMessageId }))
+        .rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+      expect(s.calls).toHaveLength(baseline + 2);
+    } finally { await s.close(); }
+  }));
+
+  it.each(['former-audience', 'held-answer', 'held-report'])('keeps a quoted joint review within the published audience (%s)', mode => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), flow = await flowFixture();
+    try {
+      flow.current.set('beta', beta.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()], botSnapshot: (id: string) => f.bots.get(id) });
+      let g = await s.createGroup();
+      const key = groupKey(g);
+      s.setOnStart(async (input, index) => {
+        if (mode === 'held-answer' && index === 1 || mode === 'held-report' && index === 2) {
+          await flow.flow.inherit(input.childId, { ...flow.flow.label(input.childId), readers: [index === 1 ? alpha : beta] });
+        }
+        return answer(['source result', 'held report', 'checked result'][index - 1] ?? 'unexpected');
+      });
+      const original = await s.groups.sendOwner(key, { operationId: 'source', expectedMembershipRevision: 1, text: '@alpha 60 minutes' });
+      const before = await s.settle(g);
+      if (mode === 'former-audience') {
+        const gamma = { botId: 'gamma', botCreatedAt: 1 };
+        f.bots.set('gamma', { ...need(f.bots.get('alpha')), id: 'gamma', name: 'gamma' });
+        flow.current.set('gamma', 1);
+        g = await s.groups.edit(key, { name: g.name, mode: g.mode, members: [alpha, gamma], historyConfirmed: true,
+          expectedRevision: before.group.revision, expectedMembershipRevision: g.membershipRevision });
+      }
+      const live = (await s.groups.view(key)).members.filter(m => m.enabled && m.removedAt === undefined);
+      const partner = need(live.find(m => m.bot.botId !== 'alpha'));
+      const request = { operationId: 'joint-visible', text: `@alpha 请和${partner.bot.botId}一起复核这个方案。`,
+        expectedMembershipRevision: g.membershipRevision, memberIds: [need(live.find(m => m.bot.botId === 'alpha')).id],
+        jointPartnerId: partner.id, replyTo: original.inputMessageId };
+      if (mode !== 'held-report') {
+        await expect(s.groups.sendOwner(key, request)).rejects.toMatchObject({ code: 'dsh-bot/group-data-blocked' });
+        expect(s.calls).toHaveLength(1);
+        expect((await s.groups.view(key)).messages).toHaveLength(before.messages.length);
+        return;
+      }
+      const joint = await s.groups.sendOwner(key, request);
+      const paused = await s.settle(g);
+      expect(s.calls).toHaveLength(2);
+      expect(paused.messages.some(m => m.text.includes('held report'))).toBe(false);
+      const pending = need(paused.deliveries.find(d => d.turnId === joint.id && d.reasonCode === 'export-approval-required'));
+      const preview = await s.groups.exportReview.review(key, pending.id);
+      await s.groups.exportReview.decide(key, pending.id, preview.token, true);
+      await s.groups.waitForTurn(joint.id);
+      const done = await s.settle(g);
+      expect(done.turns.find(t => t.id === joint.id)?.state).toBe('idle');
+      expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha', 'bot-beta', 'bot-alpha']);
+      expect(s.calls.at(-1)?.prompt).toContain('held report');
+      expect(s.calls.at(-1)?.prompt).toContain('source result');
+      expect(s.calls.at(-1)?.prompt).not.toContain('PRIVATE_CANARY_B6B');
+    } finally { await s.close(); await flow.close(); }
+  }));
+
+  it('blocks ambiguous recipients, invalid references and oversized review sources before dispatch', () => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.createGroup(), key = groupKey(g);
+      const [first, second] = (await s.groups.view(key)).members;
+      const a = need(first).id, b = need(second).id;
+      const initial = await s.groups.sendOwner(key, { text: '题'.repeat(1000), operationId: 'source', expectedMembershipRevision: 1, memberIds: [a] });
+      const before = await s.settle(g);
+      const request = { text: '@alpha 请和beta一起复核这个方案。', operationId: 'joint-target',
+        expectedMembershipRevision: 1, memberIds: [a], jointPartnerId: b, replyTo: initial.inputMessageId };
+      await expect(s.groups.send(key, request)).rejects.toMatchObject({ code: 'dsh-bot/approval-denied' });
+      for (const change of [{ replyTo: undefined }, { replyTo: 'gone' }, { jointPartnerId: 'changed' }, { jointPartnerId: a },
+        { fileReceiptIds: ['file'] }, { round: true }, { text: '@alpha please answer' },
+        { engines: [{ memberId: b, scope: 'scope', delegate: true, write: true, instructions: false }] }]) {
+        await expect(async () => s.groups.sendOwner(key, { ...request, ...change })).rejects.toThrow();
+      }
+      const betaBot = need(f.bots.get('beta'));
+      f.bots.set('beta', { ...betaBot, name: 'new name' });
+      await expect(s.groups.sendOwner(key, request)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+      f.bots.set('beta', betaBot);
+      const max = f.registry.config.groupContextMaxBytes;
+      f.registry.config.groupContextMaxBytes = 2500;
+      await expect(s.groups.sendOwner(key, request)).rejects.toMatchObject({ code: 'dsh-bot/group-data-blocked' });
+      f.registry.config.groupContextMaxBytes = max;
+      expect(s.calls).toHaveLength(1);
+      expect((await s.groups.view(key)).messages).toEqual(before.messages);
+      // An old client can still post an ordinary quoted question. No recipient is inferred.
+      await s.groups.sendOwner(key, { ...request, jointPartnerId: undefined });
+      await s.settle(g);
+      expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha', 'bot-alpha']);
+    } finally { await s.close(); }
+  }));
+
   it.each(['deny', 'budget', 'ordinary', 'untrusted'])('guards deterministic joint delivery (%s)', mode => withIntegrations(async f => {
     const s = await fixture(f, 30_000);
     try {
@@ -1396,6 +1659,771 @@ describe('per-group flexible leader routing', () => {
     } finally { engines.delete(f.registry);await s.close();for (const scope of scopes) await scope.dispose();await flow.close(); }
   }));
 
+  it.each([[false, true], [true, true], [false, false]] as const)('blocks an unissued named assignment by the leader only for delegation (supervision=%s, named=%s)', { timeout: 15_000 }, (supervision, named) => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
+    try {
+      f.bots.set('alpha', { ...need(f.bots.get('alpha')), name: '总管' });
+      f.bots.set('beta', { ...need(f.bots.get('beta')), name: '排期开发 Bot' });
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'missing-assignment', name: 'Team', members: [alpha, beta],
+        mode: 'natural', leader: alpha, supervision, historyConfirmed: true });
+      for (const name of ['bash', 'glob']) f.ctx.tools.register(defineTool({
+        name, description: 'Catalog fixture', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
+        execute: async () => 'unused',
+      }));
+      const falseClaim = '已派单给排期开发 Bot，等待开发完成。';
+      s.setOnStart(async input => {
+        const agent = await s.activatePeer(input, scopes);
+        expect(isOwnedGroupTool(agent, 'group_message')).toBe(true);
+        const tools = agent.ctx.tools.schemas(agent);
+        expect(tools.map(tool => tool.name)).toEqual(expect.arrayContaining(['group_message', 'bash', 'glob']));
+        // This fixture starts the group worker without the BotContext plugin.
+        // Apply the assembly policy to the actual registered tool schemas.
+        const scope = coordinationScope(need(getGroupWorkerBinding(agent)));
+        expect(scope).toBe(named ? 'dispatch' : undefined);
+        const projected = tools.filter(tool => coordinationTool(scope, tool.name));
+        if (named) {
+          const allowed = tools.filter(tool => tool.name === 'group_message' || supervision && tool.name === 'bot_task_status');
+          expect(projected).toEqual(allowed);
+        } else expect(projected).toEqual(tools);
+        return answer(named ? falseClaim : '可以直接说明计费规则。');
+      });
+      const t = await s.groups.sendOwner(groupKey(g), { operationId: 'delegate', expectedMembershipRevision: 1,
+        text: named ? '请总管分派排期开发 Bot 实现计费公式，禁止代做。' : '说明一下计费规则。' });
+      const after = await s.settle(g);
+      expect(t.supervised).toBe(supervision);
+      expect(s.calls.map(call => call.preset)).toEqual(['bot-alpha']);
+      expect(after.deliveries).toHaveLength(1);
+      const receipt = need(after.deliveries[0]);
+      if (!named) {
+        expect(after.turns[0]?.state).toBe('idle');
+        expect(after.messages.at(-1)?.text).toBe('可以直接说明计费规则。');
+        return;
+      }
+      expect(receipt).toMatchObject({ memberId: t.leaderMemberId, ordinal: 0, state: 'completed', reasonCode: 'handoff-blocked' });
+      expect(after.turns[0]?.state).toBe('partial');
+      expect(after.messages.some(m => m.text.includes('已派单'))).toBe(false);
+      expect(need(after.messages.find(m => m.id === receipt.outputMessageId)).text).not.toBe('');
+    } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+
+  it.each(['pass', 'fail', 'approve', 'reject', 'native-denial', 'no-command', 'short-id', 'incomplete-summary'] as const)(
+    'guards an ordinary leader summary against unresolved work (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
+      const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [], flow = await flowFixture();
+      try {
+        const gamma = { botId: 'gamma', botCreatedAt: 1 };
+        flow.current.set(beta.botId, beta.botCreatedAt);
+        flow.current.set(gamma.botId, gamma.botCreatedAt);
+        f.bots.set('gamma', { ...need(f.bots.get('alpha')), id: 'gamma', name: 'Tester' });
+        Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+        const g = await s.groups.create({ operationId: 'ordinary-check', name: 'Team', members: [alpha, beta, gamma],
+          mode: 'natural', leader: alpha, supervision: false, historyConfirmed: true });
+        const key = groupKey(g), members = (await s.groups.view(key)).members;
+        const developer = need(members.find(m => m.bot.botId === beta.botId)).id;
+        const tester = need(members.find(m => m.bot.botId === gamma.botId)).id;
+        const failure = '[FAIL] node checks.cjs: expected 2, got 1';
+        const reviewed = scenario === 'approve' || scenario === 'reject';
+        f.ctx.on('approval/request', async () => 'rejected');
+        s.setOnStart(async (input, index) => {
+          const agent = await s.activatePeer(input, scopes);
+          const prompt = need(input.request.prompt[0]).text;
+          if (index === 1) {
+            const aliases = getGroupWorkerBinding(agent)?.recipientAliases;
+            const address = (id:string) => scenario !== 'short-id' ? id :
+              need([...(aliases ?? [])].find(([,member])=>member===id))[0];
+            if (scenario === 'short-id') {
+              expect(prompt).toContain(`Tester (memberId=${address(tester)})`);
+              expect(prompt).not.toContain(tester);
+              for (const to of ['m99', address(need(members.find(m=>m.bot.botId===alpha.botId)).id)]) {
+                const invalid = await agent.ctx.tools.execute({ agent, name: 'group_message',
+                  arguments: { action: 'send', to, text: 'never sent' }, callId: ToolCallId(`invalid-${to}`), signal: input.signal });
+                expect(invalid.isError).toBe(true);
+              }
+            } else if (scenario === 'incomplete-summary') expect(aliases?.get('Tester')).toBe(tester);
+            else expect(aliases).toBeUndefined();
+            for (const [to, text] of [[developer, 'Implement the new formula'], [tester, scenario === 'no-command' ? '运行 `node -p "73*61"`' : 'Check the original formula']] as const) {
+              const result = await agent.ctx.tools.execute({ agent, name: 'group_message',
+                arguments: { action: 'send', kind: 'request', to:scenario==='incomplete-summary' && to===tester ? 'Tester' : address(to), text, ...(scenario==='short-id' && {targets:[address(to),to]}) }, callId: ToolCallId(`assign-${to}`), signal: input.signal });
+              expect(result.isError, JSON.stringify(result)).toBe(false);
+            }
+            return answer('ASSIGNED');
+          }
+          if (input.request.agentPreset === 'bot-beta') return answer('Implemented formula v2');
+          if (input.request.agentPreset === 'bot-gamma') {
+            if (scenario === 'native-denial') {
+              agent.session.append('user/message', { ...createUserMessage({ source: { kind: 'user' },
+                content: [{ type: 'text', text: 'Check the original formula' }] }), id: MessageId(`accepted-${input.childId}`) }, { surfaceOp: 'append' });
+              expect(await agent.ctx.approval.request({ agent, toolName: 'bash', signal: input.signal })).toBe('rejected');
+              return answer('FALSE TEST SUCCESS');
+            }
+            if (reviewed) await flow.flow.inherit(input.childId, { ...flow.flow.label(input.childId), readers: [gamma] });
+            if (scenario === 'incomplete-summary') return answer('[PASS] observed midnight 0');
+            if (scenario === 'no-command') return answer('FALSE TEST SUCCESS');
+            return answer(scenario === 'pass' ? '[PASS] verified both cases' : failure);
+          }
+          expect(prompt).toContain('Implemented formula v2');
+          if (scenario === 'reject') expect(prompt).not.toContain(failure);
+          if (scenario === 'fail' || scenario === 'approve') expect(prompt).toContain(failure);
+          if (scenario === 'incomplete-summary') return answer('Implemented formula v2');
+          return answer(scenario === 'pass' ? 'VERIFIED SUCCESS' : 'FALSE FINAL SUCCESS');
+        });
+        const turn = await s.groups.sendOwner(key, { operationId: 'run', expectedMembershipRevision: 1, text: scenario === 'short-id' ? '请分派 Tester 和开发分别验收' :
+          scenario === 'incomplete-summary' ? '请分派 Tester 和开发分别核验，汇总两项核验结果' : 'Implement and check' });
+        if (reviewed) {
+          const before = await s.settle(g);
+          expect(before.messages.some(m => m.text.includes(failure))).toBe(false);
+          expect(s.calls).toHaveLength(3);
+          const held = need(before.deliveries.find(d => d.reasonCode === 'export-approval-required'));
+          const preview = await s.groups.exportReview.review(key, held.id);
+          expect(preview.content).toBe(failure);
+          await s.groups.exportReview.decide(key, held.id, preview.token, scenario === 'approve');
+          await s.groups.waitForTurn(turn.id);
+        }
+        const after = await s.settle(g);
+        expect(after.turns[0]?.state).toBe(scenario === 'pass' || scenario === 'incomplete-summary' ? 'idle' : 'partial');
+        expect(after.messages.some(m => /FALSE (?:FINAL|TEST) SUCCESS/u.test(m.text))).toBe(false);
+        expect(s.calls.filter(c => c.preset === 'bot-beta')).toHaveLength(1);
+        expect(s.calls.filter(c => c.preset === 'bot-gamma')).toHaveLength(1);
+        const receipt = need(after.deliveries.find(d => d.memberId === tester));
+        if (scenario === 'reject') {
+          expect(receipt.reasonCode).toBe('export-rejected');
+          expect(after.messages.some(m => m.text.includes(failure))).toBe(false);
+        } else if (scenario === 'native-denial') {
+          expect(receipt.reasonCode).toBe('native-approval-denied');
+        } else {
+          const summary = need(after.deliveries.find(d => d.id.startsWith('group-summary:')));
+          const text = need(after.messages.find(m => m.id === summary.outputMessageId)).text;
+          if (scenario === 'incomplete-summary') {
+            expect(text).toContain('Implemented formula v2');
+            expect(text).toContain('Tester');
+            expect(text).toContain('observed midnight 0');
+          } else if (scenario === 'pass') expect(text).toBe('VERIFIED SUCCESS');
+          else {
+            expect(receipt.reasonCode).toBe('member-reported-blocker');
+            const report = after.messages.find(m => m.id === receipt.outputMessageId)?.text;
+            if (scenario === 'no-command') expect(report).toContain('[BLOCKED]');
+            else expect(report).toBe(failure);
+            expect(text).toMatch(/re-?test|复测/iu);
+          }
+        }
+      } finally { await s.close(); await flow.close(); for (const scope of scopes) scope.dispose(); }
+    }),
+  );
+
+  it.each(['direct', 'approve'] as const)('keeps a denied native action failed after publication (%s)', scenario => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [], flow = await flowFixture();
+    try {
+      flow.current.set(beta.botId, beta.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'native-denial', name: 'Team', members: [alpha, beta],
+        mode: 'natural', leader: alpha, supervision: true, historyConfirmed: true });
+      const key = groupKey(g), member = need((await s.groups.view(key)).members.find(m => m.bot.botId === beta.botId)).id;
+      const visits: string[] = [];
+      f.ctx.on('approval/request', async () => 'rejected');
+      s.setOnStart(async (input, index) => {
+        const agent = await s.activatePeer(input, scopes);
+        if (index === 1) {
+          const steps = [
+            { key: 'build', to: member, text: 'Build package', criteria: 'build succeeds' },
+            { key: 'release', to: member, text: 'Release package', after: ['build'], criteria: 'published' },
+          ];
+          const result = await agent.ctx.tools.execute({ agent, name: 'group_message',
+            arguments: { action: 'plan', text: JSON.stringify(steps) }, callId: ToolCallId('plan-build'), signal: input.signal });
+          expect(result.isError, JSON.stringify(result)).toBe(false);
+          return answer('PLANNED');
+        }
+        if (input.request.agentPreset !== 'bot-beta') return answer('FALSE FINAL SUCCESS');
+        if (need(input.request.prompt[0]).text.includes('[release] Release package')) {
+          visits.push('release');
+          return answer('RELEASED');
+        }
+        visits.push('build');
+        agent.session.append('user/message', { ...createUserMessage({ source: { kind: 'user' },
+          content: [{ type: 'text', text: 'Build package' }] }), id: MessageId(`accepted-${input.childId}`) }, { surfaceOp: 'append' });
+        expect(await agent.ctx.approval.request({ agent, toolName: 'bash', signal: input.signal })).toBe('rejected');
+        if (scenario === 'approve') await flow.flow.inherit(input.childId, { ...flow.flow.label(input.childId), readers: [beta] });
+        return answer('FALSE BUILD SUCCESS');
+      });
+      const turn = await s.groups.sendOwner(key, { operationId: 'run', expectedMembershipRevision: 1, text: 'Build and release' });
+      const before = await s.settle(g);
+      if (scenario === 'approve') {
+        const held = need(before.deliveries.find(d => d.reasonCode === 'export-approval-required'));
+        expect(held.heldReasonCode).toBe('native-approval-denied');
+        const preview = await s.groups.exportReview.review(key, held.id);
+        expect(preview.content).toContain('Tool approval was not granted');
+        expect(preview.content).not.toContain('FALSE BUILD SUCCESS');
+        await s.groups.exportReview.decide(key, held.id, preview.token, true);
+        await s.groups.waitForTurn(turn.id);
+      }
+      const after = await s.settle(g);
+      expect(visits).toEqual(['build']);
+      const denied = need(after.deliveries.find(d => d.memberId === member));
+      expect(denied).toMatchObject({ state: 'failed', reasonCode: 'native-approval-denied', stopReason: 'completed' });
+      expect(denied.outputMessageId).toBeTruthy();
+      expect(denied.heldReasonCode).toBeUndefined();
+      expect(after.turns[0]?.state).toBe('partial');
+      expect(after.messages.find(m => m.id === denied.outputMessageId)?.text).toContain('Tool approval was not granted');
+      expect(after.messages.some(m => m.text.includes('FALSE BUILD SUCCESS') || m.text.includes('FALSE FINAL SUCCESS'))).toBe(false);
+    } finally { await s.close(); await flow.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+
+  it.each(['direct', 'approve', 'reject', 'discard', 'correct'] as const)('keeps a rejected leader plan incomplete across publication (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [], flow = await flowFixture();
+    try {
+      flow.current.set(beta.botId, beta.botCreatedAt);
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'rejection', name: 'Team', members: [alpha, beta],
+        mode: 'natural', leader: alpha, supervision: true, historyConfirmed: true });
+      const key = groupKey(g), member = need((await s.groups.view(key)).members.find(m => m.bot.botId === beta.botId)).id;
+      s.setOnStart(async (input, index) => {
+        const agent = await s.activatePeer(input, scopes);
+        if (input.request.agentPreset === 'bot-beta') return answer('CHECKED');
+        if (index > 1) return answer('CORRECTED');
+        const plan = (text: string, call: string) => agent.ctx.tools.execute({ agent, name: 'group_message',
+          arguments: { action: 'plan', text }, callId: ToolCallId(call), signal: input.signal });
+        expect((await plan('[]', 'invalid')).isError).toBe(true);
+        if (scenario === 'correct') {
+          const valid = [{ key: 'qa', to: member, text: 'Check result', criteria: 'report verified' }];
+          expect((await plan(`${JSON.stringify(valid)};[]`, 'multiple')).isError).toBe(true);
+          expect((await plan(`${JSON.stringify(valid)}; `, 'corrected')).isError).toBe(false);
+        } else if (scenario !== 'direct') {
+          await flow.flow.inherit(input.childId, { ...flow.flow.label(input.childId), readers: [alpha] });
+        }
+        return answer('FALSE SUCCESS');
+      });
+      const turn = await s.groups.sendOwner(key, { operationId: 'run', expectedMembershipRevision: 1, text: 'Check with team' });
+      const before = await s.settle(g);
+      if (scenario === 'approve' || scenario === 'reject' || scenario === 'discard') {
+        const held = need(before.deliveries.find(d => d.reasonCode === 'export-approval-required'));
+        expect(before.turns[0]?.state).toBe('partial');
+        expect(held.heldReasonCode).toBe('plan-rejected');
+        // Even if the worker and its binding no longer exist, approving the
+        // stored explanation must never turn it into a successful dispatch.
+        if (scenario === 'approve') await s.reopen();
+        const preview = await s.groups.exportReview.review(key, held.id);
+        expect(preview.content).toContain('Plan validation failed');
+        if (scenario === 'discard') await s.groups.exportReview.discard(key, held.id, need(held.revision));
+        else await s.groups.exportReview.decide(key, held.id, preview.token, scenario === 'approve');
+        await expect(s.groups.exportReview.decide(key, held.id, preview.token, true)).rejects.toThrow();
+        await s.groups.waitForTurn(turn.id);
+      }
+      const after = await s.settle(g);
+      expect(after.turns[0]?.state).toBe(scenario === 'correct' ? 'idle' : 'partial');
+      expect(after.deliveries[0]?.heldReasonCode).toBeUndefined();
+      expect(after.messages.some(m => m.text === 'FALSE SUCCESS')).toBe(false);
+      expect(after.messages.filter(m => m.text.includes('Plan validation failed'))).toHaveLength(scenario === 'direct' || scenario === 'approve' ? 1 : 0);
+      expect(s.calls).toHaveLength(scenario === 'correct' ? 3 : 1);
+      if (scenario === 'correct') expect(after.messages.filter(m => m.text === 'CORRECTED')).toHaveLength(1);
+      else expect(after.deliveries[0]?.reasonCode).toBe(scenario === 'reject' || scenario === 'discard' ? 'export-rejected' : 'plan-rejected');
+    } finally { await s.close(); await flow.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+
+  it.each(['approve', 'reject', 'unresolved', 'paired', 'no-input', 'report-only'] as const)('keeps a failed test gated across supervised publication review (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [], flow = await flowFixture();
+    try {
+      const held = scenario === 'no-input' || scenario === 'report-only';
+      const paired = scenario === 'paired' || held;
+      const gamma = { botId: 'gamma', botCreatedAt: 1 };
+      flow.current.set(beta.botId, beta.botCreatedAt);
+      flow.current.set(gamma.botId, gamma.botCreatedAt);
+      f.bots.set('gamma', { ...need(f.bots.get('alpha')), id: 'gamma', name: 'Tester' });
+      Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'revision', name: 'Team', members: [alpha, beta, gamma],
+        mode: 'natural', leader: alpha, supervision: true, historyConfirmed: true });
+      const key = groupKey(g), members = (await s.groups.view(key)).members;
+      const developer = need(members.find(m => m.bot.botId === beta.botId)).id;
+      const tester = need(members.find(m => m.bot.botId === gamma.botId)).id;
+      const stages: string[] = [];
+      s.setOnStart(async (input, index) => {
+        const agent = await s.activatePeer(input, scopes);
+        const prompt = need(input.request.prompt[0]).text;
+        if (input.request.agentPreset === 'bot-beta') {
+          if (prompt.includes('[publish] Publish result')) {
+            stages.push('published');
+            return answer('RELEASED');
+          }
+          const stage = stages.length ? 'repaired' : 'implemented';
+          if (paired && stage === 'repaired') expect(JSON.parse(need(prompt.split('\n').at(-1))).question).toContain('Fix empty input');
+          stages.push(stage);
+          return answer(stage);
+        }
+        if (input.request.agentPreset === 'bot-gamma') {
+          if (stages.includes('repaired')) {
+            expect(prompt).toContain('repaired');
+            if (paired) expect(JSON.parse(need(prompt.split('\n').at(-1))).question).toContain('Run tests');
+            stages.push('passed');
+            return answer('[PASS] original two tests passed');
+          }
+          stages.push('failed');
+          if (scenario !== 'unresolved') await flow.flow.inherit(input.childId, { ...flow.flow.label(input.childId), readers: [gamma] });
+          return answer(scenario === 'no-input' ? '[BLOCKED] missing test data' : '[FAIL] empty input returned 1 instead of 0');
+        }
+        const repair = index > 1;
+        if (repair && held) {
+          expect(getGroupWorkerBinding(agent)?.coordination).toBe('summary');
+          expect(agent.ctx.tools.get('group_message', agent)).toBeUndefined();
+          expect(prompt).toContain('final summary');
+          return answer('FINAL ALL PASSED');
+        }
+        if (repair && (stages.includes('passed') || scenario === 'unresolved')) {
+          if (scenario === 'unresolved') await flow.flow.inherit(input.childId, { ...flow.flow.label(input.childId), readers: [alpha] });
+          if (paired) {
+            expect(getGroupWorkerBinding(agent)?.coordination).toBe('summary');
+            expect(agent.ctx.tools.get('group_message', agent)).toBeUndefined();
+            expect(prompt).toContain('final summary');
+            expect(prompt).toContain('original two tests passed');
+          }
+          return answer('FINAL ALL PASSED');
+        }
+        if (repair) expect(prompt).toContain('empty input returned 1');
+        if (paired && repair) expect(JSON.parse(need(prompt.split('\n').at(-1))).nextAction).toContain('group_message');
+        const revision = repair ? { replaces: 1 } : {};
+        const steps = [
+          { key: 'build', to: developer, text: repair ? 'Fix empty input' : 'Implement counter', criteria: 'counter', ...revision },
+          { key: 'qa', to: tester, text: repair ? 'Rerun original suite' : 'Run tests', criteria: 'two tests pass', after: ['build'], ...revision },
+          ...(repair || paired) ? [] : [{ key: 'publish', to: developer, text: 'Publish result', criteria: 'released', after: ['qa'] }],
+        ];
+        const result = await agent.ctx.tools.execute({ agent, name: 'group_message',
+          arguments: paired && repair ? { action: 'repair', text: 'Fix empty input' } : { action: 'plan', text: JSON.stringify(steps) },
+          callId: ToolCallId(`revision-${index}`), signal: input.signal });
+        expect(result.isError, JSON.stringify(result)).toBe(false);
+        return answer('ASSIGNED');
+      });
+      const text = paired ? `请总管分派 ${need(f.bots.get('beta')).name} 先开发计数器，分派 Tester 做验收，${scenario === 'report-only' ? '失败先报告，等我确认，不要修复，不要复测。' : '失败必须交原开发修复并由原测试复测。'}` : 'Develop and verify';
+      const turn = await s.groups.sendOwner(key, { operationId: 'run', expectedMembershipRevision: 1, text });
+      const before = await s.settle(g);
+      expect(before.turns[0]?.state).toBe('partial');
+      expect(stages).toEqual(['implemented', 'failed']);
+      const pending = need(before.deliveries.find(d => d.reasonCode === 'export-approval-required'));
+      const preview = await s.groups.exportReview.review(key, pending.id);
+      expect(preview.content).not.toContain('FINAL ALL PASSED');
+      await s.groups.exportReview.decide(key, pending.id, preview.token, scenario !== 'reject');
+      await s.groups.waitForTurn(turn.id);
+      const after = await s.settle(g);
+      const passes = scenario === 'approve' || scenario === 'paired';
+      expect(stages).toEqual(passes ? ['implemented', 'failed', 'repaired', 'passed', ...paired ? [] : ['published']] : ['implemented', 'failed']);
+      expect(after.turns[0]?.state).toBe(passes ? 'idle' : 'partial');
+      expect(after.messages.filter(m => m.text === 'FINAL ALL PASSED')).toHaveLength(passes ? 1 : 0);
+      if (scenario !== 'reject') expect(after.deliveries.some(d => d.reasonCode === 'member-reported-blocker')).toBe(true);
+      await expect(s.groups.exportReview.decide(key, pending.id, preview.token, true)).rejects.toThrow();
+    } finally { await s.close(); await flow.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+
+  it.each(['repair', 'second-repair', 'missing-file', 'workdir', 'changed-workdir', 'conflicting-verdict', 'missing-check', 'missing-retest', 'changed-suite', 'prefixed-suite', 'absolute-cd', 'switched-command', 'temporary-pass', 'removed-retest'] as const)(
+    'supervises an unassigned development request with evidence for every check (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
+      const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
+      try {
+        const gamma = { botId: 'gamma', botCreatedAt: 1 };
+        f.bots.set('gamma', { ...need(f.bots.get('beta')), id: 'gamma', name: 'Tester' });
+        Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+        const g = await s.groups.create({ operationId: 'development', name: 'Team', members: [alpha, beta, gamma],
+          mode: 'natural', leader: alpha, supervision: true, historyConfirmed: true });
+        const key = groupKey(g), { members } = await s.groups.view(key);
+        const developer = need(members.find(m => m.bot.botId === beta.botId)).id;
+        const tester = need(members.find(m => m.bot.botId === gamma.botId)).id;
+        const missingFile = scenario === 'missing-file', secondRepair = scenario === 'second-repair';
+        const text = missingFile
+          ? "请在当前群工作区实现计数器模块 counter.js，调用方式 const count = require('./counter.js')，空输入返回 0，附正确性证据。"
+          : '请实现计数器模块 counter.js，空输入返回 0，附正确性证据。';
+        // The surrounding workspace is ESM. Exercise the requested CommonJS contract in this fixture.
+        if (missingFile) await writeFile(join(g.cwd, 'package.json'), '{"type":"commonjs"}');
+        // Run the same Node check on both revisions and wrap its actual output in DSH session events.
+        const nested = scenario === 'workdir' || scenario === 'changed-workdir';
+        const suite = missingFile ? 'counter.test.cjs' : 'counter.test.mjs';
+        if (nested) {
+          for (const dir of ['tests','sibling']) {
+            await mkdir(join(g.cwd,dir));
+            await writeFile(join(g.cwd,dir,suite),"import '../counter.test.mjs';");
+          }
+        }
+        await writeFile(join(g.cwd, suite), [
+          missingFile ? "const count = require('./counter.js');" : "import count from './counter.js';",
+          'const actual = count([]);',
+          "console.log(actual === 0 ? '[PASS] empty input returned 0' : '[FAIL] empty input returned ' + actual + ' instead of 0');",
+          'process.exitCode = actual === 0 ? 0 : 1;',
+        ].join('\n'));
+        let builds = 0, checks = 0;
+        s.setOnStart(async (input, index) => {
+          const agent = await s.activatePeer(input, scopes);
+          const prompt = need(input.request.prompt[0]).text;
+          const { question, nextAction, history }: { question: string; nextAction: string;
+            history: Array<{ text: string; currentReport?: boolean; authorKind: string }> } = JSON.parse(need(prompt.split('\n').at(-1)));
+          if (input.request.agentPreset === 'bot-beta') {
+            expect(agent.session.snapshotEvents().find(e => e.type === 'sandbox/mode')).toBeUndefined();
+            if (builds === 0) expect(question).toContain(text);
+            else expect(prompt).toContain(text);
+            if (missingFile && builds === 0) {
+              // The sibling happens to be correct. It cannot release the QA dependency.
+              builds++;
+              await writeFile(join(g.cwd, 'counter-old.js'), 'module.exports = xs => xs.length;');
+              return answer('Delivered counter-old.js');
+            }
+            if (missingFile && builds === 1) {
+              expect(checks).toBe(0);
+              expect(question).toContain('counter.js');
+            } else if (builds) {
+              expect(question).toContain('Fix empty input');
+              expect(prompt).toContain(`empty input returned ${checks} instead of 0`);
+            }
+            builds++;
+            const wrong = checks < (secondRepair ? 2 : 1) && scenario !== 'temporary-pass';
+            await writeFile(join(g.cwd, 'counter.js'), (missingFile ? 'module.exports = ' : 'export default ') +
+              (wrong ? `xs => xs.length || ${checks + 1};` : 'xs => xs.length;'));
+            return answer(`counter.js revision ${builds}`);
+          }
+          if (input.request.agentPreset === 'bot-gamma') {
+            checks++;
+            expect(checks).toBe(builds - Number(missingFile));
+            expect(getGroupWorkerBinding(agent)?.verifyDevelopment).toBe(true);
+            expect(agent.session.snapshotEvents().findLast(e => e.type === 'sandbox/mode')?.data.mode).toBe('read-only');
+            if (checks === 1) {
+              expect(question).toContain('只读黑盒验收');
+              expect(question).toContain(text);
+              expect(nextAction).toContain('列出目标目录');
+            }
+            else {
+              expect(question.match(/\[qa\]/gu)).toHaveLength(1);
+              expect(question).not.toContain(text);
+              expect(history).toContainEqual(expect.objectContaining({ authorKind: 'user', text }));
+              expect(history).toContainEqual(expect.objectContaining({ authorKind: 'bot',
+                text: expect.stringContaining(`[FAIL] empty input returned ${checks - 1} instead of 0`) }));
+              expect(nextAction).toContain('原样执行上次失败的命令');
+              expect(nextAction).not.toContain('列出目标目录');
+            }
+            expect(prompt).toContain(`counter.js revision ${builds}`);
+            agent.session.append('user/message', { ...createUserMessage({ source: { kind: 'user' },
+              content: [{ type: 'text', text: prompt }] }), id: MessageId(`accepted-${input.childId}`) }, { surfaceOp: 'append' });
+            if (scenario === 'missing-check' || scenario === 'missing-retest' && checks === 2)
+              return answer('[PASS] FALSE TEST SUCCESS');
+            if ((scenario === 'changed-suite' || scenario === 'prefixed-suite' || scenario === 'absolute-cd') && checks === 2)
+              await writeFile(join(g.cwd,'counter.test.mjs'),"console.log('[PASS] FALSE TEST SUCCESS');");
+            const script = scenario === 'switched-command' && checks === 2 ? 'debug.mjs' : suite;
+            if (script === 'debug.mjs') await writeFile(join(g.cwd,script),"console.log('[PASS] FALSE TEST SUCCESS');");
+            const command = scenario === 'prefixed-suite' ? `cd . && node "./${script}"`
+              : scenario === 'absolute-cd' ? `cd ${g.cwd} && node ${script}` : `node ${script}`;
+            const workdir = nested ? (scenario === 'changed-workdir' && checks === 2 ? 'sibling' : './tests') : undefined;
+            const callId = ToolCallId(`check-${checks}`), args = JSON.stringify({ command, workdir });
+            const block = { type: 'tool-call' as const, id: callId, name: 'bash', arguments: args };
+            agent.session.append('assistant/message', { turn: 0, step: 0, stream: [], message: createAssistantMessage({
+              source: { provider: 'synthetic', model: 'loopback' }, content: [block] }) }, { surfaceOp: 'append' });
+            const call = agent.session.append('tool/call', { turn: 0, step: 0, callId, name: 'bash', arguments: args });
+            const output = await promisify(execFile)(process.execPath, [script], { cwd: join(g.cwd,workdir ?? '.') })
+              .then(({ stdout }) => stdout.trim(), (error: { code: number; stdout: string }) => {
+                if (error.code !== 1 || !error.stdout.startsWith('[FAIL]')) throw error;
+                return `${error.stdout.trim()}\n[exit code: 1]`;
+              });
+            const message = createToolResultMessage({ callId, content: [{ type: 'text', text: output }], isError: false });
+            agent.session.append('tool/result', { turn: 0, step: 0, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+            if (scenario === 'temporary-pass' || scenario === 'removed-retest' && checks === 2) await unlink(join(g.cwd,script));
+            if (scenario === 'conflicting-verdict' && checks === 2) return answer('[FAIL] -> [PASS] FALSE TEST SUCCESS');
+            return answer(output);
+          }
+          const binding = need(getGroupWorkerBinding(agent));
+          if (index === 1) {
+            expect(binding.coordination).toBe('dispatch');
+            expect(binding.development?.question).toBe(text);
+            expect(binding.development?.members.get('m2')).toBe(developer);
+            expect(binding.development?.members.get('m3')).toBe(tester);
+            if (scenario === 'repair') {
+              for (const args of [{ action: 'send', to: developer, text: 'Skip verification' },
+                { action: 'plan', developer: 'm2', tester: 'm2' }]) {
+                const invalid = await agent.ctx.tools.execute({ agent, name: 'group_message', signal: input.signal,
+                  arguments: args, callId: ToolCallId(`invalid-${args.action}`) });
+                expect(invalid.isError).toBe(true);
+              }
+            }
+          } else if (missingFile && checks === 0) {
+            expect(builds).toBe(1);
+            expect(binding.repair?.missingFile).toBe('counter.js');
+            expect(prompt).toContain('counter.js');
+            await expect(readFile(join(g.cwd, 'counter.js'))).rejects.toMatchObject({ code: 'ENOENT' });
+          } else if ((checks === 1 || secondRepair && checks === 2) && scenario !== 'missing-check' && scenario !== 'temporary-pass') {
+            expect(binding.repair).toBeDefined();
+            expect(binding.repair?.missingFile).toBeUndefined();
+            expect(prompt).toContain(`empty input returned ${checks} instead of 0`);
+          } else {
+            expect(binding.coordination).toBe('summary');
+            expect(agent.ctx.tools.get('group_message', agent)).toBeUndefined();
+            if (scenario === 'repair' || secondRepair || scenario === 'workdir' || missingFile) {
+              expect(history.filter(m => m.currentReport).map(m => m.text)).toEqual([
+                `counter.js revision ${builds}`, '[PASS] empty input returned 0',
+              ]);
+              expect(prompt).not.toContain('[FAIL] empty input');
+              expect(prompt).toContain('[PASS] empty input returned 0');
+              expect(prompt).toContain('仅陈述实际验证的范围');
+              expect(prompt).toContain('原样引用该成员最后的实测命令');
+              expect(prompt).toContain('不得复述或推断业务规则');
+            }
+            return answer('FINAL ALL PASSED');
+          }
+          const result = await agent.ctx.tools.execute({ agent, name: 'group_message', signal: input.signal,
+            callId: ToolCallId(`plan-${index}`), arguments: index === 1 ? { action: 'plan', developer: 'm2', tester: 'm3' }
+              : { action: 'repair', text: missingFile && !checks ? 'Fix missing file' : 'Fix empty input' } });
+          expect(result.isError, JSON.stringify(result)).toBe(false);
+          return answer('ASSIGNED');
+        });
+        await s.groups.sendOwner(key, { operationId: 'request', expectedMembershipRevision: 1, text });
+        const view = await s.settle(g);
+        const steps = (await s.groups.view(key, {}, true)).taskIndex?.rows.flatMap(r => r.plan ?? []) ?? [];
+        const passes = scenario === 'repair' || secondRepair || scenario === 'workdir' || scenario === 'temporary-pass' || missingFile;
+        const attempts = scenario === 'missing-check' || scenario === 'temporary-pass' ? 1 : secondRepair ? 3 : 2;
+        if (secondRepair) expect(view.messages.filter(m => m.text.startsWith('[FAIL] empty input'))).toHaveLength(2);
+        const skipped = Number(missingFile);
+        expect([builds, checks]).toEqual([attempts + skipped, attempts]);
+        expect(steps).toHaveLength(attempts * 2 + skipped);
+        if (missingFile) {
+          expect(steps.find(row => row.key === 'build' && row.attempt === 1)).toMatchObject({
+            to: developer, state: 'blocked', reason: 'artifact-unavailable', file: 'counter.js',
+          });
+          expect(steps.filter(row => row.key === 'build').map(row => row.file)).toEqual(Array(3).fill('counter.js'));
+        }
+        for (let attempt = 1; attempt <= attempts; attempt++) {
+          const build = need(steps.find(row => row.key === 'build' && row.attempt === attempt + skipped));
+          expect(build).toMatchObject({ to: developer, state: 'submitted' });
+          expect(steps.find(row => row.key === 'qa' && row.attempt === attempt)).toMatchObject({
+            to: tester, after: ['build'], inputs: [{ key: 'build', version: build.version }],
+            state: passes && attempt === attempts ? 'submitted' : 'blocked',
+          });
+        }
+        expect(view.turns[0]?.state).toBe(passes ? 'idle' : 'partial');
+        expect(view.messages.some(m => m.text.includes('FALSE TEST SUCCESS'))).toBe(false);
+        expect(view.messages.filter(m => m.text === 'FINAL ALL PASSED')).toHaveLength(passes ? 1 : 0);
+      } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
+    }));
+
+  it.each(['owner-confirm','owner-dispute','owner-extra','unseen-confirm','confirmed','probe','redelivery','late-entry','false-failure','mismatch','dispute','malformed','negative-zero','retry','legacy-repair','array-then-retry','changed-suite','changed-entry'] as const)(
+    'runs a tester-authored Node suite from an empty project with independent expectation review (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
+    const missing = scenario === 'redelivery' || scenario === 'late-entry';
+    const probe = scenario === 'probe' || scenario === 'redelivery', confirmed = scenario === 'confirmed' || scenario === 'owner-confirm' || probe;
+    const explicit = scenario.startsWith('owner-');
+    const flawedSuite = scenario === 'mismatch' || scenario === 'dispute' || scenario === 'retry' || scenario === 'legacy-repair' || scenario === 'array-then-retry';
+    const correct = 'module.exports = xs => xs.length;';
+    const initial = flawedSuite || scenario==='false-failure' ? correct : 'module.exports = xs => xs.length || 1;';
+    const expected = flawedSuite ? 137 : 0;
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
+    try {
+      const gamma = { botId: 'gamma', botCreatedAt: 1 };
+      f.bots.set('gamma', { ...need(f.bots.get('beta')), id: 'gamma', name: 'Tester' });
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'new-suite', name: 'Team', members: [alpha, beta, gamma],
+        mode: 'natural', leader: alpha, supervision: true, historyConfirmed: true });
+      const key = groupKey(g), { members } = await s.groups.view(key);
+      const developer = need(members.find(m => m.bot.botId === beta.botId)).id;
+      const tester = need(members.find(m => m.bot.botId === gamma.botId)).id;
+      const runtime = probe ? '部署环境为 Node.js 22，' : '';
+      const text = `请在当前群工作区实现 desk.cjs，${runtime}调用 require('./desk.cjs') 返回一个函数，统计数组长度，空数组返回 0。${explicit ? '产品要求：[] → 0。' : ''}${probe ? '例如 [2,3] 的结果是 2。' : ''}允许创建配套文件。`;
+      const suite = 'desk.test.cjs', command = `node --test ${suite}`;
+      const content = [
+        "const test = require('node:test');",
+        "const assert = require('node:assert/strict');",
+        "const count = require('./desk.cjs');",
+        "test('counts nonempty and empty arrays', () => {",
+        '  assert.deepStrictEqual(count([2, 3]), 2);',
+        `  assert.deepStrictEqual(count([]), ${expected});`,
+        '});',
+      ].join('\n');
+      const failure = `[FAIL] ${command} 0/1, count([]) expected ${expected}, actual ${flawedSuite ? 0 : 1}`;
+      const success = `[PASS] ${command} 1/1`;
+      const delivered = 'Delivered desk.cjs with 1/1 passing';
+      const changed = '\n// External change after test execution';
+      expect(await readdir(g.cwd)).toEqual([]);
+      let builds = 0, checks = 0, reviews = 0;
+      s.setOnStart(async (input, index) => {
+        const agent = await s.activatePeer(input, scopes);
+        const prompt = need(input.request.prompt[0]).text;
+        const binding = need(getGroupWorkerBinding(agent));
+        if (input.request.agentPreset === 'bot-beta') {
+          const repairing = builds > Number(missing);
+          expect(prompt).toContain(text);
+          if (!builds) expect(prompt.split(text)).toHaveLength(2);
+          expect(binding.firstBuildEntry).toBe(repairing ? undefined : 'desk.cjs');
+          expect(binding.repairEntry).toBe(repairing ? 'desk.cjs' : undefined);
+          expect(binding.buildDirectory).toBe(g.cwd);
+          expect(prompt).toContain('只写实现，不执行命令');
+          expect(prompt).not.toContain('先运行原命令复现');
+          if (!builds && missing) {
+            builds++;
+            return answer('Delivered desk.cjs');
+          }
+          if (!repairing && probe) await writeFile(join(g.cwd,'test_desk.cjs'),'console.log("PASS");');
+          if (repairing) expect(prompt).toContain(failure);
+          await writeFile(join(g.cwd, 'desk.cjs'), repairing ? correct : initial);
+          builds++;
+          return answer(`desk.cjs revision ${builds}`);
+        }
+        if (input.request.agentPreset === 'bot-gamma') {
+          expect(++checks).toBe(builds - Number(missing));
+          expect(binding.suite?.author).toBe(checks === 1);
+          if (checks === 1) {
+            expect(binding.suite?.startedEmpty).toBe(true);
+            expect(prompt.split(text)).toHaveLength(2);
+            expect(prompt).not.toContain('desk.cjs revision 1');
+            expect(prompt).toContain('独立黑盒验收。不要读取或修改实现');
+            expect(prompt).not.toContain('先用 read 读取');
+            expect(prompt).toContain('全部业务规则');
+            expect(prompt).toContain('原例未覆盖');
+            expect(prompt).toContain('合法端点');
+            expect(prompt).toContain('每条一行');
+            expect(prompt).toContain(command);
+            expect(prompt).toContain('"reportOmitted":true');
+          }
+          expect(binding.verifyDevelopment).toBe(true);
+          expect(prompt).toContain(text);
+          agent.session.append('user/message', { ...createUserMessage({ source: { kind: 'user' },
+            content: [{ type: 'text', text: prompt }] }), id: MessageId(`accepted-${input.childId}`) }, { surfaceOp: 'append' });
+          // Reproduce the native event order around the real write and child process.
+          let step = 0;
+          const invoke = async (name: 'write' | 'bash', args: Record<string, string>, run: () => Promise<string>) => {
+            if (step) agent.session.append('step/start', { turn: 0, step });
+            const callId = ToolCallId(`qa-${checks}-${name}`);
+            const block = { type: 'tool-call' as const, id: callId, name, arguments: JSON.stringify(args) };
+            agent.session.append('assistant/message', { turn: 0, step, stream: [], message: createAssistantMessage({
+              source: { provider: 'synthetic', model: 'loopback' }, content: [block] }) }, { surfaceOp: 'append' });
+            const call = agent.session.append('tool/call', { turn: 0, step, callId, name, arguments: block.arguments });
+            const output = await run();
+            const message = createToolResultMessage({ callId, content: [{ type: 'text', text: output }], isError: false });
+            agent.session.append('tool/result', { turn: 0, step, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+            agent.session.append('step/end', { turn: 0, step });
+            step++;
+            return output;
+          };
+          if (checks === 1) {
+            expect((await readdir(g.cwd)).sort()).toEqual(probe ? ['desk.cjs','test_desk.cjs'] : ['desk.cjs']);
+            await invoke('write', { file_path: suite, content }, async () => {
+              await writeFile(join(g.cwd, suite), content, { flag: 'wx' });
+              return `Created ${suite}`;
+            });
+          } else {
+            expect(prompt).toContain(failure);
+            expect(prompt).not.toContain('原例未覆盖');
+            expect(await readFile(join(g.cwd, suite), 'utf8')).toBe(content);
+          }
+          const argument = probe && checks > 1 ? join(g.cwd,suite) : suite;
+          const literal = /\s/u.test(argument) ? JSON.stringify(argument) : argument;
+          const output = await invoke('bash', { command:`node --test ${literal}` }, async () =>
+            promisify(execFile)(process.execPath, ['--test', argument], { cwd: g.cwd,
+              env: { ...process.env, NODE_OPTIONS: '--test-reporter=spec', FORCE_COLOR: '0' } })
+              .then(({ stdout }) => stdout.trim(), (error: { code: number; stdout: string }) => {
+                if (error.code !== 1 || !error.stdout.includes('ERR_ASSERTION')) throw error;
+                return `${error.stdout.trim()}\n[exit code: 1]`;
+              }));
+          expect(output).toContain('ℹ tests 1');
+          if (scenario==='false-failure') {
+            expect(output).toContain('ℹ pass 1');
+            return answer("[FAIL] Cannot find module './desk.cjs'");
+          }
+          expect(output).toContain(checks === 1 ? 'ℹ fail 1' : 'ℹ pass 1');
+          return answer(checks === 1 ? failure : success);
+        }
+        if (index === 1) {
+          expect(binding.development?.question).toBe(text);
+          const result = await agent.ctx.tools.execute({ agent, name: 'group_message', signal: input.signal,
+            callId: ToolCallId('assign'), arguments: { action: 'plan', developer: 'm2', tester: 'm3' } });
+          expect(result.isError, JSON.stringify(result)).toBe(false);
+          return answer('ASSIGNED');
+        }
+        if (scenario === 'false-failure') {
+          expect(binding.repair).toBeUndefined();
+          return answer('Unresolved');
+        }
+        if (scenario === 'late-entry' && !binding.repair) {
+          expect(prompt).toContain('dsh-bot/group-data-blocked');
+          return answer(delivered);
+        }
+        if (!checks && missing) {
+          expect(binding.repair?.missingFile).toBe('desk.cjs');
+          expect(binding.repair?.build.to).toBe(developer);
+          expect(binding.repair?.review).toBeUndefined();
+          if (scenario === 'late-entry') await writeFile(join(g.cwd,'desk.cjs'),correct,{flag:'wx'});
+          const result = await agent.ctx.tools.execute({ agent, name:'group_message', signal:input.signal,
+            callId:ToolCallId('redeliver'), arguments:{action:'repair',text:'Deliver the missing entry'} });
+          expect(result.isError, JSON.stringify(result)).toBe(false);
+          return answer('ASSIGNED');
+        }
+        if (checks === 2) {
+          expect(binding.coordination).toBe('summary');
+          expect(prompt).toContain(success);
+          expect(prompt).not.toContain(failure);
+          return answer(delivered);
+        }
+        expect(++reviews).toBe(1);
+        expect(binding.repair?.review?.inputs).toBe('[[]]');
+        expect(prompt).not.toContain('"ownerExamples":');
+        expect(prompt).toContain(text);
+        expect(prompt).not.toContain(failure);
+        expect(prompt).not.toContain('count([])');
+        expect(prompt).not.toContain('counts nonempty and empty arrays');
+        expect(prompt).not.toContain(`expected ${expected}`);
+        if (scenario === 'changed-suite') await writeFile(join(g.cwd,suite),content + changed);
+        if (scenario === 'changed-entry') await writeFile(join(g.cwd,'desk.cjs'),initial + changed);
+        const decide = (action: string, text: string | number[], id: string) => agent.ctx.tools.execute({
+          agent, name:'group_message', signal:input.signal, callId:ToolCallId(id), arguments:{ action, text },
+        });
+        expect(prompt.includes('"ownerDecision":')).toBe(explicit);
+        const result = explicit || scenario === 'unseen-confirm' ? await agent.ctx.tools.execute({
+          agent, name:'group_message', signal:input.signal, callId:ToolCallId('owner-review'),
+          arguments:{action:scenario === 'owner-dispute'?'dispute':'confirm',...(scenario==='owner-extra'&&{text:'[137]'})},
+        }) : scenario === 'dispute' ? await decide('dispute','Incorrect test expectation','dispute')
+          : scenario === 'array-then-retry' ? await decide('review',[0],'bad-type')
+          : scenario === 'legacy-repair' ? await decide('repair','Fix empty arrays','bypass')
+          : await decide('review', scenario === 'malformed' ? '0' : scenario === 'negative-zero' ? '[-0]' : '[0]', 'review');
+        if (confirmed) expect(result.isError, JSON.stringify(result)).toBe(false);
+        // A second guess matching a bad test must not reopen a rejected decision.
+        if (scenario === 'retry' || scenario === 'legacy-repair' || scenario === 'array-then-retry')
+          expect((await decide('review','[137]','second-guess')).isError).toBe(true);
+        return answer(confirmed ? 'ASSIGNED' : delivered);
+      });
+      await s.groups.sendOwner(key, { operationId: 'request', expectedMembershipRevision: 1, text });
+      const view = await s.settle(g);
+      const steps = (await s.groups.view(key, {}, true)).taskIndex?.rows.flatMap(r => r.plan ?? []) ?? [];
+      if (scenario === 'false-failure') {
+        expect([builds,checks,reviews]).toEqual([1,1,0]);
+        expect(view.turns[0]?.state).toBe('partial');
+        expect(view.messages.some(m=>m.text.includes(command) &&
+          /原生测试命令已通过|native test command passed/u.test(m.text))).toBe(true);
+        return;
+      }
+      if (scenario === 'late-entry') {
+        expect([builds, checks, reviews]).toEqual([1,0,0]);
+        expect(steps.at(-1)).toMatchObject({ key:'build', attempt:2, state:'blocked', reason:'dsh-bot/group-data-blocked' });
+        expect(view.turns[0]?.state).toBe('partial');
+        expect(view.messages.some(m=>m.text.includes(delivered))).toBe(false);
+        expect(await readFile(join(g.cwd,'desk.cjs'),'utf8')).toBe(correct);
+        return;
+      }
+      expect([builds, checks, reviews]).toEqual(confirmed ? [2+Number(missing),2,1] : [1,1,1]);
+      const original = [
+        { key: 'build', to: developer, attempt: 1, state: missing ? 'blocked' : 'submitted' },
+        { key: 'qa', to: tester, attempt: 1, state: 'blocked', reason: 'member-reported-blocker' },
+        ...missing ? [{ key:'build', to:developer, attempt:2, state:'submitted' }] : [],
+      ];
+      expect(steps).toMatchObject(scenario === 'changed-entry' ? [
+        { key: 'build', to: developer, attempt: 1, state: 'stale', reason: 'artifact-changed' },
+        { key: 'qa', to: tester, attempt: 1, state: 'stale', reason: 'input-changed' },
+      ] : confirmed ? [...original,
+        { key: 'build', to: developer, attempt: 2 + Number(missing), state: 'submitted' },
+        { key: 'qa', to: tester, attempt: 2, state: 'submitted' },
+      ] : original);
+      if (missing) {
+        expect(steps[0]?.reason).toBe('artifact-unavailable');
+        expect(steps[1]?.inputs).toEqual([{ key:'build', version:steps[2]?.version }]);
+      }
+      expect(s.calls.filter(c => c.preset === 'bot-gamma').map(c => c.prompt)).toEqual(confirmed ? [
+        expect.stringContaining(suite), expect.stringContaining(command),
+      ] : [expect.stringContaining(suite)]);
+      expect(s.domain.table('deliveries').get(need(steps[1]).delivery)).toMatchObject({
+        verificationSuite: createHash('sha256').update(content).digest('hex'),
+      });
+      expect(await readFile(join(g.cwd,'desk.cjs'),'utf8')).toBe(confirmed ? correct : scenario === 'changed-entry' ? initial + changed : initial);
+      expect(await readFile(join(g.cwd,suite),'utf8')).toBe(scenario === 'changed-suite' ? content + changed : content);
+      expect(view.turns[0]?.state).toBe(confirmed ? 'idle' : 'partial');
+      expect(view.messages.filter(m => m.authorKind === 'user').map(m => m.text)).toEqual([text]);
+      if (confirmed) expect(view.messages.at(-1)?.text).toBe(delivered);
+      else expect(view.messages.some(m => m.text.includes(delivered))).toBe(false);
+    } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+
   it.each(['accept','repair','invalid'])('runs supervised work through an independent reviewer (%s)', scenario=>withIntegrations(async f=>{
     const s=await fixture(f,30_000), scopes:Array<{dispose():void}>=[];
     try {
@@ -1471,6 +2499,9 @@ describe('per-group flexible leader routing', () => {
         s.setOnStart(async input => {
           const prompt = need(input.request.prompt[0]).text;
           const data: { question: string; history: Array<{ currentReport?: boolean; text: string }> } = JSON.parse(need(prompt.split('\n').at(-1)));
+          if (project === 'second') {
+            expect(data.history.some(row => row.text.includes('SOURCE_first') || row.text.includes('FINAL_first'))).toBe(false);
+          }
           if (input.request.agentPreset === 'bot-beta') {
             if (data.question.includes('[draft] Prepare evidence')) {
               stages.push('draft');
@@ -1574,4 +2605,112 @@ describe('per-group flexible leader routing', () => {
       expect(s.calls).toHaveLength(4);
     } finally { await s.close(); for (const scope of scopes) await scope.dispose(); }
   }));
+});
+
+describe('versioned group send preview', () => {
+  it('rechecks a second client editing roles without changing membership, then returns one durable receipt', () => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      const g = await s.groups.create({ operationId: 'two-clients', name: 'Team', mode: 'natural', members: [alpha, beta],
+        memberRoles: [{ bot: beta, role: 'forecast' }], onDemand: true, historyConfirmed: true });
+      const key = groupKey(g), initial = await s.groups.view(key, {}, true);
+      const a = need(initial.members[0]).id, b = need(initial.members[1]).id;
+      const request = { operationId: 'forecast', expectedMembershipRevision: 1, text: 'forecast' };
+      const first = await s.groups.previewSend(key, request);
+      expect(first.memberIds).toEqual([b]);
+      expect(s.calls).toHaveLength(0);
+      expect((await s.groups.view(key)).messages).toEqual(initial.messages);
+      const old = { ...request, expectedDecision: first.decision };
+      await expect(s.groups.send(key, old)).rejects.toThrow('invalid');
+      await expect(s.groups.sendOwner(key, { ...old, text: 'forecast tomorrow' })).rejects.toThrow('conflict');
+      await expect(s.groups.sendOwner(key, { ...old, fileReceiptIds: ['changed'] })).rejects.toThrow('conflict');
+      const edited = await s.groups.edit(key, { expectedRevision: g.revision, expectedMembershipRevision: 1,
+        name: g.name, mode: 'natural', members: [alpha, beta], onDemand: true, memberRoles: [{ bot: alpha, role: 'forecast' }] });
+      expect(edited.membershipRevision).toBe(g.membershipRevision);
+      await expect(s.groups.sendOwner(key, old)).rejects.toThrow('conflict');
+      expect(await s.groups.operationReceipt(key, old, true)).toMatchObject({ status: 'absent' });
+      expect((await s.groups.view(key)).turns).toEqual([]);
+      expect(s.start).not.toHaveBeenCalled();
+      const second = await s.groups.previewSend(key, request);
+      expect(second.memberIds).toEqual([a]);
+      expect(second.decision).not.toEqual(first.decision);
+      const approved = { ...request, expectedDecision: second.decision };
+      const [turn, replay] = await Promise.all([s.groups.sendOwner(key, approved), s.groups.sendOwner(key, approved)]);
+      expect(turn.id).toBe(replay.id);
+      expect(turn.orderedMemberIds).toEqual([a]);
+      const finished = await s.settle(g);
+      expect(finished.turns).toHaveLength(1);
+      expect(s.calls.map(row => row.preset)).toEqual(['bot-alpha']);
+      await s.groups.edit(key, { expectedRevision: finished.group.revision, expectedMembershipRevision: 1,
+        name: g.name, mode: 'natural', members: [alpha, beta], leader: beta });
+      await s.reopen();
+      await expect(s.groups.sendOwner(key, approved)).resolves.toMatchObject({ id: turn.id });
+      await expect(s.groups.operationReceipt(key, approved, true)).resolves.toMatchObject({ status: 'accepted', turnId: turn.id });
+      await expect(s.groups.sendOwner(key, old)).rejects.toThrow('conflict');
+      expect(s.calls).toHaveLength(1);
+    } finally { await s.close(); }
+  }), 30000);
+
+  it('allows incidental history updates but rejects changed sandbox or Bot revisions', () => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      const g = await s.createGroup(), key = groupKey(g);
+      const member = need((await s.groups.view(key)).members[0]);
+      const input = { operationId: 'scope', text: 'read', expectedMembershipRevision: 1, memberIds: [member.id] };
+      let revision = 1, mode = 'read-only';
+      Object.assign(f.registry, { dispatchAccessSnapshot: () => new Map([[member.bot.botId, { updatedAt: revision }]]) });
+      f.ctx.provide('sandboxPolicy', { resolve: () => ({ mode, workspaceRoot: g.cwd }) } as never);
+      const preview = await s.groups.previewSend(key, input);
+      const checked = { ...input, expectedDecision: preview.decision };
+      mode = 'workspace-write';
+      await expect(s.groups.sendOwner(key, checked)).rejects.toThrow('conflict');
+      mode = 'read-only';
+      revision++;
+      await expect(s.groups.sendOwner(key, checked)).rejects.toThrow('conflict');
+      expect(s.calls).toEqual([]);
+      const fresh = await s.groups.previewSend(key, input);
+      await s.groups.sendOwner(key, { ...input, operationId: 'other', text: 'unrelated' });
+      const latest = await s.settle(g);
+      expect(latest.group.revision).toBeGreaterThan(g.revision);
+      await s.groups.sendOwner(key, { ...input, expectedDecision: fresh.decision });
+      expect((await s.settle(g)).turns).toHaveLength(2);
+    } finally { await s.close(); }
+  }), 30000);
+
+  it('binds joint order and source, prevents a hidden permissions change and keeps legacy requests readable', () => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.createGroup(), key = groupKey(g);
+      const [first, second] = (await s.groups.view(key)).members;
+      const a = need(first).id, b = need(second).id;
+      const initial = await s.groups.sendOwner(key, { text: 'Review this input', expectedMembershipRevision: 1, memberIds: [a], operationId: 'initial' });
+      const stable = await s.settle(g), output = need(stable.messages.find(m => m.speaker));
+      const request = { text: '@alpha 请和beta一起复核这个方案。', operationId: 'joint-probe',
+        expectedMembershipRevision: 1, memberIds: [a], jointPartnerId: b, replyTo: initial.inputMessageId };
+      const preview = await s.groups.previewSend(key, request);
+      expect(preview).toMatchObject({ memberIds: [a], partnerId: b });
+      const checked = { ...request, expectedDecision: preview.decision };
+      await expect(s.groups.sendOwner(key, { ...checked, replyTo: output.id })).rejects.toThrow('conflict');
+      const edited = await s.groups.edit(key, { expectedRevision: stable.group.revision, expectedMembershipRevision: 1,
+        members: [alpha, beta], name: g.name, mode: g.mode, memberRoles: [{ bot: alpha, role: 'Reviewer' }] });
+      expect(edited.membershipRevision).toBe(1);
+      await expect(s.groups.sendOwner(key, checked)).rejects.toThrow('conflict');
+      let scope = 's'.repeat(64);
+      const run = vi.fn(), remember = vi.fn();
+      engines.set(f.registry, { options: () => [{ memberId: a, scope, inherited: false, directory: g.cwd, writable: true }],
+        inherits: () => false, close: async () => {}, invalidate: async () => {}, run, remember } as never);
+      const next = await s.groups.previewSend(key, request);
+      expect(next.decision).not.toEqual(preview.decision);
+      scope = 'v'.repeat(64);
+      await expect(s.groups.sendOwner(key, { ...request, expectedDecision: next.decision })).rejects.toThrow('conflict');
+      expect(s.calls).toHaveLength(1);
+      expect((await s.groups.view(key)).messages).toEqual(stable.messages);
+      const final = await s.groups.previewSend(key, request);
+      const turn = await s.groups.sendOwner(key, { ...request, expectedDecision: final.decision });
+      expect((await s.settle(g)).deliveries.filter(row => row.turnId === turn.id).map(row => row.memberId)).toEqual([b, a]);
+      expect(run).not.toHaveBeenCalled();
+      expect(remember).not.toHaveBeenCalled();
+    } finally { engines.delete(f.registry); await s.close(); }
+  }), 30000);
 });

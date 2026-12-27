@@ -196,7 +196,7 @@ describe('B05 formal message projection and keyboard cards', () => {
       expect(chip?.getAttribute('aria-label')).toBe(t('badge.open', { name: 'Reviewer' }));
       expect(chip?.querySelector<HTMLElement>('span[style]')?.style.color).toContain('color-mix');
       await act(async () => chip?.click());
-      expect(onOpenBot).toHaveBeenCalledExactlyOnceWith('reviewer');
+      expect(onOpenBot).toHaveBeenCalledExactlyOnceWith('reviewer', 1);
       const toggle = container.querySelector<HTMLButtonElement>('button[aria-expanded]');
       expect(toggle?.textContent).toBe(t('messages.showContent'));
       await act(async () => toggle?.click());
@@ -205,7 +205,7 @@ describe('B05 formal message projection and keyboard cards', () => {
       const status = [...container.querySelectorAll('button')].find(b => b.textContent === t('messages.status'));
       await act(async () => status?.click());
       // Delivery and reply status belong to this conversation's own Bot.
-      expect(onShowStatus).toHaveBeenCalledExactlyOnceWith('alpha');
+      expect(onShowStatus).toHaveBeenCalledExactlyOnceWith('alpha', 2);
       await act(async () => root.render(<MessageCard node={{ ...node, data: { ...node.data, source: receivedReply } }} t={t} />));
       const received = container.querySelector('[data-bot-message-marker]');
       expect(received?.textContent).toContain(t('messages.replyFrom'));

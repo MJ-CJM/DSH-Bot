@@ -2,11 +2,11 @@ import type { SaveOrigin } from './port.js';
 import { consolidationReadable } from './consolidation-source.js';
 import { MemoryLineage } from '../data-flow/lineage.js';
 import { mergeLabels } from '../data-flow/labels.js';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import { memoryAddSchema, memoryPatchSchema, memoryListOptionsSchema, memorySchema, normalizeMemoryContent,
   type MemoryAddInput, type MemoryRecord, type MemoryPatch, type MemoryListOptions } from '../../shared/schema.js';
-import { parseInput } from '../errors.js';
+import { DshBotError, parseInput } from '../errors.js';
 import { missingMemory, nextTimestamp, missingBot, compareId } from '../stores/domain.js';
 import { lexicalMemorySearch } from '../stores/memory.js';
 import type { BotStore } from '../stores/bots.js';
@@ -169,11 +169,27 @@ export class V2MemoryStore {
     await this.kernel.commit({ opId: randomUUID(), kind: 'forget', subjectIds: ids,
       expectedRevision: this.kernel.seq, forgetEpoch: this.kernel.epoch + 1 });
   }
-  async removeByBot(botId: string): Promise<number> {
+  // Deletion includes pending and non-legacy private versions. Do not use this
+  // scope for the ordinary readable inventory, copy or model context.
+  private removalSelection(botId: string) {
+    this.kernel.assertReadable();
+    const owner = this.owner(botId);
+    const entries = [...this.kernel.snapshot.versions.values()]
+      .filter(v => v.scope === 'private' && sameBot(v.ownerBotKey, owner))
+      .map(v => [v.memoryId, v.versionId] as const)
+      .sort(([a], [b]) => compareId(a, b));
+    const token = createHash('sha256').update(JSON.stringify([owner, entries])).digest('hex');
+    return { ids: entries.map(([id]) => id), token };
+  }
+  removalScope(botId: string) {
+    const { ids, token } = this.removalSelection(botId);
+    return { count: ids.length, token };
+  }
+  async removeByBot(botId: string, reviewed?: string): Promise<number> {
     return this.mutate(async () => {
-      const owner = this.owner(botId);
-      const ids = [...this.kernel.snapshot.versions.values()]
-        .filter(v => v.scope === 'private' && sameBot(v.ownerBotKey, owner)).map(v => v.memoryId);
+      const { ids, token } = this.removalSelection(botId);
+      if (reviewed !== undefined && token !== reviewed)
+        throw new DshBotError('bot/conflict', 'Private memory changed after review');
       await this.forget(ids); return ids.length;
     });
   }

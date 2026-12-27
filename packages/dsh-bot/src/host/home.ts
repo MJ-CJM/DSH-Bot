@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { Serial } from './common/operations.js';
 import { homeVolumeUuid } from './home-volume.js';
 import { botIdSchema } from '../shared/ids.js';
+import { groupWorkspaceFolder } from '../shared/workspace-paths.js';
 import { DshBotError, parseInput } from './errors.js';
 
 const ownerSchema = z.strictObject({
@@ -145,14 +146,7 @@ async function ensureManagedDirectory(
 
 export function groupWorkspaceDirName(groupId: string, groupName?: string): string {
   const id = parseInput(groupIdSchema, groupId);
-  const shortHash = id.slice('group:'.length, 'group:'.length + 12);
-  const slug = (groupName ?? '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, '-')
-    .replace(/^-+|-+$/gu, '')
-    .slice(0, 24)
-    .replace(/-+$/gu, '');
-  const candidate = slug ? `${slug}-${shortHash}` : `group-${shortHash}`;
+  const candidate = groupWorkspaceFolder(id, groupName);
   return parseInput(groupDirNameSchema, candidate);
 }
 

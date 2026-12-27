@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>DSH-Bot · 对话与团队交互提案</title>
+<style>
+/* 文档离线预览用系统配色近似宿主。正式实现直接继承 DSH 的同名 token。 */
+:root{
+ color-scheme:light;
+ --dsw-alias-bg-base:Canvas;
+ --dsw-alias-label-primary:CanvasText;
+ --dsw-alias-label-secondary:color-mix(in srgb,CanvasText 65%,Canvas);
+ --dsw-alias-bg-layer-1:color-mix(in srgb,CanvasText 3%,Canvas);
+ --dsw-alias-bg-layer-2:color-mix(in srgb,CanvasText 6%,Canvas);
+ --dsw-alias-border-l1:color-mix(in srgb,CanvasText 13%,Canvas);
+ --dsw-alias-border-l2:color-mix(in srgb,CanvasText 25%,Canvas);
+ --dsw-alias-state-business-primary:color-mix(in srgb,Highlight 41%,CanvasText);
+ --dsw-alias-button-info-fill:Highlight;
+ --dsw-alias-label-primary-foreground:HighlightText;
+ --dsw-alias-interactive-bg-hover:color-mix(in srgb,Highlight 26%,Canvas);
+ --dsw-alias-bg-mask-3:color-mix(in srgb,CanvasText 22%,transparent);
+ font:14px/1.6 system-ui,-apple-system,"PingFang SC",sans-serif;
+ color:var(--dsw-alias-label-primary); background:var(--dsw-alias-bg-base);
+}
+:root.dark{color-scheme:dark}
+*{box-sizing:border-box}
+body,h1,h2,h3,p,form{margin:0}
+body{height:100dvh;display:grid;grid-template-rows:minmax(0,1fr) auto;overflow-wrap:anywhere}
+h1{font-size:16px} h2{font-size:19px;letter-spacing:.01em} h3{font-size:14px}
+button,select,input,textarea{font:inherit;color:inherit;background:transparent;border:0;border-radius:8px;padding:6px 10px;min-width:0}
+button,summary,select{cursor:pointer}
+button{white-space:normal;line-height:1.45;min-height:32px}
+button:hover,summary:hover{background:var(--dsw-alias-bg-layer-2)}
+button:disabled{opacity:.48;cursor:default}
+button:focus-visible,summary:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary);outline-offset:2px}
+.primary{background:var(--dsw-alias-button-info-fill);color:var(--dsw-alias-label-primary-foreground);padding:8px 17px;font-weight:600}
+button.primary:hover{background:var(--dsw-alias-state-business-primary)}
+.ghost,select,input,textarea{border:1px solid var(--dsw-alias-border-l1)}
+select,option,input,textarea,dialog{background:var(--dsw-alias-bg-base);color:inherit}
+label{display:block;font-weight:550}
+input,textarea,select{width:100%;display:block;padding:9px 12px;margin:6px 0 16px;font-weight:400}
+input[type=checkbox]{width:auto;display:inline;margin:0 8px 0 0}
+textarea{resize:vertical}
+small,.muted,footer,summary{font-size:13px;color:var(--dsw-alias-label-secondary);font-weight:400}
+a,.link{color:var(--dsw-alias-state-business-primary)}
+a{text-decoration:none}a:hover{text-decoration:underline}
+.active,button.active:hover{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-business-primary);font-weight:600}
+.row,.bar,.person,.actions,footer{display:flex;align-items:center;gap:9px}
+.row,.bar,.actions,footer{flex-wrap:wrap}
+.bar{justify-content:space-between}
+.grow{flex:1;min-width:0}
+.stack{display:grid;gap:12px}
+#app{display:grid;grid-template-columns:218px minmax(0,1fr) auto;min-height:0}
+.nav,aside{overflow:auto;padding:16px;min-width:0}
+.nav{background:var(--dsw-alias-bg-layer-1);border-right:1px solid var(--dsw-alias-border-l1);display:flex;flex-direction:column;gap:4px}
+.nav img{width:26px;height:26px}
+.brand{padding:5px 6px 21px;font-size:16px;letter-spacing:.01em}
+.nav button{display:flex;align-items:center;gap:10px;text-align:left;padding:10px 12px;flex-shrink:0}
+.nav .section{padding:24px 10px 5px;font-size:12px}
+.nav .new{margin-top:auto;padding-top:18px}
+.new button{width:100%;justify-content:center}
+.avatar{display:inline-grid;place-items:center;flex:none;border-radius:50%;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);width:30px;height:30px;font-size:13px;font-weight:600}
+.avatar.team{border-radius:10px;background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-state-business-primary)}
+main{min-height:0;display:flex;flex-direction:column}
+header{padding:13px 22px;min-height:64px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+header .grow{flex-basis:80px}
+.flow{flex:1;overflow:auto;padding:16px 24px}
+.column{width:min(100%,720px);margin:auto}
+.bubble{background:var(--dsw-alias-bg-layer-2);margin:14px 0 22px auto;padding:11px 16px;max-width:85%;width:fit-content;border-radius:16px 16px 4px 16px;white-space:pre-wrap}
+.answer{font-size:15px;line-height:1.8;padding:6px 0 24px 40px}
+.answer details{margin-top:12px;font-size:14px}
+.answer details p{margin:9px 0;padding-left:12px;border-left:2px solid var(--dsw-alias-border-l1)}
+summary{padding:4px 0;border-radius:4px}
+.notice{padding:14px 16px;margin:12px 0;border-left:3px solid var(--dsw-alias-state-business-primary);background:var(--dsw-alias-bg-layer-1)}
+.compose{padding:4px 24px 16px}
+.compose form{border:1px solid var(--dsw-alias-border-l2);border-radius:16px;padding:12px}
+.compose textarea{min-height:50px;height:56px;resize:none;border:none;margin:0 0 6px;padding:3px;font-size:15px}
+.compose .bar{gap:4px}
+.hint{padding:0 3px 7px}
+aside{width:294px;border-left:1px solid var(--dsw-alias-border-l1);padding:22px}
+.tabs{display:flex;gap:4px;margin:20px 0}
+.tabs button{flex:1}
+.rule{border-bottom:1px solid var(--dsw-alias-border-l1);padding:15px 0}
+.rule p{margin-top:5px}
+.space{padding:22px 0 12px}
+footer{border-top:1px solid var(--dsw-alias-border-l1);padding:6px 18px;gap:5px;background:var(--dsw-alias-bg-layer-1)}
+footer button,footer a{font-size:13px;padding:4px 9px}
+dialog{width:min(94vw,460px);padding:0;border:none;border-radius:18px;max-height:94dvh}
+dialog::backdrop{background:var(--dsw-alias-bg-mask-3)}
+dialog form{padding:24px 24px 0}
+dialog h2{margin-bottom:20px}
+dialog .actions{position:sticky;bottom:0;background:var(--dsw-alias-bg-base);padding:16px 0;justify-content:flex-end;margin-top:10px;border-top:1px solid var(--dsw-alias-border-l1)}
+.choice{display:block;width:100%;text-align:left;padding:12px}
+.choice small{display:block;margin-top:3px}
+.empty{padding:8vh 6px 20px}
+.empty p{margin:10px 0 24px}
+#status{position:fixed;bottom:68px;left:50%;transform:translateX(-50%);background:var(--dsw-alias-label-primary);color:var(--dsw-alias-bg-base);padding:9px 14px;border-radius:10px;pointer-events:none}
+#status:empty,.mobile{display:none}
+@media(min-width:791px){.nav button.mobile{display:none}}
+@media(max-width:1070px){
+ aside{position:fixed;right:0;inset-block:0;z-index:2;background:var(--dsw-alias-bg-base);width:min(380px,100%);box-shadow:-8px 0 40px var(--dsw-alias-bg-mask-3)}
+}
+@media(max-width:790px){
+ #app{grid-template-columns:0 minmax(0,1fr)}
+ .nav{visibility:hidden;padding:0}
+ .mobile{display:block}
+ .flow{padding:10px 14px}
+ header{padding:9px 12px;min-height:52px}
+ .compose{padding:4px 12px 10px}
+ footer{padding:4px 10px}
+ .wide{display:none}
+ .answer{padding-left:4px}
+ .nav.open{visibility:visible;position:fixed;z-index:2;inset:0 auto 0 0;width:min(280px,100%);padding:16px}
+}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<footer><strong>离线原型</strong><span class="wide">仅演示流程 · 无模型调用</span><span class="grow"></span><button data-act="sample">模拟审批</button><button data-act="theme">切换明暗</button><button data-act="reset">重置</button><a class="wide" href="evidence/15-side.jpg">查看旧界面 ↗</a></footer>
+<dialog id="modal" aria-labelledby="title"></dialog>
+<div id="status" role="status"></div>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const safe = s => String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const btn = (id,label,cls='') => '<button type="button" data-act="'+id+'" class="'+cls+'">'+label+'</button>'
+const av = (s,group=false) => '<span aria-hidden="true" class="avatar '+(group?'team':'')+'">'+safe(s.slice(0,1))+'</span>'
+let page,side,rule,once,posts,draft,note,bot,role,group,pending,timer,groupChats
+const rules = ['自动选一人','固定由研发回复','固定由测试回复','仅点名时回复']
+const choices = ['跟随群默认','研发','测试','两人分别答','测试先核对 → 研发汇总','仅发到群里']
+const options = (items,i) => items.map((s,k)=>'<option value="'+k+'" '+(k===i?'selected':'')+'>'+s+'</option>').join('')
+function reset(){
+ page='chat';side='设置';rule=0;once=0;pending=0;bot='文案校对';role='检查表述和错别字';group='发布评审';groupChats=true
+ draft='请测试帮我再核对一次可用时间。';note='';posts=[]
+}
+function toast(s){
+ $('status').textContent=s;clearTimeout(timer)
+ timer=setTimeout(()=>$('status').textContent='',2800)
+}
+function plan(){
+ const names=[...new Set([...draft.matchAll(/@(研发|测试)/g)].map(m=>m[1]))]
+ const joint=/^@研发[ ，,]*(请)?[与跟和]测试(一起|联合)?复核(这个问题)?[？。?]?$/.test(draft.trim())
+ const target=joint?4:names.length===2?3:names[0]==='研发'?1:names[0]==='测试'?2:0
+ if(once&&target&&once!==target)return [0,'文字点名与手选不同，请核对']
+ if(once)return [once,'仅本条']
+ if(target)return [target,joint?'联合复核':'文字点名']
+ if(rule===0)return /测试|核对|验证/.test(draft)?[2,'匹配「测试 / 核对 / 验证」']:[1,'未匹配岗位，按成员顺序']
+ return [rule===3?5:rule,'群默认']
+}
+function preview(){
+ const [i,why]=plan()
+ return btn('pick','本条发给　'+(i===0?'选择冲突':i===5?'无人接单':choices[i])+' ﹀','active')+'<small>'+why+(i===4||i===3?' · 2 次投递':'')+'</small>'
+}
+function sidebar(){
+ return '<nav class="nav" id="nav" aria-label="主导航"><div class="row brand"><img alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIiBmaWxsLXJ1bGU9ImV2ZW5vZGQiPgogIDx0aXRsZT5EU0gtQm90PC90aXRsZT4KICA8Zz4KICAgIDxwYXRoIGZpbGw9IiM1M0Q0QUYiIGQ9Ik0xMiA1MEM0IDQzIDMgMzQgNSAyNUM3IDE1IDE1IDEwIDI0IDEwQzMyIDEwIDM3IDEzIDQxIDE3QzQzIDE4IDQ0IDE3IDQ0IDE0QzQyIDEyIDQxIDEwIDQxIDhDNDQgOSA0NyAxMSA0OCAxM0M1MSAxMCA1NCA5IDU2IDlDNTcgMTQgNTMgMTggNDkgMThDNDkgMjIgNDggMjUgNDYgMjhDMzEgMjcgMjAgMzQgMTIgNTBaIi8+CiAgICA8cGF0aCBmaWxsPSIjMEIxNzM5IiBkPSJNMTEgMjBMMjAgMThRMjMgMTcuNSAyMy41IDIwLjVMMjMuNyAyMkwyNS43IDIxLjZMMjUuNSAyMFEyNSAxNyAyOCAxNi41TDM1IDE1UTM4IDE0LjUgMzguNSAxNy41TDM5LjYgMjQuNVE0MC4xIDI3LjUgMzcuMSAyOEwzMCAyOS41UTI3IDMwLjEgMjYuNSAyNy4xTDI2LjMgMjUuNEwyNC4zIDI1LjhMMjQuNSAyNy41UTI1IDMwLjUgMjIgMzFMMTQgMzIuNVExMSAzMy4xIDEwLjUgMzAuMUw5LjUgMjRROSAyMSAxMSAyMFogTTEzIDIzTDE5LjUgMjEuN0wyMC42IDI3LjZMMTQuMSAyOC45WiBNMjkgMjBMMzQuNyAxOC44TDM1LjggMjQuN0wzMC4xIDI1LjlaIE0xMSAzNVExNSAzNyAxOCAzNFExNyA0MCAxNCA0MFExMiAzOSAxMSAzNVoiLz4KICAgIDxwYXRoIGZpbGw9IiM3NzdBRjUiIGQ9Ik00OSAyOEM1MSAxNSA2MCA3IDczIDdDODcgNyA5NCAxNyA5MyAyOEw5MCAyN1E4OCAzMyA5MiAzNVE5NiAzMiA5OSAzMVExMDAgMzggOTMgNDBROTEgNDEgODggNDFMODIgMzlRNzggMzQgNzQgMzJRNzAgMzQgNjkgMzdRNjAgMjkgNDkgMjhaIi8+CiAgICA8cGF0aCBmaWxsPSIjMEIxNzM5IiBkPSJNNTcgMjJRNjEgMjUgNjYgMjJRNjUgMjggNjEgMjhRNTggMjggNTcgMjJaIE03NCAyNlE3OCAyOSA4MiAyNlE4MSAzMiA3OCAzMlE3NSAzMSA3NCAyNlogTTcxIDExSDgxUTgzIDExIDgzIDEzUTgzIDE0IDgyIDE1TDc1IDIwSDgxUTgzIDIwIDgzIDIyUTgzIDI0IDgxIDI0SDcxUTY5IDI0IDY5IDIyUTY5IDIxIDcwIDIwTDc3IDE1SDcxUTY5IDE1IDY5IDEzUTY5IDExIDcxIDExWiBNODUgMThIOTFWMjBMODcgMjNIOTFWMjVIODRWMjNMODggMjBIODVaIi8+CiAgICA8cGF0aCBmaWxsPSIjMzE2N0ZBIiBkPSJNMTYgNDhDMjEgMzUgMzIgMjkgNDUgMzBDNTggMzAgNjcgMzcgNzMgNDhDNzQgNDkgNzYgNDggNzcgNDVDNzUgNDIgNzQgMzkgNzYgMzZDNzkgMzggODEgNDEgODIgNDRDODUgNDIgOTAgNDEgOTQgNDFDOTQgNDcgOTEgNTIgODUgNTRDODEgNzEgNjUgODQgNDcgODZDMzAgODcgMTYgNzkgMTMgNjZDMTEgNjAgMTIgNTQgMTYgNDhaIE0yMiA0N0MzMSA0NCA0MyA1MCA1MCA1OEM1NiA2NSA1OSA3MSA2NSA3NkM1NyA3NCA0OSA2OCA0MiA2M0M0MCA2MiAzOSA2MyA0MCA2Nkw0MyA3MEMzMSA2OCAyNCA2MCAyMiA1NFEyMCA0OSAyMiA0N1oiLz4KICAgIDxwYXRoIGZpbGw9IiMwQjE3MzkiIGQ9Ik01OSA0OUM2NCA0NSA3MCA0OSA3MSA1NVE2NiA1MSA2MiA1MlE1OCA1NCA1OSA0OVogTTY1IDYwUTY5IDY0IDc0IDYxUTc0IDY4IDY5IDY4UTY1IDY3IDY1IDYwWiIvPgogIDwvZz4KPC9zdmc+Cg=="><strong class="grow">DSH-Bot</strong>'+btn('menu','关闭','mobile')+'</div>'+
+ ['对话','待办'+(pending===1?'　1':''),'团队'].map((n,k)=>btn(['chat','todo','team'][k],n,([['chat','bot'],['todo'],['team']][k].includes(page))?'active':'')).join('')+
+ '<div class="section muted">最近对话</div>'+btn('chat',av(group,true)+safe(group),page==='chat'?'active':'')+
+ (bot&&note!==null?btn('bot',av(bot)+safe(bot),page==='bot'?'active':''):'')+
+ '<div class="new">'+btn('add','＋　新建','ghost')+'</div></nav>'
+}
+function details(tab){
+ const block=(t,p)=>'<div class="rule"><h3>'+t+'</h3><p class="muted">'+p+'</p></div>'
+ const body=tab==='设置'?'<label>群默认回复<select id="rule">'+options(rules,rule)+'</select></label><p class="muted" id="why">'+explain(rule)+'</p><div id="save"></div>'+
+ block('负责人','暂未指定。固定回复人不会自动获得监督权限。')+block('工作目录','群独立目录 · 当前只读')+
+ '<details class="space"><summary>高级规则</summary><p class="muted">已有群保留轮流和全员。此样例只演示常用规则。</p></details>':
+ tab==='成员'?block('研发','方案与实现 · 第一位成员')+block('测试','核对与验证 · 第二位成员')+block('直接发言','允许成员直接在群中回复。'):
+ block('排期说明.txt','群内可见 · 时间范围与排除项')+block('工作产物','当前没有文件交付。成员的私人记忆不在这里显示。')
+ return '<aside aria-label="群详情"><div class="bar"><h1>群详情</h1>'+btn('close','收起')+'</div><div class="tabs">'+['成员','资料','设置'].map(t=>btn(t,t,t===tab?'active':'')).join('')+'</div>'+body+'</aside>'
+}
+function explain(k){
+ return ['按名称、岗位或简介匹配。未命中时由排在第一位的研发先答。','没有点名时交给研发。','没有点名时交给测试。','没有点名时仅保存到群里，无人接单。'][k]
+}
+function answer(name,text,trace=''){
+ return '<div class="person">'+av(name)+'<strong>'+safe(name)+'</strong>'+(trace?'<small>汇总</small>':'')+'</div><div class="answer">'+text+(trace?'<details><summary>查看 2 次投递与原文</summary>'+trace+'</details>':'')+'</div>'
+}
+const bubble=s=>'<div class="bubble">'+safe(s)+'</div>'
+function approval(){
+ if(!pending)return ''
+ return '<div class="notice"><strong>'+['','研发申请把材料交给测试','已允许本次交接','已拒绝交接'][pending]+'</strong><p class="muted">排期说明.txt 的选定段落 · 只读 · 仅本任务</p>'+
+ (pending===1?'<details open><summary>查看将交出的原文</summary><p>窗口 0–50 分钟，排除 20–35 分钟。</p></details><div class="row space">'+btn('deny','拒绝','ghost')+btn('allow','仅允许这次','primary')+'</div>':'')+'</div>'
+}
+function conversation(single){
+ let body=single?'<div class="empty"><h2>'+safe(bot)+'</h2><p class="muted">'+safe(role||'可以直接开始对话。')+'</p>'+btn('prompt','帮我校对这段发布说明','ghost')+'</div>':
+ groupChats?bubble('第 0 到 50 分钟内，第 20 到 35 分钟有人占用。请一起找出至少连续 20 分钟的空档。')+
+ answer('研发','<strong>可用时间是第 0 到 20 分钟。</strong><br>后半段只有 15 分钟，达不到要求。','<p>测试 · 核对<br>前段正好 20 分钟，后段 15 分钟，只有前段可用。</p><p>研发 · 汇总<br>可用时间是第 0 到 20 分钟。后半段只有 15 分钟，达不到要求。</p>'):
+ '<div class="empty"><h2>'+safe(group)+'</h2><p>研发和测试已加入。'+rules[rule]+'。</p></div>'
+ body+=posts.filter(p=>p.single===single).map(p=>bubble(p.text)+'<div class="muted">演示回执 · '+safe(p.receipt)+'</div>').join('')
+ if(!single)body+=approval()
+ return '<div class="flow" id="flow"><div class="column">'+body+'</div></div><div class="compose"><form id="send" class="column"><textarea aria-label="消息草稿" placeholder="输入消息…" id="msg">'+safe(single?note:draft)+'</textarea><div class="bar"><div class="row grow" id="preview">'+(single?'<small>DSH 默认 · 独立目录</small>':preview())+'</div><button class="primary" id="go">'+(!single&&plan()[0]===5?'仅发到群里':'发送')+'</button></div></form></div>'
+}
+function render(scroll=false){
+ const single=page==='bot',chat=page==='chat',name=single?bot:chat?group:page==='todo'?'待办':'团队'
+ const head='<header class="bar">'+btn('menu','菜单','mobile')+'<h1 class="grow">'+safe(name)+'</h1>'+(chat?'<small>2 位成员 · 只读</small>'+(side?'':btn('toggle','群详情','ghost')):single?btn('profile','Bot 详情','ghost'):btn('add','＋ 新建','ghost'))+'</header>'
+ const team='<div class="flow"><div class="column"><h3 class="space">Bot</h3><div class="rule bar">'+safe(bot)+btn('bot','对话','ghost')+'</div><div class="rule">研发　<span class="muted">方案与实现</span></div><div class="rule">测试　<span class="muted">核对与验证</span></div><h3 class="space">群</h3><div class="rule bar">'+safe(group)+btn('chat','对话','ghost')+'</div></div></div>'
+ const todo='<div class="flow"><div class="column"><div class="space"><h3>'+(pending===1?'1 件待处理':'暂无待办')+'</h3></div>'+(pending===1?'<div class="rule bar">'+safe(group)+btn('chat','回到对话','link')+'</div>'+approval():'<p class="muted">需要你确认或补充时，会在这里显示。</p>'+btn('chat','回到群聊','link'))+'</div></div>'
+ $('app').innerHTML=sidebar()+'<main>'+head+(chat||single?conversation(single):page==='todo'?todo:team)+'</main>'+(chat&&side?details(side):'')
+ if($('go'))$('go').disabled=!$('msg').value.trim()||(page==='chat'&&!plan()[0])
+ if(scroll&&$('flow'))$('flow').scrollTop=$('flow').scrollHeight
+}
+function show(title,body,actions=''){
+ $('modal').innerHTML='<form id="form"><h2 id="title">'+title+'</h2>'+body+'<div class="actions">'+btn('cancel','取消')+actions+'</div></form>'
+ if(!$('modal').open)$('modal').showModal()
+}
+function create(kind){
+ const isBot=kind==='newbot'
+ show(isBot?'新建 Bot':'新建群聊',
+ '<label>'+(isBot?'名称':'群名 · 选填')+'<input id="name" '+(isBot?'required':'')+' maxlength="64" placeholder="'+(isBot?'如，发布助手':'如，排期小组')+'"></label>'+
+ (isBot?'<label>职责 <small>选填</small><textarea id="role" rows="2" placeholder="希望它在哪方面帮忙？"></textarea></label><details><summary>沿用 DSH 默认模型 · 独立目录 · 记忆已开启</summary><p class="muted">此原型使用固定示例配置。创建后不会自动向模型发送消息。</p></details>':
+ '<div class="rule">示例成员　研发、测试<br><small>独立工作区 · 允许成员直接发言</small></div><label class="space">群默认回复<select id="initial">'+options(rules,0)+'</select></label>')+
+ '<p class="muted space">仅替换当前原型中的示例'+(isBot?' Bot':'群')+'。刷新可还原。</p>',
+ (isBot?'<button value="only">仅创建</button>':'')+'<button class="primary" value="'+kind+'">'+(isBot?'创建并对话':'创建群聊')+'</button>')
+ $('name').focus()
+}
+document.addEventListener('input',e=>{
+ if(e.target.id!=='msg')return
+ if(page==='chat'){
+  draft=e.target.value;$('preview').innerHTML=preview();$('go').textContent=plan()[0]===5?'仅发到群里':'发送'
+ }else note=e.target.value
+ $('go').disabled=!e.target.value.trim()||(page==='chat'&&!plan()[0])
+})
+document.addEventListener('change',e=>{
+ if(e.target.id!=='rule')return
+ const k=Number(e.target.value)
+ $('why').textContent=explain(k)
+ $('save').innerHTML=k===rule?'':'<div class="notice">'+rules[rule]+' → '+rules[k]+'<br><small>影响接下来的默认回复。保留本条选择。</small></div>'+btn('commit','保存群默认','primary')
+})
+document.addEventListener('submit',e=>{
+ e.preventDefault()
+ if(e.target.id==='send'){
+  const single=page==='bot'
+  if($('go').disabled||!$('msg').value.trim())return
+  posts.push({single,text:single?note:draft,receipt:single?bot:choices[plan()[0]]})
+  if(single)note='';else{once=0;draft=''}
+  render(true);$('msg').focus();toast('仅模拟发送，未调用模型');return
+ }
+ if(!$('name'))return
+ const name=$('name').value.trim()||(e.submitter.value==='newgroup'?'研发、测试':'')
+ if(!name){$('name').focus();toast('请填写名称');return}
+ if(e.submitter.value==='newgroup'){
+  group=name;rule=Number($('initial').value);groupChats=false;page='chat';draft='';pending=0;once=0;posts=posts.filter(p=>p.single)
+ }else{
+  bot=name;role=$('role').value.trim();page=e.submitter.value==='only'?'team':'bot';note=page==='bot'?'':null;posts=posts.filter(p=>!p.single)
+ }
+ side='';$('modal').close();render();toast('已创建示例，未发送消息')
+})
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!$('modal').open){
+  if($('nav').classList.contains('open'))$('nav').classList.remove('open')
+  else if(side){side='';render();document.querySelector('[data-act="toggle"]')?.focus()}
+ }
+})
+document.addEventListener('click',e=>{
+ const a=e.target.closest('[data-act]')?.dataset.act
+ if(!a)return
+ if(a==='theme'){document.documentElement.classList.toggle('dark');return}
+ if(a==='menu'){$('nav').classList.toggle('open');return}
+ if(a==='cancel'){$('modal').close();return}
+ if(a==='add'){show('新建',btn('newbot','新建 Bot<small>取名后即可开始对话</small>','choice')+btn('newgroup','新建群聊<small>用研发和测试演示两人协作</small>','choice'));return}
+ if(['newbot','newgroup'].includes(a)){create(a);return}
+ if(a==='profile'){show('Bot 详情','<h3>概览</h3><p>'+safe(bot)+' · '+safe(role||'尚未填写职责')+'</p><h3 class="space">资料</h3><p>独立目录 · 记忆已开启</p><h3 class="space">设置</h3><p>沿用 DSH 默认模型</p>');return}
+ if(a==='prompt'){note='帮我校对这段发布说明。';$('msg').value=note;$('go').disabled=false;$('msg').focus();return}
+ if(a==='pick'){
+  show('本条发给','<p class="muted">群内可见。发送后恢复「'+rules[rule]+'」。</p><div class="space">'+choices.map((s,k)=>btn('pick'+k,s+(k===once?'　✓':'')+(k===4?'<small>2 次投递 · 最终显示一份结论</small>':''),'choice '+(k===once?'active':''))).join('')+'</div>');return
+ }
+ if(a.startsWith('pick')){once=Number(a.slice(4));$('modal').close();render();$('msg').focus();return}
+ if(a==='reset'){reset();side=innerWidth>1070?'设置':'';toast('已恢复示例')}
+ if(a==='sample'){pending=1;page='chat';side='';toast('同一事项也可从「待办」处理')}
+ if(a==='allow'||a==='deny'){pending=a==='allow'?2:3;toast(pending===2?'已允许这一次':'已拒绝本次交接')}
+ if(['chat','team','bot','todo'].includes(a)){page=a;if(page==='bot'&&note===null)note='';side=''}
+ if(a==='toggle')side='设置'
+ if(a==='close')side=''
+ if(['设置','资料','成员'].includes(a))side=a
+ if(a==='commit'){rule=Number($('rule').value);toast('群默认已更新')}
+ render(a==='sample'||a==='allow'||a==='deny')
+})
+reset()
+if(innerWidth<=1070)side=''
+render()
+</script>
+</body>
+</html>

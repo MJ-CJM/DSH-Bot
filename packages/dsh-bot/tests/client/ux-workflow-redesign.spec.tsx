@@ -90,8 +90,11 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
       modelInfo: vi.fn(async () => ({ reasoning: { efforts: [] } })),
     } as unknown as ModelActions;
 
-    // 1. New bot with catalog model: Description outside <details>, distinct summaries, custom inputs hidden by default
+    // The first screen asks for a name and role. All previous options are still accessible.
     const app = await mountNode(<BotEditor models={models} onSave={async () => {}} onCancel={() => {}} t={t} />);
+    expect(field(app.container, t('editor.persona')).closest('[hidden]')).toBeNull();
+    expect(app.container.querySelector('[data-creation-config]')?.hasAttribute('hidden')).toBe(true);
+    await click(button(app.container, t('editor.advanced')));
     const descField = field(app.container, t('editor.description'));
     expect(descField.closest('details')).toBeNull();
 
@@ -196,7 +199,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     await fill(desc(), 'First save');
     await submit(profilePanel);
     expect(app.remote.methods.update).toHaveBeenCalledTimes(1);
-    expect(app.remote.methods.update).toHaveBeenLastCalledWith('alpha-bot', { description: 'First save' });
+    expect(app.remote.methods.update).toHaveBeenLastCalledWith('alpha-bot', { description: 'First save', expectedCreatedAt: 1, expectedUpdatedAt: 1 });
     expect(button(profilePanel, en.ui['editor.reset']).disabled).toBe(true);
 
     // Another settings surface / client updates the Bot's model externally and refreshes catalog
@@ -213,7 +216,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     await submit(profilePanel);
     expect(app.remote.methods.update).toHaveBeenCalledTimes(3);
     const secondSavePatch = app.remote.methods.update.mock.calls[2]?.[1];
-    expect(secondSavePatch).toEqual({ description: 'Second save' });
+    expect(secondSavePatch).toEqual({ description: 'Second save', expectedCreatedAt: 1, expectedUpdatedAt: 3 });
     expect(secondSavePatch).not.toHaveProperty('model');
     expect(app.remote.data.records[0]?.description).toBe('Second save');
     expect(app.remote.data.records[0]?.model).toEqual({ provider: 'second', model: 'two' });
@@ -252,11 +255,12 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     expect(desc().value).toBe('Unsaved user draft');
     expect(button(profilePanel, en.ui['editor.reset']).disabled).toBe(false);
 
-    // Saving the dirty description must only submit description (not revert model to first/one),
-    // and once clean after save the editor syncs to the refreshed second/two model
+    // Review the concurrent change and explicitly keep the draft before saving.
+    expect(button(profilePanel, en.ui['editor.save']).disabled).toBe(true);
+    await click(button(profilePanel, en.ui['editor.useDraft']));
     await submit(profilePanel);
     const savePatch = app.remote.methods.update.mock.calls.at(-1)?.[1];
-    expect(savePatch).toEqual({ description: 'Unsaved user draft' });
+    expect(savePatch).toEqual({ description: 'Unsaved user draft', expectedCreatedAt: 1, expectedUpdatedAt: 2 });
     expect(app.remote.data.records[0]?.model).toEqual({ provider: 'second', model: 'two' });
     expect(providerInput().value).toBe('second');
     expect(modelInput().value).toBe('two');
@@ -382,7 +386,7 @@ describe('Direct running-member Supplement affordance', () => {
 });
 
 describe('GroupEditor & GroupOverview ergonomics', () => {
-  it.each(['en', 'zh'] as const)('%s explains modes, places onDemand beneath mode for natural only, supports Move down, hides unique bot.id, and explains disabled Save', async (language) => {
+  it.each(['en', 'zh'] as const)('%s uses automatic replies without setup, exposes export consent, supports Move down, hides unique bot.id, and explains disabled Save', async (language) => {
     const t = makeT(language);
     const uniqueBots = [
       bot({ id: 'bot-arch-99', name: 'Architect' }),
@@ -406,19 +410,17 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
     for (const check of memberChecks) await click(check);
     expect(saveHint()).toBeNull();
 
-    // Mode descriptions and onDemand placement beneath mode
-    const modeSelect = field(app.container, t('groups.mode')) as HTMLSelectElement;
-    const onDemandField = required(app.container.querySelector('[data-group-ondemand-field]'));
-    expect(modeSelect.compareDocumentPosition(onDemandField) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(app.container.querySelector('[data-group-mode-hint]')?.textContent).toBe(t('groups.modeHint.natural'));
-
-    await fill(modeSelect, 'mention');
-    expect(app.container.querySelector('[data-group-mode-hint]')?.textContent).toBe(t('groups.modeHint.mention'));
-    expect(app.container.querySelector('[data-group-ondemand-field]')).toBeNull();
-
-    await fill(modeSelect, 'round-robin');
-    expect(app.container.querySelector('[data-group-mode-hint]')?.textContent).toBe(t('groups.modeHint.round-robin'));
-    expect(app.container.querySelector('[data-group-ondemand-field]')).toBeNull();
+    const mode = required(app.container.querySelector<HTMLSelectElement>('[data-group-settings-mode]'));
+    expect(mode.closest('details')).toBeNull();
+    expect(mode.value).toBe('natural');
+    await fill(mode, 'leader');
+    expect(required(app.container.querySelector('[data-group-create-leader]')).closest('details')).toBeNull();
+    await fill(mode, 'natural');
+    expect(app.container.querySelector('[data-group-create-defaults]')?.textContent).toContain(t('simple.newGroupDefaults'));
+    const direct = required(app.container.querySelector<HTMLInputElement>('[data-group-auto-allow-export] input'));
+    expect(direct.closest('details')).toBeNull();
+    expect(direct.checked).toBe(true);
+    await click(direct);
 
     // Move down works with proper boundary disabled states
     const moveDownFirst = button(app.container, `${t('groups.moveDown')} Architect`);
@@ -432,7 +434,8 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
     await click(button(app.container, t('groups.createSubmit')));
     expect(onSave).toHaveBeenCalledOnce();
     expect(onSave.mock.calls[0]?.[0]?.members.map((m) => m.botId)).toEqual(['bot-ux-88', 'bot-arch-99', 'bot-qa-77']);
-    expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('onDemand');
+    expect(onSave.mock.calls[0]?.[0]).toMatchObject({ mode: 'natural', onDemand: true });
+    expect(onSave.mock.calls[0]?.[0]).not.toHaveProperty('autoAllowExport');
 
     // Duplicate display names DO show disambiguating bot.id
     await app.render(
@@ -448,7 +451,7 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
     expect(app.container.textContent).toContain('Helper · dup-2');
   });
 
-  it('GroupOverview hides disabled onDemand checkbox for non-natural groups and displays read-only note', async () => {
+  it('GroupOverview explains mentions without a second on-demand control', async () => {
     const t = makeT('en');
     const data = view();
     data.group.mode = 'mention';
@@ -465,8 +468,8 @@ describe('GroupEditor & GroupOverview ergonomics', () => {
     const app = await mountNode(<GroupOverview summary={data} actions={actions} bots={fixtureBots} section="rules" t={t} />);
     cleanups.push(() => ctx.fiber.dispose());
 
-    await vi.waitFor(() => expect(app.container.querySelector('[data-group-ondemand-note]')).toBeTruthy());
-    expect(app.container.querySelector('[data-group-ondemand-note]')?.textContent).toBe(en.ui['teams.onDemandNaturalOnly']);
+    await vi.waitFor(() => expect(app.container.querySelector<HTMLSelectElement>('[data-group-settings-mode]')?.value).toBe('mention'));
+    expect(app.container.querySelector('[data-group-mode-hint]')?.textContent).toBe(en.ui['groups.modeHint.mention']);
     const onDemandLabel = [...app.container.querySelectorAll('label')].find((l) => l.textContent?.includes(en.ui['teams.onDemand']));
     expect(onDemandLabel).toBeUndefined();
   });

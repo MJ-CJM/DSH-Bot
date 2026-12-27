@@ -146,6 +146,11 @@ export class DshBotMemoryRemote extends TypertRemoteService implements DshBotMem
   }
 
   @Remote
+  async removalScope(botId: string) {
+    return this.ctx.dshBots.memoryFor(botId).removalScope();
+  }
+
+  @Remote
   async count(botId: string): Promise<number> {
     return this.ctx.dshBots.memoryFor(botId).count();
   }

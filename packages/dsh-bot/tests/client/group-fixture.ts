@@ -69,7 +69,7 @@ export function view(): GroupView {
 }
 export function summary() {
   const { turns: _t, deliveries: _d, messages: _m, hasEarlier: _h, ...s } = view();
-  return s;
+  return { ...s, latest: { at: 1, seq: 1 } };
 }
 export function configure(remote: Parameters<NonNullable<Parameters<typeof mountClient>[2]>>[0]) {
   remote.data.groupView = view();

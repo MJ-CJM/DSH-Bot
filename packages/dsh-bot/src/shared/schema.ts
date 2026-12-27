@@ -196,6 +196,7 @@ export const botRemoveOptionsSchema = botManageRemoveOptionsSchema.extend({
   deleteSession: z.boolean().default(false),
   deleteHome: z.boolean().default(false),
   reviewedHome: homeRemovalReviewSchema.shape.token.optional(),
+  reviewedMemories: homeRemovalReviewSchema.shape.token.optional(),
 })
   .refine(options => !options.deleteSession ||
     (options.expectedCreatedAt !== undefined && options.expectedUpdatedAt !== undefined),

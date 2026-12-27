@@ -3,6 +3,29 @@ function splitPathSegments(path: string): string[] {
   return path.split(path.startsWith('/') ? '/' : /[\\/]/u).filter(Boolean);
 }
 
+/** The Host validates the ID and resulting directory separately. The Client
+ * uses the same naming rule only for display, never to infer permissions. */
+export function groupWorkspaceFolder(id: string, groupName?: string): string {
+  const shortHash = id.slice('group:'.length, 'group:'.length + 12);
+  const slug = (groupName ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, '-')
+    .replace(/^-+|-+$/gu, '')
+    .slice(0, 24)
+    .replace(/-+$/gu, '');
+  return slug ? `${slug}-${shortHash}` : `group-${shortHash}`;
+}
+
+/** A renamed group can keep the directory created under its previous name. */
+export function isGroupWorkspaceFolder(cwd: string, groupId: string): boolean {
+  if (!/^group:[a-f0-9]{64}$/u.test(groupId)) return false;
+  const segments = splitPathSegments(cwd);
+  if (segments.at(-3)?.toLowerCase() !== 'dsh-bot' || segments.at(-2)?.toLowerCase() !== 'groups') return false;
+  const folder = segments.at(-1);
+  const split = folder?.lastIndexOf('-') ?? -1;
+  return !!folder && split > 0 && groupWorkspaceFolder(groupId, folder.slice(0, split)) === folder;
+}
+
 /** Whether a workspace path matches an internal DSH or DSH-Bot managed layout
  * (`.../.dsh[/...]`, `.../dsh-bot/bots[/...]`, `.../dsh-bot/groups[/...]`, or
  * `.../dsh-bot/bot-files[/...]` at any depth) that should be hidden from UI

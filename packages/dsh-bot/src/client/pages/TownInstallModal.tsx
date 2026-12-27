@@ -32,6 +32,16 @@ export function townParamLabel(param: TownParam, language: 'zh' | 'en'): string 
   return language === 'en' ? (param.labelEn ?? param.label) : param.label;
 }
 
+export function TownTemplateComparison({ generated, restore, busy, t }: {
+  generated: string; restore(): void; busy: boolean;
+} & PropsLocale<'dsh-bot'>) {
+  return <details className={styles.advanced} data-town-compare="">
+    <summary>{t('town.compare')}</summary>
+    <div className={styles.infoBox} data-town-generated="">{generated}</div>
+    <Button type="button" size="sm" disabled={busy} onClick={restore}>{t('town.restore')}</Button>
+  </details>;
+}
+
 export function TownInstallModal({
   card,
   language,
@@ -79,14 +89,14 @@ export function TownInstallModal({
 
   const idParsed = botIdSchema.safeParse(botId.trim());
   const idTaken = existingIds.has(botId.trim());
-  const hasSecret = hasCredential(personaValue) || Object.values(params).some((value) => hasCredential(value));
+  const hasSecret = hasCredential(name) || hasCredential(personaValue) || Object.values(params).some((value) => hasCredential(value));
   const blockedReason = !idParsed.success
     ? t('town.errorBotId')
     : idTaken
       ? t('town.errorConflict')
       : hasSecret
         ? t('town.errorSecret')
-        : undefined;
+        : !personaValue.trim() ? t('town.errorInvalidInstall') : undefined;
 
   const submit = async (openChat: boolean) => {
     if (busy || blockedReason || !idParsed.success) return;
@@ -143,6 +153,10 @@ export function TownInstallModal({
           </div>
         </div>
 
+        <div className={styles.impact} data-town-bot-impact="">
+          <strong>{t('town.soloScope')}</strong>
+          <span>{t('town.noAutomation')}</span>
+        </div>
         <label htmlFor={`${uid}-bot-name`} className={styles.field}>
           <span className={styles.fieldLabel}>{t('town.botName')}</span>
           <Input id={`${uid}-bot-name`} value={name} maxLength={64} onChange={(event) => setName(event.currentTarget.value)} />
@@ -186,17 +200,11 @@ export function TownInstallModal({
             onChange={(event) => setEditedPersona(event.currentTarget.value)}
           />
         </label>
-        {personaStale && (
-          <div className={styles.inlineNotice} data-town-persona-stale="">
-            <span>{t('town.personaEdited')}</span>
-            <Button variant="ghost" size="sm" onClick={() => setEditedPersona(undefined)}>
-              {t('town.personaRegenerate')}
-            </Button>
-          </div>
-        )}
+        {personaStale && !hasSecret && <TownTemplateComparison generated={computedPersona}
+          restore={() => setEditedPersona(undefined)} busy={busy} t={t} />}
 
         <div className={styles.field}>
-          <span className={styles.fieldLabel}>{t('town.starterPreview')}</span>
+          <span className={styles.fieldLabel}>{t('town.draftStarter')}</span>
           <div className={styles.infoBox}>{starterPreview}</div>
         </div>
 

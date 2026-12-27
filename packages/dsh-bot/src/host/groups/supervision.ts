@@ -1,4 +1,8 @@
+import { reportsBlocker } from '../../shared/group-report.js';
+export { reportsBlocker } from '../../shared/group-report.js';
 import type { GroupDelivery, GroupTurn } from '../../shared/groups.js';
+import { isJointAssignment } from '../../shared/group-joint-request.js';
+export { isJointAssignment } from '../../shared/group-joint-request.js';
 import { digest } from '../common/operations.js';
 import type { GroupState } from './state.js';
 
@@ -7,12 +11,6 @@ export function supervised(state: GroupState, t: GroupTurn) {
   return t.supervised === true && !state.record(t.group).supergroup;
 }
 
-// A joint assignment is bound to the owner's own root message. The usual
-// @ handoff is bound to a different, published Bot message.
-export function isJointAssignment(turn: GroupTurn, delivery: GroupDelivery) {
-  return turn.mentionHandoff && delivery.automatic && delivery.id.startsWith('group-handoff:') &&
-    delivery.triggerMessageId === turn.inputMessageId;
-}
 export function jointIncomplete(turn: GroupTurn, rows: GroupDelivery[]) {
   const partner = rows.find(row => isJointAssignment(turn, row));
   if (!partner) return false;
@@ -21,20 +19,59 @@ export function jointIncomplete(turn: GroupTurn, rows: GroupDelivery[]) {
     row.reasonCode === 'member-reported-blocker');
 }
 
+function ordinaryLeader(turn: GroupTurn) {
+  return turn.protocol === 2 && !!turn.leaderMemberId && !turn.supervised && !turn.discussion &&
+    !turn.guestQuestion && !turn.proactive && !turn.ownerFollowUp && !turn.memoryStatusOnly;
+}
+
+// A one-pass leader cannot supersede a blocked assignment with a repair.
+// Supervised turns instead use the latest attempt recorded in their plan.
+export function ordinaryLeaderIncomplete(turn: GroupTurn, rows: GroupDelivery[]) {
+  return ordinaryLeader(turn) && rows.some(row => row.state === 'failed' || row.state === 'cancelled' ||
+    row.reasonCode === 'handoff-blocked' || row.reasonCode === 'member-reported-blocker');
+}
+
+// A current test report can introduce its verdict with a short summary and
+// an optional heading. Never search arbitrary prose or older quoted output.
+function failedCommandReport(text: string, summary: string) {
+  if (!/^(?:实测|本次测试|本轮测试|测试结果|复测结果|验收结果|test results?\b)/iu.test(summary)) return false;
+  if (/\[\s*pass\s*\]|历史|回顾|引用|示例|上次|之前|此前|已修复|修复后|复测通过|全部通过|全过|\b(?:previous|example|fixed|all passed)\b/iu.test(text)) return false;
+  if (/\n[ \t]*\[FAIL\][ \t]*$/iu.test(text.trimEnd()) && !text.includes('```')) return true;
+  const [, second, third] = text.trimStart().split(/\r?\n(?:[ \t]*\r?\n)*/u, 3);
+  const line = /^(?:测试结果(?:记录)?|实测结果|复测结果|test results?)[:：]?$/iu.test(second?.replace(/[*#_]/gu, '').trim() ?? '') ? third : second;
+  const evidence = /^ {0,3}[-*+]\s+`\[FAIL\]\s+[^\s`][^`]*`\s*[-–—:：]\s*(.+)$/iu.exec(line ?? '')?.[1];
+  if (!evidence) return false;
+  if (/(?:^|[\s,，/])[1-9]\d*\s*(?:个|项)?\s*(?:失败|未通过|failed\b)/iu.test(evidence)) return true;
+  const actual = /(?:实际|实测|\bactual|\bgot)\s*[:：=]?\s*(-?\d+(?:\.\d+)?)/iu.exec(evidence)?.[1];
+  const expected = /(?:期望|预期|\bexpected)\s*[:：=]?\s*(-?\d+(?:\.\d+)?)/iu.exec(evidence)?.[1];
+  return actual !== undefined && expected !== undefined && Number(actual) !== Number(expected);
+}
+
+function reportsFailure(text: string) {
+  const first = text.trimStart().split('\n', 1)[0] ?? '';
+  if (/^(?:#{1,6}\s+)?(?:\*\*|__)?(?:\[\s*(?:fail|失败|未通过)\s*\]|【\s*(?:fail|失败|未通过)\s*】)/iu.test(first)) return true;
+  // Some models lead with a test count despite the verdict instruction.
+  // Accept an explicit, current, non-zero failure count in the opening line.
+  // Ignore quotations, historical comparisons and a successful retest.
+  if (/^(?:>|[`"'“]|(?:\*\*)?\[PASS\])|上次|此前|之前|原先|首测|曾经|示例|已修复|全部通过|全过|\b(?:previously|previous|prior|initially|example|now passing|all passed|fixed)\b/iu.test(first)) return false;
+  const summary = first.replace(/`[^`]*`/gu,'').replace(/\*\*/gu,'').trim();
+  return /(?:^|[\s，,。:：、])(?:[1-9]\d*\s*(?:个|项|条)?\s*(?:测试|用例|断言)(?:未通过|失败)|(?:测试|用例|断言)失败\s*[:：]?\s*[1-9]\d*\s*(?:个|项|条)?|[1-9]\d*\s+(?:tests?|assertions?) failed\b)/iu.test(summary)
+    || failedCommandReport(text, summary);
+}
+
 export function reportBlocked(state: GroupState, turn: GroupTurn, delivery: GroupDelivery, text: string) {
   if (turn.discussion && !text.trim()) return true;
+  // Only a specialist's own verdict blocks its dependants. Independent
+  // reviews have a separate, stricter verdict tied to the exact artifact.
+  if (delivery.automatic && !turn.discussion && delivery.memberId !== turn.leaderMemberId &&
+      !delivery.id.startsWith('verify:') && (ordinaryLeader(turn) || supervised(state, turn)) &&
+      reportsFailure(text)) return true;
   if (!reportsBlocker(text)) return false;
   return isJointAssignment(turn, delivery) ||
     delivery.id.startsWith('group-summary:') && state.deliveries(turn.id).some(row => isJointAssignment(turn, row)) ||
-    supervised(state, turn) && Boolean(turn.discussion || delivery.automatic && delivery.memberId !== turn.leaderMemberId);
+    (ordinaryLeader(turn) || supervised(state, turn)) && Boolean(turn.discussion || delivery.automatic && delivery.memberId !== turn.leaderMemberId);
 }
 
-// An approved report can be delivered successfully while its work is blocked.
-// A marker is a request for review only, never evidence of completion.
-export function reportsBlocker(text: string) {
-  const first = text.trimStart().split('\n', 1)[0]?.replace(/[*#_]/gu, '').trim();
-  return !!first && /^(?:\[BLOCKED\]|【受阻】|(?:回执|状态|结论|任务状态|status)\s*[:：]\s*(?:受阻|阻塞|blocked)|受阻[，。：:])/iu.test(first);
-}
 export function reviewVerdict(text:string) {
   const match=/^\[(PASS|FAIL)\]\s+(\S[\s\S]*)$/u.exec(text.trim());
   if (!match || /\[(?:PASS|FAIL|BLOCKED)\]/iu.test(match[2]??'')) return;
@@ -67,7 +104,11 @@ export function nextReview(t: GroupTurn, rows: GroupDelivery[], watch: boolean, 
   // The explicit speaker order already reserves one final chair turn.
   if (t.discussion) return;
   const work = assignments(t, rows);
-  if (!work.length || t.state !== 'running' || t.stoppedMemberIds?.length || rows.some(unsafe) ||
+  // The last approved report can arrive after the runner drained. Reuse the
+  // same review ID and all live-run safety checks. A watch never reopens work.
+  const released = !watch && t.state === 'partial' && t.supervised && work.some(d =>
+    d.state === 'completed' && d.outputMessageId && d.outputSeq !== undefined);
+  if (!work.length || (t.state !== 'running' && !released) || t.stoppedMemberIds?.length || rows.some(unsafe) ||
       rows.some(d => d.memberId === t.leaderMemberId && live(d)) || work.some(live) !== watch ||
       remaining(t, rows) - reserved < (watch ? 4 : 1)) return;
   if (watch) {

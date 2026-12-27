@@ -75,6 +75,47 @@ describe('one foreground polling scheduler per Client context', () => {
     expect(load).toHaveBeenCalledTimes(7);
   });
 
+  it.each([false, true])('keeps an unfocused group polling while another catalog refreshes every second (changed: %s)', async (changed) => {
+    const { load, other, otherLoad } = setup(false); await settle();
+    for (let second = 1; second <= 120; second++) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      if (changed) otherLoad.mockResolvedValue({ records: [{ id: 'beta', value: second + 1 }] });
+      await other.refresh();
+    }
+    expect(load).toHaveBeenCalledTimes(5);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('keeps the existing deadline while other rows repeatedly subscribe and unsubscribe', async () => {
+    const { load, other } = setup(); await settle();
+    for (let second = 1; second < 5; second++) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      const release = other.subscribe(() => {});
+      release();
+    }
+    expect(load).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(1);
+  });
+
+  it('replaces a stalled read when a hidden window becomes visible without focus', async () => {
+    const { page, load, catalog, otherLoad } = setup(false); await settle();
+    load.mockImplementationOnce(() => new Promise<never>(() => {}));
+    const pending = catalog.refresh();
+    page.visibilityState = 'hidden'; page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+    load.mockResolvedValue({ records: [{ id: 'alpha', value: 2 }] });
+    page.visibilityState = 'visible'; page.dispatchEvent(new Event('visibilitychange')); await settle();
+    expect(catalog.getSnapshot().records[0]?.value).toBe(2);
+    expect(otherLoad).toHaveBeenCalledTimes(2);
+    await pending;
+    await vi.advanceTimersByTimeAsync(29_999); expect(load).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(1); expect(load).toHaveBeenCalledTimes(4);
+  });
+
   it('returns to 5 seconds on user interaction and refreshes explicit mutations immediately even in the background', async () => {
     const { page, view, load, catalog } = setup(); await settle();
     await vi.advanceTimersByTimeAsync(30_000);

@@ -186,6 +186,7 @@ describe('ref-counted document.head stylesheet deduplication', () => {
 
   it('keeps zero <style> elements inside GroupSessionBadge <button> and cleans up head stylesheet on unmount', async () => {
     const groupSummary = summary();
+    const onOpenGroup = vi.fn();
     const { container, root, unmount } = mountContainer();
 
     await act(async () => {
@@ -193,11 +194,15 @@ describe('ref-counted document.head stylesheet deduplication', () => {
         <GroupSessionBadge
           sessionId={groupSummary.group.rootSessionId as never}
           useGroups={selector => selector({ groups: [groupSummary], loading: false, loaded: true, pollIntervalMs: 5000 })}
-          onOpenGroup={() => {}}
+          onOpenGroup={onOpenGroup}
           t={t}
         />,
       );
     });
+    const mode = container.querySelector<HTMLButtonElement>('button[data-group-mode-opener]');
+    expect(mode?.textContent).toContain(t('groups.mode'));
+    mode?.click();
+    expect(onOpenGroup).toHaveBeenCalledWith(groupSummary, 'settings');
     const button = container.querySelector('button[data-group-details-opener]');
     expect(button).not.toBeNull();
     expect(button?.querySelector('style')).toBeNull();

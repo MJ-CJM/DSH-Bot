@@ -17,10 +17,44 @@ const actions = (app: Awaited<ReturnType<typeof mountClient>>) => requireValue(a
 const settingsButton = (app: Awaited<ReturnType<typeof mountClient>>) => requireValue(app.container.querySelector<HTMLButtonElement>('[data-settings-navigation]'));
 afterEach(async () => { for (const app of mounted.splice(0)) await app.dispose(); recentPreferences.clear(); vi.restoreAllMocks(); });
 
+it.each(['en', 'zh'] as const)('%s opens both creation flows from Recent without sending or discarding the search', async language => {
+  const copy = (language === 'en' ? en : zh).ui;
+  const app = await mount(bots, language, configure);
+  await click(button(app.container, copy['chat.recent']));
+  await fill(field(app.container, copy['chat.search']), 'Synthetic');
+  const navigation = requireValue(app.container.querySelector('nav'));
+  for (const label of ['chat.recent', 'navigation.inbox', 'navigation.myBots', 'groups.title', 'navigation.town'] as const) {
+    expect(button(navigation, copy[label]).closest('details, [hidden]')).toBeNull();
+  }
+  expect(navigation.querySelector('[aria-current="page"]')?.textContent).toBe(copy['chat.recent']);
+  await click(button(app.container, copy['bots.create']));
+  const dialog = requireValue(app.container.querySelector('dialog'));
+  expect(field(dialog, copy['editor.name']).value).toBe('');
+  await click(button(dialog, copy['actions.cancel']));
+  expect(actions(app).pageNavigation?.section).toBe('recent');
+  expect(field(app.container, copy['chat.search']).value).toBe('Synthetic');
+  await click(button(app.container, copy['groups.create']));
+  const groupForm = requireValue(app.container.querySelector(`form[aria-label="${copy['groups.create']}"]`));
+  expect(actions(app).pageNavigation?.section).toBe('groups');
+  await click(button(groupForm, copy['groups.close']));
+  await click(button(app.container, copy['chat.recent']));
+  expect(field(app.container, copy['chat.search']).value).toBe('Synthetic');
+  await click(button(app.container, copy['navigation.myBots']));
+  expect(app.container.querySelector('[data-bots-create-cta]')).toBe(button(app.container, copy['bots.create']));
+  expect(app.remote.methods.createForChat).not.toHaveBeenCalled();
+  expect(app.remote.groups.create).not.toHaveBeenCalled();
+  expect(app.remote.groups.send).not.toHaveBeenCalled();
+  expect(app.openSession).not.toHaveBeenCalled();
+});
+
 it.each(['en', 'zh'] as const)('%s shows every Bot independently of recent hiding and groups', async language => {
   const copy = (language === 'en' ? en : zh).ui;
   const unseen = bot({ id: 'no-sessions', name: 'No sessions' });
   const app = await mount([...bots, unseen], language, configure);
+  expect(app.container.querySelector('[data-bot-work-list]')).toBeNull();
+  await click(button(app.container, copy['chat.recent']));
+  expect(app.container.querySelector(`[data-bot-id="${unseen.id}"]`)).toBeNull();
+  await click(button(app.container, copy['navigation.myBots']));
   recentPreferences.set(conversationKey('bot', unseen.id, unseen.createdAt), { hidden: true });
   await act(async () => actions(app).onRefresh());
   expect(app.container.querySelectorAll('[data-bots-list="bots"] button[data-bot-id]')).toHaveLength(3);
@@ -32,6 +66,42 @@ it.each(['en', 'zh'] as const)('%s shows every Bot independently of recent hidin
   expect(app.container.querySelector(`[data-bot-id="${unseen.id}"]`)).toBeTruthy();
   expect(app.remote.methods.openConversation).not.toHaveBeenCalled();
   expect(app.openSession).not.toHaveBeenCalled();
+});
+
+it.each(['en', 'zh'] as const)('%s exposes direct creation in Town and opens settings for the exact same-name Bot', async language => {
+  const copy = (language === 'en' ? en : zh).ui;
+  const app = await mount(bots, language, configure);
+  await click(button(app.container, copy['navigation.town']));
+  const header = requireValue(app.container.querySelector('header'));
+  expect(button(header, copy['bots.create']).disabled).toBe(false);
+  expect(button(header, copy['groups.create']).disabled).toBe(false);
+  await click(button(app.container, copy['navigation.myBots']));
+  await fill(field(app.container, copy['navigation.searchBots']), 'beta');
+  const trigger = button(app.container, `${copy['detail.settings']} · Same name · beta`);
+  trigger.focus();
+  await click(trigger);
+  const detail = requireValue(app.container.querySelector('[data-bot-detail="beta"]'));
+  expect(detail.querySelector('[data-detail-navigation="settings"]')).toBeTruthy();
+  expect(detail.querySelector('[data-bot-profile-editor]')).toBeTruthy();
+  await click(requireValue(detail.querySelector<HTMLButtonElement>('[data-bot-back]')));
+  expect(document.activeElement).toBe(trigger);
+  expect(field(app.container, copy['navigation.searchBots']).value).toBe('beta');
+  expect(app.openSession).not.toHaveBeenCalled();
+});
+
+it('keeps a draft when declining a shortcut and clears only on explicit discard', async () => {
+  const app = await mount(bots, 'en', configure);
+  await click(button(app.container, en.ui['groups.create']));
+  await fill(field(app.container, en.ui['groups.name']), 'Draft group');
+  await click(settingsButton(app));
+  await click(button(app.container, en.ui['navigation.keepEditing']));
+  expect(field(app.container, en.ui['groups.name']).value).toBe('Draft group');
+  await click(settingsButton(app));
+  await click(button(app.container, en.ui['navigation.discardLeave']));
+  await click(settingsButton(app));
+  expect(app.container.querySelector(`form[aria-label="${en.ui['groups.create']}"]`)).toBeNull();
+  expect(app.container.querySelector('dialog')).toBeNull();
+  expect(app.remote.groups.create).not.toHaveBeenCalled();
 });
 
 it('returns to the same group, allows member details, and consumes navigation exactly once', async () => {

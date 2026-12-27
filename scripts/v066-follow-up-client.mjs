@@ -76,7 +76,7 @@ try {
       await bots.getByRole('button', { name: t['groups.title'], exact: true }).click();
       await bots.locator(`[data-group-directory-row="${initial.group.group.groupId}"]`).click();
       const group = bots.locator(`[data-group-overview="${initial.group.group.groupId}"]`);
-      await group.getByRole('tab', { name: t['groups.view.activity'], exact: true }).click();
+      await group.locator('[data-group-open-activity]').click();
       const followUp = group.locator('[data-follow-up="detail"]:visible');
       await followUp.waitFor();
       return followUp;
@@ -190,7 +190,7 @@ try {
   try {
     await burst.openGroup();
     const group = burst.page.locator(`[data-bots-page]:visible [data-group-overview="${initial.group.group.groupId}"]`);
-    await group.getByRole('tab', { name: burst.t['groups.view.membersRoles'], exact: true }).click();
+    await group.getByRole('tab', { name: burst.t['groups.view.members'], exact: true }).click();
     const summary = group.locator('[data-follow-up="summary"]:visible');
     await summary.waitFor();
     const failures = summary.locator('[data-follow-up-card]').filter({ hasText: burst.t['followUp.condition.failed'] });

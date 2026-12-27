@@ -11,6 +11,7 @@ import {
   AVATAR_COLOR_TOKENS,
   AVATAR_VARIANTS,
   type BotPatch,
+  type BotRemoveOptions,
   type BotRecord,
   botCreateSchema,
   botPatchSchema,
@@ -25,7 +26,7 @@ import type { DshBotRegistry } from '../registry.js';
 
 export const BOT_MANAGE_TOOL_NAME = 'bot_manage';
 type Registry = Pick<DshBotRegistry, 'list' | 'get' | 'create' | 'update' | 'remove' | 'config'> & {
-  memoryFor(botId: string): Pick<ReturnType<DshBotRegistry['memoryFor']>, 'count'>;
+  memoryFor(botId: string): Pick<ReturnType<DshBotRegistry['memoryFor']>, 'removalScope'>;
   noteUnsavedRole?: DshBotRegistry['noteUnsavedRole'];
   resolveUserCwd?: DshBotRegistry['resolveUserCwd'];
 };
@@ -203,12 +204,14 @@ export function registerBotManageTool(
     let active = true;
     // The native execution token binds the exact reviewed patch to one call.
     // Legacy callers acquire their snapshot here, never at post-approval execution.
+    const reviewedDeletes = new Map<ToolExecution['token'], { id: string; options: BotRemoveOptions }>();
     const reviewedUpdates = new Map<ToolExecution['token'], BotPatch>();
     // Role text proposed by an update that has not reached the tool body yet.
     // Left over at post-execute means the save was not approved.
     const proposedRoles = new Map<ToolExecution['token'], { id: string; createdAt: number; prefix: string }>();
     const cleanup = () => {
       active = false;
+      reviewedDeletes.clear();
       reviewedUpdates.clear();
       proposedRoles.clear();
       if (activeTools.get(owner) === dispose) activeTools.delete(owner);
@@ -288,7 +291,19 @@ export function registerBotManageTool(
               }
               exec.signal.throwIfAborted();
               const deleteMemories = args.action === 'delete' && (args.input?.deleteMemories ?? true);
-              const count = deleteMemories ? await registry.memoryFor(args.id).count(exec.signal) : 0;
+              let count = 0;
+              if (args.action === 'delete') {
+                const snapshot = await registry.get(args.id);
+                if ((args.input?.expectedCreatedAt !== undefined && args.input.expectedCreatedAt !== snapshot.createdAt)
+                  || (args.input?.expectedUpdatedAt !== undefined && args.input.expectedUpdatedAt !== snapshot.updatedAt))
+                  throw new DshBotError('bot/conflict', 'Bot changed before approval');
+                const scope = deleteMemories ? await registry.memoryFor(args.id).removalScope(exec.signal) : undefined;
+                count = scope?.count ?? 0;
+                reviewedDeletes.set(exec.token, { id: args.id, options: {
+                  deleteMemories, expectedCreatedAt: snapshot.createdAt, expectedUpdatedAt: snapshot.updatedAt,
+                  ...(scope?.token && { reviewedMemories: scope.token }),
+                } });
+              }
               exec.signal.throwIfAborted();
               if (!active) throw new DshBotError('bot/unavailable', 'Bot management is unloading');
               const describe = (dictionary: Dictionary, locale: 'en' | 'zh') => {
@@ -369,7 +384,7 @@ export function registerBotManageTool(
           ...(decision.additionalContexts ? { additionalContexts: decision.additionalContexts } : {}),
         };
       }));
-      releases.push(owner.ctx.on('tools/result', exec => { reviewedUpdates.delete(exec.token); proposedRoles.delete(exec.token); }));
+      releases.push(owner.ctx.on('tools/result', exec => { reviewedDeletes.delete(exec.token); reviewedUpdates.delete(exec.token); proposedRoles.delete(exec.token); }));
       releases.push(
         owner.ctx.tools.register(
           defineTool({
@@ -498,9 +513,15 @@ export function registerBotManageTool(
                     exec.signal.throwIfAborted();
                     return { action: args.action, bots: [modelView(await registry.update(args.id, reviewed))] };
                   }
-                  case 'delete':
-                    await registry.remove(args.id, args.input);
+                  case 'delete': {
+                    const review = reviewedDeletes.get(exec.token);
+                    reviewedDeletes.delete(exec.token);
+                    if (!review || review.id !== args.id)
+                      throw new DshBotError('bot/conflict', 'No reviewed deletion snapshot; request fresh approval');
+                    exec.signal.throwIfAborted();
+                    await registry.remove(args.id, review.options);
                     return { action: args.action, bots: [] };
+                  }
                 }
               } catch (error) {
                 return toolError(error);

@@ -167,9 +167,8 @@ try {
       check('group sidebar shows both member avatars and the header retains its group mark', await groupRow.locator('[data-bot-avatar]').count() === 2);
       await shot('group-avatars');
       await page.setViewportSize({ width: 1360, height: 1000 }); await openBotsPanel(page, t['bots.title']); bots = page.locator('[data-bots-page]:visible');
-      // Since the inline-details rework (616703f), "New Bot" sits on the My Bots tab instead of a "New" menu.
       await bots.getByRole('button', { name: t['navigation.myBots'], exact: true }).click();
-      await bots.locator('[data-bots-list="bots"]').getByRole('button', { name: t['bots.create'], exact: true }).click();
+      await bots.getByRole('button', { name: t['bots.create'], exact: true }).click();
       const create = page.getByRole('dialog', { name: t['bots.create'], exact: true });
       await create.waitFor();
       check('creation still needs only one visible input', await create.locator('input:visible').count() === 1);

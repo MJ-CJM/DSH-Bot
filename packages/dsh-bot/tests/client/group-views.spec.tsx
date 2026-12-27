@@ -211,7 +211,7 @@ it('registers group views only for the active group root and focuses runs throug
     await runs.rerender({ ...owner, viewRequest: { view: GROUP_MANAGEMENT_VIEW, focus: 'turn:one' } });
     expect(scroll).toHaveBeenCalledTimes(1);
     expect(completeViewRequest).toHaveBeenCalledTimes(2);
-    await click(button(runs.container, en.ui['groups.view.membersRoles']));
+    await click(button(runs.container, en.ui['groups.backMembers']));
     const edit = button(runs.container, en.ui['groups.roster.editInline']);
     expect(edit.getAttribute('data-platform-variant')).toBe('outline');
     await click(edit);

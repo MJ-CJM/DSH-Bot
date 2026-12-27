@@ -1,3 +1,6 @@
+import { isolateSuiteExecution, type AcceptanceSuite } from './acceptance-suite.js';
+import { developmentSteps, type Development } from './development.js';
+import { ownerOutputs, reviewMatches, repairSteps, type PairedRepair } from './leader-repair.js';
 import { planInput } from '../../shared/task-plan.js';
 import { refreshPlan, scopedProgress } from './task-plan.js';
 import { canCoordinate, supervised } from './supervision.js';
@@ -9,6 +12,7 @@ import { installWorkerApproval, workerApprovalMatches } from './worker-approval.
 import en from '../../../locale/en.json' with { type: 'json' };
 import { sameBot, type BotKey } from '../../shared/identity.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
+import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy';
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { z } from 'zod';
 import { OperationError, digest, need } from '../common/operations.js';
@@ -18,8 +22,23 @@ import { GROUP_ROOT_SESSION_PREFIX, type GroupModelSelection } from '../../share
 import type { GroupState } from './state.js';
 import type { GroupTurnRunner } from './turn-runner.js';
 import { checkSupergroup, reserveSupergroupRequest } from './supergroup-admission.js';
-import { executionWorkerMode, protectWorkerCapabilities, registerWorkerCapability, type GroupWorkerMode } from './worker-capabilities.js';
-export interface WorkerBinding { planRejected?:boolean; turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; followupInputs?: Map<string, { digest: string; id?: string }>; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
+import { developmentCheckPermits, firstBuildPermits, executionWorkerMode, protectWorkerCapabilities, registerWorkerCapability, type GroupWorkerMode } from './worker-capabilities.js';
+export interface WorkerBinding {
+  /** A reply was requested and actually queued by this specific delivery. */
+  waitingForReplyFromDelivery?: string;
+  standaloneQuestionId?: string;
+  coordination?: 'dispatch' | 'review' | 'summary';
+  development?: Development;
+  firstBuildEntry?: string;
+  repairEntry?: string;
+  buildDirectory?: string;
+  verifyDevelopment?: boolean;
+  suite?: AcceptanceSuite;
+  planAccepted?: boolean;
+  repair?: PairedRepair;
+  recipientAliases?: ReadonlyMap<string,string>;
+  replyFormat?: import('../../shared/group-reply-format.js').ReplyFormat;
+  planRejected?:boolean; turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; followupInputs?: Map<string, { digest: string; id?: string }>; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
 const bindings = new WeakMap<Agent, WorkerBinding>();
 const modes = new WeakMap<WorkerBinding, { mode: GroupWorkerMode; state: GroupState }>();
 export const workerReservations = new Map<string, WorkerBinding>();
@@ -75,10 +94,25 @@ export function protectGroupWorker(agent: Agent) {
     if (name !== 'web_search' && name !== 'web_fetch') return true;
     const registry = liveMemberState(agent)?.state.registry;
     return !registry?.memoryKernel?.snapshot.forgotten.size || registry.memoryAdmission?.offersToolDuringCleanup(agent, name) === true;
-  }, name => !getGroupWorkerBinding(agent)?.deliveryId.startsWith('verify:') ||
-    ['read','read_image','glob','grep','bot_knowledge_check','bot_task_status'].includes(name));
+  }, (name, exec) => {
+    const binding = getGroupWorkerBinding(agent);
+    if (binding?.repair?.review) return name === 'group_message' && !binding.planAccepted && !binding.planRejected &&
+      binding.coordination === 'review' && !binding.followupInputs?.size && !binding.restrictedInputId;
+    if (binding?.deliveryId.startsWith('verify:'))
+      return ['read','read_image','glob','grep','bot_knowledge_check','bot_task_status'].includes(name);
+    const entry = binding?.firstBuildEntry ?? binding?.repairEntry;
+    if (binding && entry && !binding.verifyDevelopment)
+      return !!binding.buildDirectory && firstBuildPermits(agent,entry,name,exec,binding.buildDirectory);
+    return !binding?.verifyDevelopment || developmentCheckPermits(agent, name, exec, binding.suite);
+  }, () => getGroupWorkerBinding(agent)?.suite);
 }
 function activateWorkerMode(agent: Agent, binding: WorkerBinding, mode: GroupWorkerMode, state: GroupState) {
+  // The fresh acceptance child inherits the root's policy before agent/created.
+  // Narrow this session only, leaving the original developer and root untouched.
+  if (mode === 'member' && binding.verifyDevelopment) {
+    if (!binding.suite?.author) setSandboxMode(agent.session, 'read-only');
+    if (binding.suite) isolateSuiteExecution(agent,binding.suite);
+  }
   modes.set(binding, { mode, state });
   if (!executionWorkerMode(mode)) return;
   installWorkerApproval(agent, () => {
@@ -209,8 +243,12 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
         await reserveSupergroupRequest(state, group);
         return next();
       }, { prepend: true }), 'dsh-bot: supergroup native request budget');
+      if (binding.coordination === 'summary' || binding.verifyDevelopment) {
+        activateWorkerMode(agent, binding, mode, state);
+        return;
+      }
       const planning=supervised(state,turn) && recordsEnabled(state,group);
-      if (planning && !bot.tools.deny.includes('bot_task_status')) {
+      if (planning && !binding.repair?.review && !bot.tools.deny.includes('bot_task_status')) {
         agent.ctx.effect(()=>registerWorkerCapability(agent,defineTool({
           name:'bot_task_status', description:'Read current task phases, prerequisite versions and blockers in your scope. Read only. Never poll.',
           parameters:{},
@@ -242,12 +280,24 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
         !state.cancelledTurns.has(binding.turnId) && Boolean(binding.isActive?.());
       const recorder = Boolean(delivery.ordinal === 0 && turn.leaderMemberId && recordsEnabled(state,group) && !turn.replyTo &&
         !turn.proactive && !turn.ownerFollowUp && live());
-      const definition = defineTool({
+      const explicit = ownerOutputs(binding.repair?.review);
+      const tool = defineTool({
         name: 'group_message',
-        description: turn.leaderMemberId ? (supervised(state, turn)
+        description: explicit ? en.tools['group_message.confirmExamples'] : binding.repair?.review ? en.tools['group_message.review'] : binding.development ? en.tools['group_message.development'] : binding.repair ? en.tools['group_message.repair'] : turn.leaderMemberId ? (supervised(state, turn)
           ? en.tools['group_message.plan']
           : en.tools['group_message.leader']) + (recorder ? en.tools['group_message.record'] : '') : `${en.tools['group_message.description']}${group?.supergroup ? `\n${en.tools['group_message.expertGuidance']}` : ''}`,
-        parameters: { action: { type: 'string', required: true, enum: turn.leaderMemberId ? (['send',...(planning?['plan']:[]),...(recorder?['classify-task']:[])]) : ['send', 'skip', ...(group?.supergroup ? ['request-expert'] : [])] },
+        parameters: binding.development ? {
+          action: { type:'string', required:true, enum:['plan'] },
+          developer: { type:'string', required:true, enum:[...binding.development.members.keys()] },
+          tester: { type:'string', required:true, enum:[...binding.development.members.keys()] },
+          text: { type:'string', description:'Optional brief engineering focus. Do not repeat the request.' },
+        } : explicit ? {
+          action: { type:'string', required:true, enum:['confirm','dispute'] },
+        } : binding.repair?.review ? {
+          action: { type:'string', required:true, enum:['review','dispute'] }, text: { type:'string' },
+        } : binding.repair ? {
+          action: { type:'string', required:true, enum:['repair'] }, text: { type:'string', required:true },
+        } : { action: { type: 'string', required: true, enum: turn.leaderMemberId ? (['send',...(planning?['plan']:[]),...(recorder?['classify-task']:[])]) : ['send', 'skip', ...(group?.supergroup ? ['request-expert'] : [])] },
           ...(recorder ? {intent:{type:'string' as const,enum:[...taskKinds]}} : {}),
           botId: { type: 'string', description: 'Exact botId from the authorized expert directory; used with action=request-expert.' },
           question: { type: 'string', description: 'Specific task question for that expert, up to 8192 characters; used with action=request-expert.' },
@@ -256,12 +306,59 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
         async execute(_args, exec) {
           exec.signal.throwIfAborted();
           if (exec.agent !== agent || exec.parent !== undefined || !live() || !isOwnedGroupTool(agent, exec.name)) throw new OperationError('approval-denied');
+          if (binding.development) {
+            if (!planning || binding.planAccepted || binding.followupInputs?.size) throw new OperationError('approval-denied');
+            binding.planRejected = true;
+            const args = z.strictObject({action:z.literal('plan'),developer:z.string(),tester:z.string(),
+              text:z.string().trim().max(512).optional()}).parse(exec.arguments);
+            const specs = planInput.parse(developmentSteps(binding.development,args));
+            const result = await runner.submitPlan(agent,binding,specs,exec.callId,exec.signal);
+            binding.planRejected = false;
+            binding.planAccepted = true;
+            return JSON.parse(JSON.stringify(result));
+          }
+          if (binding.repair?.review) {
+            // Never reveal the test's answer or use the model's text as an instruction.
+            const args = z.strictObject({action:z.literal('review'),text:z.string().max(4096)}).safeParse(exec.arguments);
+            let outputs: unknown;
+            try {
+              if (explicit) {
+                if (!z.strictObject({action:z.literal('confirm')}).safeParse(exec.arguments).success ||
+                    digest(explicit) !== binding.repair.review.expectedDigest) return {status:'held'};
+                outputs = explicit;
+              } else if (args.success) outputs = JSON.parse(args.data.text, (_key, value:unknown) => {
+                // JSON serialization folds -0 into 0 and non-finite numbers into null.
+                if (typeof value === 'number' && (!Number.isSafeInteger(value) || Object.is(value,-0)))
+                  throw new TypeError('Unsupported output');
+                return value;
+              });
+            } catch { /* unresolved */ }
+            if (!reviewMatches(binding.repair.review,outputs)) return {status:'held'};
+            const specs = planInput.parse(repairSteps(binding.repair,binding.repair.build.criteria));
+            const result = await runner.submitPlan(agent,binding,specs,exec.callId,exec.signal);
+            binding.planAccepted = true;
+            binding.planRejected = false;
+            return JSON.parse(JSON.stringify(result));
+          }
+          if (binding.repair && _args.action !== 'repair') throw new OperationError('approval-denied');
+          if (planning && binding.repair && _args.action === 'repair') {
+            binding.planRejected = true;
+            const args = z.strictObject({action:z.literal('repair'),text:z.string().trim().min(1).max(4000)}).parse(exec.arguments);
+            const specs = planInput.parse(repairSteps(binding.repair,args.text));
+            const result = await runner.submitPlan(agent,binding,specs,exec.callId,exec.signal);
+            binding.planRejected = false;
+            binding.planAccepted = true;
+            return JSON.parse(JSON.stringify(result));
+          }
           if (planning && _args.action==='plan') {
             binding.planRejected=true;
             const args=z.strictObject({action:z.literal('plan'),text:z.string().max(65536)}).parse(exec.arguments);
-            const specs=planInput.parse(JSON.parse(args.text));
+            // Accept one trailing statement terminator seen in local model output.
+            // A second value, script, comment or malformed step still fails validation.
+            const specs=planInput.parse(JSON.parse(args.text.trimEnd().replace(/;$/u, '')));
             const result=await runner.submitPlan(agent,binding,specs,exec.callId,exec.signal);
             binding.planRejected=false;
+            if (binding.coordination) binding.planAccepted = true;
             return JSON.parse(JSON.stringify(result));
           }
           if (recorder && _args.action==='classify-task') {
@@ -274,6 +371,18 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
             exec.rootCallId, exec.callId]), exec.signal)));
         },
       });
+      // defineTool validates the wire schema before entering its callback.
+      // Consume even a malformed first guess and reject a concurrent second one.
+      const definition: ToolDefinition = binding.repair?.review ? {
+        ...tool,
+        async execute(args,exec) {
+          if (exec.agent !== agent || exec.parent !== undefined || !live() || !isOwnedGroupTool(agent,exec.name) ||
+              !planning || binding.planAccepted || binding.planRejected || binding.coordination !== 'review' ||
+              binding.followupInputs?.size || binding.restrictedInputId) throw new OperationError('approval-denied');
+          binding.planRejected = true;
+          return tool.execute(args,exec);
+        },
+      } : tool;
       const release = agent.ctx.effect(() => {
         definitions.set(agent, { definition, live });
         const unregister = registerWorkerCapability(agent, definition);

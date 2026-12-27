@@ -46,6 +46,7 @@ export function registerBotPanel(ctx: Context, actions: BotRightPanelInjected): 
         onOpenSkills: actions.onOpenSkills && (owner => { update(); actions.onOpenSkills?.(owner); }),
         onOpenMemory: owner => { update(); actions.onOpenMemory?.(owner); },
         onOpenSettings: owner => { update(); actions.onOpenSettings(owner); },
+        onOpenMaterials: actions.onOpenMaterials && (owner => { update(); actions.onOpenMaterials?.(owner); }),
         onOpenWork: (owner, target) => { update(); actions.onOpenWork(owner, target); },
         onOpenSession: async id => {
           const current = preview;

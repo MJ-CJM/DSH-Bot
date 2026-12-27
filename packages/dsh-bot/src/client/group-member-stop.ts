@@ -1,7 +1,8 @@
 import { groupKey, type GroupDelivery, type GroupTurn, type GroupView } from '../shared/groups.js';
 import { hasOperationCode } from '../shared/operation-errors.js';
 import { sameBot } from '../shared/identity.js';
-import { checkedGroupView, type GroupActions, unwrapGroup } from './groups-state.js';
+import { readGroupPage } from './group-history.js';
+import { type GroupActions, unwrapGroup } from './groups-state.js';
 
 /** Other members starting can advance the turn while its menu is open. The
  * Host stops a member for the entire turn, so never transfer that intent to a
@@ -10,7 +11,7 @@ export async function stopDisplayedMember(actions: GroupActions, view: GroupView
   const remote = actions.remote(), key = groupKey(view.group);
   let revision = turn.revision;
   if (delivery.state === 'running') {
-    const current = checkedGroupView(key, unwrapGroup(await remote.view(key, {})));
+    const current = await readGroupPage(remote, key, { scope: 'turn', turnId: turn.id });
     const latest = current.turns.find(row => row.id === turn.id);
     const member = current.members.find(row => row.id === delivery.memberId);
     // Follow-up messages can already be queued for this worker. Only another
@@ -38,7 +39,7 @@ export async function stopDisplayedTurn(actions: GroupActions, view: GroupView, 
   const remote = actions.remote(), key = groupKey(view.group);
   let failedRevision: number | undefined;
   for (;;) {
-    const current = checkedGroupView(key, unwrapGroup(await remote.view(key, {})));
+    const current = await readGroupPage(remote, key, { scope: 'turn', turnId: turn.id });
     const matches = current.turns.filter(row => row.id === turn.id);
     const latest = matches[0];
     if (current.group.archived || current.group.state !== 'ready' || current.group.rootSessionId !== view.group.rootSessionId ||

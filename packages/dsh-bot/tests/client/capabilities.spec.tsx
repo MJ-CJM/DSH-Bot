@@ -149,7 +149,7 @@ describe('Bot editor model catalog', () => {
     const f = await editor({ provider: 'legacy', model: 'custom-route', reasoningEffort: 'special' });
     expect(f.element.textContent).toContain('custom-route');
     await act(async () => f.element.querySelector('form')?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })));
-    expect(f.onSave).toHaveBeenCalledExactlyOnceWith({});
+    expect(f.onSave).toHaveBeenCalledExactlyOnceWith({ expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt });
   });
   it('selects the loaded exact provider/model and clears obsolete reasoning only on explicit selection', async () => {
     const f = await editor({ provider: 'legacy', model: 'custom-route', reasoningEffort: 'special' });

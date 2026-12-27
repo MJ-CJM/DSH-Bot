@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular, IconRefreshOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconRefreshOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupSummary } from '../../shared/groups.js';
 import type { BotRecord } from '../../shared/schema.js';
@@ -11,7 +11,7 @@ import { directoryWindow, migrateLegacyDirectory, readDirectoryWindow, writeDire
 import { conversationKey, recentPreferences, setRecentPreference, updateRecentPreference } from '../pages/recent-conversations.js';
 import styles from '../styles/groups.module.css';
 
-export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDelete, onSaveToTown, onCreate, onRefresh, t }: {
+export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDelete, onSaveToTown, onRefresh, t }: {
   rows: readonly GroupSummary[];
   bots: readonly BotRecord[];
   selectedId?: string;
@@ -19,7 +19,6 @@ export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDel
   onOpen?(group: GroupSummary['group'], signal?: AbortSignal): Promise<void>;
   onDelete?(group: GroupSummary['group']): void;
   onSaveToTown?(group: GroupSummary['group']): Promise<void> | void;
-  onCreate(): void;
   onRefresh(): void;
 } & PropsLocale<'dsh-bot'>) {
   const [windowState] = useState(directoryWindow);
@@ -164,10 +163,5 @@ export function GroupDirectory({ rows, bots, selectedId, onSelect, onOpen, onDel
       <p>{t(rows.length ? 'groups.noMatches' : 'groups.emptyShort')}</p>
       {rows.length > 0 && <Button variant="ghost" onClick={() => { updateQuery(''); updateFilter('all'); writeDirectoryWindow(windowState.storage, windowState.path, 'groups', {}); }}>{t('groups.clearFilters')}</Button>}
     </div>}
-    <div className={styles.directoryFooter}>
-      <Button variant="ghost" className={styles.directoryCreate} onClick={onCreate}>
-        <IconPlusOutlineRegular size={14} />{t('groups.create')}
-      </Button>
-    </div>
   </section>;
 }

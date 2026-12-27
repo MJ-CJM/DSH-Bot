@@ -4,10 +4,10 @@ export interface ProactiveDetailTarget {
   kind: 'suggestion' | 'work';
   id: string;
 }
-export type BotDetailTarget = ProactiveDetailTarget | { kind: 'other-work' };
+export type BotDetailTarget = ProactiveDetailTarget | { kind: 'other-work' } | { kind: 'messages' };
 export interface BotDetailDestination {
   botCreatedAt?: number;
-  section?: 'work' | 'memory' | 'materials' | 'capabilities';
+  section?: 'work' | 'memory' | 'materials' | 'skills' | 'capabilities' | 'settings' | 'history';
   target?: BotDetailTarget;
 }
 export interface BotDetailRequest extends BotDetailDestination {

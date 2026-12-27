@@ -11,6 +11,7 @@ import { mainChatState } from '../../src/client/main-chat-state.js';
 import type { DispatchActions } from '../../src/client/components/ExternalDispatch.js';
 import type { DispatchPage } from '../../src/shared/external-dispatch.js';
 import type { BotCatalogEntry } from '../../src/client/state.js';
+import type { BotDetailSource } from '../../src/client/detail-state.js';
 import { capabilityRequest } from '../../src/shared/capabilities-contract.js';
 import { botKeySchema } from '../../src/shared/identity.js';
 import { capabilities, type ProactiveStatus, type Suggestion } from '../../src/shared/proactive/protocol.js';
@@ -233,6 +234,10 @@ describe('Compact Bot details preview', () => {
     expect(app.selectPanel).toHaveBeenCalledExactlyOnceWith('dsh-bot');
     await app.remountPage();
     expect(app.container.querySelector('[data-bot-detail]')?.getAttribute('data-bot-detail')).toBe('beta-bot');
+    const settings = app.container.querySelector('[data-bot-detail] [role="tab"][aria-selected="true"]');
+    expect(settings?.textContent).toBe(en.ui['detail.settings']);
+    expect(document.activeElement).toBe(settings);
+    expect(app.container.querySelector('[data-bot-profile-editor]')).not.toBeNull();
 
     await app.setRightSession('other-main');
     await click(badge);
@@ -283,6 +288,49 @@ describe('Compact Bot details preview', () => {
 });
 
 describe('Bot details in the native right sidebar', () => {
+  it('preserves direct destinations for messages, files, skills and settings without the optional right sidebar', async () => {
+    const app = await mount('en', false);
+    if (!app.main.inject) throw new Error('Expected page injection');
+    const { hooks } = app.main.inject() as unknown as { hooks: { botDetail: BotDetailSource } };
+    await act(async () => hooks.botDetail.open('alpha-bot', { botCreatedAt, section: 'work', target: { kind: 'messages' } }));
+    await app.remountPage();
+    expect(document.activeElement?.hasAttribute('data-bot-messages')).toBe(true);
+    expect(document.activeElement?.querySelector('[data-message-overview="alpha-bot"]')).not.toBeNull();
+    for (const section of ['materials', 'skills', 'memory', 'capabilities', 'settings'] as const) {
+      await act(async () => hooks.botDetail.open('alpha-bot', { botCreatedAt, section }));
+      if (section === 'capabilities' || section === 'settings') {
+        const label = section === 'capabilities' ? en.ui['detail.capabilities'] : en.ui['detail.profile'];
+        expect(button(app.container, label).getAttribute('aria-pressed')).toBe('true');
+        expect(document.activeElement?.textContent).toBe(en.ui['detail.settings']);
+      } else {
+        expect(app.container.querySelector('[data-detail-navigation]')?.getAttribute('data-detail-navigation')).toBe('resources');
+        expect(document.activeElement?.textContent).toBe(en.ui[`detail.${section}`]);
+      }
+    }
+    await act(async () => hooks.botDetail.open('alpha-bot', { botCreatedAt: botCreatedAt + 1, section: 'history' }));
+    expect(app.container.querySelector('[data-bot-profile-editor]')?.closest('[hidden]')).toBeNull();
+    expect(app.container.textContent).toContain(en.ui['errors.detailMissing']);
+  });
+
+  it('protects unsaved details while another Bot requests settings, then rechecks the requested identity', async () => {
+    const app = await mount();
+    const panel = await app.mountEntry('sidebar.right.pane.tab', isPanel, { sessionId: 'alpha-main', useTabInfo: navigation({ botId: 'alpha-bot' }) });
+    cleanups.push(panel.unmount);
+    await click(button(panel.container, en.ui['botPanel.settings']));
+    await app.remountPage();
+    await fill(field(app.container, en.ui['editor.name']), 'Unsaved');
+    await panel.rerender({ sessionId: 'alpha-main', useTabInfo: navigation({ botId: 'beta-bot', botCreatedAt }, 2) });
+    await click(button(panel.container, en.ui['botPanel.settings']));
+    await click(button(app.container, en.ui['navigation.keepEditing']));
+    expect(app.container.querySelector('[data-bot-detail]')?.getAttribute('data-bot-detail')).toBe('alpha-bot');
+    expect(field(app.container, en.ui['editor.name']).value).toBe('Unsaved');
+    await click(button(panel.container, en.ui['botPanel.settings']));
+    await click(button(app.container, en.ui['navigation.discardLeave']));
+    expect(app.container.querySelector('[data-bot-detail]')?.getAttribute('data-bot-detail')).toBe('beta-bot');
+    expect(field(app.container, en.ui['editor.name']).value).toBe('Beta');
+    expect(document.activeElement?.textContent).toBe(en.ui['detail.settings']);
+  });
+
   it.each(['en', 'zh'] as const)('registers one page type with a live title and releases it on unload (%s)', async (language) => {
     const dictionary = language === 'zh' ? zh.ui : en.ui;
     const app = await mount(language);
@@ -484,7 +532,8 @@ describe('Bot details in the native right sidebar', () => {
     await click(decisionRow);
     await app.remountPage();
     expect(app.container.querySelector('[data-bot-detail]')?.getAttribute('data-bot-detail')).toBe(alpha.botId);
-    expect(selectedTab(app.container)).toBe(en.ui['detail.work']);
+    expect(selectedTab(app.container)).toBe(en.ui['detail.overview']);
+    expect(button(app.container, en.ui['detail.work']).getAttribute('aria-pressed')).toBe('true');
     expect(document.activeElement?.getAttribute('data-proactive-decision')).toBe(suggestion.id);
     const dutyPanel = app.container.querySelector(`[aria-label="${en.ui['responsibility.title']}"]`);
     expect((dutyPanel?.compareDocumentPosition(document.activeElement as Node) ?? 0) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
@@ -539,7 +588,8 @@ describe('Bot details in the native right sidebar', () => {
     expect(suggestionsRead).toHaveBeenCalledTimes(suggestionsReads);
     expect(panel.container.textContent).not.toContain(delivery.title);
     await click(button(panel.container, en.ui['botPanel.otherWork']));
-    expect(selectedTab(app.container)).toBe(en.ui['detail.work']);
+    expect(selectedTab(app.container)).toBe(en.ui['detail.overview']);
+    expect(button(app.container, en.ui['detail.work']).getAttribute('aria-pressed')).toBe('true');
     expect(document.activeElement?.hasAttribute('data-bot-other-work')).toBe(true);
     const activeDutyPanel = app.container.querySelector(`[aria-label="${en.ui['responsibility.title']}"]`);
     expect((activeDutyPanel?.compareDocumentPosition(document.activeElement as Node) ?? 0) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();

@@ -6,10 +6,10 @@ import { GroupDeleteDialog } from '../components/GroupDeleteDialog.js';
 import { groupKey, type GroupRecord } from '../../shared/groups.js';
 import { BotIdentity } from '../components/BotIdentity.js';
 import { SearchField } from '../components/SearchField.js';
-import { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, IconChevronDownOutlineRegular, IconEllipsisOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives';
 import { SupergroupSettingsPanel, supergroupStatusLabel, useSupergroupSettings } from '../supergroup-settings.js';
 import { conversationKey, recentPreferences, setRecentPreference, updateRecentPreference } from './recent-conversations.js';
-import { directoryWindow, filterNativeDirectory, migrateLegacyDirectory, nativeDirectoryRows, readDirectoryWindow, writeDirectoryWindow, type NativeDirectoryRow } from './native-directory.js';
+import { belongsInRecent, directoryWindow, filterNativeDirectory, migrateLegacyDirectory, nativeDirectoryRows, readDirectoryWindow, writeDirectoryWindow, type NativeDirectoryRow } from './native-directory.js';
 import type { BotsPageProps } from './bots-page-types.js';
 import type { BotsPageModel } from './use-bots-page.js';
 import styles from '../styles/bots.module.css';
@@ -48,11 +48,17 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
     if (migrated) setSelection(current => current ?? migrated);
     setRevision(value => value + 1);
   }, [liveIdentities, model.snapshot?.loaded, groups, snapshot.loaded, windowState]);
-  const candidates = mode === 'bots' ? allRows.filter(row => row.kind === 'bot') : allRows;
+  // Count before filtering. Searching by ID must not erase a disambiguator.
+  const nameCounts = new Map<string, number>();
+  for (const { name } of allRows) nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  const duplicate = (row: NativeDirectoryRow) => (nameCounts.get(row.name) ?? 0) > 1;
+  const rowLabel = (row: NativeDirectoryRow) => duplicate(row) ? `${row.name} · ${row.id}` : row.name;
+  const candidates = mode === 'bots' ? allRows.filter(row => row.kind === 'bot') : allRows.filter(belongsInRecent);
   const rows = filterNativeDirectory(candidates, query, mode === 'bots' ? undefined : hidden);
-  const profile = (row: NativeDirectoryRow) => {
+  const profile = (row: NativeDirectoryRow, settings = false) => {
     model.cancelNavigation?.();
-    if (row.entry) model.showBot(row.entry.bot);
+    if (row.entry && settings) model.showBot(row.entry.bot, 'settings');
+    else if (row.entry) model.showBot(row.entry.bot);
     else { groups?.select(row.id, row.createdAt); model.setTab('groups'); }
   };
   const open = (row: NativeDirectoryRow) => model.navigate(async signal => {
@@ -71,19 +77,6 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
   }, row.entry ? 'errors.start' : 'activity.openError');
   return <section aria-label={text(mode === 'bots' ? 'navigation.myBots' : 'chat.recent')} data-bots-list={mode}>
     <div className={styles.listTools}>
-      {mode === 'bots' && model.entries.length > 0 && (
-        <Button
-          variant="primary"
-          size="sm"
-          icon={<IconPlusOutlineRegular size={14} />}
-          className={styles.createButton}
-          data-bots-create-cta=""
-          disabled={model.busy || !model.snapshot.loaded}
-          onClick={() => model.open({ kind: 'create' })}
-        >
-          {t('bots.create')}
-        </Button>
-      )}
       {settings && <Button variant="ghost" data-supergroup-disclosure="" aria-controls={settingsId} aria-expanded={settingsOpen}
         onClick={() => {
           if (!settingsOpen) void settings.refresh();
@@ -100,8 +93,9 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
     </div>}
     <ul className={styles.recentList}>
       {rows.map(row => <li key={row.key} className={styles.recentRow} data-directory-kind={row.kind} data-directory-id={row.id} data-directory-created-at={row.createdAt} data-directory-selected={selection === row.key ? '' : undefined}>
-        <button type="button" {...(mode === 'bots' ? { 'data-directory-detail': '' } : { 'data-directory-open': '' })} data-bot-id={row.entry?.bot.id} aria-label={row.name} className={styles.recentOpen} disabled={mode === 'bots' ? model.busy : (model.busy || model.navigating)} onClick={() => { if (mode === 'bots') profile(row); else void open(row); }}>
-          {row.entry ? <BotIdentity bot={{ ...row.entry.bot, name: row.name }} size={36} preview={unavailable.has(row.id) || row.entry.status?.mainSessionState === 'unavailable' ? t('activity.mainUnavailable') : previewText(row.preview, t) || (row.entry.bot.description === row.name || /^bot-[a-z0-9-]+$/i.test(row.entry.bot.description) ? '' : builtinDescription(row.entry.bot, t('activity.locale'))) || t('bots.noSessions')} disambiguate={allRows.filter(candidate => candidate.name === row.name).length > 1} /> : <><GroupAvatar size={36} members={row.group?.members} bots={model.entries.map(entry => entry.bot)} label={row.name} /><span className={styles.recentBody}>{row.name}<span className={styles.activityPreview}>{allRows.filter(candidate => candidate.name === row.name).length > 1 ? row.id : row.group?.running ? t('groups.running') : t('groups.title')}</span></span></>}
+        <button type="button" {...(mode === 'bots' ? { 'data-directory-detail': '' } : { 'data-directory-open': '' })} data-bot-id={row.entry?.bot.id} aria-label={rowLabel(row)}
+          aria-description={t(mode === 'bots' ? 'chat.profile' : 'chat.openChat')} className={styles.recentOpen} disabled={mode === 'bots' ? model.busy : (model.busy || model.navigating)} onClick={() => { if (mode === 'bots') profile(row); else void open(row); }}>
+          {row.entry ? <BotIdentity bot={{ ...row.entry.bot, name: row.name }} size={36} preview={unavailable.has(row.id) || row.entry.status?.mainSessionState === 'unavailable' ? t('activity.mainUnavailable') : previewText(row.preview, t) || (row.entry.bot.description === row.name || /^bot-[a-z0-9-]+$/i.test(row.entry.bot.description) ? '' : builtinDescription(row.entry.bot, t('activity.locale'))) || t('bots.noSessions')} disambiguate={duplicate(row)} /> : <><GroupAvatar size={36} members={row.group?.members} bots={model.entries.map(entry => entry.bot)} label={row.name} /><span className={styles.recentBody}>{row.name}<span className={styles.activityPreview}>{duplicate(row) ? row.id : row.group?.running ? t('groups.running') : t('groups.title')}</span></span></>}
           {mode === 'bots' && row.entry?.status?.preset.state !== 'ok' && <span className={styles.hint}>{text(row.entry?.status?.preset.state === 'broken' ? 'card.statusBroken' : row.entry?.status?.preset.state === 'missing' ? 'card.statusMissing' : 'card.statusUnknown')}</span>}
           {!!row.unread && <span data-unread="" role="img" aria-label={t('activity.unreadCount', { count: row.unread })}>●</span>}
           {!!row.at && <time className={styles.relativeTime} dateTime={new Date(row.at).toISOString()}>{relativeTime(row.at, t('activity.locale'))}</time>}
@@ -113,7 +107,7 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
             className={styles.directoryChat}
             data-directory-open=""
             data-directory-chat=""
-            aria-label={`${t('chat.openChat')} · ${row.name}`}
+            aria-label={`${t('chat.openChat')} · ${rowLabel(row)}`}
             title={t('chat.openChat')}
             disabled={model.busy || model.navigating}
             onClick={() => { void open(row); }}
@@ -121,16 +115,27 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
             {t('rightTab.openChat')}
           </Button>
         )}
+        {mode === 'bots' && row.entry ? (
+          <Button variant="ghost" size="sm" className={styles.directoryChat} data-directory-settings=""
+            aria-label={`${t('detail.settings')} · ${rowLabel(row)}`} disabled={model.busy}
+            onClick={() => profile(row, true)}>
+            {t('detail.settings')}
+          </Button>
+        ) : (
+          <Button variant="ghost" size="sm" className={styles.directoryChat} data-directory-detail=""
+            aria-label={`${t('chat.profile')} · ${rowLabel(row)}`} disabled={model.busy} onClick={() => profile(row)}>
+            {t('chat.profile')}
+          </Button>
+        )}
         {recentPreferences.get(row.key)?.pinned && <span className={styles.directoryPinned} data-directory-pinned="">{t('chat.pinned')}</span>}
         <Menu open={menu === row.key} onClose={() => setMenu(undefined)} align="end" portal autoFocus
-          anchor={<Button variant="ghost" className={styles.quietAction} aria-label={`${t('card.more')} ${row.name}`} aria-haspopup="menu" aria-expanded={menu === row.key} onClick={event => {
+          anchor={<Button variant="ghost" className={styles.quietAction} aria-label={`${t('card.more')} ${rowLabel(row)}`} aria-haspopup="menu" aria-expanded={menu === row.key} onClick={event => {
             menuTrigger.current = event.currentTarget;
             setMenu(menu === row.key ? undefined : row.key);
           }}><IconEllipsisOutlineRegular size={18} /></Button>}
           items={[
             { id: 'pinned', label: text(recentPreferences.get(row.key)?.pinned ? 'chat.unpin' : 'chat.pin') },
             ...(mode === 'recent' ? [{ id: 'hidden', label: text(hidden ? 'chat.restore' : 'chat.hide') }] : []),
-            ...(mode === 'recent' ? [{ id: 'profile', label: text('chat.profile') }] : []),
             ...(row.entry && page.town ? [{ id: 'save-town', label: t('town.saveBotToTown') }] : []),
             ...(row.group && !row.group.group.supergroup && !row.group.group.archived && groups?.saveToTown
               ? [{ id: 'save-town', label: t('town.saveGroupToTown') }]
@@ -152,7 +157,6 @@ export function RecentConversations({ page, model, mode = 'recent' }: { page: Bo
             }
             else if (id === 'delete' && row.entry) model.open({ kind: 'delete', bot: row.entry.bot });
             else if (id === 'delete' && row.group) { setDeletedName(undefined); setDeleting(row.group.group); }
-            else profile(row);
           }} />
 
       </li>)}

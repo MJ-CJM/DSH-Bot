@@ -954,3 +954,29 @@ describe('group override model precedence', () => {
     } finally { workerReservations.delete(session.subject.session.id); }
   }));
 });
+
+it('keeps native answer constraints on the exact active member and drops them for supplemental inputs', () => withFixture(async f => {
+  const preset = await f.preset('alpha'), child = f.agent(preset.key), main = f.agent(preset.key);
+  const agent = child.subject;
+  Object.assign(agent.session.header, { parentSession: 'group-root', agentPreset: 'bot-alpha' });
+  const binding: import('../src/host/groups/worker-tool.js').WorkerBinding = {
+    rootId: 'group-root', presetId: 'bot-alpha', childId: agent.session.id, agent, turnId: 't',
+    deliveryId: 'd', audience: [], isActive: () => true, replyFormat: { kind: 'han', length: 6 },
+  };
+  workerReservations.set(agent.session.id, binding);
+  const hint = async (subject: Agent) => (await f.ctx.systemPrompt.assemble({ scope: subject, agent: subject }))
+    .contexts.find(context => context.name === 'dsh-bot:group-reply-format')?.text ?? '';
+  try {
+    await child.announce(); await main.announce();
+    expect(await hint(agent)).toContain('6 个汉字');
+    expect(await hint(main.subject)).toBe('');
+    binding.followupInputs = new Map([['next', { digest: 'changed' }]]);
+    expect(await hint(agent)).toBe('');
+    binding.followupInputs.clear();
+    binding.isActive = () => false;
+    expect(await hint(agent)).toBe('');
+    binding.isActive = () => true;
+    await preset.plugin.dispose();
+    expect(await hint(agent)).toBe('');
+  } finally { workerReservations.delete(agent.session.id); }
+}));

@@ -25,6 +25,7 @@ import { GroupRoots } from './roots.js';
 import { GroupDeletionService } from './deletion.js';
 import { TeamRecipes } from './team-recipes.js';
 import { GroupMembers } from './members.js';
+import { operationReceipt } from './operation-receipt.js';
 import { GroupMessages } from './messages.js';
 import { GroupTurnRunner } from './turn-runner.js';
 import { GroupTurns } from './turns.js';
@@ -361,6 +362,15 @@ export class Groups {
       if (revision!==first.revision) throw new Error('Task changed');
       return {root,revision,metrics,published};
     });
+  }
+  previewSend(key: GroupKey, input: unknown) {
+    return this.turns.previewSend(key, input);
+  }
+  operationReceipt(key: GroupKey, input: unknown, owner = false) {
+    return operationReceipt(this.state, key, input, owner);
+  }
+  historyPage(...args: Parameters<GroupMessages['historyPage']>) {
+    return this.messages.historyPage(...args);
   }
   view(...args: Parameters<GroupMessages['view']>) {
     return this.messages.view(...args);

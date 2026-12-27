@@ -1,9 +1,9 @@
 import { useSettingsDraft } from './SettingsNavigation.js';
 import { Input, SegmentedTabs } from '@deepseek-ai/dsh-client-ui-primitives';
-import type { ModelActions, ModelCatalogData } from '../model-catalog-state.js';
-import type { CapabilityKey } from './CapabilitiesPanel.js';
+import type { ModelActions } from '../model-catalog-state.js';
+import { BotModelSettings, modelSummary } from './BotModelSettings.js';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
-import { type FormEvent, type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { PageRestartContext } from '../restart-required.js';
 import {
   type BotCreateInput,
@@ -16,8 +16,9 @@ import styles from '../styles/bots.module.css';
 import { AvatarPicker } from './AvatarPicker.js';
 import { BotAvatar } from './BotAvatar.js';
 import { Modal } from './Modal.js';
+import { DraftReview, reconcileDraft } from './BotDraftReview.js';
 
-interface BotDraft {
+export interface BotDraft {
   name: string;
   avatar: BotRecord['avatar'];
   avatarColor: BotRecord['avatarColor'];
@@ -36,6 +37,15 @@ interface BotDraft {
   memory: boolean;
   injectLimit: string;
   deny: string;
+}
+
+function reveal(control: HTMLElement | null | undefined) {
+  if (!control) return;
+  for (let parent = control.parentElement; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  control.focus();
+  control.scrollIntoView?.({ block: 'nearest' });
 }
 
 function draftFromBot(bot: BotRecord | undefined, duplicate: boolean, copyName?: string): BotDraft {
@@ -93,6 +103,9 @@ export interface BotEditorProps {
   duplicate?: boolean;
   busy?: boolean;
   creationSaved?: boolean;
+  creationUnknown?: boolean;
+  onCreateOnly?: (input: BotCreateInput) => void | Promise<void>;
+  onOpenTown?: () => void;
   onEnsureHome?: (id: string) => Promise<string>;
   onEnsureBotsWorkspace?: () => Promise<string>;
   onPickDirectory?: () => Promise<string | null>;
@@ -110,6 +123,9 @@ export function BotEditor({
   duplicate = false,
   busy = false,
   creationSaved = false,
+  creationUnknown = false,
+  onCreateOnly,
+  onOpenTown,
   onSave,
   onCancel,
   onEnsureHome,
@@ -119,6 +135,10 @@ export function BotEditor({
 }: BotEditorProps) {
   const [tab, setTab] = useState<'settings' | 'memory'>('settings');
   const editing = Boolean(bot && !duplicate);
+  const creating = !editing && !duplicate;
+  const formRef = useRef<HTMLFormElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  const [quickFocus, setQuickFocus] = useState<'model' | 'cwd' | 'memory'>();
   const uid = useId();
   const mounted = useRef(true);
   const [id] = useState(() => duplicate && bot ? `${bot.id.slice(0, 27)}-copy` : (bot?.id ?? `bot-${crypto.randomUUID().replaceAll('-', '').slice(0, 20)}`));
@@ -135,7 +155,7 @@ export function BotEditor({
   const [homeFailed, setHomeFailed] = useState(false);
   const [homeAttempt, setHomeAttempt] = useState(0);
   const [picking, setPicking] = useState(false);
-  const [pickFailed, setPickFailed] = useState(false);
+  const [pickFailed, setPickFailed] = useState<'cwd' | 'skills'>();
   const [description, setDescription] = useState(initialBotDraft.description);
   const [persona, setPersona] = useState(initialBotDraft.persona);
   const [modelEnabled, setModelEnabled] = useState(initialBotDraft.modelEnabled);
@@ -143,28 +163,6 @@ export function BotEditor({
   const [modelId, setModelId] = useState(initialBotDraft.modelId);
   const [reasoning, setReasoning] = useState(initialBotDraft.reasoning);
   const [customModelMode, setCustomModelMode] = useState<'auto' | 'on' | 'off'>('auto');
-  const [modelCatalog, setModelCatalog] = useState<{ providers: ModelCatalogData['providers']; error?: unknown }>();
-  const [efforts, setEfforts] = useState<{ id: string; name: string }[]>([]);
-  const cap = (key: CapabilityKey) => t(key as Parameters<typeof t>[0]);
-  const catalogHasModel = Boolean(
-    provider &&
-      modelId &&
-      modelCatalog?.providers.some((route) => route.id === provider && route.models.some((model) => model.id === modelId)),
-  );
-  const hasCustomModelValue = Boolean((provider || modelId) && !catalogHasModel);
-  const showCustomModelInputs = !models || customModelMode === 'on' || (customModelMode === 'auto' && hasCustomModelValue);
-  useEffect(() => {
-    if (!models) return;
-    const update = () => setModelCatalog(models.catalog.getSnapshot());
-    update(); return models.catalog.observe(update);
-  }, [models]);
-  useEffect(() => {
-    let active = true; setEfforts([]);
-    if (models && provider && modelId) void models.modelInfo(provider, modelId).then(info => {
-      if (active) setEfforts(info.reasoning?.efforts ?? []);
-    }, () => {});
-    return () => { active = false; };
-  }, [models, provider, modelId]);
   const [extraDirs, setExtraDirs] = useState(initialBotDraft.extraDirs);
   const [suffix, setSuffix] = useState(initialBotDraft.suffix);
   const [complete, setComplete] = useState(initialBotDraft.complete);
@@ -173,12 +171,13 @@ export function BotEditor({
   const [injectLimit, setInjectLimit] = useState(initialBotDraft.injectLimit);
   const [deny, setDeny] = useState(initialBotDraft.deny);
   const [errors, setErrors] = useState<Record<string, string>>({});
-  const [failure, setFailure] = useState(false);
+  const [failure, setFailure] = useState<'save' | 'conflict'>();
   const [saving, setSaving] = useState(false);
   const disabled = busy || saving || picking;
   // Fields stay editable so the draft can be copied; only saving waits for the Bot service.
   const paused = useContext(PageRestartContext).bots;
   const [baseline, setBaseline] = useState<BotDraft>(initialBotDraft);
+  const [version, setVersion] = useState(bot);
   const syncedBotKey = useRef(bot ? `${bot.updatedAt}:${serializeDraft(initialBotDraft)}` : '');
   const currentDraft: BotDraft = {
     name,
@@ -203,7 +202,11 @@ export function BotEditor({
   const draftValue = serializeDraft(currentDraft);
   const baselineValue = serializeDraft(baseline);
   const dirty = draftValue !== baselineValue;
-  useSettingsDraft(embedded && (dirty || disabled));
+  const replaced = editing && bot && version && (bot.id !== version.id || bot.createdAt !== version.createdAt);
+  const review = editing && bot && version && !replaced && dirty && bot.updatedAt !== version.updatedAt
+    ? reconcileDraft(baseline, currentDraft, initialBotDraft) : undefined;
+  const conflicted = !!review?.conflicts.length;
+  useSettingsDraft(!creationSaved && !creationUnknown && (dirty || disabled));
 
   const applyDraft = useCallback((next: BotDraft, resetUiState = false) => {
     setName(next.name);
@@ -228,30 +231,33 @@ export function BotEditor({
     setBaseline(next);
     if (resetUiState) {
       setErrors({});
-      setFailure(false);
-      setPickFailed(false);
+      setFailure(undefined);
+      setPickFailed(undefined);
     }
   }, []);
 
   // Keep a permanently mounted clean editor aligned with external catalog updates
   // while leaving any in-progress dirty draft untouched.
   useLayoutEffect(() => {
-    if (!editing || !bot || dirty || saving || picking) return;
+    if (!editing || !bot || replaced || dirty || saving || picking) return;
     const next = draftFromBot(bot, false);
     const nextSnapshot = serializeDraft(next);
     const nextKey = `${bot.updatedAt}:${nextSnapshot}`;
     if (nextKey === syncedBotKey.current) return;
     syncedBotKey.current = nextKey;
+    setVersion(bot);
     if (nextSnapshot !== draftValue || nextSnapshot !== baselineValue) {
       applyDraft(next);
       setErrors({});
     }
-  }, [editing, bot, dirty, saving, picking, draftValue, baselineValue, applyDraft]);
+  }, [editing, bot, replaced, dirty, saving, picking, draftValue, baselineValue, applyDraft]);
 
-  const resetDraft = () => {
+  const resetDraft = (merged?: BotDraft) => {
     const next = draftFromBot(bot, duplicate, copyName);
     syncedBotKey.current = bot ? `${bot.updatedAt}:${serializeDraft(next)}` : '';
-    applyDraft(next, true);
+    setVersion(bot);
+    applyDraft(merged ?? next, true);
+    if (merged) setBaseline(next);
   };
 
   useEffect(() => {
@@ -281,24 +287,39 @@ export function BotEditor({
     };
   }, [editing, bot?.id, onEnsureHome, homeAttempt]);
 
-  const chooseDirectory = async () => {
+  const chooseDirectory = async (kind: 'cwd' | 'skills') => {
     if (!onPickDirectory || disabled) return;
     setPicking(true);
-    setPickFailed(false);
+    setPickFailed(undefined);
     try {
       const path = await onPickDirectory();
-      if (mounted.current && path !== null) setDefaultCwd(path);
+      if (!mounted.current || path === null) return;
+      if (kind === 'cwd') setDefaultCwd(path);
+      else if (path) setExtraDirs(current => [...new Set([...current.split('\n').filter(Boolean), path])].join('\n'));
     } catch {
-      if (mounted.current) setPickFailed(true);
+      if (mounted.current) setPickFailed(kind);
     } finally {
       if (mounted.current) setPicking(false);
     }
   };
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (disabled || paused) return;
-    setFailure(false);
+  function configure(field: 'model' | 'cwd' | 'memory') {
+    setExpanded(true);
+    setQuickFocus(field);
+  }
+  useLayoutEffect(() => {
+    if (!quickFocus) return;
+    reveal(formRef.current?.querySelector<HTMLElement>(`[data-config-field="${quickFocus}"]`));
+    setQuickFocus(undefined);
+  }, [quickFocus]);
+  useLayoutEffect(() => {
+    if (!Object.keys(errors).length) return;
+    reveal(formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]'));
+  }, [errors]);
+  async function submit(only = false) {
+    if (disabled || paused || replaced || conflicted) return;
+    setFailure(undefined);
+    const merged = review?.mine ?? currentDraft;
     const fields: BotPatch = {
       name,
       avatar: avatar ?? null,
@@ -308,9 +329,9 @@ export function BotEditor({
       defaultCwd: defaultCwd.trim() || null,
       // Patches replace a whole top-level field, so retain advanced persona flags.
       persona: {
-        prefix: persona,
-        ...(suffix || bot?.persona.suffix !== undefined ? { suffix } : {}),
-        ...(complete || bot?.persona.complete !== undefined ? { complete } : {}),
+        prefix: merged.persona,
+        ...(merged.suffix || bot?.persona.suffix !== undefined ? { suffix: merged.suffix } : {}),
+        ...(merged.complete || bot?.persona.complete !== undefined ? { complete: merged.complete } : {}),
       },
       template,
       model: modelEnabled
@@ -330,7 +351,7 @@ export function BotEditor({
           ),
         ],
       },
-      memory: { enabled: memory, injectLimit: injectLimit.trim() === '' ? Number.NaN : Number(injectLimit) },
+      memory: { enabled: merged.memory, injectLimit: merged.injectLimit.trim() === '' ? Number.NaN : Number(merged.injectLimit) },
       tools: {
         deny: [
           ...new Set(
@@ -364,6 +385,9 @@ export function BotEditor({
         tools: deny !== baseline.deny,
       };
       for (const key of Object.keys(fields) as Array<keyof BotPatch>) if (!changed[key]) delete fields[key];
+      // Only advance past a known baseline after the three-way comparison above.
+      fields.expectedCreatedAt = version?.createdAt;
+      fields.expectedUpdatedAt = review ? bot.updatedAt : version?.updatedAt;
     }
     const input = editing
       ? fields
@@ -396,40 +420,63 @@ export function BotEditor({
                 ? t('validation.persona')
                 : field === 'memory'
                   ? t('validation.memory')
+                  : field === 'model'
+                    ? t('validation.model')
                   : field === 'avatar'
                     ? t('validation.avatar')
                     : field === 'defaultCwd'
                       ? t('validation.defaultCwd')
                       : t('validation.form');
       }
+      if (creating && (next.memory || next.model || next.defaultCwd)) setExpanded(true);
       setErrors(next);
       return;
     }
     setErrors({});
     setSaving(true);
     try {
-      await onSave(result.data);
+      if (only && onCreateOnly && creating) await onCreateOnly(result.data as BotCreateInput);
+      else await onSave(result.data);
       if (embedded && mounted.current) setBaseline(currentDraft);
-    } catch {
-      if (mounted.current) setFailure(true);
+    } catch (error) {
+      if (mounted.current) setFailure(editing && typeof error === 'object' && error !== null &&
+        'code' in error && error.code === 'bot/conflict' ? 'conflict' : 'save');
     } finally {
       if (mounted.current) setSaving(false);
     }
   }
 
+  const folderLabel = t(defaultCwd.trim() ? 'editor.projectFolder' : 'editor.privateFolder');
+  const memoryLabel = t(memory ? 'editor.memoryOn' : 'editor.memoryOff');
+  const modelLabel = modelSummary(currentDraft, t);
   const title = editing ? t('editor.edit') : duplicate ? t('editor.duplicate') : t('editor.create');
+  const intro = <>
+    <label className={styles.field}>
+      {t('editor.description')}
+      <textarea rows={2} value={description} onChange={event => setDescription(event.target.value)}
+        disabled={disabled} aria-describedby={`${uid}-description-hint`} />
+    </label>
+    <p id={`${uid}-description-hint`} className={styles.hint}>{t('editor.descriptionHint')}</p>
+  </>;
   const form = (
     <form
+      ref={formRef}
+      data-create-bot={creating ? '' : undefined}
+      data-edit-bot={editing ? '' : undefined}
       onSubmit={(event) => {
-        void submit(event);
+        event.preventDefault();
+        void submit();
       }}
       noValidate
     >
-      <fieldset disabled={creationSaved || disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
+      <fieldset disabled={creationSaved || creationUnknown || disabled} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
       <div className={styles.editorBody}>
-        {failure && (
+        {replaced && <p role="alert" className={styles.error}>{t('errors.detailMissing')}</p>}
+        {conflicted && review && <DraftReview review={review} resolve={resetDraft} t={t} />}
+        {failure && !conflicted && !replaced && (
           <p className={styles.error} role="alert">
-            {creationSaved ? text('chat.savedOpenFailed') : t('errors.save')}
+            {creationSaved ? text('chat.savedOpenFailed') : creationUnknown ? t('chat.creationUnknown') :
+              failure === 'conflict' ? t('editor.versionConflict') : t('errors.save')}
           </p>
         )}
         {Object.keys(errors).length > 0 && (
@@ -446,6 +493,7 @@ export function BotEditor({
             {t('editor.name')}
             <Input id={`${uid}-name`}
               data-modal-autofocus
+              placeholder={creating ? t('editor.nameExample') : undefined}
               value={name}
               onChange={(event) => setName(event.target.value)}
               disabled={disabled}
@@ -470,21 +518,12 @@ export function BotEditor({
           disabled={disabled}
           t={t}
         />}
-        <label className={styles.field}>
-          {t('editor.description')}
-          <textarea
-            rows={2}
-            value={description}
-            onChange={(event) => setDescription(event.target.value)}
-            disabled={disabled}
-            aria-describedby={`${uid}-description-hint`}
-          />
-        </label>
-        <p id={`${uid}-description-hint`} className={styles.hint}>{t('editor.descriptionHint')}</p>
+        {!creating && intro}
         <label className={styles.field} data-bot-role-field="">
-          {t('editor.persona')}
+          <span>{t('editor.persona')}{creating && <span className={styles.optional}> · {t('editor.optional')}</span>}</span>
           <textarea
-            rows={6}
+            rows={creating ? 3 : 4}
+            placeholder={creating ? t('editor.roleExample') : undefined}
             value={persona}
             onChange={(event) => setPersona(event.target.value)}
             disabled={disabled}
@@ -492,8 +531,20 @@ export function BotEditor({
             aria-describedby={[`${uid}-persona-hint`, ...(errors.persona ? [`${uid}-persona-error`] : [])].join(' ')}
           />
         </label>
-        <p id={`${uid}-persona-hint`} className={styles.hint}>{t('editor.personaHint')}</p>
-        {!editing && <p className={styles.hint}>{text('chat.firstMessage')}</p>}
+        <p id={`${uid}-persona-hint`} className={styles.hint}>{t(creating ? 'editor.roleHint' : 'editor.personaHint')}</p>
+        {creating && <div className={styles.createOptions}>
+          <fieldset className={styles.defaults} aria-label={t('editor.defaults')}>
+            <button type="button" aria-controls={`${uid}-model`} title={modelLabel} onClick={() => configure('model')}>{modelLabel}</button>
+            <button type="button" aria-controls={`${uid}-cwd`} title={defaultCwd.trim() || undefined} onClick={() => configure('cwd')}>{folderLabel}</button>
+            <button type="button" aria-controls={`${uid}-memory`} onClick={() => configure('memory')}>{memoryLabel}</button>
+          </fieldset>
+          <button type="button" aria-expanded={expanded} aria-controls={`${uid}-advanced`} onClick={() => setExpanded(!expanded)}>
+            {t('editor.advanced')}
+            <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="m3 6 5 5 5-5" /></svg>
+          </button>
+        </div>}
+        <div id={`${uid}-advanced`} className={styles.advancedFields} hidden={creating && !expanded} data-creation-config="">
+        {creating && intro}
         <details data-bot-persona-settings=""><summary>{t('detail.personaSettings')}</summary>
         <label className={styles.field}>
           {t('editor.template')}
@@ -520,76 +571,23 @@ export function BotEditor({
           {t('manage.personaComplete')}
         </label>
         </details>
-        <details data-compatibility-settings="" open={editing}><summary>{t('detail.modelAndWorkspace')}</summary>
-        <fieldset disabled={disabled}>
-          <legend>{t('manage.model')}</legend>
-          <p className={styles.hint}>{t('manage.modelHint')}</p>
-          <label className={styles.checkboxField}>
-            <input type="checkbox" checked={modelEnabled} onChange={(e) => setModelEnabled(e.target.checked)} />
-            {t('manage.modelOverride')}
-          </label>
-          {modelEnabled && (
-            <>
-              {models && <label className={styles.field}>{cap('capabilities.catalogModel')}
-                <select value={JSON.stringify([provider, modelId])} onChange={event => {
-                  const [nextProvider, nextModel] = JSON.parse(event.target.value) as [string, string];
-                  setProvider(nextProvider); setModelId(nextModel); setReasoning(''); setCustomModelMode('auto');
-                }}>
-                  <option value={JSON.stringify([provider, modelId])}>{provider && modelId ? `${provider} / ${modelId}` : cap('capabilities.modelDefault')}</option>
-                  {(modelCatalog?.providers ?? []).map(route => <optgroup key={route.id} label={route.name}>
-                    {route.models.filter(model => model.provider !== provider || model.id !== modelId).map(model => <option key={model.id} value={JSON.stringify([route.id, model.id])}>{model.name}</option>)}
-                  </optgroup>)}
-                </select>
-                <span className={styles.hint}>{cap(modelCatalog?.error || modelCatalog?.providers.some(route => route.id === provider && !route.available) ? 'capabilities.modelUnavailable' : modelCatalog?.providers.some(route => route.id === provider && route.models.some(model => model.id === modelId)) ? 'capabilities.modelLoaded' : 'capabilities.modelUnknown')}</span>
-              </label>}
-              {models && (
-                <label className={styles.checkboxField}>
-                  <input
-                    type="checkbox"
-                    data-bot-custom-model-toggle=""
-                    checked={showCustomModelInputs}
-                    onChange={(event) => setCustomModelMode(event.target.checked ? 'on' : 'off')}
-                  />
-                  {t('manage.customModel')}
-                </label>
-              )}
-              {showCustomModelInputs && (
-                <>
-                  <label className={styles.field}>
-                    {t('manage.provider')}
-                    <input value={provider} onChange={(e) => setProvider(e.target.value)} />
-                  </label>
-                  <label className={styles.field}>
-                    {t('manage.modelId')}
-                    <input value={modelId} onChange={(e) => setModelId(e.target.value)} />
-                  </label>
-                </>
-              )}
-              <label className={styles.field}>
-                {t('manage.reasoning')}
-                <input list={`${uid}-reasoning-values`} value={reasoning} onChange={(e) => setReasoning(e.target.value)} />
-                <datalist id={`${uid}-reasoning-values`}>{efforts.map(effort => <option key={effort.id} value={effort.id}>{effort.name}</option>)}</datalist>
-              </label>
-            </>
-          )}
-        </fieldset>
-        <label className={styles.field}>
-          {t('manage.skillDirs')}
-          <textarea rows={3} value={extraDirs} disabled={disabled} onChange={(e) => setExtraDirs(e.target.value)} />
-        </label>
-        <p className={styles.hint}>{t('manage.skillHint')}</p>
-        {onPickDirectory && <button type="button" className={styles.button} disabled={disabled} onClick={() => {
-          setPicking(true); setPickFailed(false);
-          void onPickDirectory().then(path => { if (mounted.current && path) setExtraDirs(current => [...new Set([...current.split('\n').filter(Boolean), path])].join('\n')); },
-            () => { if (mounted.current) setPickFailed(true); }).finally(() => { if (mounted.current) setPicking(false); });
-        }}>{cap('capabilities.chooseDirectory')}</button>}
-
+        <BotModelSettings uid={uid} showSummary={!creating} draft={currentDraft} models={models} error={errors.model} t={t}
+          customModelMode={customModelMode} setCustomModelMode={setCustomModelMode}
+          onChange={patch => {
+            if (patch.modelEnabled !== undefined) setModelEnabled(patch.modelEnabled);
+            if (patch.provider !== undefined) setProvider(patch.provider);
+            if (patch.modelId !== undefined) setModelId(patch.modelId);
+            if (patch.reasoning !== undefined) setReasoning(patch.reasoning);
+          }} />
+        <details id={`${uid}-cwd`} data-bot-directory-settings="">
+          <summary>{t('editor.folderSettings')}{!creating && <span>{folderLabel}</span>}</summary>
         <section data-bot-default-cwd="" className={styles.cwdSection} aria-label={t('editor.defaultCwd')}>
           <p className={styles.hint}>{t('editor.cwdHint')}</p>
           <label className={styles.field}>
             {t('editor.defaultCwd')}
             <input
               value={defaultCwd}
+              data-config-field="cwd"
               disabled={disabled}
               placeholder={home ?? t('editor.cwdPlaceholder')}
               onChange={(event) => setDefaultCwd(event.target.value)}
@@ -616,7 +614,7 @@ export function BotEditor({
                 className={styles.button}
                 disabled={disabled}
                 onClick={() => {
-                  void chooseDirectory();
+                  void chooseDirectory('cwd');
                 }}
               >
                 {t('editor.cwdChoose')}
@@ -628,7 +626,7 @@ export function BotEditor({
               disabled={disabled || !defaultCwd}
               onClick={() => {
                 setDefaultCwd('');
-                setPickFailed(false);
+                setPickFailed(undefined);
               }}
             >
               {t('editor.cwdReset')}
@@ -647,7 +645,7 @@ export function BotEditor({
               </button>
             </p>
           )}
-          {pickFailed && (
+          {pickFailed === 'cwd' && (
             <p className={styles.error} role="alert">
               {t('editor.cwdPickError')}
             </p>
@@ -656,11 +654,14 @@ export function BotEditor({
             {t('editor.cwdPermissions')}
           </p>
         </section>
-        <details data-bot-memory-tools-settings=""><summary>{t('detail.memoryAndTools')}</summary>
+        </details>
+        <details id={`${uid}-memory`} data-bot-memory-tools-settings="">
+          <summary>{t('detail.memoryAndTools')}{!creating && <span>{memoryLabel}</span>}</summary>
         <div className={styles.formRow}>
           <label className={styles.checkboxField}>
             <input
               type="checkbox"
+              data-config-field="memory"
               checked={memory}
               onChange={(event) => setMemory(event.target.checked)}
               disabled={disabled}
@@ -685,7 +686,18 @@ export function BotEditor({
           </label>
         </div>
         {!memory && <p className={styles.notice}>{t('memory.disabled')}</p>}
-        {memory && bot?.persona.complete && <p className={styles.notice}>{t('memory.complete')}</p>}
+        {memory && complete && <p className={styles.notice}>{t('memory.complete')}</p>}
+        </details>
+        <details data-bot-tools-settings="">
+          <summary>{t('editor.skillsAndTools')}</summary>
+        <label className={styles.field}>
+          {t('manage.skillDirs')}
+          <textarea rows={3} value={extraDirs} disabled={disabled} onChange={(e) => setExtraDirs(e.target.value)} />
+        </label>
+        <p className={styles.hint}>{t('manage.skillHint')}</p>
+        {onPickDirectory && <button type="button" className={styles.button} disabled={disabled}
+          onClick={() => void chooseDirectory('skills')}>{t('capabilities.chooseDirectory')}</button>}
+        {pickFailed === 'skills' && <p className={styles.error} role="alert">{t('editor.cwdPickError')}</p>}
         <label className={styles.field}>
           {t('editor.hiddenTools')}
           <textarea
@@ -700,10 +712,10 @@ export function BotEditor({
           </span>
         </label>
         </details>
-        </details>
+        </div>
       </div>
       </fieldset>
-      {!editing && !duplicate && (
+      {creating && !creationSaved && !creationUnknown && (
         <p role="note" className={`${styles.hint} ${styles.dialogNotice}`}>
           {t('onboarding.createNotice')}
         </p>
@@ -711,7 +723,7 @@ export function BotEditor({
       {paused && <p role="alert" className={styles.error} data-restart-required="">{t('errors.restartRequired')}</p>}
       <footer className={styles.dialogFooter}>
         {embedded ? (
-          <button type="button" className={styles.button} onClick={resetDraft} disabled={disabled || !dirty}>
+          <button type="button" className={styles.button} onClick={() => resetDraft()} disabled={disabled || !dirty || replaced}>
             {t('editor.reset')}
           </button>
         ) : (
@@ -719,15 +731,19 @@ export function BotEditor({
             {t('actions.cancel')}
           </button>
         )}
-        <button type="submit" className={styles.primaryButton} disabled={disabled || paused}>
-          {disabled ? t('editor.saving') : editing ? t('editor.save') : text(creationSaved ? 'chat.openChat' : 'chat.createAndChat')}
+        {creating && onCreateOnly && !creationSaved && !creationUnknown && <button type="button" className={styles.button}
+          disabled={disabled || paused} onClick={() => void submit(true)}>{t('chat.createOnly')}</button>}
+        <button type="submit" className={styles.primaryButton} disabled={disabled || paused || replaced || conflicted}>
+          {disabled ? t('editor.saving') : editing ? t('editor.save') : creationUnknown ? t('chat.checkCreation') : text(creationSaved ? 'chat.openChat' : 'chat.createAndChat')}
         </button>
       </footer>
     </form>
   );
   if (embedded) return form;
   return (
-    <Modal title={title} description={editing ? t('bots.newSessionsNotice') : undefined} busy={disabled} onClose={onCancel} t={t}>
+    <Modal title={title} className={creating ? styles.createDialog : undefined} description={editing ? t('bots.newSessionsNotice') : undefined}
+      titleAction={creating && onOpenTown && !creationSaved && !creationUnknown ? { onClick: onOpenTown, label: t('editor.fromTown') } : undefined}
+      busy={disabled} onClose={onCancel} t={t}>
       {editing && memoryPanel && (
         <div className={styles.tabs}>
           <SegmentedTabs

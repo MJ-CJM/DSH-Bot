@@ -3,7 +3,7 @@ import { engineUsage } from './engine-usage.js';
 import { taskBook } from './task-records.js';
 import { z } from 'zod';
 import { botKeySchema, resourceId } from './integrations.js';
-import { botRecordFields, utf8Bytes } from './schema.js';
+import { BOT_NAME_MAX_CHARS, botRecordFields, utf8Bytes } from './schema.js';
 import { GROUP_MEMBER_LIMIT } from './group-limits.js';
 import { concurrentMembersSchema } from './group-concurrency.js';
 export const GROUP_ROOT_PRESET = 'dsh-bot-group-root';
@@ -35,7 +35,9 @@ export function sameGroupReplyMode(a: GroupReplyMode | undefined, b: GroupReplyM
 export const groupSetReplyModeSchema = z.strictObject({
   expectedRevision: rev,
   replyMode: groupReplyModeSchema.nullable(),
-});
+  /** Only for an explicit switch from a legacy fallback to local one-member routing. */
+  automatic: z.literal(true).optional(),
+}).refine(value => !value.automatic || value.replyMode === null);
 /** A group override is optional; absent records preserve each Bot's model defaults. */
 export const groupModelSelectionSchema = z.strictObject({
   provider: z.string().trim().min(1),
@@ -68,6 +70,11 @@ export const groupExportApprovalSettingsSchema = z.strictObject({
   canEnable: z.boolean(),
 });
 const name = botRecordFields.shape.name;
+/** Only generated titles may be shortened. User-entered names must pass the same code-point limit as the Host. */
+export const GROUP_NAME_MAX_CHARS = BOT_NAME_MAX_CHARS;
+export function generatedGroupName(value: string) {
+  return [...value.trim()].slice(0, GROUP_NAME_MAX_CHARS).join('').trimEnd();
+}
 export const groupRoleSchema = z.array(z.strictObject({ bot: botKeySchema, role: z.string().trim().min(1).max(GROUP_ROLE_MAX_CHARS) })).max(GROUP_MEMBER_LIMIT);
 export const groupRoutingSchema = z.strictObject({
   strategy: z.enum(['leader', 'explicit', 'legacy', 'local-role', 'fallback']), version: z.literal(1),
@@ -179,6 +186,8 @@ export const groupTurnSchema = z.strictObject({
     memberIds: z.array(resourceId).min(2).max(GROUP_MEMBER_LIMIT),
   }).optional(),
   mentionHandoff: z.literal(true).optional(),
+  /** A digest of the immutable, published review target, never a copy of its text. */
+  jointReplyDigest: z.string().length(64).optional(),
   delegatedEngines: z.array(codexPermission.extend({write:z.literal(false), engineName:z.string().max(48).optional()})).max(GROUP_MEMBER_LIMIT).optional(),
   contextThroughSeq: z.number().int(),
   modelSelection: groupModelSelectionSchema.optional(),
@@ -207,6 +216,17 @@ export const groupFailureSchema = z.strictObject({
 });
 export const groupDeliverySchema = z.strictObject({
   codex: codexPermission.extend({ engineName: z.string().max(48).optional(), once: z.boolean() }).optional(),
+  /** The authorized first implementation started in an empty workspace. */
+  startedEmpty: z.literal(true).optional(),
+  /** Turn-scoped fingerprints only. An accepted repair must repeat these checks. */
+  verificationSuite: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
+  verificationChecks: z.array(z.string().length(64)).optional(),
+  /** No command output or unpublished test data. Bound to one approved failure. */
+  expectationReview: z.strictObject({
+    inputsDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    expectedDigest: z.string().regex(/^[a-f0-9]{64}$/u),
+    artifact: z.string().regex(/^[a-f0-9]{64}$/u),
+  }).optional(),
   reviewVerdict: z.enum(['pass','fail']).optional(),
   codexThread: z.string().optional(),
   codexUsage: engineUsage.optional(),
@@ -244,6 +264,8 @@ export const groupDeliverySchema = z.strictObject({
   outputSeq: z.number().int().optional(),
   stopReason: z.string().optional(),
   reasonCode: z.string().optional(),
+  /** Publishing an explanation cannot authorize a rejected plan or a denied native action. */
+  heldReasonCode: z.enum(['plan-rejected', 'native-approval-denied', 'handoff-blocked', 'member-reported-blocker']).optional(),
   /** Body stays in the memory domain so source revocation/forget also removes pending exports. */
   exportFlowId: z.uuid().optional(),
   memoryWriteStatus: z.enum(['saved', 'failed', 'unverified']).optional(),
@@ -300,7 +322,10 @@ export const groupSetEngineAccessSchema = groupEngineReceiptSchema.extend({
   write: z.boolean(), instructions: z.boolean(), remember: z.boolean(),
 });
 export type GroupSetEngineAccess = z.infer<typeof groupSetEngineAccessSchema>;
+export const groupDecisionSchema = z.strictObject({ version: z.literal(1), id: z.string().regex(/^[a-f0-9]{64}$/u) });
 export const groupSendSchema = z.strictObject({
+  /** Bound to one owner request. Never serves as authorization or an operation receipt. */
+  expectedDecision: groupDecisionSchema.optional(),
   expectedReplyMode: groupReplyModeSchema.optional(),
   engines: z.array(codexPermission.extend({
     delegate: z.literal(true).optional(), defaultTarget: z.literal(true).optional(), remember: z.literal(true).optional(),
@@ -321,7 +346,14 @@ export const groupSendSchema = z.strictObject({
   memoryStatusOnly: z.literal(true).optional(),
   followup: z.strictObject({ turnId: resourceId, deliveryId: resourceId }).optional(),
   replyTo: z.string().min(1).optional(),
-}).refine(input => Boolean(input.text) || input.fileReceiptIds.length > 0);
+  /** Explicit second recipient for a quoted joint review. Old quoted messages keep their original meaning. */
+  jointPartnerId: resourceId.optional(),
+}).refine(input => Boolean(input.text) || input.fileReceiptIds.length > 0)
+  .refine(input => !input.jointPartnerId || (input.replyTo && input.memberIds.length === 1 &&
+    input.memberIds[0] !== input.jointPartnerId && !input.round && !input.fileReceiptIds.length && !input.followup &&
+    !input.memoryStatusOnly && !input.expectedGuest && !input.expectedRelay && !input.relayTopic &&
+    (!input.engines?.length || (input.engines.length === 1 && input.engines[0]?.memberId === input.jointPartnerId &&
+      input.engines[0]?.delegate && !input.engines[0].write && !input.engines[0].remember && !input.engines[0].defaultTarget))));
 export const speakerSchema = z.strictObject({
   bot: botKeySchema,
   name,
@@ -395,6 +427,8 @@ const groupViewDeliverySchema = groupDeliverySchema.extend({
   staleExportClosedAt: z.number().int().nonnegative().optional(),
 });
 export const groupViewSchema = groupSummarySchema.extend({
+  /** The owner can include an explicit jointPartnerId with a public replyTo. */
+  jointReply: z.literal(true).optional(),
   engines: z.array(z.strictObject({
     engine: executor.optional(), engineName: z.string().max(48).optional(), files:z.array(z.string()).optional(),editable:z.string().optional(), memberId: resourceId, scope: z.string(), inherited: z.boolean(), directory: z.string(), writable: z.boolean(),
     rememberable: z.literal(true).optional(),

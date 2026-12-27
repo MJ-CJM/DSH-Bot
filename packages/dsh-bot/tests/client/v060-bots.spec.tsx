@@ -48,7 +48,7 @@ it('only patches the renamed field and preserves untouched legacy flags, whitesp
     skills: { extraDirs: ['/tmp/one', '/tmp/one'] }, tools: { deny: ['read', 'read'] }, model: { provider: 'provider', model: 'model', reasoningEffort: 'high' },
     memory: { enabled: false, injectLimit: 0 } }), createdAt: 1, updatedAt: 1, schemaVersion: 1 });
   const save = await render({ bot }); await fillName('Renamed'); await submit();
-  expect(save).toHaveBeenCalledExactlyOnceWith({ name: 'Renamed' });
+  expect(save).toHaveBeenCalledExactlyOnceWith({ name: 'Renamed', expectedCreatedAt: 1, expectedUpdatedAt: 1 });
 });
 it('does not claim an unrelated record after a lost create response', () => {
   const input = { id: 'stable', name: 'Researcher' };
@@ -88,10 +88,11 @@ it('combines native Bot/group opens, search, pin, hide and recover without stopp
   const { RecentConversations } = await import('../../src/client/pages/RecentConversations.js');
   const { recentPreferences } = await import('../../src/client/pages/recent-conversations.js');
   const record = botSchema.parse({ ...botCreateSchema.parse({ id: 'research', name: 'Researcher' }), createdAt: 1, updatedAt: 1, schemaVersion: 1 });
-  const groupSnapshot = { groups: [{ group: { id: 'team', name: 'Team', createdAt: 2, updatedAt: 3 } }] };
+  const groupSnapshot = { groups: [{ group: { id: 'team', name: 'Team', createdAt: 2, updatedAt: 3 }, latest: { at: 3, seq: 1 } }] };
   const start = vi.fn(async () => {}), open = vi.fn(async () => {});
   const page = { t, onStart: start, groups: { catalog: { subscribe: () => () => {}, getSnapshot: () => groupSnapshot }, open } };
-  const model = { entries: [{ bot: record }], activity: { bots: [] }, navigate: (action: (signal: AbortSignal) => Promise<void>) => action(new AbortController().signal) };
+  const model = { entries: [{ bot: record, status: { mainSessionId: 'research-main' } }],
+    activity: { bots: [], sessions: [{ botId: record.id, botCreatedAt: 1, sessionId: 'research-main', lastMessage: { at: 2 } }] }, navigate: (action: (signal: AbortSignal) => Promise<void>) => action(new AbortController().signal) };
   container = document.createElement('div'); document.body.append(container); root = createRoot(container);
   await act(async () => requireValue(root).render(<RecentConversations page={page as never} model={model as never} />));
   const clickText = async (value: string) => {

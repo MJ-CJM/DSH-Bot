@@ -27,6 +27,34 @@ function legacyGroup() {
   return data;
 }
 
+it('filters a long roster without losing selected members, submitting on Enter or changing selection order', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const element = document.createElement('div'), root = createRoot(element), t = translate('en');
+  document.body.append(element);
+  const onSave = vi.fn<Parameters<typeof GroupEditor>[0]['onSave']>(async () => {});
+  try {
+    await act(async () => root.render(<GroupEditor bots={bots} onSave={onSave} onCancel={() => {}} t={t} />));
+    const search = requireValue(element.querySelector<HTMLInputElement>('input[type="search"]'));
+    const options = () => [...element.querySelectorAll<HTMLInputElement>('[data-group-member-options] input')];
+    for (const term of ['bot 16', 'BOT-12']) {
+      await fill(search, term);
+      expect(options()).toHaveLength(1);
+      await click(requireValue(options()[0]));
+    }
+    await fill(search, 'missing');
+    expect(options()).toHaveLength(0);
+    expect(element.textContent).toContain(t('groups.createNoMatches'));
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    search.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    expect(onSave).not.toHaveBeenCalled();
+    await click(button(element, t('detail.clearSearch')));
+    expect(options().filter(option => option.checked)).toHaveLength(2);
+    await click(button(element, t('groups.createSubmit')));
+    expect(onSave.mock.calls[0]?.[0]?.members.map(member => member.botId)).toEqual(['bot-16', 'bot-12']);
+  } finally { await act(async () => root.unmount()); element.remove(); }
+});
+
 it.each(['en', 'zh'] as const)('%s caps selection at 16, permits deselection and preserves all fields after a Host limit rejection', async language => {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const element = document.createElement('div'), root = createRoot(element), t = translate(language);

@@ -1,4 +1,8 @@
 import { restrictLocalPrograms } from './common/restricted-tools.js';
+import { ownerOutputs } from './groups/leader-repair.js';
+import { coordinationScope, coordinationTool, dispatchHint, reviewHint } from './groups/leader-dispatch.js';
+import { groupQuestionRequest, questionBoundary } from './groups/question-presentation.js';
+import { workerFormatHint } from './groups/reply-format.js';
 import { workEvidencePolicy, workReceipts } from './work-evidence.js';
 import { asksAboutOwnWork } from './groups/guest-question.js';
 import { registerAgentDispatch } from './external-dispatch/tool.js';
@@ -18,7 +22,7 @@ import { outlets, protectDataFlow } from './data-flow/tool-guard.js';
 import { installWorkspaceCatalog, offersCatalogTool } from './data-flow/tool-catalog.js';
 import { MemoryLineage } from './data-flow/lineage.js';
 import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isLiveGroupWorker, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
-import { executionWorkerMode, groupWorkerPermits, protectWorkerCapabilities, registerWorkerCapability } from './groups/worker-capabilities.js';
+import { executionWorkerMode, groupWorkerPermits, protectWorkerCapabilities, registerWorkerCapability, restrictDevelopmentTools } from './groups/worker-capabilities.js';
 import { getScopedCollaborationBinding, protectScopedCollaboration } from './supergroup/collaboration.js';
 import { BOT_GROUP_RECALL_TOOL_NAME, installLiveGroupRecall, protectGroupRecall } from './groups/recall-tool.js';
 import { registerMessageTool } from './messaging/tool.js';
@@ -187,7 +191,11 @@ export function apply(ctx: Context, config: Config): void {
       const groupChild = hasGroupParent(agent);
       const workerMode = groupBinding && groupWorkerMode(agent, groupBinding);
       const executionWorker = executionWorkerMode(workerMode);
-      const canRegister = (name: string) => !groupChild || (groupWorkerPermits(workerMode, name) &&
+      // Leader turns always receive a fresh child. Mask inherited tools on
+      // the child itself as rc.5 can cache a registry before prompt assembly.
+      const coordinator = workerMode === 'member' && !!coordinationScope(groupBinding);
+      const acceptance = workerMode === 'member' && groupBinding?.verifyDevelopment;
+      const canRegister = (name: string) => !groupChild || (!coordinator && !acceptance && groupWorkerPermits(workerMode, name) &&
         (!executionWorker || !ctx.dshBots.memoryKernel?.blocked || name === 'bot_memory_list' || name === 'bot_memory_search'));
       protectGroupWorker(agent);
       if (groupBinding?.guestQuestion) {
@@ -330,6 +338,29 @@ export function apply(ctx: Context, config: Config): void {
                   workReceipts(ctx.dshBots, { botId, botCreatedAt: bot.createdAt }, agent.session.id)].join(' ');
               } }));
           }
+          const leaderScope = () => groupBinding?.coordination && workerMode === 'member' &&
+            getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent) ? coordinationScope(groupBinding) : undefined;
+          if (groupBinding) {
+            releases.push(agent.ctx.systemPrompt.context({
+              name: 'dsh-bot:group-reply-format', order: memorySectionOrder + 1, required: true, interpolate: false,
+              text: () => {
+                if (groupBinding.guestQuestion || groupBinding.automaticSupergroup || groupBinding.restrictedInputId ||
+                    groupBinding.followupInputs?.size || getGroupWorkerBinding(agent) !== groupBinding || !isLiveGroupWorker(agent)) return '';
+                const scope = leaderScope();
+                if (scope === 'summary' && /^group-(?:watch|delay):/u.test(groupBinding.deliveryId))
+                  return 'Monitor only. A slow response is not a failed task. No action is authorized. Do not retry a running worker.';
+                if (scope === 'summary') return 'Final answer only. No further assignments are authorized. If a check was blocked or awaits confirmation, clearly say so. Summarize actual current reports in time order. Treat the request to dispatch as already handled. Distinguish any initial failure from an actual retest. Never repeat the plan or invent results.';
+                if (scope === 'prediction') return en.tools[ownerOutputs(groupBinding.repair?.review) ? 'group_message.confirmExamples' : 'group_message.review'];
+                if (scope === 'dispatched' && groupBinding.repair?.review) return 'Review ended. Do not call any tools or submit another answer.';
+                if (scope === 'dispatched') return 'Plan accepted. End this step now. The host will resume you with actual results.';
+                if (scope && groupBinding.development) return en.tools['group_message.development'];
+                if (scope && groupBinding.deliveryId.includes('-reminder:')) return `Your preceding response described a dispatch but made no call. Use group_message now if still authorized. If blocked, report why. Do not announce another plan. ${groupBinding.repair ? en.tools['group_message.repair'] : dispatchHint}`;
+                if (scope && groupBinding.repair) return en.tools['group_message.repair'];
+                if (scope) return scope === 'dispatch' ? dispatchHint : reviewHint;
+                return groupBinding.standaloneQuestionId ? questionBoundary : workerFormatHint(groupBinding.replyFormat);
+              },
+            }));
+          }
           // Native 0.3 names whole-tree tools even when the current step omits them.
           const workspaceRoot = !child && typeof (agent.ctx.tools as { setRoot?: unknown }).setRoot === 'function';
           if (groupBinding || scoped || workspaceRoot) releases.push(agent.ctx.systemPrompt.context({
@@ -345,7 +376,10 @@ export function apply(ctx: Context, config: Config): void {
           // Do not silently ignore unknown, same-layer or reserved tool names.
           releases.push(hideExternalTools(agent));
           const inheritedDeny = deny.filter(name => !name.startsWith('mcp__') && !externalTools.includes(name));
-          if (inheritedDeny.length) releases.push(agent.ctx.tools.restrict({ deny: inheritedDeny }));
+          if (acceptance || workerMode === 'member' && (groupBinding?.firstBuildEntry || groupBinding?.repairEntry))
+            releases.push(restrictDevelopmentTools(agent,!acceptance,groupBinding.suite?.author));
+          if (coordinator) releases.push(agent.ctx.tools.restrict({ allow: [] }));
+          else if (inheritedDeny.length) releases.push(agent.ctx.tools.restrict({ deny: inheritedDeny }));
           // Native restrict only masks inherited definitions; MCP tools occupy a child layer.
           // Apply the exact Bot deny policy to presentation and every dispatch layer as well.
           const denied = new Set([...deny, ...externalTools]);
@@ -368,17 +402,19 @@ export function apply(ctx: Context, config: Config): void {
             releases.push(agent.ctx.systemPrompt.context({name:'dsh-bot:owned-skills',order:memorySectionOrder,
               required:true,interpolate:false,text:'Only the current Bot’s own verified skills may be used. Never import, copy or follow external skills. If no verified skill applies, work from the task using available ordinary tools. Use private memory and skills internally. Share only task facts, evidence and outcomes. Never quote private content or identifiers in messages, reports or artifacts.'}));
           }
-          releases.push(agent.ctx.tools.guard(exec => denied.has(exec.name) && agent.ctx.tools.get(exec.name, agent) !== undefined
+          const unavailable = (name: string) => denied.has(name) || !coordinationTool(leaderScope(), name);
+          releases.push(agent.ctx.tools.guard(exec => unavailable(exec.name) && agent.ctx.tools.get(exec.name, agent) !== undefined
             ? 'Tool denied by Bot settings' : undefined));
           releases.push(agent.ctx.on('tools/execute', async (exec, next) => {
-            if (denied.has(exec.name) && agent.ctx.tools.get(exec.name, agent) !== undefined)
+            if (unavailable(exec.name) && agent.ctx.tools.get(exec.name, agent) !== undefined)
               throw new Error('Tool denied by Bot settings');
             return next();
           }, { prepend: true }));
           releases.push(agent.ctx.on('system-prompt/assemble', async (_assembly, _context, next) => {
             const result = await next();
             if (!Array.isArray(result.tools)) return result;
-            const tools = result.tools.filter(tool => !denied.has(tool.name));
+            const scope = leaderScope();
+            const tools = result.tools.filter(tool => !denied.has(tool.name) && coordinationTool(scope, tool.name));
             return tools.length === result.tools.length ? result : { ...result, tools };
           }, { prepend: true }));
           // The public restriction filters inherited tools. Local checked
@@ -575,7 +611,10 @@ export function apply(ctx: Context, config: Config): void {
               ),
             );
           }
-          if (admission) releases.push(admission.registerToolReplay(agent));
+          if (admission) releases.push(admission.registerToolReplay(agent, groupBinding && workerMode === 'member'
+            ? options => getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent)
+              ? groupQuestionRequest(options, groupBinding) : undefined
+            : undefined));
           return cleanup;
         } catch (error) {
           cleanup();

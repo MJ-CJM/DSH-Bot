@@ -353,6 +353,13 @@ export const dshBotRemoteSpec = {
       parameters: [],
       result: activityResultCodec('MemoryQuarantineCount', z.number().int().nonnegative()),
     },
+    'dshBot.memory/removalScope': {
+      ...memoryOwner,
+      parameters: [botId],
+      result: activityResultCodec('MemoryRemovalScope', z.strictObject({
+        count: z.number().int().nonnegative(), token: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+      })),
+    },
     'dshBot.memory/count': {
       ...memoryOwner,
       parameters: [botId],

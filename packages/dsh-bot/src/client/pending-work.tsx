@@ -18,7 +18,7 @@ export type NativeStatusHook = StandardPropsOf<'main'>['useSessionStatus'];
 type Locale = PropsLocale<'dsh-bot'>;
 type Props = Locale & {
   source: PendingWorkSource; useSessionStatus?: NativeStatusHook; groups?: GroupActions;
-  mode?: 'global' | 'overview' | 'tasks'; removing?: BotKey; onShowAll?(): void;
+  mode?: 'global' | 'overview' | 'tasks' | 'badge'; removing?: BotKey; onShowAll?(): void;
 };
 const none = () => undefined;
 const idle = () => none;
@@ -72,7 +72,9 @@ function WorkList({ source, t, groups, removing, mode = 'global', onShowAll, sta
   const groupsLoading = groupState && !groupState.loaded && !groupState.error && groupState.loading;
   const groupsMissing = groupState && !groupsLoading && (groupState.error || !groupState.loaded ||
     groupState.groups.some(row => !row.group.archived && row.exportPendingCount === undefined));
-  const groupCount = groupState?.groups.filter(row => !row.group.archived && (row.exportPendingCount ?? 0) > 0).length ?? 0;
+  const queuedGroups = groupState?.groups.filter(row => !row.group.archived && (row.exportPendingCount ?? 0) > 0) ?? [];
+  const groupCount = queuedGroups.length;
+  const reports = queuedGroups.reduce((sum, row) => sum + (row.exportPendingCount ?? 0), 0);
   // The Host can retire this generation before the post-delete directory read
   // completes. A rejected deletion ends the wait and exposes its errors again.
   const problems = snapshot.unavailable.filter(item => !removing || !item.owner || !sameBot(removing, item.owner));
@@ -80,7 +82,7 @@ function WorkList({ source, t, groups, removing, mode = 'global', onShowAll, sta
   const nativeMissing = snapshot.native.length > 0 && !statuses;
   const partial = !!snapshot.error || !!groupsMissing || problems.length > 0 || nativeMissing;
   const rows = snapshot.error ? [] : withNative(snapshot.rows, snapshot.native, statuses);
-  const pending = rows.filter(r => r.section === 'pending').length + snapshot.extraPending + groupCount;
+  const pending = rows.filter(r => r.section === 'pending').length + snapshot.extraPending;
   const filtered = rows.filter(r => global ? r.section === 'pending' :
     (filter === 'all' || r.section === filter) && (category === 'all' || r.source === category));
   const current = filtered.findIndex(r => workKey(r) === selected);
@@ -158,6 +160,13 @@ function WorkList({ source, t, groups, removing, mode = 'global', onShowAll, sta
   }
 
   const refresh = () => { setFailed(false); void source.catalog.refresh(); if (groupsMissing) void groups?.catalog.refresh(); };
+  if (mode === 'badge') {
+    if (partial && !quiet) return <span className={styles.incomplete} title={t('workReview.partial')}>!</span>;
+    if (!snapshot.loaded || waiting || quiet || (!pending && !groupCount)) return null;
+    return <span className={styles.badge} title={t('workReview.summaryCounts', { count: pending, groups: groupCount, reports })}>
+      {pending > 0 ? pending : '•'}{pending > 0 && groupCount > 0 && ' +'}
+    </span>;
+  }
   if (selected) return <fieldset aria-label={t('timeline.details')} className={styles.root} data-bot-work-detail={row?.id ?? ''} onKeyDown={event => {
     if (event.key === 'Escape') { event.stopPropagation(); event.preventDefault(); select(); }
   }}>
@@ -199,7 +208,9 @@ function WorkList({ source, t, groups, removing, mode = 'global', onShowAll, sta
     data-pending-follow-up={global ? '' : undefined} data-pending-native-interaction={global && filtered.some(r => r.source === 'native') ? '' : undefined}>
     <div className={styles.nav}>
       <strong>{t(global ? 'workReview.all' : tasks ? 'workReview.allBot' : 'workReview.summary')}</strong>
-      {!waiting && !partial && snapshot.loaded && <span className={styles.count} data-work-pending-count={pending}>{t('workReview.attention',{ count: pending })}</span>}
+      {!waiting && !partial && snapshot.loaded && <span className={styles.count} data-work-pending-count={pending}>{global && groupCount
+        ? t('workReview.summaryCounts', { count: pending, groups: groupCount, reports })
+        : t('workReview.attention', { count: pending })}</span>}
       <span className={styles.spacer}/>
       <button type="button" aria-label={t('workReview.refresh')} title={t('workReview.refresh')} onClick={refresh}>↻</button>
     </div>
@@ -222,7 +233,6 @@ function WorkList({ source, t, groups, removing, mode = 'global', onShowAll, sta
     </div>}
     {waiting && <p className={styles.reason} role="status">{t('workReview.quiet')}</p>}
     {sections.map(renderSection)}
-    {groupCount > 0 && !groupState?.error && <p className={styles.reason}>{t('workReview.countHint')}</p>}
     {groups && <DirectoryPending groups={groups} t={t} />}
     {!filtered.length && !groupCount && !waiting && !partial && snapshot.loaded &&
       <p className={styles.reason}>{t(filter !== 'all' || category !== 'all' ? 'workReview.filtered' : tasks ? 'workReview.emptyTasks' : 'workReview.empty')}</p>}

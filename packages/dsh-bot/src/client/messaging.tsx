@@ -58,9 +58,9 @@ export interface MessageCardActions {
   groups?: GroupActions;
   usage?(id: string, session: string, language: 'zh' | 'en'): Promise<string>;
   /** Open a Bot's details beside the conversation. */
-  onOpenBot?(botId: string): void;
+  onOpenBot?(botId: string, botCreatedAt: number): void;
   /** Show this conversation's Bot with its delivery and reply status. */
-  onShowStatus?(botId: string): void;
+  onShowStatus?(botId: string, botCreatedAt: number): void;
 }
 /** Keep original text folded until requested, including group relay receipts. */
 export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, groups, usage }: { sessionId?: string; node: ChatNode<'dsh-bot-message'> } & MessageCardActions & PropsLocale<'dsh-bot'>) {
@@ -74,7 +74,7 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
   const internalThread = s.threadId.startsWith('scoped:') || Boolean(replyTo?.startsWith('scoped:'));
   const labels = useMemo<MarkdownLabels>(() => ({ code: { copyLabel: t('groups.markdownCopy'), copiedLabel: t('groups.markdownCopied') },
     footnotes: t('groups.markdownFootnotes') }), [t]);
-  const sent = s.kind === 'dsh-bot-message-sent', peer = sent ? s.to : s.from;
+  const sent = s.kind === 'dsh-bot-message-sent', peer = sent ? s.to : s.from, owner = sent ? s.from : s.to;
   const receipt = s.groupRelayReceipt && groups && sessionId === (sent ? s.fromSessionId : s.toSessionId) ?
     { kind: 'receipt' as const, messageId: s.messageId, nativeId: node.id, sessionId } : undefined;
   const display = sent ? s.displaySnapshots.to : s.displaySnapshots.from;
@@ -87,7 +87,7 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
       <span className={sent ? styles.direction : `${styles.direction} ${styles.received}`} aria-hidden="true"><IconRightUpOutlineRegular size={14} /></span>
       <span>{t(messageLabel(s))}</span>
       {onOpenBot
-        ? <button type="button" className={styles.chip} data-bot-chip={peer.botId} aria-label={label} title={label} onClick={() => onOpenBot(peer.botId)}>{name}</button>
+        ? <button type="button" className={styles.chip} data-bot-chip={peer.botId} aria-label={label} title={label} onClick={() => onOpenBot(peer.botId, peer.botCreatedAt)}>{name}</button>
         : <span className={styles.chip} data-bot-chip={peer.botId}>{name}</span>}
       {s.peerEngine && <span className={styles.meta} data-peer-engine={s.peerEngine}>{s.peerEngine}{s.peerModel?` · ${s.peerModel}`:''}</span>}
       {s.groupRelayReceipt && <span className={styles.meta}>{t('groups.relay.marker')}</span>}
@@ -114,7 +114,7 @@ export function MessageCard({ node, sessionId, t, onOpenBot, onShowStatus, group
       {!internalThread && <p className={styles.caption} title={`${s.threadId}${s.replyTo ? ` · ${t('messages.replyTo')}: ${s.replyTo}` : ''}`} data-message-thread={s.threadId}>
         {t('messages.thread')}: {s.threadId.slice(0, 8)}{s.replyTo ? ` · ${t('messages.replyTo')}: ${s.replyTo.slice(0, 8)}` : ''}
       </p>}
-      {onShowStatus && <button type="button" className={styles.link} onClick={() => onShowStatus(sent ? s.from.botId : s.to.botId)}>{t('messages.status')}</button>}
+      {onShowStatus && <button type="button" className={styles.link} onClick={() => onShowStatus(owner.botId, owner.botCreatedAt)}>{t('messages.status')}</button>}
     </div>}
   </article>;
 }

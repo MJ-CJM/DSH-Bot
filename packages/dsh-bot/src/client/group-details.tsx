@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client';
-import { Button, SegmentedTabs, StateDot, type SegmentedTab } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives';
 import { groupKey, type GroupSummary } from '../shared/groups.js';
 import type { BotRecord } from '../shared/schema.js';
 import type { ExecutionBridge } from './group-execution.js';
@@ -11,7 +11,7 @@ import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import { loadErrorKey, requiresRestart } from './restart-required.js';
 import { GroupAvatar } from './components/GroupAvatar.js';
-import { GroupOverview } from './components/GroupOverview.js';
+import { GroupOverview, GroupTabs, type GroupOverviewSection } from './components/GroupOverview.js';
 import { GroupMaterialsList } from './components/GroupMaterials.js';
 import { SettingsDrafts, useSettingsNavigation } from './components/SettingsNavigation.js';
 import { WorkMaterials, type WorkMaterialsActions } from './work-materials.js';
@@ -24,8 +24,6 @@ const tabKind = 'dsh-bot-group-details';
 declare module '@deepseek-ai/dsh-client-ui-sidebar-right/client' {
   interface SidebarRightTabParamsMap { 'dsh-bot-group-details': { id: string; createdAt: number } }
 }
-const sections = ['members', 'rules', 'activity', 'materials', 'settings'] as const;
-type Section = typeof sections[number];
 type Dependencies = {
   actions: GroupActions;
   bots: BotCatalog;
@@ -61,26 +59,24 @@ function GroupMaterials({ summary, actions, t }: { summary: GroupSummary; action
     return <p role="alert">{t('groups.disconnected')}</p>;
   return <GroupMaterialsList view={view} actions={actions} t={t} />;
 }
-function GroupDetails({ summary, actions, bots, work, executionBridge, openOrigin, stopWork, openBot, close, t }: Dependencies &
-  { summary: GroupSummary; close(): void } & PropsLocale<'dsh-bot'>) {
+function GroupDetails({ summary, initialSection, revision, actions, bots, work, executionBridge, openOrigin, stopWork, openBot, close, t }: Dependencies &
+  { summary: GroupSummary; initialSection: 'settings' | 'members'; revision: number; close(): void } & PropsLocale<'dsh-bot'>) {
   useStyleSheet('groups', css);
   const botState = useSyncExternalStore(bots.subscribe, bots.getSnapshot);
-  const [section, setSection] = useState<Section>('members');
+  const [section, setSection] = useState<GroupOverviewSection>(initialSection);
   const navigation = useSettingsNavigation(t);
+  const opened = useRef(revision);
+  useEffect(() => {
+    if (opened.current === revision) return;
+    opened.current = revision;
+    if (initialSection !== section) navigation.leave(() => setSection(initialSection));
+  }, [revision, initialSection, section, navigation.leave]);
   const [stopping, setStopping] = useState(false);
   const stopLock = useRef(false);
   const [failed, setFailed] = useState(false);
   const uid = useId();
   const records = botState.entries.map(row => row.bot);
   const { group, members } = summary;
-  const labels = {
-    members: 'groups.view.membersRoles',
-    rules: 'groups.view.rules',
-    activity: 'groups.view.activity',
-    materials: 'botMode.materials',
-    settings: 'groups.view.settings',
-  } as const;
-  const tabs = sections.map(value => ({ value, label: t(labels[value]), id: `${uid}-${value}`, panelId: `${uid}-panel` })) as [SegmentedTab<Section>, ...SegmentedTab<Section>[]];
   return <SettingsDrafts.Provider value={navigation.registry}><section className={`${styles.panel} ${styles.overview} ${styles.groupDetails}`} data-group-details={group.id} aria-label={t('botMode.detailsAndMaterials')}>
     <header className={styles.overviewHeader}><GroupAvatar size={40} members={members.filter(member => member.removedAt === undefined)} bots={records} />
       <div className={styles.overviewIdentity}><h3>{group.name}</h3><p>{t('navigation.memberCount', { count: members.filter(member => member.removedAt === undefined).length })}</p></div>
@@ -91,9 +87,9 @@ function GroupDetails({ summary, actions, bots, work, executionBridge, openOrigi
       <p className={styles.modeHint}>{t('botMode.groupScope')}</p>
       <Button variant="ghost" onClick={() => { setFailed(false); void openOrigin(summary).catch(() => setFailed(true)); }}>{t('taskSupport.openOrigin')}</Button>
     </>}
-    <div className={styles.groupDetailsTabs}><SegmentedTabs label={t('botMode.detailsAndMaterials')} value={section} onChange={next => {
+    <GroupTabs uid={uid} compact section={section} t={t} onChange={next => {
       if (next !== section) navigation.leave(() => { setSection(next); });
-    }} items={tabs} /></div>
+    }} />
     {failed && <p role="alert">{t('activity.openError')}</p>}
     {group.supergroup && summary.running && <Button variant="ghost" disabled={stopping} onClick={() => {
       if (stopLock.current) return;
@@ -102,15 +98,13 @@ function GroupDetails({ summary, actions, bots, work, executionBridge, openOrigi
       setFailed(false);
       void stopWork(summary).catch(() => setFailed(true)).finally(() => { stopLock.current = false; setStopping(false); });
     }}>{t('supergroup.stop')}</Button>}
-    <div id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-${section}`}>
-      {section === 'materials' ? <>
+    {section === 'materials' ? <div id={`${uid}-materials-panel`} role="tabpanel" aria-labelledby={`${uid}-materials`}>
         <p className={styles.modeHint}>{t('botMode.materialScope')}</p>
         {group.supergroup && <WorkMaterials scope={{ group: groupKey(group) }} sessionId={group.rootSessionId} actions={work} bots={records} t={t} />}
         <GroupMaterials summary={summary} actions={actions} t={t} />
-      </> : <GroupOverview summary={summary} actions={actions} bots={records}
-        section={section} showHeader={false} showTabs={false} compactSettings executionBridge={executionBridge}
+    </div> : <GroupOverview summary={summary} actions={actions} bots={records}
+        section={section} tabPrefix={uid} onSectionChange={setSection} showHeader={false} showTabs={false} compactSettings executionBridge={executionBridge}
         onOpenBot={bot => { setFailed(false); void openBot(bot).catch(() => setFailed(true)); }} onDeleted={close} t={t} />}
-    </div>
     {navigation.confirmation}
   </section></SettingsDrafts.Provider>;
 }
@@ -129,19 +123,20 @@ export function registerGroupDetails(ctx: Context, deps: Dependencies) {
     }, (props: PropsRuntime<'sidebar.right.pane.tab'> & PropsLocale<'dsh-bot'>) => {
       const { visible, navigation } = props.useTabInfo().tab;
       const catalog = useSyncExternalStore(deps.actions.catalog.subscribe, deps.actions.catalog.getSnapshot);
-      const target = navigation.params as { id?: string; createdAt?: number } | undefined;
+      const target = navigation.params as { id?: string; createdAt?: number; section?: string } | undefined;
       const summary = catalog.groups.find(({ group }) => group.rootSessionId === props.sessionId &&
         (!target || group.id === target.id && group.createdAt === target.createdAt));
       if (!visible) return null;
       if (!summary) return <p role="status">{props.t(catalog.error ? loadErrorKey(catalog.error, 'groups.disconnected') : catalog.loaded ? 'navigation.targetMissing' : 'groups.loading')}</p>;
-      return <GroupDetails key={JSON.stringify([summary.group.id, summary.group.createdAt, navigation.revision])} summary={summary} {...deps} close={() => { if (scope.sidebarRight.isExpanded()) scope.sidebarRight.toggleExpanded(); }} t={props.t} />;
+      return <GroupDetails key={JSON.stringify([summary.group.id, summary.group.createdAt])}
+        initialSection={target?.section === 'settings' ? 'settings' : 'members'} revision={navigation.revision} summary={summary} {...deps} close={() => { if (scope.sidebarRight.isExpanded()) scope.sidebarRight.toggleExpanded(); }} t={props.t} />;
     })), 'dsh-bot: group details body');
   });
-  return (summary: GroupSummary) => {
+  return (summary: GroupSummary, section?: 'settings') => {
     const sidebar = ctx.get('sidebarRight');
     const { id, createdAt, rootSessionId } = summary.group;
     if (!ready || sidebar?.mounted.getSnapshot() !== rootSessionId as SessionId) return false;
-    try { sidebar.openTab(tabKind, { params: { id, createdAt } }); return true; }
+    try { sidebar.openTab(tabKind, { params: { id, createdAt, ...(section ? { section } : {}) } }); return true; }
     catch { return false; }
   };
 }

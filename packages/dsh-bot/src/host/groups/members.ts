@@ -155,7 +155,7 @@ export class GroupMembers {
   }
   /** Only future owner messages use this preference. Keep existing turns and their recipients intact. */
   async setReplyMode(key: GroupKey, value: unknown) {
-    const { expectedRevision, replyMode } = parse(groupSetReplyModeSchema, value);
+    const { expectedRevision, replyMode, automatic } = parse(groupSetReplyModeSchema, value);
     return this.state.queue.run(async () => {
       const g = await this.roots.reconcilePendingRename(this.state.record(key));
       if (g.supergroup) throw new OperationError('approval-denied');
@@ -166,10 +166,15 @@ export class GroupMembers {
         if (!member) throw new OperationError('invalid');
         await this.state.validateMembers([member.bot]);
       }
-      if (sameGroupReplyMode(g.replyMode, replyMode ?? undefined)) return g;
+      // Changing a default must never silently remove a coordinator or supervision.
+      if (automatic && (g.leader || g.supervision)) throw new OperationError('conflict');
+      const changeFallback = automatic && (g.mode !== 'natural' || !g.onDemand);
+      if (!changeFallback && sameGroupReplyMode(g.replyMode, replyMode ?? undefined)) return g;
       this.state.check();
       const { replyMode: _old, ...record } = g;
-      const next: GroupRecord = { ...record, ...(replyMode ? { replyMode } : {}), revision: g.revision + 1, updatedAt: Date.now() };
+      const next: GroupRecord = { ...record, ...(replyMode ? { replyMode } : {}),
+        ...(changeFallback ? { mode: 'natural', onDemand: true } as const : {}),
+        revision: g.revision + 1, updatedAt: Date.now() };
       await this.state.putGroup(next);
       return next;
     });

@@ -1,3 +1,5 @@
+import { reportsBlocker } from '../../shared/group-report.js';
+import { completedJointReport } from '../group-reply-folds.js';
 import { engineName } from '../../shared/external-dispatch.js';
 import { defaultStatisticsTurn, statisticsDeliveries } from '../group-statistics.js';
 import { stopDisplayedMember, stopDisplayedTurn } from '../group-member-stop.js';
@@ -25,6 +27,7 @@ import type { GroupTurn, GroupView, GroupViewDelivery } from '../../shared/group
 import { groupExportReviewStatus } from '../../shared/group-export-review.js';
 import { type GroupActions, unwrapGroup } from '../groups-state.js';
 import type { BotCatalog } from '../state.js';
+import { sessionStatusStore } from '../session-status.js';
 import type { ExecutionBridge } from '../group-execution.js';
 import { GroupMemberProcess, GroupPermissionDenialProbe } from './GroupMemberProcess.js';
 import { BotAvatar } from './BotAvatar.js';
@@ -34,6 +37,45 @@ import { groupMemoryWriteCounts, guestQuestionStatus } from '../group-management
 import { exportStatusKey, GroupTurnAttention, turnExportStatus } from './GroupExportReview.js';
 import { GroupExportQueueLink } from './GroupExportQueue.js';
 import styles from '../styles/groups.module.css';
+
+// Native approval and question decisions stay in the child composer. Observe
+// only its public status and release the subscription with the last live row.
+function useWorkerStatuses(bridge?: ExecutionBridge) {
+  const ctx = bridge?.ctx;
+  const store = ctx && sessionStatusStore(ctx);
+  const subscribe = useCallback((listener: () => void) => {
+    if (!ctx || !store) return () => {};
+    return ctx.effect(() => store.subscribe(listener), 'dsh-bot: running group interactions');
+  }, [ctx, store]);
+  return useSyncExternalStore(subscribe, () => store?.getSnapshot());
+}
+
+function pendingWorkerLabel(pending: unknown, child: string):
+  'workStatus.state.approval' | 'workStatus.state.input' | 'execution.pendingInteraction' | undefined {
+  if (!pending) return;
+  if (typeof pending === 'object' && 'sessionId' in pending && pending.sessionId !== child) return;
+  const kind = typeof pending === 'object' && 'kind' in pending ? pending.kind : pending;
+  if (kind === 'approval') return 'workStatus.state.approval';
+  if (kind === 'question') return 'workStatus.state.input';
+  return 'execution.pendingInteraction';
+}
+
+// Only a visibly published, uneventful reply can stand in for the status
+// strip. Partial pages and unconfirmed receipts keep the full presentation.
+function settledReplies(view: GroupView, turn: GroupTurn, rows: GroupViewDelivery[]) {
+  if (turn.state !== 'idle' && turn.state !== 'completed') return false;
+  if (turn.discussion || turn.leaderMemberId || turn.supervised || turn.guestQuestion || turn.proactive ||
+      turn.memoryStatusOnly || turn.followups?.length || turn.stoppedMemberIds?.length || view.group.supergroup) return false;
+  if (rows.length !== 1 && !completedJointReport(turn, rows)) return false;
+  if (rows.length === 1 && (turn.orderedMemberIds.length !== 1 || rows[0]?.memberId !== turn.orderedMemberIds[0])) return false;
+  return rows.every(row => {
+    if (row.codex || row.state !== 'completed' || row.reasonCode || row.failure || row.skipped || row.memoryWriteStatus || !row.outputMessageId ||
+        row.reviewVerdict === 'fail' || (row.stopReason && row.stopReason !== 'completed')) return false;
+    const message = view.messages.find(m => m.id === row.outputMessageId && m.turnId === turn.id && m.seq === row.outputSeq);
+    return message?.authorKind === 'bot' && !message.failure && (!message.stopReason || message.stopReason === 'completed') &&
+      !reportsBlocker(message.text);
+  });
+}
 
 /** One disclosure owned by the original question, never by its replies or the composer. */
 export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution, onJumpToReply, executionBridge, renderFactorySlot, onStopTurn, onRequestSupplement, t }: {
@@ -68,6 +110,15 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
   const turnWorkers = turnWorkerDeliveries(view, turn.id);
   const engines = [...new Set(deliveries.flatMap(d => d.codex ? [engineName(d.codex)] : []))];
   const readable = workers.filter(row => !row.conflict).map(row => row.delivery);
+  const running = active && !turn.guestQuestion && !turn.memoryStatusOnly && !view.group.supergroup && executionBridge
+    ? readable.filter(row => row.state === 'running' && row.childSessionId && !row.codex) : [];
+  const statuses = useWorkerStatuses(running.length ? executionBridge : undefined);
+  const interaction = (delivery: GroupViewDelivery) => {
+    const child = delivery.childSessionId;
+    if (!child || !running.includes(delivery)) return;
+    const pending = pendingWorkerLabel(statuses?.get(child)?.pendingInteraction, child);
+    return { child, pending, action: pending ? t('execution.reviewInteraction') : t('execution.inspectWorker') };
+  };
   const turnDeliveries = view.deliveries.filter(delivery => delivery.turnId === turn.id);
   const exportState = turnExportStatus(view.group, turn, turnDeliveries);
   const hasReview = turnDeliveries.some(delivery => groupExportReviewStatus(view.group, turn, delivery) === 'pending');
@@ -160,28 +211,33 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
     steps.push(step);
     stepsByChild.set(step.childSessionId, steps);
   }
-  return <section className={styles.inlineExecution} data-group-turn={turn.id} data-group-turn-state={turn.state}>
+  const compact = !expanded && !exportState && !hasReview && !failed && !deniedNames.length && !replyUnavailable &&
+    !workers.some(row => row.conflict) && settledReplies(view, turn, turnDeliveries);
+  return <section className={styles.inlineExecution} data-group-turn={turn.id} data-group-turn-state={turn.state}
+    data-group-turn-compact={compact ? '' : undefined}>
     <button type="button" className={styles.turnSummary} aria-expanded={expanded} aria-controls={bodyId} onClick={() => {
       actions.turnExpansion.set(expansionKey, !expanded); setChoice(!expanded);
     }}>
       <span className={styles.executionChevron} aria-hidden="true">{expanded ? '▾' : '▸'}</span>
-      <span>{engines.length > 0 && `${engines.join(' / ')} · `}{t(turn.guestQuestion?.via ? 'groups.relay.marker' : 'groups.executionDetails')}</span><span className={styles.turnSummaryState} data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: participantCount,
-        state: t(exportState ?? `groups.${turn.state}`) })}{!turn.guestQuestion?.via && <GroupTurnAttention group={view.group} turn={turn} deliveries={turnDeliveries} t={t} />}</span>
+      <span>{engines.length > 0 && `${engines.join(' / ')} · `}{t(turn.guestQuestion?.via ? 'groups.relay.marker' : 'groups.executionDetails')}</span>
+      {!compact && <span className={styles.turnSummaryState} data-group-guest-status={turn.guestQuestion && turn.id}>{guestQuestionStatus(view, turn, t) ?? t('groups.turnSummary', { count: participantCount,
+        state: t(exportState ?? `groups.${turn.state}`) })}{!turn.guestQuestion?.via && <GroupTurnAttention group={view.group} turn={turn} deliveries={turnDeliveries} t={t} />}</span>}
     </button>
     {active && onStopTurn !== null && <button type="button" className={styles.stopTurn} disabled={disabled} onClick={() => {
       void perform(async () => onStopTurn ? onStopTurn() : stopDisplayedTurn(actions, view, turn));
     }}>{t('execution.stopTurn')}</button>}
-    {turn.discussion ? <GroupDiscussionProgress view={view} turn={turn} bots={botRecords} t={t} /> : progress && <span className={styles.executionMeta} data-group-reply-progress="">
+    {turn.discussion ? <GroupDiscussionProgress view={view} turn={turn} bots={botRecords} t={t} /> : !compact && progress && <span className={styles.executionMeta} data-group-reply-progress="">
       {t('execution.replyProgress', { replied: progress.replied, total: progress.total })}
     </span>}
     {failed && <p role="alert">{t('groups.conflict')}</p>}
-    {!expanded && memberSummaries.length > 0 && (
+    {!expanded && !compact && memberSummaries.length > 0 && (
       <ul className={styles.memberStatusList} data-group-member-statuses="" aria-label={t('execution.memberStatuses')}>
         {memberSummaries.map(({ delivery, jumpDelivery }) => {
           const { name, avatarBot } = identityOf(delivery);
           const exportStatus = exportStatusKey(view.group, turn, delivery);
-          const stateLabel = t(deliveryStatusKey(delivery, exportStatus));
-          const dotState = deliveryDotState(delivery, exportStatus);
+          const native = interaction(delivery);
+          const stateLabel = t(native?.pending ?? deliveryStatusKey(delivery, exportStatus));
+          const dotState = native?.pending ? 'warning' : deliveryDotState(delivery, exportStatus);
           const phaseKey = deliveryStepPhase(turn, delivery);
           const duration = formatDeliveryDuration(delivery, now, t);
           const role = memberRoleLabel(view.group, delivery);
@@ -224,6 +280,10 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
                   {content}
                 </span>
               )}
+              {native && <button type="button" className={styles.workerDetails}
+                data-group-worker-details={delivery.id}
+                aria-label={t('execution.openWorker', { name, state: stateLabel, action: native.action })}
+                onClick={() => onOpenExecution(native.child)}>{native.action}</button>}
               {canStop && <button type="button" className={styles.stopMember} disabled={disabled}
                 data-group-stop-member={delivery.id} aria-label={t('execution.stopNamed', { name })}
                 title={t('execution.stopNamed', { name })}
@@ -285,9 +345,10 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
           : undefined;
         const { name, avatarBot } = identityOf(delivery);
         const exportStatus = exportStatusKey(view.group, turn, delivery);
-        const stateLabel = t(deliveryStatusKey(delivery, exportStatus));
+        const native = interaction(delivery);
+        const stateLabel = t(native?.pending ?? deliveryStatusKey(delivery, exportStatus));
         const reasonKey = deliveryReasonKey(delivery, exportStatus);
-        const dotState = deliveryDotState(delivery, exportStatus);
+        const dotState = native?.pending ? 'warning' : deliveryDotState(delivery, exportStatus);
         const phaseKey = deliveryStepPhase(turn, delivery);
         const role = memberRoleLabel(view.group, delivery);
         const duration = !turn.guestQuestion ? formatDeliveryDuration(delivery, now, t) : undefined;
@@ -314,7 +375,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
         <span className={styles.deliveryState}><StateDot state={dotState} /><span>{stateLabel}</span></span>
         {duration && <span className={styles.memberDuration} data-group-delivery-duration={delivery.id}>{duration}</span>}
         {turn.memoryStatusOnly && <span>{t(`groups.memoryStatus.${delivery.memoryWriteStatus ?? 'unverified'}`)}</span>}
-        {reasonKey && <span>{t(reasonKey)}</span>}
+        {reasonKey && reasonKey !== deliveryStatusKey(delivery, exportStatus) && <span>{t(reasonKey)}</span>}
         {delivery.failure && <span className={styles.failureReason}>{groupFailureText(delivery.failure, t)}</span>}
         {delivery.failure?.requestId && <span>{t('groups.failureRequestId')} <code className={styles.failureRequestId}>{delivery.failure.requestId}</code></span>}
         {canJump && jumpTarget && (
@@ -323,7 +384,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
           </Button>
         )}
         {!turn.guestQuestion && delivery.childSessionId && (conflict ? <span>{t('execution.unavailable')}</span> :
-          <Button variant="ghost" onClick={() => { if (delivery.childSessionId) onOpenExecution(delivery.childSessionId); }}>{t('execution.viewDetails')}</Button>)}
+          <Button variant="ghost" onClick={() => { if (delivery.childSessionId) onOpenExecution(delivery.childSessionId); }}>{native?.pending ? native.action : t('execution.viewDetails')}</Button>)}
         {canSupplement(delivery) && (
           <Button
             variant="outline"

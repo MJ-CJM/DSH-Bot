@@ -17,11 +17,13 @@ export type DeliveryPhaseKey =
 export type DeliveryStatusKey =
   | NonNullable<ReturnType<typeof exportStatusKey>>
   | `groups.${GroupViewDelivery['state']}`
+  | 'execution.nativeDenied'
   | 'execution.handoffBlocked'
   | 'execution.reportedBlocker'
   | 'execution.reviewNotPassed';
 
 export type DeliveryReasonKey =
+  | 'execution.nativeDenied'
   | 'execution.timeout'
   | 'execution.memberStopped'
   | 'execution.taskStopped'
@@ -34,6 +36,7 @@ export function deliveryStatusKey(
   exportStatus?: ReturnType<typeof exportStatusKey>,
 ): DeliveryStatusKey {
   if (exportStatus) return exportStatus;
+  if (delivery.state === 'failed' && delivery.reasonCode === 'native-approval-denied') return 'execution.nativeDenied';
   if (delivery.state === 'completed') {
     if (delivery.reasonCode === 'handoff-blocked') return 'execution.handoffBlocked';
     if (delivery.reasonCode === 'member-reported-blocker') return 'execution.reportedBlocker';
@@ -49,6 +52,7 @@ export function deliveryReasonKey(
 ): DeliveryReasonKey | undefined {
   if (!delivery.reasonCode || exportStatus) return undefined;
   if (delivery.reasonCode === 'member-reported-blocker') return undefined;
+  if (delivery.state === 'failed' && delivery.reasonCode === 'native-approval-denied') return 'execution.nativeDenied';
   if (delivery.reasonCode === 'configured-timeout') return 'execution.timeout';
   if (delivery.reasonCode === 'user-member-stop') return 'execution.memberStopped';
   if (delivery.reasonCode === 'user-task-stop') return 'execution.taskStopped';

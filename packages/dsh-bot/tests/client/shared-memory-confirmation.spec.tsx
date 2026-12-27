@@ -49,3 +49,29 @@ it.each(['private', 'shared'] as const)('invalidates stale previews and confirms
     expect(confirm).toHaveBeenCalledExactlyOnceWith({ id, versionId: second, expectedRevision: 2, botId: 'alpha', scope });
   } finally { await act(async () => root.unmount()); }
 });
+
+it('only offers private assignment and search for unassigned legacy items', async () => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  const id = crypto.randomUUID(), versionId = crypto.randomUUID();
+  const item = { version: { memoryId: id, versionId, scope: 'private', provenance: { bot: { botId: 'former', botCreatedAt: 1 } },
+    recordedAt: 1, trust: 'candidate', labels: { readers: [] }, sourceRefs: [] }, state: 'proposed',
+    payload: { content: 'Unassigned legacy note', valid: { from: null, to: null, basis: 'unknown' } } };
+  const state = { loaded: true, input: { scope: 'quarantine', view: 'all' }, revision: 3, rows: [item], total: 1 };
+  const confirm = vi.fn(async () => ({ ok: true })), autoShareStatus = vi.fn();
+  const binding = { catalog: { select: vi.fn(), getSnapshot: () => state, subscribe: () => () => {} },
+    refresh: vi.fn(), remote: () => ({ confirm, autoShareStatus, cleanupStatuses: async () => ({ ok: true, value: [] }) }) } as unknown as SharedMemoryBinding;
+  const t = ((key: keyof typeof en.ui) => en.ui[key]) as PropsLocale<'dsh-bot'>['t'];
+  const host = document.createElement('main'), root = createRoot(host);
+  try {
+    await act(async () => root.render(<SharedMemoryPanel binding={binding} botId="alpha" scope="quarantine" t={t} />));
+    expect(host.querySelector('input[type=search]')).not.toBeNull();
+    expect(host.querySelector('[role=tabpanel]')).toBeNull();
+    expect(autoShareStatus).not.toHaveBeenCalled();
+    const buttons = Array.from(host.querySelectorAll<HTMLButtonElement>('li button'));
+    expect(buttons.map(b => b.textContent)).toEqual([t('shared.assign')]);
+    await act(async () => buttons[0]?.click());
+    expect(confirm).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLButtonElement>('fieldset button')?.click());
+    expect(confirm).toHaveBeenCalledExactlyOnceWith({ id, versionId, botId: 'alpha', scope: 'private', expectedRevision: 3 });
+  } finally { await act(async () => root.unmount()); }
+});

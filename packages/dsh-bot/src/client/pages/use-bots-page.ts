@@ -4,8 +4,9 @@ import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSta
 import { absoluteDirectorySchema, homeRemovalReviewSchema, type BotCreateInput, type BotPatch } from '../../shared/schema.js';
 import { botSessionRows, sortBotEntries } from '../activity-view.js';
 import type { BotDetailRequest } from '../detail-state.js';
+import { useSettingsNavigation } from '../components/SettingsNavigation.js';
 import { RESTART_REQUIRED_CODE, requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
-import { hasOperationCode } from '../../shared/operation-errors.js';
+import { canRecoverGroupRead } from '../group-read-recovery.js';
 
 import type { Dialog, BotsPageProps } from './bots-page-types.js';
 import type { GroupActions } from '../groups-state.js';
@@ -21,6 +22,8 @@ function detail(error: unknown): string {
 
 export function useBotsPage({
   groups,
+  models,
+  materialsWorkspace,
   pageNavigation: providedNavigation,
   useCatalog,
   useActivity,
@@ -31,7 +34,7 @@ export function useBotsPage({
   onCountMemories,
   onCreate,
   onCreateForChat,
-  onStartCreated,
+  onStartExact,
   onUpdate,
   onStart,
   onRefresh,
@@ -44,11 +47,25 @@ export function useBotsPage({
   const activity = useActivity((value) => value);
   const sessions = useSessionCatalog((value) => value);
   const requestedDetail = useBotDetail((value) => value);
+  const settings = useSettingsNavigation(t);
+  const leaveSettings = settings.leave;
+  const handledDetail = useRef<number>();
   const workspaces = useWorkspaceCatalog((value) => value);
   const pageElement = useRef<HTMLElement>(null);
   const [compact, setCompact] = useState(() => typeof window !== 'undefined' && window.innerWidth < 760);
   const [pageState] = useState(() => providedNavigation ?? pageNavigation());
-  const [tab, updateTab] = useState<BotsSection | 'management'>(pageState.section);
+  const [tab, updateTab] = useState<BotsSection | 'management'>(() => {
+    // Restore a chosen destination. Never navigate away when a late catalog refresh completes.
+    if (!pageState.visited && !pageState.create && !requestedDetail && !pageState.getRequest?.() &&
+        pageState.section === 'bots' && activity.sessions?.some(row => snapshot.entries.some(entry =>
+          entry.status?.mainSessionId === row.sessionId && entry.bot.id === row.botId && entry.bot.createdAt === row.botCreatedAt)))
+      return 'recent';
+    return pageState.section;
+  });
+  useLayoutEffect(() => {
+    pageState.visited = true;
+    if (tab !== 'management') pageState.section = tab;
+  }, [pageState, tab]);
   const scrollElement = useRef<HTMLDivElement>(null);
   const currentTab = useRef(tab);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -70,11 +87,8 @@ export function useBotsPage({
   useLayoutEffect(() => {
     if (!groups || retriedInitialGroups.current || !snapshot.loaded || snapshot.error ||
         groupList.loaded || !groupList.error || groupList.groups.length || groups.catalog.isRefreshing?.() ||
-        groups.catalog.getSnapshot() !== groupList || requiresRestart(groupList.error)) return;
+        groups.catalog.getSnapshot() !== groupList || !canRecoverGroupRead(groupList.error)) return;
     const { code } = groupList.error;
-    if (code && code !== RESTART_REQUIRED_CODE && !hasOperationCode(groupList.error, 'unavailable') &&
-        !['gateway/service-unavailable', 'gateway/context-unavailable', 'gateway/invocation-unavailable',
-          'gateway/lookup-unavailable', 'gateway/method-unavailable'].includes(code)) return;
     retriedInitialGroups.current = true;
     // Keep the gateway's consecutive withdrawal count for the restart hint.
     if (code !== RESTART_REQUIRED_CODE) groups.catalog.reset({ groups: [] });
@@ -94,10 +108,21 @@ export function useBotsPage({
   const listId = useId();
   const locale = t('activity.locale');
   const entries = sortBotEntries(snapshot.entries, activity.bots, locale);
-  const selected = entries.find(({ bot }) => bot.id === (requestedDetail?.botId ?? selectedId) &&
-    (requestedDetail ? requestedDetail.botCreatedAt === undefined || bot.createdAt === requestedDetail.botCreatedAt
-      : selectedCreatedAt === undefined || bot.createdAt === selectedCreatedAt)) ??
-    (selectedId === undefined && requestedDetail === undefined ? entries[0] : undefined);
+  const [dialog, setDialog] = useState<Dialog | undefined>(() => {
+    if (pageState.create !== 'bot') return;
+    delete pageState.create;
+    return { kind: 'create' };
+  });
+  const [busy, setBusy] = useState(false);
+  // A directory deep link should render its exact target on the first frame.
+  // An open editor owns its selection until the user accepts the navigation.
+  const incoming = !showDetail && !dialog && !busy && tab !== 'management' && requestedDetail;
+  const selected = incoming
+    ? entries.find(({ bot }) => bot.id === incoming.botId &&
+      (incoming.botCreatedAt === undefined || bot.createdAt === incoming.botCreatedAt))
+    : entries.find(({ bot }) => bot.id === selectedId &&
+      (selectedCreatedAt === undefined || bot.createdAt === selectedCreatedAt)) ??
+      (selectedId === undefined ? entries[0] : undefined);
   const rows = selected
     ? botSessionRows(
         selected.bot.id,
@@ -109,17 +134,11 @@ export function useBotsPage({
       )
     : [];
   const ready = !snapshot.error && !snapshot.loading && selected?.status?.preset.state === 'ok';
-  const [memoryCount, setMemoryCount] = useState<{ count?: number; failed?: boolean; code?: string }>({});
+  const [memoryCount, setMemoryCount] = useState<{ count?: number; token?: string; failed?: boolean; code?: string }>({});
   const [countAttempt, setCountAttempt] = useState(0);
-  const [deleteSession, setDeleteSession] = useState(true);
-  const [deleteMemories, setDeleteMemories] = useState(true);
+  const [deleteSession, setDeleteSession] = useState(false);
+  const [deleteMemories, setDeleteMemories] = useState(false);
   const [deleteHome, setDeleteHome] = useState(false);
-  const [dialog, setDialog] = useState<Dialog | undefined>(() => {
-    if (pageState.create !== 'bot') return;
-    delete pageState.create;
-    return { kind: 'create' };
-  });
-  const [busy, setBusy] = useState(false);
   const busyRef = useRef(false);
   const navigation = useRef<AbortController>();
   const [navigating, setNavigating] = useState(false);
@@ -138,17 +157,21 @@ export function useBotsPage({
   const openedWithTarget = useRef(false);
   const returnFromDetail = () => { setShowDetail(false); };
   useLayoutEffect(() => {
-    if (showDetail) { if (scrollElement.current) scrollElement.current.scrollTop = 0; backElement.current?.focus({ preventScroll: true }); }
+    if (showDetail) {
+      if (scrollElement.current) scrollElement.current.scrollTop = 0;
+      if (!openedWithTarget.current) backElement.current?.focus({ preventScroll: true });
+    }
     else if (detailOrigin.current) {
       if (scrollElement.current) scrollElement.current.scrollTop = detailScroll.current;
       detailOrigin.current.focus({ preventScroll: true }); detailOrigin.current = undefined;
     }
   }, [showDetail]);
-  const showBot = (bot: { id: string; createdAt: number }) => {
+  const showBot = (bot: { id: string; createdAt: number }, section?: 'settings') => {
     detailOrigin.current = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
     detailScroll.current = scrollElement.current?.scrollTop ?? 0;
-    openedWithTarget.current = false;
-    setDetailDestination(undefined);
+    // The local shortcut mounts a fresh detail. Remote requests start at 1.
+    openedWithTarget.current = !!section;
+    setDetailDestination(section ? { botId: bot.id, botCreatedAt: bot.createdAt, section, requestId: 0 } : undefined);
     setSelectedId(bot.id); setSelectedCreatedAt(bot.createdAt); setShowDetail(true);
   };
   useEffect(() => {
@@ -220,11 +243,24 @@ export function useBotsPage({
     };
   }, []);
   useEffect(() => {
-    if (!requestedDetail || !snapshot.loaded || snapshot.loading || snapshot.error) return;
+    if (!requestedDetail || !snapshot.loaded || snapshot.loading || snapshot.error || handledDetail.current === requestedDetail.requestId) return;
+    handledDetail.current = requestedDetail.requestId;
     const found = snapshot.entries.find(({ bot }) => bot.id === requestedDetail.botId &&
       (requestedDetail.botCreatedAt === undefined || bot.createdAt === requestedDetail.botCreatedAt));
-    if (found) {
-      openedWithTarget.current = !!requestedDetail.target;
+    onDetailConsumed(requestedDetail.requestId);
+    if (!found || (!models && (requestedDetail.section === 'capabilities' || requestedDetail.section === 'skills')) ||
+      (!materialsWorkspace && requestedDetail.section === 'materials')) {
+      setToast({ text: t('errors.detailMissing'), error: true });
+      return;
+    }
+    leaveSettings(() => {
+      const latest = catalogRef.current;
+      if (handledDetail.current !== requestedDetail.requestId) return;
+      if (latest.error || !latest.entries.some(({ bot }) => bot.id === found.bot.id && bot.createdAt === found.bot.createdAt)) {
+        setToast({ text: t('errors.detailMissing'), error: true });
+        return;
+      }
+      openedWithTarget.current = !!(requestedDetail.target || requestedDetail.section);
       setTab('bots');
       setSelectedId(found.bot.id);
       setSelectedCreatedAt(found.bot.createdAt);
@@ -233,9 +269,8 @@ export function useBotsPage({
       cancelNavigation();
       setDialog(undefined);
       setToast(undefined);
-    } else setToast({ text: t('errors.detailMissing'), error: true });
-    onDetailConsumed(requestedDetail.requestId);
-  }, [requestedDetail, snapshot, onDetailConsumed, t, cancelNavigation, setTab]);
+    });
+  }, [requestedDetail, snapshot, onDetailConsumed, t, cancelNavigation, setTab, leaveSettings, models, materialsWorkspace]);
   const deleteId = dialog?.kind === 'delete' ? dialog.bot.id : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry explicitly refreshes the same Bot.
   useEffect(() => {
@@ -244,7 +279,7 @@ export function useBotsPage({
     if (deleteId)
       void onCountMemories(deleteId).then(
         (count) => {
-          if (current) setMemoryCount({ count });
+          if (current) setMemoryCount(typeof count === 'number' ? { count } : count);
         },
         (error: unknown) => {
           // Keep the failure's code: a confirmed withdrawal is explained once by the restart hint instead of a retry.
@@ -325,6 +360,12 @@ export function useBotsPage({
           const homeReview = review.success ? review.data : 'blocked';
           setDialog(current => current === dialog ? { ...dialog, sessionBlocked: false, homeReview } : current);
         } else {
+          if (dialog?.kind === 'delete' && deleteCode === 'bot/conflict' && deleteMemories) {
+            // Never carry an earlier consent forward to a refreshed removal scope.
+            setDeleteMemories(false);
+            setMemoryCount({});
+            setCountAttempt(attempt => attempt + 1);
+          }
           if (dialog?.kind === 'delete' && (dialog.homeReview || dialog.sessionBlocked))
             setDialog(current => current === dialog ? { kind: 'delete', bot: dialog.bot } : current);
           setToast({ text: `${t(errorKey)} ${detail(error)}`.trim(), error: true });
@@ -337,52 +378,74 @@ export function useBotsPage({
     }
   }
   const [createdId, setCreatedId] = useState<string>();
-  const acceptedCreation = useRef<string>();
-  const creationOperation = useRef<string>();
-  async function save(input: BotCreateInput | BotPatch) {
+  const [creationUnknown, setCreationUnknown] = useState(false);
+  const acceptedCreation = useRef<{ id: string; createdAt?: number }>();
+  const creationOperation = useRef<{ id: string; input: BotCreateInput; language: 'zh' | 'en'; chat: boolean }>();
+  async function save(input: BotCreateInput | BotPatch, chat = true) {
     if (dialog?.kind !== 'create') return perform(
       () => dialog?.kind === 'edit' ? onUpdate(dialog.bot.id, input as BotPatch) : Promise.resolve(),
       'errors.save', 'bots.saveSuccess',
     );
     if (busyRef.current) return;
     busyRef.current = true; setBusy(true); setToast(undefined);
-    const id = (input as BotCreateInput).id;
+    const create = input as BotCreateInput;
+    const id = create.id;
     try {
-      if (acceptedCreation.current !== id) {
+      if (!acceptedCreation.current) {
+        let created: { id: string; createdAt?: number } = { id };
         try {
           if (onCreateForChat) {
-            creationOperation.current ??= crypto.randomUUID();
-            await onCreateForChat(input as BotCreateInput, creationOperation.current, locale.startsWith('zh') ? 'zh' : 'en');
-          } else await onCreate(input as BotCreateInput);
+            // A lost response must replay the exact submitted payload, even if the UI language changed.
+            creationOperation.current ??= { id: crypto.randomUUID(), input: create,
+              language: locale.startsWith('zh') ? 'zh' : 'en', chat };
+            const operation = creationOperation.current;
+            const result = await onCreateForChat(operation.input, operation.id, operation.language);
+            if (result) {
+              if (result.id !== operation.input.id) throw new Error(t('errors.detailMissing'));
+              created = result;
+            }
+          } else await onCreate(create);
         }
         catch (error) {
           // An onboarding create response is recovered only by the Host's
           // stable operation, never by treating a matching name as ownership.
-          if (onCreateForChat) throw error;
+          if (onCreateForChat) {
+            const rejected = typeof error === 'object' && error !== null && 'code' in error &&
+              (error.code === 'bot/conflict' || error.code === 'bot/invalid' || error.code === 'bot/invalid-input');
+            if (rejected) creationOperation.current = undefined;
+            if (alive()) setCreationUnknown(!rejected);
+            throw error;
+          }
           // Reconcile an unknown response before offering another create attempt.
           await onRefresh();
           const latestSnapshot = getCatalogSnapshot?.() ?? catalogRef.current;
-          if (!latestSnapshot.entries.some(entry => entry.bot.id === id && matchesCreation(input as BotCreateInput, entry.bot))) throw error;
+          const match = latestSnapshot.entries.find(entry => entry.bot.id === id && matchesCreation(create, entry.bot));
+          if (!match) throw error;
+          created = { id, createdAt: match.bot.createdAt };
         }
-        acceptedCreation.current = id; setCreatedId(id);
+        acceptedCreation.current = created;
+        if (!alive()) return;
+        setCreationUnknown(false);
+        setCreatedId(created.id);
       }
-      if (onStartCreated && creationOperation.current) await onStartCreated(id, creationOperation.current, lifetime.current?.signal);
-      else await onStart(id, lifetime.current?.signal);
+      const owner = acceptedCreation.current;
+      if (!(creationOperation.current?.chat ?? chat)) {
+        setToast({ text: t('chat.createdOnly', { name: creationOperation.current?.input.name ?? create.name }), error: false });
+      } else if (owner.createdAt !== undefined && onStartExact) {
+        await onStartExact({ id: owner.id, createdAt: owner.createdAt }, lifetime.current?.signal);
+      } else await onStart(owner.id, lifetime.current?.signal);
       if (alive()) setDialog(undefined);
-    } catch (error) {
-      if (alive()) setToast({ text: `${acceptedCreation.current === id ? t('chat.savedOpenFailed' as Parameters<typeof t>[0]) : t('errors.save')} ${detail(error)}`.trim(), error: true });
-      throw error;
     } finally { busyRef.current = false; if (alive()) setBusy(false); }
   }
   function open(next: Dialog) {
     // Editing supersedes pending navigation, not the Host operation itself.
     cancelNavigation();
-    acceptedCreation.current = undefined; creationOperation.current = undefined; setCreatedId(undefined);
+    acceptedCreation.current = undefined; creationOperation.current = undefined; setCreatedId(undefined); setCreationUnknown(false);
     setDialog(next);
     setToast(undefined);
     if (next.kind === 'delete') {
-      setDeleteSession(true);
-      setDeleteMemories(true);
+      setDeleteSession(false);
+      setDeleteMemories(false);
       setDeleteHome(false);
     }
     if (next.kind === 'duplicate') {
@@ -407,6 +470,7 @@ export function useBotsPage({
     activity,
     sessions,
     requestedDetail,
+    settings,
     detailDestination,
     onDetailTargetReached,
     workspaces,
@@ -464,6 +528,7 @@ export function useBotsPage({
     perform,
     save,
     createdId,
+    creationUnknown,
     open,
     unavailable,
     restartError,

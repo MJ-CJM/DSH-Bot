@@ -199,7 +199,7 @@ describe('single-source Remote contract', () => {
     expectTypeOf<DshBotRemoteMethods['dismissUnsavedRole']>().toEqualTypeOf<(id: string, at: number) => Promise<RemoteResult<boolean>>>();
     expectTypeOf<keyof DshBotMemoryRemoteMethods>().toEqualTypeOf<'list' | 'search' | 'save' | 'update' | 'delete' | 'count'
       | 'consolidationStatus' | 'consolidate' | 'decideConsolidation' | 'autoShareStatus' | 'setAutoShare' | 'query' | 'changes' | 'restore' | 'createManaged' | 'revise' | 'confirm' | 'resolve' | 'previewContribution' | 'previewShared'
-      | 'quarantineCount' | 'previewForget' | 'chooseForget' | 'cleanupStatuses' | 'retryCleanup' | 'rootInstructions'>();
+      | 'removalScope' | 'quarantineCount' | 'previewForget' | 'chooseForget' | 'cleanupStatuses' | 'retryCleanup' | 'rootInstructions'>();
   });
   it('shares all strict descriptors between Host and Client exports', () => {
     expect(require.resolve('dsh-botgroup/host-contract')).toMatch(/lib\/typert\.host\.js$/);
@@ -208,7 +208,7 @@ describe('single-source Remote contract', () => {
     expect(() => require.resolve('dsh-botgroup/typert')).toThrow();
     expect(require.resolve('dsh-botgroup/remote')).toMatch(/lib\/typert\.remote-client\.js$/);
     expect(TYPERT.invocations).toBe(TYPERT_REMOTE.descriptors);
-    expect(TYPERT.invocations).toHaveLength(50);
+    expect(TYPERT.invocations).toHaveLength(51);
     expect(TYPERT.invocations.map((entry) => `${entry.namespace}/${entry.method}`))
       .toEqual(Object.keys(dshBotRemoteSpec.methods));
     for (const descriptor of TYPERT.invocations) {
@@ -451,6 +451,14 @@ describe('Groups portable recipe Remote contract', () => {
   const mappings = bots.map((bot, index) => ({ roleId: `role-${index}`, bot }));
   const saved = { id: 'team:test', savedAt: 1, recipe };
   const cases: Record<string, { args: Record<string, unknown>; valid: unknown; invalid: unknown }> = {
+    historyPage: { args: { group: key, query: { scope: 'messages', limit: 1, beforeSeq: 21, throughSeq: 30 } },
+      valid: { throughSeq: 30, view: { group, members: [], running: false, unavailableMemberIds: [], readRevision: 0,
+        unread: false, turns: [], deliveries: [], messages: [], hasEarlier: false } }, invalid: { throughSeq: -1 } },
+    previewSend: { args: { group: key, input: { operationId: 'send', text: 'test', expectedMembershipRevision: 1, round: false, memberIds: [], fileReceiptIds: [] } },
+      valid: { group: key, operationId: 'send', decision: { version: 1, id: 'a'.repeat(64) }, memberIds: ['member'], maxTurns: 2 },
+      invalid: { group: key, operationId: 'send', decision: { version: 2, id: 'a'.repeat(64) }, memberIds: [], maxTurns: 2 } },
+    operationReceipt: { args: { group: key, input: { operationId: 'send', text: 'test', expectedMembershipRevision: 1, round: false, memberIds: [], fileReceiptIds: [] } },
+      valid: { group: key, operationId: 'send', status: 'accepted', turnId: 'turn' }, invalid: { group: key, operationId: 'send', status: 'unknown', turnId: 'turn' } },
     editMembers: { args: { group: key, input: { operationId: 'edit-op', expectedRevision: 1, expectedMembershipRevision: 1, members: bots } }, valid: { operationId: 'edit-op', status: 'saved', group }, invalid: { operationId: 'edit-op', status: 'saved' } },
     getMemberEditResult: { args: { group: key, operationId: 'edit-op' }, valid: { operationId: 'edit-op', status: 'unknown' }, invalid: { operationId: 'edit-op', status: 'unknown', group } },
     teamApplyMembers: { args: { group: key, recipe, mappings, expectedRevision: 1, expectedMembershipRevision: 1, options: { operationId: 'edit-op' } }, valid: { operationId: 'edit-op', status: 'saved', group }, invalid: { operationId: 'edit-op', status: 'not-found', group } },
@@ -484,7 +492,7 @@ describe('Groups portable recipe Remote contract', () => {
   it('lists all Groups methods exactly and validates every portable recipe argument/result on both wire directions', () => {
     expect(GROUPS_REMOTE.descriptors.map(row => `${row.namespace}/${row.method}`)).toEqual(Object.keys(groupsSpec.methods));
     expect(GROUPS_REMOTE.descriptors.map(row => row.method).sort()).toEqual(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
-      'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
+      'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'operationReceipt', 'previewSend', 'historyPage', 'view',
       'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'revokeEngineAccess', 'setEngineAccess', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].sort());
     for (const [name, value] of Object.entries(cases)) {
       const method = GROUPS_REMOTE.methods[`dshBot.groups/${name}`];

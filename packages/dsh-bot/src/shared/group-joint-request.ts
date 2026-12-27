@@ -1,5 +1,5 @@
 import { GROUP_MEMBER_LIMIT } from './group-limits.js';
-import { GROUP_TEXT_MAX_BYTES } from './groups.js';
+import { GROUP_TEXT_MAX_BYTES, type GroupDelivery, type GroupTurn } from './groups.js';
 import { utf8Bytes } from './schema.js';
 
 const normalize = (s: string) => s.normalize('NFKC').toLocaleLowerCase('und');
@@ -7,6 +7,12 @@ const invitation = /^(?:请|麻烦|劳烦)?你?(?:能否|可以|能不能|可不
 const jointAction = /^(?:再|继续)?(?:一起|共同|协同|合作|联合)?(?:再|继续)?(?:做|进行|开展)?(?:一轮|新一轮|第二轮|下一轮|一次)?(?:联合|协作)?(?:调研|研究|分析|排查|复核|核查|核实|验证|评审|审查|讨论|测试|检查|调查|对比)(?:一下|下|一轮|一次)?(?:这个问题|这个方案|这件事|此事|该方案)?(?:吗|吧|么|可以吗|好吗)?$/u;
 const english = /^(?:(?:can|could|would) you )?(?:please )?(?:(?:team up|collaborate|work) with |(?:research|investigate|review|analyze|verify|test|do another round of research)(?: this| it)? with )/u;
 const englishTask = /^to (?:research|investigate|review|analyze|verify|test)(?: this| it)?(?: again)?$/u;
+
+/** A joint assignment is bound to the owner's input. A normal handoff uses a later Bot message. */
+export function isJointAssignment(turn: GroupTurn, delivery: GroupDelivery) {
+  return turn.mentionHandoff && delivery.automatic && delivery.id.startsWith('group-handoff:') &&
+    delivery.triggerMessageId === turn.inputMessageId;
+}
 
 // Match the entire user request. Never extract names from arbitrary task text,
 // prior messages, a quoted example or a model's suggestion to contact a peer.

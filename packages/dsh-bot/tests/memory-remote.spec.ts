@@ -352,7 +352,7 @@ describe('memory Remote methods over the T06 registry queue and actual JSON doma
     const cases: Record<string, unknown[]> = {
       autoShareStatus: [],
       list: ['alpha', {}], search: ['alpha', { query: 'absent' }],
-      save: ['alpha', { content: 'Codec result' }], count: ['alpha'], quarantineCount: [],
+      save: ['alpha', { content: 'Codec result' }], count: ['alpha'], removalScope: ['alpha'], quarantineCount: [],
       previewForget: ['alpha', { memoryId: target.id, mode: 'version' }], cleanupStatuses: [], rootInstructions: [],
     };
     const restoreId = await remote.createManaged({ botId: 'alpha', scope: 'private', kind: 'user_fact', content: 'Restore codec original',

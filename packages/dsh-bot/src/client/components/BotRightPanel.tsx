@@ -48,6 +48,7 @@ export interface BotRightPanelInjected {
   onStart(owner: BotKey): Promise<void>;
   /** Full settings remain on the Bots page. */
   onOpenSettings(owner: BotKey): void;
+  onOpenMaterials?(owner: BotKey): void;
   onOpenMemory?(owner: BotKey): void;
   onOpenWork(owner: BotKey, target?: BotDetailTarget): void;
   /** Save only the role description (persona.prefix) against the Bot version shown, then
@@ -108,7 +109,7 @@ type BotPanelContentProps = Omit<BotRightPanelProps, 'useTabInfo'> & {
   compact?: boolean;
   onOpenInSidebar?(section: BotPanelSection): void;
 };
-function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSidebar, useCatalog, pendingWork, proactiveWork, followUp, materialsWorkspace, onOpenSkills, workMaterials, messages, onOpenSession, onStart, onOpenSettings, onOpenMemory, onOpenWork, onSaveRole, onDismissUnsavedRole, t }: BotPanelContentProps) {
+function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSidebar, useCatalog, pendingWork, proactiveWork, followUp, materialsWorkspace, onOpenSkills, workMaterials, messages, onOpenSession, onStart, onOpenSettings, onOpenMaterials, onOpenMemory, onOpenWork, onSaveRole, onDismissUnsavedRole, t }: BotPanelContentProps) {
   useStyleSheet('bot-panel', css);
   const snapshot = useCatalog(value => value);
   const entry = panelEntry(snapshot.entries, sessionId, navigation.params);
@@ -214,7 +215,7 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
           {diagnostics && materialsWorkspace?.files && section === 'overview' && <WorkspaceDiagnostics entry={entry} actions={materialsWorkspace}
             onSkills={onOpenSkills && (() => onOpenSkills(owner))} t={t} />}
           <dl className={styles.facts}>
-            <dt>{t('manage.model')}</dt><dd>{bot.model ? `${bot.model.provider} / ${bot.model.model}` : t('capabilities.modelDefault')}</dd>
+            <dt>{t('manage.model')}</dt><dd>{bot.model ? `${bot.model.provider} / ${bot.model.model}` : t('profile.inheritModel')}</dd>
             <dt>{t('memory.title')}</dt><dd>{t(bot.memory.enabled ? 'detail.memoryEnabled' : 'memory.disabled')}</dd>
           </dl>
         </details>
@@ -236,7 +237,7 @@ function BotPanelContent({ sessionId, navigation, visible, compact, onOpenInSide
       {!pendingWork && <BotTaskSummary snapshot={work} hasSource={!!proactiveWork} groups={tasks} onOpen={target => onOpenWork(owner, target)} t={t} />}
     </RetainedPanel>
     {workMaterials && visible && section === 'materials' && <RetainedPanel active id={`${uid}-materials-panel`} labelledBy={`${uid}-materials`}>
-      {materialsWorkspace?.files && !current ? <Button variant="ghost" onClick={() => onOpenSettings(owner)}>{t('files.personal')}</Button>
+      {materialsWorkspace?.files && !current ? <Button variant="ghost" disabled={!onOpenMaterials} onClick={() => onOpenMaterials?.(owner)}>{t('files.personal')}</Button>
         : materialsWorkspace ? <BotMaterialsWorkspace key={JSON.stringify([owner, status?.mainSessionId])} entry={entry}
         actions={materialsWorkspace} onSettings={() => onOpenSettings(owner)} onMemory={onOpenMemory && (() => onOpenMemory(owner))}
         onSkills={onOpenSkills && (() => onOpenSkills(owner))} t={t} /> : status?.mainSessionId && <WorkMaterials key={JSON.stringify([owner, status.mainSessionId])} scope={{ bot: owner }}

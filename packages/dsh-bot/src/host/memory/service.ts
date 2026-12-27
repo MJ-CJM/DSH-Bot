@@ -167,7 +167,12 @@ export class BotMemoryService {
     return this.run(() => this.store.update(this.botId, key, fields), signal);
   }
 
-  /** Count every memory in one registry queue slot, without returning its content. */
+  /** Owner review only. The legacy inventory remains limited to readable items. */
+  async removalScope(signal?: AbortSignal): Promise<{ count: number; token?: string }> {
+    return this.run(() => this.store.removalScope?.(this.botId) ?? { count: this.store.countByBot(this.botId) }, signal);
+  }
+
+  /** Count readable inventory without returning its content. */
   async count(signal?: AbortSignal): Promise<number> {
     return this.run(() => this.store.countByBot(this.botId), signal);
   }

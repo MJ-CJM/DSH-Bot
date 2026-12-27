@@ -74,8 +74,8 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     nextFireAt = undefined;
   };
   const arm = (waitMs: number) => {
-    clear();
     if (!polling()) {
+      clear();
       streamAllowed = false;
       void stream.stop();
       return;
@@ -85,7 +85,12 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
       stream.start();
     }
     const clamped = Math.max(0, foreground() ? waitMs : Math.max(waitMs, maximum));
-    nextFireAt = Date.now() + clamped;
+    // Compare the actual deadline after applying the unfocused interval. Reads
+    // and subscriptions in a busy view must never postpone another view's poll.
+    const target = Date.now() + clamped;
+    if (nextFireAt !== undefined && nextFireAt <= target) return;
+    clear();
+    nextFireAt = target;
     // Retry a disconnected stream only at a polling boundary, never in an
     // immediate opening -> refetch -> failed-stream -> opening loop.
     timer = setTimeout(() => {
@@ -124,40 +129,21 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
   };
   const interact = () => {
     delay = base;
-    if (!polling()) {
-      clear();
-      streamAllowed = false;
-      void stream.stop();
-      return;
-    }
-    if (refreshing) {
+    if (refreshing && polling()) {
       interactedDuringRefresh = true;
       return;
     }
-    // Never postpone an imminent poll while the user is actively typing/clicking;
-    // only pull a backed-off timer forward or arm when no timer is scheduled.
-    const target = Date.now() + base;
-    if (timer === undefined || nextFireAt === undefined || nextFireAt > target) {
-      arm(base);
-    }
+    arm(base);
   };
   const wake = () => {
-    if (foreground()) {
-      interact();
-      void refresh('supersede');
-    } else if (visible()) {
-      revision++;
-      refreshing = false;
-      interactedDuringRefresh = false;
-      schedule();
-    } else {
-      revision++;
-      refreshing = false;
-      interactedDuringRefresh = false;
-      clear();
-      streamAllowed = false;
-      void stream.stop();
+    if (!visible()) {
+      reset();
+      return;
     }
+    // A visible window can still lack focus. Replace reads started before it
+    // was hidden, then let arm() choose the cadence for the restored window.
+    interact();
+    void refresh('supersede');
   };
   const onVisibility = () => {
     focused = page?.hasFocus?.() ?? focused;
@@ -168,8 +154,10 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     wake();
   };
   const onBlur = () => {
+    if (!focused) return;
     focused = false;
-    wake();
+    clear();
+    reset();
   };
   const start = () => {
     focused = page?.hasFocus?.() ?? true;
@@ -217,6 +205,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     setPollIntervalMs(value) {
       validatePollInterval(value);
       base = value;
+      clear();
       reset();
     },
   };

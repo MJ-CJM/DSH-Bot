@@ -8,6 +8,7 @@ import styles from '../styles/task-history.module.css';
 
 type Props = PropsLocale<'dsh-bot'> & {
   view:GroupView; actions:GroupActions; root:string; name?:(member:string)=>string|undefined;
+  earlier?: { loading: boolean; failed?: boolean; load(): void };
   title:(turn:string)=>string; back:()=>void; close:()=>void; jump:(id:string)=>void;
 };
 type T = Props['t'];
@@ -29,7 +30,7 @@ export function taskState(turns:GroupTurn[], deliveries:GroupDelivery[],t:T) {
   }
   return t(`groups.${last.state}`);
 }
-export function TaskRecord({view,actions,root,t,name,back,close,jump,title}:Props) {
+export function TaskRecord({view,actions,root,t,name,back,close,jump,title,earlier}:Props) {
   const {group,taskIndex:book}=view;
   const key=useMemo(()=>({groupId:group.id,groupCreatedAt:group.createdAt}),[group.id,group.createdAt]);
   const rows=book?.rows.filter(r=>r.root===root) ?? [];
@@ -152,6 +153,9 @@ export function TaskRecord({view,actions,root,t,name,back,close,jump,title}:Prop
               {book.rows.filter(x=>x.turnId===x.root&&x.root!==root&&x.kind==='new').map(x=>
                 <option key={x.root} value={`target:${x.root}`}>#{x.number} {title(x.root).slice(0,45)}</option>)}
             </select>
+            {earlier && <button type="button" disabled={earlier.loading || busy} onClick={earlier.load}>
+              {t(earlier.loading ? 'groups.loading' : earlier.failed ? 'groups.tasks.retry' : 'groups.tasks.earlier')}
+            </button>}
             <button type="button" disabled={!choice||busy} onClick={()=>void change(entry)}>{t('groups.tasks.apply')}</button>
           </div>}
           {turn.followups?.map(f=><div key={f.messageId}>{t('groups.tasks.supplement')} · {published.get(f.messageId)?.text ?? missing}</div>)}

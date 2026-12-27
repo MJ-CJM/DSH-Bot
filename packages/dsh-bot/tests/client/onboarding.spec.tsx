@@ -33,7 +33,9 @@ const catalog = { loaded: true, loading: false, pollIntervalMs: 5000, entries: [
 const emptyActivity = { loaded: true, loading: false, pollIntervalMs: 5000, sessions: [], bots: [] };
 function props(language: 'en' | 'zh' = 'en', selectedBot = record): SessionBotBadgeProps {
   return { sessionId, useCatalog: (selector: Parameters<SessionBotBadgeProps['useCatalog']>[0]) => selector({ ...catalog, entries: [{ ...defaultCatalogEntry, bot: selectedBot }] }), useActivity: (selector: Parameters<SessionBotBadgeProps['useActivity']>[0]) => selector(emptyActivity),
-    t: (key: keyof typeof en.ui) => (language === 'en' ? en.ui : zh.ui)[key], onMarkRead: vi.fn(), onOpenBot: vi.fn() } as unknown as SessionBotBadgeProps;
+    t: (key: keyof typeof en.ui, params?: Record<string, unknown>) => (language === 'en' ? en.ui : zh.ui)[key]
+      .replace(/\{(\w+)\}/g, (token, name) => String(params?.[name] ?? token)),
+    onMarkRead: vi.fn(), onOpenBot: vi.fn() } as unknown as SessionBotBadgeProps;
 }
 it('explains an exhausted greeting budget without inviting a duplicate model call', async () => {
   const { root, container } = await surface();
@@ -87,7 +89,7 @@ it.each(['quota-exhausted', 'auth-failed', 'rate-limited'] as const)(
     expect(container.querySelector('button')?.textContent).toBe(zh.ui['onboarding.retry']);
   },
 );
-it('uses the manual-create command and starts only after successful native navigation; model failure preserves navigation', async () => {
+it('keeps the direct greeting request compatible after successful native navigation', async () => {
   const app = await mountClient(); disposers.push(app.dispose);
   const page = app.main.inject?.() as unknown as BotsPageInjected;
   await act(async () => { await page.onCreateForChat?.({ id: 'new-bot', name: 'Migration helper' }, operationId, 'zh'); });
@@ -150,13 +152,33 @@ it.each(['en', 'zh'] as const)('introduces each built-in role and gives one exam
   const ui = (language === 'zh' ? zh : en).ui;
   for (const role of ['chief', 'sidekick', 'tally'] as const) {
     await act(async () => root.render(<FirstChatHint {...props(language, { ...record, builtinRole: role })} />));
-    const note = container.querySelector('[role="note"]')?.textContent;
-    expect(note).toBe(ui[`builtin.${role}.firstChat`]);
-    expect(note?.split('\n')).toHaveLength(2);
+    const note = container.querySelector('[role="note"]');
+    const example = ui[`builtin.${role}.example`];
+    expect(note?.textContent).toContain(ui[`builtin.${role}.firstChat`]);
+    expect(note?.textContent?.split(example)).toHaveLength(2);
+    const draft = vi.fn(() => true);
+    await act(async () => root.render(<FirstChatHint {...props(language, { ...record, builtinRole: role })} onDraftExample={draft} />));
+    const action = button(container, ui['chat.draftExample']);
+    expect(document.getElementById(action.getAttribute('aria-describedby') ?? '')?.textContent).toBe(example);
+    await click(action);
+    expect(draft).toHaveBeenCalledExactlyOnceWith(sessionId, { id: record.id, createdAt: record.createdAt }, example);
   }
   await act(async () => root.render(<FirstChatHint {...props(language, { ...record, name: 'Tally' })} />));
   expect(container.querySelector('[role="note"]')?.textContent).toBe(ui['chat.firstMessage']);
 });
+it('shows a template example just once, including when the native composer already has a draft', async () => {
+  const { root, container } = await surface();
+  const example = 'Keep my draft';
+  const draft = vi.fn(() => false);
+  const data = { ...record, builtinRole: 'chief' as const, starterPrompt: example };
+  await act(async () => root.render(<FirstChatHint {...props('en', data)} onDraftExample={draft} />));
+  await click(button(container, en.ui['chat.draftExample']));
+  expect(container.textContent?.split(example)).toHaveLength(2);
+  expect(container.textContent).not.toContain(en.ui['builtin.chief.example']);
+  expect(container.querySelector('[role="status"]')?.textContent).toBe(en.ui['chat.exampleBlocked']);
+  expect(draft).toHaveBeenCalledExactlyOnceWith(sessionId, { id: record.id, createdAt: record.createdAt }, example);
+});
+
 it('never exposes a blind retry for uncertain delivery and releases pending status polling on unmount', async () => {
   vi.useFakeTimers();
   const { root, container } = await surface();
@@ -208,11 +230,49 @@ it('reuses a stable operation after a lost committed-create response and never c
   await submit(app.container);
   expect(app.remote.data.records).toHaveLength(1);
   expect(app.openSession).not.toHaveBeenCalled();
+  expect(field(app.container, en.ui['editor.name']).matches(':disabled')).toBe(true);
+  expect(button(app.container, en.ui['chat.checkCreation'])).toBeDefined();
   await submit(app.container);
   expect(app.remote.methods.createForChat).toHaveBeenCalledTimes(2);
   expect(app.remote.methods.createForChat.mock.calls[0]).toEqual(app.remote.methods.createForChat.mock.calls[1]);
   expect(app.remote.data.records).toHaveLength(1);
   expect(app.openSession).toHaveBeenCalledOnce();
+  expect(app.remote.methods.startOnboarding).not.toHaveBeenCalled();
+});
+it('retains the committed owner across open failures and refuses to open a replacement with the same ID', async () => {
+  const app = await mountClient(); disposers.push(app.dispose);
+  app.remote.methods.openConversationExact.mockRejectedValueOnce(new Error('failed to open'));
+  await click(button(app.container, en.ui['bots.create']));
+  await fill(field(app.container, en.ui['editor.name']), 'Review');
+  await submit(app.container);
+  const saved = app.remote.data.records[0];
+  if (!saved) throw new Error('Missing created Bot');
+  app.remote.data.records = [{ ...saved, createdAt: 2, updatedAt: 2 }];
+  await submit(app.container);
+  expect(app.remote.methods.createForChat).toHaveBeenCalledOnce();
+  expect(app.remote.methods.openConversationExact).toHaveBeenLastCalledWith({ botId: saved.id, botCreatedAt: saved.createdAt });
+  expect(app.openSession).not.toHaveBeenCalled();
+  expect(app.remote.methods.startOnboarding).not.toHaveBeenCalled();
+  expect(app.container.textContent).toContain(en.ui['chat.savedOpenFailed']);
+});
+it.each(['en', 'zh'] as const)('offers a free example draft and waits for an explicit greeting action (%s)', async language => {
+  vi.useFakeTimers();
+  const { root, container } = await surface();
+  const ui = language === 'zh' ? zh.ui : en.ui;
+  let status: OnboardingStatus = { botId: record.id, operationId, sessionId, state: 'pending', reason: 'not-dispatched', retryable: true };
+  const read = vi.fn(async () => status);
+  const generate = vi.fn(async () => { status = { ...status, state: 'submitted', retryable: false }; return status; });
+  const draft = vi.fn(() => false);
+  await act(async () => root.render(<FirstChatHint {...props(language)} onOnboardingStatus={read} onRetryOnboarding={generate} onDraftExample={draft} />));
+  expect(container.textContent).toContain(ui['chat.firstMessage']);
+  expect(vi.getTimerCount()).toBe(0);
+  await click(button(container, ui['chat.draftExample']));
+  expect(draft).toHaveBeenCalledExactlyOnceWith(sessionId, { id: record.id, createdAt: record.createdAt }, ui['chat.firstExample']);
+  expect(container.textContent).toContain(ui['chat.exampleBlocked']);
+  expect(generate).not.toHaveBeenCalled();
+  await click(button(container, ui['onboarding.generate']));
+  expect(generate).toHaveBeenCalledExactlyOnceWith({ botId: record.id, operationId, sessionId });
+  expect(container.querySelector('button')).toBeNull();
 });
 it('does not attribute unversioned or old-generation historical activity to a recreated Bot', async () => {
   const { root, container } = await surface();

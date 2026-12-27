@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import { required } from '../fixtures/required.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import { createGroupActions } from '../../src/client/groups-state.js';
 import { GroupsPanel } from '../../src/client/components/GroupsPanel.js';
@@ -53,7 +54,8 @@ async function mountCreate(props: Partial<Parameters<typeof GroupsPanel>[0]>) {
   ctx.provide('remote.dshBot.groups', { create, open: async () => ({ ok: true, value: { sessionId: saved.rootSessionId, workspaceId: 'workspace' } }),
     list: async () => ({ ok: true, value: [summary()] }), view: async () => ({ ok: true, value: view() }) } as unknown as GroupMethods);
   ctx.provide('uiWorkspace', { openSession: vi.fn() } as never);
-  const actions = createGroupActions(ctx, {}), t = ((key: keyof typeof en.ui) => en.ui[key]) as PropsLocale<'dsh-bot'>['t'];
+  const actions = createGroupActions(ctx, {}), t = ((key: keyof typeof en.ui, params?: Record<string, unknown>) =>
+    en.ui[key].replace(/\{(\w+)\}/g, (_, name) => String(params?.[name] ?? name))) as PropsLocale<'dsh-bot'>['t'];
   await act(async () => root.render(<GroupsPanel initialCreate actions={actions} bots={bots} onOpenSession={async () => {}} t={t} {...props} />));
   const form = element.querySelector('form'); if (!form) throw new Error('Missing group form');
   const save = async () => {
@@ -64,6 +66,27 @@ async function mountCreate(props: Partial<Parameters<typeof GroupsPanel>[0]>) {
   };
   return { form, save, close: async () => { await act(async () => root.unmount()); await ctx.fiber.dispose(); element.remove(); } };
 }
+
+it('validates names by code point and keeps exactly 64 non-BMP characters', async () => {
+  const f = await mountCreate({});
+  try {
+    const name = required(f.form.querySelector<HTMLInputElement>('input[placeholder]'));
+    for (const check of f.form.querySelectorAll<HTMLInputElement>('fieldset:first-of-type input[type="checkbox"]')) await click(check);
+    await fill(name, '🧪'.repeat(65));
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(f.form.textContent).toContain(en.ui['groups.nameLimit'].replace('{max}', '64'));
+    expect(button(f.form, en.ui['groups.createSubmit']).disabled).toBe(true);
+    await fill(name, '🧪'.repeat(64));
+    expect(name.getAttribute('aria-invalid')).toBe('false');
+    expect((await f.save())?.name).toBe('🧪'.repeat(64));
+  } finally { await f.close(); }
+});
+
+it('does not split emoji in a generated group name', async () => {
+  const f = await mountCreate({ bots: bots.map(b => ({ ...b, name: '🎯'.repeat(64) })) });
+  try { expect((await f.save())?.name).toBe('🎯'.repeat(64)); }
+  finally { await f.close(); }
+});
 
 it('chooses the group workspace from native Workspaces or the Host picker; the default omits cwd', async () => {
   const pick = vi.fn<() => Promise<string | null>>().mockResolvedValueOnce(null).mockResolvedValueOnce('/picked/project');
