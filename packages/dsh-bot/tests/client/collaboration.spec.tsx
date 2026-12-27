@@ -27,6 +27,16 @@ describe('U04/U05 public slot UI', () => {
       expect(app.container.textContent).toContain(t['im.nextStep']);
       expect([...app.container.querySelectorAll('button')].some(b => b.textContent === t['im.bind'] || b.textContent === t['im.send'])).toBe(false);
       expect(app.container.textContent).toContain(t['im.gateHint']);
+      expect(app.container.querySelector('[data-management-scope="global"]')?.textContent).toContain(t['settings.globalScope']);
+      expect(app.container.querySelector(`select[aria-label="${t['integrations.bot']}"]`)).toBeNull();
+      app.remote.im.status.mockResolvedValue({
+        ok: true, value: { pin: IM_PIN, installed: false, contractDetected: false,
+          inboundSupported: false, outboundSupported: false, reason: 'plugin-missing' },
+      });
+      await act(async () => { window.dispatchEvent(new Event('focus')); });
+      await vi.waitFor(() => expect(app.container.querySelector('[data-management-scope="global"]')).toBeNull());
+      expect(app.container.textContent).not.toContain(t['im.gateHint']);
+      expect(field(app.container, t['integrations.bot']).value).toBe('alpha');
     } finally { await app.dispose(); }
   });
   it.each(['en','zh'] as const)('%s links the main, shows native state and keeps draft/DOM on polls and CAS conflict', async language => {

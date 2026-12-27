@@ -65,7 +65,7 @@ export interface BotsPageInjected extends ChatLauncherActions {
   };
   onOpenSession(id: string, signal?: AbortSignal): Promise<void>;
   onDetailConsumed(requestId: number): void;
-  onCountMemories(id: string): Promise<number>;
+  onCountMemories(id: string): Promise<number | { count: number; token?: string }>;
   createMemoryPanel(id: string): Omit<MemoryPanelProps, 'bot' | 't'> & { dispose(): void };
   onRefresh(): Promise<void>;
   getCatalogSnapshot?: BotCatalog['getSnapshot'];
@@ -73,7 +73,7 @@ export interface BotsPageInjected extends ChatLauncherActions {
   onPollInterval(value: number): void;
   onInstallBuiltin?(input: import('../../shared/schema.js').InstallBuiltin): Promise<void>;
   onCreate(input: BotCreateInput): Promise<void>;
-  onCreateForChat?(input: BotCreateInput, operationId: string, language: 'en' | 'zh'): Promise<void>;
+  onCreateForChat?(input: BotCreateInput, operationId: string, language: 'en' | 'zh'): Promise<Pick<BotRecord, 'id' | 'createdAt'>>;
   onStartCreated?(id: string, operationId: string, signal?: AbortSignal): Promise<void>;
   onEditPersona?(bot: BotRecord): Promise<void>;
   onUpdate(id: string, input: BotPatch): Promise<void>;

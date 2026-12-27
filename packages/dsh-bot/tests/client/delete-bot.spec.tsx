@@ -1,3 +1,4 @@
+import { conversationKey, recentPreferences } from '../../src/client/pages/recent-conversations.js';
 import { refreshBots } from './bot-ui-helpers.js';
 // @vitest-environment jsdom
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
@@ -9,7 +10,7 @@ import zh from '../../locale/zh.json';
 import { bot, button, click, field, mountClient } from './helpers.js';
 const mounted: Awaited<ReturnType<typeof mountClient>>[] = [];
 async function mount(...args: Parameters<typeof mountClient>) { const app = await mountClient(...args); mounted.push(app); return app; }
-afterEach(async () => { for (const app of mounted.splice(0)) await app.dispose(); });
+afterEach(async () => { for (const app of mounted.splice(0)) await app.dispose(); recentPreferences.clear(); });
 function summary(running: boolean): SessionSummary {
   return { id: 'active-main' as SessionSummary['id'], title: 'Alpha Bot', displayTitle: 'Alpha Bot', updatedAt: 1, running, blank: false,
     retainedBy: {}, projectionValues: { agentPreset: 'host-selected/alpha-bot' } };
@@ -42,14 +43,20 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
   ] as const)('%s opens deletion from More, preserves by cancel, deletes selected and retains the next Bot (%s)', async (section, language) => {
     const t = language === 'en' ? en.ui : zh.ui;
     const app = await mount([{ ...bot(), createdAt: 13, updatedAt: 29 }, bot({ id: 'beta-bot', name: 'Beta Bot' })], language);
-    if (section === 'recent') await click(button(app.container, t['chat.recent']));
+    if (section === 'recent') {
+      recentPreferences.set(conversationKey('bot', 'alpha-bot', 13), { openedAt: 29 });
+      recentPreferences.set(conversationKey('bot', 'beta-bot', 1), { openedAt: 30 });
+      await click(button(app.container, t['chat.recent']));
+    }
     const detail = app.container.querySelector(`[data-bots-list="${section}"] [data-directory-id="alpha-bot"]`) as HTMLElement;
     await click(button(detail, `${t['card.more']} Alpha Bot`));
     await click(button(detail, t['actions.delete']));
     let dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     expect(dialog.textContent).toContain(t['delete.workspaceRetained']);
     expect(dialog.textContent).toContain(t['manage.deleteImpact']);
-    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(true);
+    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(false);
+    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(false);
+    await click(field(dialog, t['delete.session']));
     expect(dialog.textContent).toContain(t['delete.sessionWarning']);
     expect(dialog.textContent).not.toContain(t['delete.history']);
     expect(app.remote.methods.delete).not.toHaveBeenCalled();
@@ -59,7 +66,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     expect(app.remote.methods.delete).not.toHaveBeenCalled();
     expect(app.openSession).not.toHaveBeenCalled();
     await click(button(detail, `${t['card.more']} Alpha Bot`)); await click(button(detail, t['actions.delete'])); dialog = app.container.querySelector('dialog') as HTMLDialogElement;
-    await click(field(dialog, t['delete.memories'])); await click(field(dialog, t['delete.home']));
+    await click(field(dialog, t['delete.session'])); await click(field(dialog, t['delete.home']));
     await click(button(dialog, t['actions.delete']));
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', { deleteSession: true, deleteMemories: false, deleteHome: true, expectedCreatedAt: 13, expectedUpdatedAt: 29 });
     expect((app.ctx.sessions as unknown as ISessions).refresh).toHaveBeenCalledTimes(1);
@@ -91,7 +98,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(field(dialog, t['delete.home']));
     expect(dialog.textContent).toContain(t['delete.homeWarning']);
     expect(dialog.textContent).not.toContain(t['delete.keepHome']);
-    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(true);
+    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(false);
     await click(button(dialog, t['actions.cancel']));
     expect(app.remote.methods.delete).not.toHaveBeenCalled();
   });
@@ -102,7 +109,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(app.container, `${t['card.more']} Alpha Bot`));
     await click(button(app.container, t['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
-    await click(field(dialog, t['delete.memories']));
+    await click(field(dialog, t['delete.session']));
     await click(field(dialog, t['delete.home']));
     app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error: new RemoteError('bot/session-removal-blocked', 'Raw refusal', {}) });
     await click(button(dialog, t['actions.delete']));
@@ -131,6 +138,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(app.container, `${t['card.more']} Alpha Bot`));
     await click(button(app.container, t['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
+    await click(field(dialog, t['delete.session']));
     app.remote.methods.delete.mockImplementationOnce(async id => {
       app.remote.data.records = app.remote.data.records.filter(record => record.id !== id);
       return { ok: false, error: new RemoteError('bot/session-cleanup-failed', 'Raw cleanup failure', {}) };
@@ -145,7 +153,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     expect(app.container.textContent).not.toContain(t['delete.success']);
     expect(app.container.textContent).not.toContain(t['errors.delete']);
   });
-  it('retains confirmation and chosen options on a Host conflict, displays the failure inside the dialog, and retries', async () => {
+  it('refreshes the scope on conflict and requires a new choice before deleting any memories', async () => {
     const app = await mount([bot()]); await click(button(app.container, `${en.ui['card.more']} Alpha Bot`)); await click(button(app.container, en.ui['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     await click(field(dialog, en.ui['delete.memories']));
@@ -153,7 +161,9 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(dialog, en.ui['actions.delete']));
     expect(dialog.isConnected).toBe(true); expect(dialog.querySelector('[role=alert]')?.textContent).toContain('Synthetic conflict');
     expect((field(dialog, en.ui['delete.memories']) as HTMLInputElement).checked).toBe(false);
+    expect(app.remote.methods.memory.removalScope).toHaveBeenCalledTimes(2);
     await click(button(dialog, en.ui['actions.delete']));
+    expect(app.remote.methods.delete.mock.calls[1]?.[1]?.deleteMemories).toBe(false);
     expect(app.remote.methods.delete).toHaveBeenCalledTimes(2); expect(app.container.querySelector('dialog')).toBeNull();
   });
   it.each([
@@ -167,11 +177,12 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(button(app.container, `${t['card.more']} Alpha Bot`));
     await click(button(app.container, t['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
-    if (!deleteMemories) await click(field(dialog, t['delete.memories']));
+    if (deleteMemories) await click(field(dialog, t['delete.memories']));
+    await click(field(dialog, t['delete.session']));
     await click(field(dialog, t['delete.home']));
     app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error });
     await click(button(dialog, t['actions.delete']));
-    const expected = { deleteSession: true, deleteMemories, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
+    const expected = { deleteSession: true, deleteMemories, ...(deleteMemories && { reviewedMemories: 'b'.repeat(64) }), expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith(record.id, { ...expected, deleteHome: true });
     expect(dialog.querySelector('[role=alert]')?.textContent).toBe(t['delete.homeRemovalBlocked']);
     expect(dialog.textContent).not.toContain(t['delete.confirmHomeAndDelete']);
@@ -190,7 +201,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     const details = { path: '/fixture/dsh-bot/bots/alpha-bot/home', token: 'a'.repeat(64) };
     app.remote.methods.delete.mockResolvedValueOnce({ ok: false, error: new RemoteError('bot/home-removal-review', 'Device changed', details) });
-    await click(field(dialog, t['delete.memories']));
+    await click(field(dialog, t['delete.session']));
     await click(field(dialog, t['delete.home']));
     await click(button(dialog, t['actions.delete']));
     const expected = { deleteSession: true, deleteMemories: false, expectedCreatedAt: record.createdAt, expectedUpdatedAt: record.updatedAt };
@@ -225,7 +236,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     await click(field(dialog, t['delete.home']));
     expect(dialog.textContent).not.toContain(t['delete.confirmHomeAndDelete']);
     await click(button(dialog, t['actions.delete']));
-    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(beta.id, { deleteSession: true, deleteHome: true, deleteMemories: true,
+    expect(app.remote.methods.delete).toHaveBeenLastCalledWith(beta.id, { deleteSession: false, deleteHome: true, deleteMemories: false,
       expectedCreatedAt: beta.createdAt, expectedUpdatedAt: beta.updatedAt });
   });
   it.each([
@@ -236,6 +247,7 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     const app = await mount([bot()], locale); await click(button(app.container, `${t['card.more']} Alpha Bot`)); await click(button(app.container, t['actions.delete']));
     const dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     await click(field(dialog, t['delete.home']));
+    await click(field(dialog, t['delete.session']));
     app.remote.methods.delete.mockImplementationOnce(async id => {
       app.remote.data.records = app.remote.data.records.filter(record => record.id !== id);
       return { ok: false, error: new RemoteError('bot/home-cleanup-failed', 'Synthetic owned-home failure',
@@ -267,14 +279,14 @@ describe('discoverable Bot deletion with the existing confirmation and Host meth
     const running = summary(true);
     const app = await mount([bot()], 'en', remote => { remote.data.sessionRows = [running]; }, {}, undefined, false, { ids: [running.id], byId: { [running.id]: running } });
     await click(button(app.container, `${en.ui['card.more']} Alpha Bot`)); await click(button(app.container, en.ui['actions.delete'])); let dialog = app.container.querySelector('dialog') as HTMLDialogElement;
-    await click(field(dialog, en.ui['delete.session']));
+    await click(field(dialog, en.ui['delete.memories']));
     expect(button(dialog, en.ui['actions.delete']).disabled).toBe(true); expect(dialog.textContent).toContain(en.ui['delete.running']);
     await app.setSessions({ ids: [running.id], byId: { [running.id]: summary(false) } });
     dialog = app.container.querySelector('dialog') as HTMLDialogElement;
     expect(button(dialog, en.ui['actions.delete']).disabled).toBe(false);
     await click(button(dialog, en.ui['actions.delete']));
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', {
-      deleteSession: false, deleteHome: false, deleteMemories: true, expectedCreatedAt: 1, expectedUpdatedAt: 1,
+      deleteSession: false, deleteHome: false, deleteMemories: true, reviewedMemories: 'b'.repeat(64), expectedCreatedAt: 1, expectedUpdatedAt: 1,
     });
     expect(app.openSession).not.toHaveBeenCalled();
   });

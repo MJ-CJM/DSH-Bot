@@ -86,11 +86,13 @@ it('detects changed files and invalidates downstream versions without changing s
   } finally {await rm(dir,{recursive:true,force:true});}
 });
 it('limits a member to own work and immediate dependencies',()=>{
-  const p={latest:latestSteps([node('layout'),node('logic'),node('build',['layout']),node('test',['build'])])} as Parameters<typeof scopedProgress>[0];
+  const p={latest:latestSteps([{...node('layout'),file:'layout.txt'},node('logic'),node('build',['layout']),node('test',['build'])])} as Parameters<typeof scopedProgress>[0];
   expect(scopedProgress(p,'build',false).map(x=>x.key)).toEqual(['layout','build']);
   expect(scopedProgress(p,'test',false).map(x=>x.key)).toEqual(['build','test']);
   expect(scopedProgress(p,'none',false)).toEqual([]);
   expect(scopedProgress(p,'lead',true)).toHaveLength(4);
+  expect(scopedProgress(p,'lead',true)[0]?.file).toBe('layout.txt');
+  expect(scopedProgress(p,'build',false)[0]).not.toHaveProperty('file');
 });
 
 it('never accepts an unbound, self-authored, stale, or unapproved review',async()=>{
@@ -118,4 +120,13 @@ it('never accepts an unbound, self-authored, stale, or unapproved review',async(
   expect(denied.state).toBe('blocked');
   projectVerification(s,worker,review,t,true);
   expect(s.state).toBe('submitted');
+});
+
+it('rejects an unreachable repair and permits a replacement with its retest',()=>{
+  const old = {...node('build'),state:'submitted' as const};
+  const failed = {...node('test',['build']),state:'blocked' as const,reason:'member-reported-blocker'};
+  const history = [old,failed];
+  expect(()=>validateSteps(history,[input('logic',['test'])],roster)).toThrow('blocked step');
+  expect(()=>validateSteps(history,[{...input('build'),replaces:1,text:'Fix edge case'},
+    {...input('test',['build']),replaces:1,text:'Rerun unchanged suite'}],roster)).not.toThrow();
 });

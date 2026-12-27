@@ -6,7 +6,8 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { BotConversationWorkspace, type BotWorkspaceInjected, type BotWorkspaceProps } from '../../src/client/components/BotConversationWorkspace.js';
 import { ConversationDirectoryPicker } from '../../src/client/components/ConversationDirectoryPicker.js';
-import { bot, mountClient } from './helpers.js';
+import { bot, button, click, mountClient } from './helpers.js';
+import { capabilityRequest, type DirectoryAccess } from '../../src/shared/capabilities-contract.js';
 import en from '../../locale/en.json';
 
 const disposers: Array<() => Promise<void>> = [];
@@ -15,20 +16,32 @@ const id = 'session-main' as BotWorkspaceProps['sessionId'];
 const owner = { botId: 'alpha-bot', botCreatedAt: 1 };
 const original = '/projects/original', previous = '/projects/active', target = '/projects/next';
 
-it('displays the effective directory and the distinct original workspace, and preserves the displayed path on error', async () => {
+async function renderWorkspace(access: DirectoryAccess = 'needsGrant') {
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const container = document.createElement('div'); document.body.append(container);
   const root = createRoot(container);
   disposers.push(async () => { await act(async () => root.unmount()); container.remove(); });
-  const change = vi.fn<BotWorkspaceInjected['setDirectory']>().mockRejectedValue(new Error('stale'));
+  const change = vi.fn<BotWorkspaceInjected['setDirectory']>().mockResolvedValue(undefined);
+  const getAccess = vi.fn<BotWorkspaceInjected['getDirectoryAccess']>().mockResolvedValue(access);
+  let cwd = previous;
   const props: BotWorkspaceProps = {
-    sessionId: id, canPickDirectory: true, getDirectoryAccess: vi.fn().mockResolvedValue('needsGrant'), setDirectory: change, t: key => (en.ui as Record<string,string>)[key] ?? key,
+    sessionId: id, canPickDirectory: true, getDirectoryAccess: getAccess, setDirectory: change, t: key => (en.ui as Record<string,string>)[key] ?? key,
     useCatalog: select => select({ entries: [{ bot: bot({ id: owner.botId, name: 'Alpha Bot', defaultCwd: '/unrelated-default' }),
       status: { id: owner.botId, presetId: 'bot-alpha-bot', mainSessionId: id, preset: { state: 'ok' } } }] } as never),
-    useSessions: select => select({ byId: { [id]: { cwd: original, projectionValues: { workingDirectory: previous } } } } as never),
+    useSessions: select => select({ byId: { [id]: { cwd: original, projectionValues: { workingDirectory: cwd } } } } as never),
     useWorkspaceCatalog: select => select({ items: [{ workspaceId: 'next', path: target }] } as never),
   };
   await act(async () => root.render(<BotConversationWorkspace {...props} />));
+  const moveTo = async (next: string) => {
+    cwd = next;
+    await act(async () => root.render(<BotConversationWorkspace {...props} />));
+  };
+  return { container, change, getAccess, moveTo };
+}
+
+it('displays the effective directory and the distinct original workspace, and preserves the displayed path on error', async () => {
+  const { container, change } = await renderWorkspace();
+  change.mockRejectedValue(new Error('stale'));
   const anchor = container.querySelector('button');
   assert.ok(anchor, 'directory switcher button is present');
   expect(anchor.textContent).toBe('active');
@@ -36,7 +49,8 @@ it('displays the effective directory and the distinct original workspace, and pr
   expect(anchor.getAttribute('aria-label')).toContain(en.ui['chat.currentDirectory']);
   expect(anchor.getAttribute('aria-label')).toContain(previous);
   expect(anchor.type).toBe('button');
-  expect(container.textContent).toContain(en.ui['chat.grantDirectoryWrite']);
+  expect(container.textContent).toContain(en.ui['chat.reviewDirectoryWrite']);
+  expect(container.textContent).not.toContain(en.ui['chat.grantDirectoryWrite']);
   await act(async () => anchor.click());
   const menu = document.querySelector('[role="menu"]');
   assert.ok(menu, 'directory menu is open');
@@ -47,9 +61,65 @@ it('displays the effective directory and the distinct original workspace, and pr
   const item = [...menu.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(el => el.textContent === target);
   assert.ok(item, 'target directory is listed');
   await act(async () => item.click());
-  expect(change).toHaveBeenCalledExactlyOnceWith(owner, id, previous, target, expect.any(AbortSignal));
+  expect(change).toHaveBeenCalledExactlyOnceWith(owner, id, previous, target, expect.any(AbortSignal), false);
   expect(document.querySelector('[role="menu"] [role="alert"]')?.textContent).toBe(en.ui['chat.directoryFailed']);
   expect(anchor.title).toContain(previous);
+});
+
+it('reviews the full current path, access and scope before a separate, explicit write grant', async () => {
+  const { container, change, getAccess } = await renderWorkspace();
+  const review = () => click(button(container, en.ui['chat.reviewDirectoryWrite']));
+  await review();
+  const dialog = container.querySelector('dialog');
+  assert.ok(dialog);
+  for (const text of [previous, original, en.ui['chat.directoryAccess.needsGrant'], en.ui['chat.directoryGrantScope']])
+    expect(dialog.textContent).toContain(text);
+  await click(button(dialog, en.ui['actions.cancel']));
+  expect(change).not.toHaveBeenCalled();
+  await review();
+  expect(change).not.toHaveBeenCalled();
+  getAccess.mockResolvedValue('writable');
+  await click(button(container, en.ui['chat.grantDirectoryWrite']));
+  expect(change).toHaveBeenCalledExactlyOnceWith(owner, id, previous, previous, expect.any(AbortSignal), true);
+  expect(getAccess).toHaveBeenLastCalledWith(owner, id, previous);
+  expect(container.querySelector('dialog')).toBeNull();
+  expect(container.textContent).not.toContain(en.ui['chat.reviewDirectoryWrite']);
+});
+
+it.each(['writable', 'readOnly', 'unsupported', 'unknown'] as const)('shows %s without offering an extra grant', async access => {
+  const { container, change } = await renderWorkspace(access);
+  await click(button(container, 'active'));
+  const menu = document.querySelector('[role="menu"]');
+  assert.ok(menu);
+  expect(menu.textContent).toContain(en.ui[`chat.directoryAccess.${access}`]);
+  expect(document.body.textContent).not.toContain(en.ui['chat.reviewDirectoryWrite']);
+  expect(document.body.textContent).not.toContain(en.ui['chat.grantDirectoryWrite']);
+  expect(change).not.toHaveBeenCalled();
+});
+
+it('does not reuse stale directory access or carry an open grant dialog across a directory change', async () => {
+  const { container, change, getAccess, moveTo } = await renderWorkspace();
+  getAccess.mockRejectedValueOnce(new Error('offline'));
+  await click(button(container, en.ui['chat.reviewDirectoryWrite']));
+  expect(container.querySelector('dialog')?.textContent).toContain(en.ui['chat.directoryAccess.unknown']);
+  expect(container.textContent).not.toContain(en.ui['chat.grantDirectoryWrite']);
+  await moveTo(target);
+  expect(container.querySelector('dialog')).toBeNull();
+  await click(button(container, en.ui['chat.reviewDirectoryWrite']));
+  expect(container.querySelector('dialog')?.textContent).toContain(target);
+  await moveTo(original);
+  expect(container.querySelector('dialog')).toBeNull();
+  expect(change).not.toHaveBeenCalled();
+});
+
+it('checks the effective policy again after a write request instead of assuming success', async () => {
+  const { container, getAccess } = await renderWorkspace();
+  await click(button(container, en.ui['chat.reviewDirectoryWrite']));
+  getAccess.mockResolvedValue('unsupported');
+  await click(button(container, en.ui['chat.grantDirectoryWrite']));
+  expect(container.querySelector('dialog [role="alert"]')?.textContent).toBe(en.ui['chat.directoryGrantFailed']);
+  expect(container.querySelector('dialog')?.textContent).toContain(en.ui['chat.directoryAccess.unsupported']);
+  expect(container.textContent).not.toContain(en.ui['chat.grantDirectoryWrite']);
 });
 
 it.each([
@@ -131,7 +201,7 @@ it('filters managed internal workspaces of other Bots and groups from the direct
   const menu = document.querySelector('[role="menu"]');
   assert.ok(menu);
   const items = [...menu.querySelectorAll('[role="menuitem"]')].map(el => el.textContent);
-  expect(items).toEqual([en.ui['chat.useCurrentDirectory'], ownOriginal, userProject, userRepoNamedDshBot]);
+  expect(items).toEqual([ownOriginal, userProject, userRepoNamedDshBot]);
 });
 
 it('changes only the selected session and ignores a cancelled or superseded directory picker', async () => {
@@ -157,8 +227,29 @@ it('changes only the selected session and ignores a cancelled or superseded dire
   app.ctx.layout.beginNavigation(); resolve(target); await waiting;
   expect(operations()).toEqual([]);
   await actions.setDirectory(owner, id, previous, target, signal);
-  expect(operations()).toEqual([{ action: 'setWorkingDirectory', bot: owner, sessionId: id, expectedCwd: previous, path: target, allowWorkspaceWrite: true }]);
+  const ordinary = { action: 'setWorkingDirectory', bot: owner, sessionId: id, expectedCwd: previous, path: target };
+  expect(operations()).toEqual([ordinary]);
+  expect(capabilityRequest.parse(operations()[0])).toEqual(ordinary);
   expect((app.ctx.sessions as unknown as ISessions).refreshProjections).toHaveBeenCalledExactlyOnceWith(id);
+  app.pickDirectory.mockResolvedValueOnce(target);
+  await actions.setDirectory(owner, id, previous, null, signal, false);
+  expect(operations()).toEqual([ordinary, ordinary]);
+  await expect(actions.setDirectory(owner, id, previous, target, signal, true)).rejects.toThrow();
+  await expect(actions.setDirectory(owner, id, previous, null, signal, true)).rejects.toThrow();
+  expect(operations()).toEqual([ordinary, ordinary]);
+  let access: DirectoryAccess = 'readOnly';
+  request.mockImplementation(async input => {
+    const action = capabilityRequest.parse(input);
+    return action.action === 'directoryAccess'
+      ? { ok: true, value: { kind: 'directoryAccess', sessionId: id, cwd: previous, access } }
+      : { ok: true, value: { kind: 'workingDirectory', sessionId: id, cwd: previous } };
+  });
+  const check = { action: 'directoryAccess', bot: owner, sessionId: id, expectedCwd: previous };
+  await expect(actions.setDirectory(owner, id, previous, previous, signal, true)).rejects.toThrow();
+  expect(operations()).toEqual([ordinary, ordinary, check]);
+  access = 'needsGrant';
+  await actions.setDirectory(owner, id, previous, previous, signal, true);
+  expect(operations()).toEqual([ordinary, ordinary, check, check, { ...ordinary, path: previous, allowWorkspaceWrite: true }]);
   expect(app.createWorkspace).not.toHaveBeenCalled();
   expect(app.createSession).not.toHaveBeenCalled();
   expect(app.openSession).not.toHaveBeenCalled();

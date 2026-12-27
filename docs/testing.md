@@ -25,9 +25,11 @@ The tarball and installations are removed when the suite finishes. No `dist/` fi
 scripts/pnpm -F dsh-botgroup exec vitest run --config ../../vitest.config.ts tests/deepening/v041-cache.spec.ts tests/deepening/release-fixtures.spec.ts tests/deepening/catalog-validation.spec.ts
 ```
 
-## 0.8.0 cold upgrade and rollback
+## Cold upgrade and rollback
 
-On an Apple silicon Mac with DSH 0.3.0-rc.2, a C compiler and cached installer dependencies, run from the repository root. Set `OLD` to the [original 0.7.10 archive](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.10/dsh-botgroup-0.7.10.tgz) and `NEW` to the packed 0.8.0 candidate, both inside the repository.
+For 0.9.0 on Apple silicon with DSH 0.3.0-rc.5, a C compiler and cached installer dependencies, set `OLD` to the [published npm 0.8.2 package](https://registry.npmjs.org/dsh-botgroup/-/dsh-botgroup-0.8.2.tgz) and `NEW` to the packed 0.9.0 candidate, both inside the repository. The runner selects the matching target version by the baseline SHA-256. A local build of a prior tag cannot stand in for the published bytes.
+
+The older 0.7.10 to 0.8.0 pair used DSH 0.3.0-rc.2. Set `OLD` to the [original 0.7.10 archive](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.7.10/dsh-botgroup-0.7.10.tgz) and `NEW` to the packed 0.8.0 candidate, both inside the repository.
 
 ```sh
 export DSH_HOME="$PWD/.dsh-dev"

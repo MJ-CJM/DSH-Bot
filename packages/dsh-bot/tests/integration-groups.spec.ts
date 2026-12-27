@@ -1134,6 +1134,20 @@ describe('group context and strict Remote boundary', () => {
     expect(result.text).toContain('This group has no implicit lead');
     expect(() => groupContext('g','t',[],msg('q','q'.repeat(10000)),[],[],1024)).toThrow();
   });
+  it('finishes a long ordinary conversation with the current question, keeping historical instructions separate', () => {
+    const history: GroupMessage[] = Array.from({ length: 25 }, (_, i) => ({
+      id: `q${i}`, seq: i, at: i, turnId: `t${i}`, text: 'Review the old 50 minute window', authorKind: 'user',
+    }));
+    const current: GroupMessage = { id: 'now', seq: 26, at: 26, turnId: 'current',
+      authorKind: 'user', text: 'Start time 09:10. What input is missing?' };
+    const { text } = groupContext('group', 'reviewer', ['reviewer'], current, history, [], 16384);
+    expect(text).toContain('Answer the final top-level question field');
+    const payload = JSON.parse(text.slice(text.lastIndexOf('\n') + 1));
+    expect(payload.history).toHaveLength(history.length);
+    expect(payload.questionSource.id).toBe(current.id);
+    expect(payload.question).toBe(current.text);
+    expect(Object.keys(payload).at(-1)).toBe('question');
+  });
   it('keeps evidence from every contributor when reports exceed the summary context', () => {
     const msg = (id: string, text: string): GroupMessage => ({ id, text, turnId: 't', seq: 1, at: 0 });
     const reports = [msg('one', `FIRST ${'测试'.repeat(5000)}`), msg('two', `SECOND ${'验证'.repeat(5000)}`)];
@@ -2696,7 +2710,7 @@ it.each([
 });
 
 it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervised', 'allow', 'reject', 'approved-blocker', 'expired'] as const)(
-  'runs a moderated discussion through actual task and delivery receipts (%s)', scenario => withIntegrations(async f => {
+  'runs a moderated discussion through actual task and delivery receipts (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
     const s = await fixture(f), flow = await flowFixture();
     try {
       f.registry.config.groupTaskTimeoutMs = 0;

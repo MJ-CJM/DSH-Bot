@@ -1,4 +1,17 @@
-import type { GroupKey, GroupTurn } from '../shared/groups.js';
+import type { GroupKey, GroupTurn, GroupViewDelivery } from '../shared/groups.js';
+import { isJointAssignment } from '../shared/group-joint-request.js';
+
+/** Collapse only the partner's committed evidence after the final review is also published. */
+export function completedJointReport(turn: GroupTurn | undefined, deliveries: readonly GroupViewDelivery[]) {
+  if (!turn?.mentionHandoff || turn.leaderMemberId || (turn.state !== 'idle' && turn.state !== 'completed')) return;
+  const rows = deliveries.filter(row => row.turnId === turn.id);
+  if (rows.length !== 2 || rows.some(row => row.state !== 'completed' || !row.outputMessageId || row.reasonCode || row.failure || row.skipped ||
+    (row.stopReason && row.stopReason !== 'completed'))) return;
+  const report = rows.find(row => isJointAssignment(turn, row));
+  const review = rows.find(row => row.id.startsWith('group-summary:') && row.memberId === turn.orderedMemberIds[0]);
+  if (report && review && report.memberId !== review.memberId && report.outputMessageId !== review.outputMessageId)
+    return report.outputMessageId;
+}
 
 /** Session-local presentation state. No message bodies or private drafts are retained. */
 export class RoundReplyFolds {

@@ -159,7 +159,7 @@ try {
     }));
     await page.screenshot({ path: resolve(dir, 'group-members.png'), fullPage: true });
     phase = `${id}:management-activity`;
-    await management.getByRole('tab', { name: t['groups.view.activity'], exact: true }).click();
+    await management.locator('[data-group-open-activity]').click();
     const runButton = management.locator(`[data-group-activity="${fixture.turnId}"]`).getByRole('button', { name: t['groups.viewRun'], exact: true });
     const statistics = management.locator('[data-group-statistics-bar]');
     const statisticsFor = turnId => management.locator(`[data-group-statistics-bar][data-statistics-scope="question"][data-statistics-turn="${turnId}"]`);
@@ -227,7 +227,7 @@ try {
       phase = `${id}:directory-run`;
       await botsPage.locator('[data-group-directory-row]').first().click();
       const directoryOverview = botsPage.locator('[data-group-overview]');
-      await directoryOverview.getByRole('tab', { name: t['groups.view.activity'], exact: true }).click();
+      await directoryOverview.locator('[data-group-open-activity]').click();
       await directoryOverview.locator(`[data-group-activity="${fixture.turnId}"]`).getByRole('button', { name: t['groups.viewRun'], exact: true }).click();
       await page.waitForFunction(id => document.activeElement?.getAttribute('data-workspace-group-message') === id, fixture.inputMessageId);
       await page.waitForFunction(() => {
@@ -241,7 +241,7 @@ try {
       await checkUniqueConversationTabs('cold directory run', t);
       await page.screenshot({ path: resolve(dir, 'group-directory-run.png'), fullPage: true });
       await page.getByRole('tab', { name: t['groups.manage'], exact: true }).click();
-      await page.getByRole('tab', { name: t['groups.view.membersRoles'], exact: true }).click();
+      await page.getByRole('tab', { name: t['groups.view.members'], exact: true }).click();
       const followupMember = page.locator('[data-group-member]').filter({ hasText: 'api-alpha' });
       phase = `${id}:ask-draft`;
       await followupMember.getByRole('button', { name: t['execution.memberActions'].replace('{name}', 'api-alpha'), exact: true }).click();

@@ -12,7 +12,6 @@ import { registerMainChatTimeline } from './main-chat-timeline.js';
 import { registerDispatchChatCard } from './dispatch-chat.js';
 import {createFeedbackActions} from "./proactive/feedback-api.js";
 import { matchesCreation, restoreRecentPreferences } from './pages/recent-conversations.js';
-import type { BotKey } from '../shared/identity.js';
 import { CAPABILITIES_REMOTE, capabilityResult } from '../shared/capabilities-contract.js';
 import { refreshMainChats } from './main-chat-state.js';
 import { createModelCatalog, readDispatchSummary, readBotFileLocations, readBotWorkspace, requestDispatch, requestBotFiles, requestEngines } from './model-catalog-state.js';
@@ -469,7 +468,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     },
     onOpenSession: (id, signal) => openSession(id, undefined, signal),
     onDetailConsumed: detail.consume,
-    onCountMemories: async (id) => unwrap(await memoryRemote().count(id)),
+    onCountMemories: async (id) => unwrap(await memoryRemote().removalScope(id)),
     createMemoryPanel: memoryPanelFactory(ctx, memories, () => ({
       pollIntervalMs: catalog.getSnapshot().pollIntervalMs, pageSize: config.memoryPageSize,
     }), memoryRemote, openSession, groupRecall),
@@ -500,8 +499,9 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       }
     },
     onCreateForChat: async (bot, operationId, language) => {
-      unwrap(await remote().createForChat({ bot, operationId, language }));
+      const created = unwrap(await remote().createForChat({ bot, operationId, language }));
       await refresh();
+      return { id: created.id, createdAt: created.createdAt };
     },
     onStartCreated: (id, operationId, signal) => startBot(id, signal, undefined, operationId),
     onEditPersona: async (bot) => {
@@ -525,7 +525,13 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
         ctx.uiWorkspace.openSession(sessionId as SessionId);
       });
     },
-    onUpdate: (id, patch) => mutate(() => remote().update(id, patch)),
+    onUpdate: async (id, patch) => {
+      try { await mutate(() => remote().update(id, patch)); }
+      catch (error) {
+        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'bot/conflict') await catalog.refresh();
+        throw error;
+      }
+    },
     onDuplicate: (id, newId) => mutate(() => remote().duplicate(id, newId)),
     onReadFileLocations: owner => readBotFileLocations(ctx, owner),
     onDelete: async (id, options) => {
@@ -687,20 +693,24 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     followUp,
     workMaterials,
     materialsWorkspace,
-    onOpenSkills: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'capabilities' }),
+    onOpenSkills: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'skills' }),
     messages: page.messages,
     onOpenSession: (id) => openSession(id),
     onStart: ({ botId, botCreatedAt }) => startExact({ id: botId, createdAt: botCreatedAt }),
     onOpenMemory: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'memory' }),
-    onOpenSettings: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt }),
+    onOpenSettings: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'settings' }),
+    onOpenMaterials: owner => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'materials' }),
     onOpenWork: (owner, target) => showBotPage(owner.botId, { botCreatedAt: owner.botCreatedAt, section: 'work', target }),
     onSaveRole: materialsWorkspace.onSaveRole,
     onDismissUnsavedRole: materialsWorkspace.onDismissUnsavedRole,
   });
-  const openBot = (id: string, section?: BotPanelSection) => {
-    if (active && !botPanel.open(id, section)) {
-      const bot = catalog.getSnapshot().entries.find(entry => entry.bot.id === id)?.bot;
-      showBotPage(id, { botCreatedAt: bot?.createdAt, ...(section === 'materials' ? { section } : {}) });
+  const openBot = (id: string, section?: BotPanelSection, expectedCreatedAt?: number) => {
+    if (!active) return;
+    const bot = catalog.getSnapshot().entries.find(entry => entry.bot.id === id)?.bot;
+    if ((expectedCreatedAt !== undefined && bot?.createdAt !== expectedCreatedAt) || !botPanel.open(id, section)) {
+      const destination: BotDetailDestination = section === 'messages' ? { section: 'work', target: { kind: 'messages' } }
+        : section === 'tasks' ? { section: 'work' } : section === 'materials' ? { section } : {};
+      showBotPage(id, { botCreatedAt: expectedCreatedAt ?? bot?.createdAt, ...destination });
     }
   };
   registerBotMainGuard(ctx, catalog, showBotPage, bot => startExact(bot));
@@ -727,12 +737,18 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       ctx.uiWorkspace.openSession(sessionId as SessionId);
     });
   };
-  registerMessaging(ctx, { groups, usage: async (id, session, language) => unwrap(await remote().teamUsage(id, session, language)), onOpenBot: (id) => openBot(id), onShowStatus: (id) => openBot(id, 'messages') });
+  registerMessaging(ctx, { groups, usage: async (id, session, language) => unwrap(await remote().teamUsage(id, session, language)),
+    onOpenBot: (id, createdAt) => openBot(id, undefined, createdAt), onShowStatus: (id, createdAt) => openBot(id, 'messages', createdAt) });
   const firstChatInjected = () => ({
     hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe }, activity },
     onMarkRead: activity.markRead,
     onOpenBot: (id: string) => openBot(id),
     onboardingTransport,
+    onDraftExample: (sessionId: string, owner: Pick<BotRecord, 'id' | 'createdAt'>, prompt: string) => {
+      if (!active || !catalog.getSnapshot().entries.some(({ bot, status }) => bot.id === owner.id &&
+        bot.createdAt === owner.createdAt && status?.mainSessionId === sessionId)) return false;
+      return workStatus.draft(sessionId, prompt);
+    },
     onOnboardingStatus: async (id: string) => unwrap(await remote().onboardingStatus(id)),
     onRetryOnboarding: async (input: StartOnboardingInput) => {
       try {
@@ -753,15 +769,30 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       turnEvents: sessions.binding(sessionId)?.eventSource,
     }),
   }, BotBlockedTurnHeaders)), 'dsh-bot: blocked conversation turns');
-  const setDirectory: BotWorkspaceInjected['setDirectory'] = async (bot, sessionId, expectedCwd, selected, signal) => {
+  const getDirectoryAccess: BotWorkspaceInjected['getDirectoryAccess'] = async (bot, sessionId, expectedCwd) => {
+    const service = ctx.get('remote.dshBot.capabilities');
+    if (!service || !active) throw new Error(t('errors.unavailable'));
+    const result = capabilityResult.parse(unwrap(await service.request({ action: 'directoryAccess', bot, sessionId, expectedCwd })));
+    if (result.kind !== 'directoryAccess' || result.sessionId !== sessionId || result.cwd !== expectedCwd) throw new Error(t('errors.unavailable'));
+    return result.access;
+  };
+  const setDirectory: BotWorkspaceInjected['setDirectory'] = async (bot, sessionId, expectedCwd, selected, signal, allowWorkspaceWrite = false) => {
     if (!active || signal.aborted) return;
     const navigation = ctx.layout.beginNavigation();
     const current = () => active && !signal.aborted && !navigation.aborted;
+    // Only the current, reviewed folder can be granted. A picker result is never consent.
+    if (allowWorkspaceWrite && (selected !== expectedCwd || await getDirectoryAccess(bot, sessionId, expectedCwd) !== 'needsGrant')) {
+      throw new Error(t('chat.directoryGrantFailed'));
+    }
     const path = selected ?? await ctx.uiWorkspace.pickDirectory();
     if (!path || !current()) return;
     const service = ctx.get('remote.dshBot.capabilities');
     if (!service) throw new Error(t('errors.unavailable'));
-    const result = capabilityResult.parse(unwrap(await service.request({ action: 'setWorkingDirectory', bot, sessionId, expectedCwd, path, allowWorkspaceWrite: true })));
+    // The wire contract accepts literal true or omission. Omission is false on the Host.
+    const result = capabilityResult.parse(unwrap(await service.request({
+      action: 'setWorkingDirectory', bot, sessionId, expectedCwd, path,
+      ...(allowWorkspaceWrite ? { allowWorkspaceWrite: true } : {}),
+    })));
     if (result.kind !== 'workingDirectory' || result.sessionId !== sessionId) throw new Error(t('errors.unavailable'));
     if (current()) await sessions.refreshProjections(sessionId as SessionId);
   };
@@ -769,13 +800,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     name: 'conversation.input.left', id: 'dsh-bot-conversation-workspace', locale: namespace,
     inject: () => ({
       hooks: { catalog: { getSnapshot: catalog.getSnapshot, subscribe: catalog.observe }, workspaceCatalog: ctx.workspaces.list },
-      getDirectoryAccess: async (bot: BotKey, sessionId: string, expectedCwd: string) => {
-        const service = ctx.get('remote.dshBot.capabilities');
-        if (!service || !active) throw new Error(t('errors.unavailable'));
-        const result = capabilityResult.parse(unwrap(await service.request({ action: 'directoryAccess', bot, sessionId, expectedCwd })));
-        if (result.kind !== 'directoryAccess' || result.sessionId !== sessionId || result.cwd !== expectedCwd) throw new Error(t('errors.unavailable'));
-        return result.access;
-      },
+      getDirectoryAccess,
       setDirectory, canPickDirectory: typeof ctx.uiWorkspace.pickDirectory === 'function',
     }),
   }, BotConversationWorkspace)), 'dsh-bot: conversation working directory');
@@ -812,8 +837,8 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
             locale: namespace,
             inject: () => ({
               hooks: { groups: groups.catalog },
-              onOpenGroup: (summary: GroupSummary) => {
-                if (!active || openGroupDetails(summary)) return;
+              onOpenGroup: (summary: GroupSummary, section?: 'settings') => {
+                if (!active || openGroupDetails(summary, section)) return;
                 groups.select(summary.group.id, summary.group.createdAt);
                 ctx.layout.selectPanel('dsh-bot' as MainPanelId);
               },

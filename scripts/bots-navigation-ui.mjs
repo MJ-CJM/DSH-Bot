@@ -19,7 +19,13 @@ const results = [], errors = [];
 const redact = value => String(value).replace(/([?&]token=)[^\s&"'<>]+/g, '$1[redacted]');
 let host, browser, phase = 'host';
 try {
-  host = await webHost(dir, 'bots-navigation', undefined, resolve(root, 'packages/dsh-bot/tests/bots-navigation-ui-profile.mjs'));
+  // Register the fixture outside the plugin package so the worktree Client isn't loaded twice.
+  const entry = resolve(dir, 'navigation-fixture.mjs');
+  await writeFile(entry, 'export * from ' + JSON.stringify(resolve(root, 'packages/dsh-bot/tests/bots-navigation-ui-profile.mjs')) + ';');
+  host = await webHost(dir, 'bots-navigation', process.env.DSH_BOT_ARTIFACT, entry, [
+    // The isolated Web profile has no desktop CUA socket.
+    '- id: cua-runtime', '  disabled: true',
+  ]);
   const fixture = JSON.parse(await readFile(resolve(dir, 'navigation-fixture.json'), 'utf8'));
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
   const candidates = (await readdir(cache).catch(() => [])).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
@@ -56,7 +62,9 @@ try {
       await panel.locator('button[data-bot-id="navigation-bot-23"]').waitFor();
       await page.setViewportSize({ width, height: 1000 });
       check('all Bots visible without any chat history', await panel.locator('button[data-bot-id]').count() === 24);
-      check('stable three-way navigation', await navigation.getByRole('button').count() === 3);
+      check('all five workspace destinations are reachable directly', await navigation.getByRole('button').count() === 5);
+      check('creation is visible above the directory', await panel.locator('header [data-bots-create-cta]').isVisible()
+        && await panel.getByRole('button', { name: t['groups.create'], exact: true }).isVisible());
       check('Bot previews stay inside their row', await panel.locator('[data-bots-list="bots"] li').evaluateAll(rows => rows.every(row => { const preview = row.querySelector('[data-activity-preview]')?.getBoundingClientRect(), more = row.querySelector('summary')?.getBoundingClientRect(); return !preview || !more || preview.right <= more.left; })));
       await shot('my-bots');
       const search = panel.getByRole('searchbox', { name: t['navigation.searchBots'], exact: true });
@@ -71,6 +79,9 @@ try {
       await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       await page.keyboard.press('Enter'); await settings.click();
       check('original scroll restored', await scroll.evaluate(el => el.scrollTop >= 400));
+      // Fresh Bots only enter Recent after being opened, pinned or receiving activity.
+      await selectBotDirectoryAction(panel, 'navigation-bot-0', t['chat.pin']);
+      await panel.locator('[data-directory-id="navigation-bot-0"] [data-directory-pinned]').waitFor();
       await navigation.getByRole('button', { name: t['chat.recent'], exact: true }).click();
       await selectBotDirectoryAction(panel, 'navigation-bot-0', t['chat.hide']);
       check('hidden only in recent', await panel.locator('button[data-bot-id="navigation-bot-0"]').count() === 0);
@@ -79,22 +90,30 @@ try {
       await navigation.getByRole('button', { name: t['groups.title'], exact: true }).click();
       await panel.getByRole('navigation', { name: t['groups.list'], exact: true }).getByRole('button').filter({ hasText: fixture.group.name }).click();
       const group = panel.getByRole('article', { name: fixture.group.name, exact: true }); await group.waitFor();
-      check('three individually named members', await group.getByRole('list', { name: t['groups.members'], exact: true }).getByRole('listitem').count() === 3);
+      const members = group.getByRole('region', { name: t['groups.members'], exact: true }).getByRole('article');
+      const names = fixture.bots.slice(0, 3).map(bot => bot.name);
+      await members.nth(2).waitFor();
+      const memberNames = await members.locator('strong').allTextContents();
+      check('three individually named members', await members.count() === 3 && names.every((name, i) => memberNames[i] === name));
       await shot('group-members');
-      await group.getByRole('button', { name: t['chat.profile'], exact: true }).first().click();
-      await panel.locator('[data-bot-detail="navigation-bot-0"]').waitFor();
-      await panel.locator('dialog').getByRole('button', { name: t['actions.close'], exact: true }).click();
-      check('member details close returns to same group', await group.isVisible());
+      await members.first().getByRole('button', { name: t['execution.memberActions'].replace('{name}', names[0]), exact: true }).click();
+      await page.getByRole('menuitem', { name: t['chat.profile'], exact: true }).click();
+      const detail = panel.locator('[data-bot-detail="navigation-bot-0"]');
+      await detail.getByRole('button', { name: t['navigation.returnTo'].replace('{name}', t['groups.title']), exact: true }).click();
+      await group.waitFor();
+      check('member details return to the same group', await group.isVisible());
       await settings.click(); check('settings names originating group', (await settings.textContent()).includes(fixture.group.name));
       await shot('settings');
       await settings.click(); check('settings returns to same group', await group.isVisible());
       await settings.click();
+      await panel.getByRole('button', { name: t['connectors.newConnector'], exact: true }).click();
       await panel.getByRole('textbox', { name: t['integrations.label'], exact: true }).fill('Unsaved navigation fixture');
-      await settings.click(); await panel.getByRole('dialog', { name: t['navigation.unsaved'], exact: true }).waitFor();
+      const unsaved = page.getByRole('dialog', { name: t['navigation.unsaved'], exact: true });
+      await settings.click(); await unsaved.waitFor();
       await shot('unsaved-settings');
-      await panel.getByRole('button', { name: t['navigation.keepEditing'], exact: true }).click();
+      await unsaved.getByRole('button', { name: t['navigation.keepEditing'], exact: true }).click();
       check('cancel return retains draft', await panel.getByRole('textbox', { name: t['integrations.label'], exact: true }).inputValue() === 'Unsaved navigation fixture');
-      await settings.click(); await panel.getByRole('button', { name: t['navigation.discardLeave'], exact: true }).click();
+      await settings.click(); await unsaved.getByRole('button', { name: t['navigation.discardLeave'], exact: true }).click();
       check('discard returns to original group', await group.isVisible());
       // Explicitly open an existing native group session, then reopen the global plugin panel.
       await group.getByRole('button', { name: t['groups.open'], exact: true }).click();

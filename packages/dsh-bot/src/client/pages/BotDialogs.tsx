@@ -71,6 +71,7 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
       () => onDelete(deleting.id, {
         deleteSession, deleteMemories, deleteHome: removeHome,
         expectedCreatedAt: deleting.createdAt, expectedUpdatedAt: deleting.updatedAt,
+        ...(deleteMemories && memoryCount.token && { reviewedMemories: memoryCount.token }),
         ...(reviewedHome && { reviewedHome }),
       }),
       'errors.delete',
@@ -82,6 +83,13 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
       {(dialog?.kind === 'create' || dialog?.kind === 'edit') && (
         <BotEditor
           creationSaved={Boolean(model.createdId)}
+          creationUnknown={model.creationUnknown}
+          onCreateOnly={dialog.kind === 'create' ? input => save(input, false) : undefined}
+          onOpenTown={page.town && (() => model.settings.leave(() => {
+            setDialog(undefined);
+            model.setShowDetail(false);
+            model.setTab('town');
+          }))}
           models={page.models}
           avatarWarning={
             dialog.kind === 'edit' &&
@@ -97,13 +105,13 @@ export function BotDialogs({ page, model }: { page: BotsPageProps; model: BotsPa
               />
             ) : undefined
           }
-          bot={dialog.kind === 'edit' ? dialog.bot : undefined}
+          bot={dialog.kind === 'edit' ? snapshot.entries.find(({ bot }) => bot.id === dialog.bot.id && bot.createdAt === dialog.bot.createdAt)?.bot ?? dialog.bot : undefined}
           onEnsureHome={onEnsureHome}
           onEnsureBotsWorkspace={onEnsureBotsWorkspace}
           onPickDirectory={onPickDirectory}
           busy={busy}
           onSave={save}
-          onCancel={() => setDialog(undefined)}
+          onCancel={() => model.settings.leave(() => setDialog(undefined))}
           t={t}
         />
       )}

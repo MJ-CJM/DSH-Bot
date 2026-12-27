@@ -16,7 +16,7 @@ export function memoryResultCases(memory: MemoryRecord): Record<string, [unknown
     list: [[memory], [{ ...memory, unknown: true }]], search: [[memory], [{ id: 'bad' }]],
     save: [{ id: 'memory-1', deduplicated: false }, { id: 'memory-1', deduplicated: 'false' }],
     update: [memory, { ...memory, source: { by: 'untrusted', at: 1 } }],
-    delete: [undefined, { removed: true }], count: [201, -1], quarantineCount: [3, -1],
+    delete: [undefined, { removed: true }], count: [201, -1], removalScope: [{ count: 2, token: 'a'.repeat(64) }, { count: 2, token: 'bad' }], quarantineCount: [3, -1],
     rootInstructions: [{ root: '/synthetic', files: [] }, { root: '/synthetic', files: [], content: 'forbidden' }],
     cleanupStatuses: [[], [{ id: 'bad', strong: true }]],
     chooseForget: [{ id: uuid, stopped: true, strong: false, phase: 'blocked', reasons: ['history'], sessions: 3 }, { strong: true }],

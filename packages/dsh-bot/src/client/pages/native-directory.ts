@@ -9,6 +9,7 @@ export const directoryKey = (row: DirectoryIdentity) => conversationKey(row.kind
 export type NativeDirectoryRow = DirectoryIdentity & {
   key: string; name: string; at: number; unread: number; preview?: string; search: string;
   entry?: BotCatalogEntry; group?: GroupSummary;
+  hasActivity?: boolean;
 };
 const fold = (value: string) => value.normalize('NFKC').toLocaleLowerCase();
 /** Previews and unread belong only to a proven incarnation's primary conversation. */
@@ -17,14 +18,20 @@ export function nativeDirectoryRows(entries: readonly BotCatalogEntry[], groups:
     const { bot, status } = entry;
     const primary = activity.find(row => row.sessionId === status?.mainSessionId && row.botId === bot.id && row.botCreatedAt === bot.createdAt);
     const identity = { kind: 'bot' as const, id: bot.id, createdAt: bot.createdAt };
-    return { ...identity, key: directoryKey(identity), name: language ? builtinName(bot, language) : bot.name, entry, at: primary?.lastMessage.at ?? (bot.builtinRole ? 0 : bot.createdAt),
+    return { ...identity, key: directoryKey(identity), hasActivity: !!primary, name: language ? builtinName(bot, language) : bot.name, entry, at: primary?.lastMessage.at ?? (bot.builtinRole ? 0 : bot.createdAt),
       unread: primary?.unread ? 1 : 0, preview: primary?.lastMessage.preview, search: `${roleAliases(bot.builtinRole).join(' ')} ${bot.name} ${bot.id} ${bot.description}` };
   }), ...groups.filter(row => !row.group.archived).map(group => {
     const identity = { kind: 'group' as const, id: group.group.id, createdAt: group.group.createdAt };
     return { ...identity, key: directoryKey(identity), name: group.group.name, group,
+      hasActivity: !!group.latest || !!group.running || !!group.unread,
       at: group.latest?.at ?? group.group.createdAt, unread: group.unread ? 1 : 0,
       search: `${group.group.name} ${group.group.id} ${(group.members ?? []).filter(member => member.removedAt === undefined).map(member => member.bot.botId).join(' ')}` };
   })];
+}
+export function belongsInRecent(row: NativeDirectoryRow): boolean {
+  const preference = recentPreferences.get(row.key);
+  // Hidden items must remain recoverable after an activity index is rebuilt.
+  return Boolean(row.hasActivity || preference?.pinned || preference?.hidden || preference?.openedAt);
 }
 export function filterNativeDirectory(rows: readonly NativeDirectoryRow[], query: string, hidden?: boolean): NativeDirectoryRow[] {
   const tokens = fold(query.trim()).split(/\s+/u).filter(Boolean);

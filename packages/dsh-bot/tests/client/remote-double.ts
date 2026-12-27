@@ -103,6 +103,9 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			ok: true,
 			value: data.memories.filter((row) => row.botId === id && row.content.includes(input.query)),
 		})),
+    removalScope: vi.fn<DshBotRemoteMethods['memory']['removalScope']>(async id => ({
+      ok: true, value: { count: data.memories.filter(row => row.botId === id).length, token: 'b'.repeat(64) },
+    })),
 		quarantineCount: vi.fn(async () => ({ ok: true as const, value: 3 })),
 		count: vi.fn<DshBotRemoteMethods["memory"]["count"]>(async (id) => ({ ok: true, value: data.memories.filter((row) => row.botId === id).length })),
 		save: vi.fn<DshBotRemoteMethods["memory"]["save"]>(async () => ({ ok: true, value: { id: "memory-test", deduplicated: false } })),
@@ -335,7 +338,13 @@ export function remoteDouble(initial: BotRecord[] = []) {
 		markRead: vi.fn<GroupMethods["markRead"]>(async () => ({ ok: true, value: true })),
 		list: vi.fn<GroupMethods["list"]>(async () => ({ ok: true, value: data.groups })),
 		recallForBot: vi.fn<GroupMethods["recallForBot"]>(async () => ({ ok: true, value: { items: [], incomplete: false } })),
-		view: vi.fn<GroupMethods["view"]>(async () => {
+		historyPage: vi.fn<GroupMethods['historyPage']>(async () => ({
+      ok: false, error: new RemoteError('gateway/invocation-unavailable', 'Legacy fixture', { endpoint: 'dshBot.groups/historyPage' }),
+    } as const)),
+    operationReceipt: vi.fn<GroupMethods['operationReceipt']>(async () => ({
+      ok: false, error: new RemoteError('gateway/invocation-unavailable', 'Legacy fixture', { endpoint: 'dshBot.groups/operationReceipt' }),
+    } as const)),
+    view: vi.fn<GroupMethods["view"]>(async () => {
 			if (!data.groupView) throw new Error("No group fixture");
 			return { ok: true, value: data.groupView };
 		}),

@@ -157,6 +157,60 @@ it('keeps the original execution accessible through expiry and closure without o
   } finally { await f.close(); }
 });
 
+it.each(['zh', 'en'] as const)('%s exposes a running child’s own native interaction before expansion and clears it on settlement', async language => {
+  const f = await fixture(language);
+  const listeners = new Set<() => void>();
+  let snapshot = new Map<string, { pendingInteraction: unknown }>();
+  const publish = async (pendingInteraction: unknown) => {
+    snapshot = new Map([['child-first', { pendingInteraction: { kind: 'approval' } }], ['child-second', { pendingInteraction }]]);
+    await act(async () => { for (const update of listeners) update(); });
+  };
+  try {
+    const statuses = {
+      getSnapshot: () => snapshot,
+      subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    };
+    if (language === 'zh') f.bridge.ctx.provide('uiSession.sessionStatus', statuses as never);
+    else f.bridge.ctx.provide('uiSession', { sessionStatus: statuses } as never);
+    await f.remount();
+    const row = () => f.question('second').querySelector('[data-group-member-status="delivery-second"]') as HTMLElement;
+    const action = () => row().querySelector('button[data-group-worker-details]') as HTMLButtonElement;
+    expect(listeners.size).toBe(1);
+    expect(action().textContent).toBe(f.t('execution.inspectWorker'));
+    await publish({ sessionId: 'other-child', kind: 'approval' });
+    expect(row().textContent).toContain(f.t('groups.running'));
+    expect(f.question('first').querySelector('[data-group-worker-details]')).toBeNull();
+    await publish({ sessionId: 'child-second', kind: 'approval' });
+    expect(row().textContent).toContain(f.t('workStatus.state.approval'));
+    expect(row().getAttribute('data-group-delivery-tone')).toBe('warning');
+    expect(action().getAttribute('aria-label')).toContain(f.t('workStatus.state.approval'));
+    expect(f.bridge.open).not.toHaveBeenCalled();
+    await click(action());
+    expect(f.bridge.open).toHaveBeenCalledExactlyOnceWith('child-second');
+    expect(f.question('second').querySelector('[data-group-turn] > button[aria-expanded]')?.getAttribute('aria-expanded')).toBe('false');
+    await publish({ kind: 'question' });
+    expect(row().textContent).toContain(f.t('workStatus.state.input'));
+    expect(row().textContent).not.toContain(f.t('workStatus.state.approval'));
+    await publish({ kind: 'other' });
+    expect(row().textContent).toContain(f.t('execution.pendingInteraction'));
+    await publish(undefined);
+    expect(row().textContent).toContain(f.t('groups.running'));
+    await publish('approval');
+    await click(f.question('second').querySelector('[data-group-turn] > button[aria-expanded]') as HTMLButtonElement);
+    const card = () => f.question('second').querySelector('[data-group-execution-card="delivery-second"]') as HTMLElement;
+    expect(card().textContent).toContain(f.t('workStatus.state.approval'));
+    await click(button(card(), f.t('execution.reviewInteraction')));
+    expect(f.bridge.open).toHaveBeenCalledTimes(2);
+    const d = f.data.deliveries[1];
+    if (!d) throw new Error('Missing running member');
+    f.data.deliveries[1] = { ...d, state: 'failed', reasonCode: 'native-approval-denied' };
+    await f.refresh();
+    expect(card().textContent).toContain(f.t('execution.nativeDenied'));
+    expect(card().textContent).not.toContain(f.t('workStatus.state.approval'));
+    expect(listeners.size).toBe(0);
+  } finally { await f.close(); }
+});
+
 it('keeps native details, supplement focus, member stop and task cancellation bound to the selected question', async () => {
   const f = await fixture();
   try {
@@ -394,6 +448,50 @@ it.each(['zh', 'en'] as const)('%s shows discussion progress and a single turn s
   } finally { await f.close(); }
 });
 
+it.each([false, true])('folds only a completed joint report, keeping blockers accessible (legacy marker %s)', async legacy => {
+  const f = await fixture();
+  try {
+    const turn = required(f.data.turns[1]);
+    turn.mentionHandoff = true;
+    turn.state = 'partial';
+    const summary = required(f.data.deliveries[1]);
+    Object.assign(summary, { id: 'group-summary:review', automatic: true, ordinal: 1, state: 'completed',
+      stopReason: 'completed', outputMessageId: 'joint-review', outputSeq: 8 });
+    const report: GroupDelivery = { ...summary, id: 'group-handoff:report', ordinal: 0, memberId: 'member:alpha',
+      bot: required(f.data.members[0]).bot, triggerMessageId: turn.inputMessageId,
+      outputMessageId: 'joint-report', outputSeq: 7, reasonCode: 'member-reported-blocker' };
+    f.data.deliveries.push(report);
+    await f.remount([report, summary].map(d => ({ id: required(d.outputMessageId), seq: required(d.outputSeq),
+      turnId: turn.id, at: 1, text: d === summary ? 'Conclusion '.repeat(400) : legacy ? '[阻塞] 缺少证据' : d.id,
+      authorKind: 'bot', speaker: { bot: d.bot, name: d.bot.botId } })));
+    const fold = (id: string) => required(f.element.querySelector<HTMLButtonElement>(`[data-group-reply-toggle="${id}"]`));
+    expect(fold('joint-report').getAttribute('aria-expanded')).toBe('true');
+    turn.state = 'idle';
+    await f.refresh();
+    expect(fold('joint-report').getAttribute('aria-expanded')).toBe('true');
+    delete report.reasonCode;
+    summary.failure = { code: 'QUOTA', status: 402, message: 'Balance exhausted' };
+    await f.refresh();
+    expect(fold('joint-report').getAttribute('aria-expanded')).toBe('true');
+    delete summary.failure;
+    await f.refresh();
+    if (legacy) {
+      expect(fold('joint-report').getAttribute('aria-expanded')).toBe('true');
+      await click(fold('joint-report'));
+    }
+    expect(fold('joint-report').getAttribute('aria-expanded')).toBe('false');
+    expect(fold('joint-review').getAttribute('aria-expanded')).toBe('true');
+    if (legacy) {
+      expect(fold('joint-report').textContent).toContain('[阻塞]');
+    } else {
+      expect(fold('joint-report').textContent).toContain(f.t('groups.replies.reviewSource'));
+      expect(fold('joint-report').textContent).not.toContain(report.id);
+    }
+    await click(fold('joint-report'));
+    expect(fold('joint-report').getAttribute('aria-expanded')).toBe('true');
+  } finally { await f.close(); }
+});
+
 it('stops counting at an unconfirmed speech even if later speakers published', async () => {
   const f = await fixture();
   try {
@@ -618,5 +716,40 @@ it('reports the outside answer as a handoff and only the exact member publicatio
     await f.remount();
     expect(f.element.querySelector('[data-group-relay-author="beta"]')).toBeTruthy();
     expect(status()).toContain('Beta 已根据 Jarvis 的答复回群');
+  } finally { await f.close(); }
+});
+
+
+it('uses one disclosure after confirmed publication and restores attention on a failed or missing reply', async () => {
+  const f = await fixture();
+  try {
+    const turn = required(f.data.turns[1]), row = required(f.data.deliveries[1]);
+    turn.state = 'idle';
+    Object.assign(row, { state: 'completed', stopReason: 'completed', outputMessageId: 'bot-reply', outputSeq: 9 });
+    const question = () => f.question('second');
+    const summary = () => required(question().querySelector<HTMLButtonElement>('[data-group-turn] > button[aria-expanded]'));
+    await f.refresh();
+    expect(question().querySelector('[data-group-turn-compact]')).toBeNull();
+    const reply: GroupMessage = { id: 'bot-reply', turnId: 'second', seq: 9, at: 1, text: 'Reply', authorKind: 'bot' };
+    f.data.messages.push(reply);
+    await f.refresh();
+    expect(question().querySelector('[data-group-turn-compact]')).toBeTruthy();
+    expect(question().querySelector('[data-group-member-statuses]')).toBeNull();
+    expect(summary().textContent).toContain(f.t('groups.executionDetails'));
+    await click(summary());
+    expect(question().querySelector('[data-group-execution-card="delivery-second"]')).toBeTruthy();
+    expect(question().querySelector('[data-group-jump-reply="bot-reply"]')).toBeTruthy();
+    await click(summary());
+    row.failure = { code: 'QUOTA', status: 402, message: 'Balance exhausted' };
+    await f.refresh();
+    expect(question().querySelector('[data-group-turn-compact]')).toBeNull();
+    delete row.failure;
+    reply.text = '[BLOCKED] needs a file';
+    await f.refresh();
+    expect(question().querySelector('[data-group-turn-compact]')).toBeNull();
+    expect(question().querySelector('[data-group-member-statuses]')).toBeTruthy();
+    reply.text = 'Truncated'; reply.stopReason = 'max-tokens';
+    await f.refresh();
+    expect(question().querySelector('[data-group-turn-compact]')).toBeNull();
   } finally { await f.close(); }
 });

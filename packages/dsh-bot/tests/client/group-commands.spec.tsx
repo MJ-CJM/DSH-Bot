@@ -7,6 +7,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { availableGroupCommands, bareGroupCommand, createGroupCommandServices, type GroupCommandServices } from '../../src/client/group-commands.js';
 import { createGroupTrigger } from '../../src/client/group-trigger.js';
 import { createGroupActions } from '../../src/client/groups-state.js';
+import { GroupComposerTools } from '../../src/client/components/GroupComposerTools.js';
 import { GroupConversation } from '../../src/client/components/GroupsPanel.js';
 import type { GroupPermissionSnapshot, GroupPermissionState } from '../../src/client/group-permission-state.js';
 import type { ModelActions } from '../../src/client/model-catalog-state.js';
@@ -129,6 +130,7 @@ async function composer(language: 'en' | 'zh', host = ['export', 'feedback', 'pe
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element);
   cleanups.push(async () => { await act(async () => root.unmount()); element.remove(); await ctx.fiber.dispose(); });
   await act(async () => root.render(<GroupConversation workspace summary={summary()} actions={actions} models={models} permissionState={permissionState}
+    directoryControl={(model, request) => <GroupComposerTools cwd={data.group.cwd} openRequest={request} t={t}>{model}</GroupComposerTools>}
     commandServices={services} bots={bots} expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
   await vi.waitFor(() => expect(element.querySelector('textarea')).toBeTruthy());
   const input = field(element, labels['groups.message']) as HTMLTextAreaElement;
@@ -172,7 +174,10 @@ describe('group composer / menu', () => {
   it('opens the group model and access menus, and the file picker, from their rows', async () => {
     const f = await composer('en');
     const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {});
+    const tools = f.element.querySelector<HTMLElement>('[data-group-tools]');
+    expect(tools?.hidden).toBe(true);
     await f.type('/mod'); await f.key('Enter');
+    expect(tools?.hidden).toBe(false);
     const model = f.element.querySelector<HTMLButtonElement>(`button[aria-label^="${f.labels['groups.model']}:"]`);
     expect(model?.getAttribute('aria-expanded')).toBe('true');
     await f.key('Escape'); await click(model as HTMLButtonElement);

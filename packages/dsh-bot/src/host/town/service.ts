@@ -4,7 +4,7 @@ import zh from '../../../locale/zh.json' with { type: 'json' };
 import type { Context } from '@deepseek-ai/cordis';
 import type { Domain } from '@deepseek-ai/dsh-storage-domain';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
-import { GROUP_PLAYBOOK_MAX_BYTES, GROUP_STARTER_MAX_CHARS } from '../../shared/groups.js';
+import { generatedGroupName, GROUP_PLAYBOOK_MAX_BYTES, GROUP_STARTER_MAX_CHARS } from '../../shared/groups.js';
 import type { BotKey } from '../../shared/integrations.js';
 import { BOT_ID_PATTERN } from '../../shared/ids.js';
 import {
@@ -401,7 +401,7 @@ export class TownService implements TownMethods {
         const leader = memberKeys[card.roles.findIndex(role => role.id === leaderRole)];
         const group = await this.groups.create({
           operationId: input.operationId,
-          name: (input.groupName ?? card.name[input.language]).slice(0, BOT_NAME_MAX_CHARS).trim() || card.name[input.language],
+          name: input.groupName ?? generatedGroupName(card.name[input.language]),
           members: memberKeys,
           memberRoles,
           mode: card.mode,

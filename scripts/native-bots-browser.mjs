@@ -77,33 +77,24 @@ try {
     await sections.getByRole('button', { name: title, exact: true }).click();
     const row = panel.locator(`[data-bots-list="${mode}"] [data-directory-kind="bot"][data-directory-id="${botId}"]`);
     await row.waitFor();
-    const expectedButtons = mode === 'bots' ? 3 : 2;
+    const expectedButtons = mode === 'bots' ? 4 : 3;
     check(`${mode}: expected row buttons are shown`, await row.getByRole('button').count() === expectedButtons);
     const more = botDirectoryMore(panel, botId);
     await more.click();
     const menu = page.getByRole('menu');
     const menuLabels = await menu.getByRole('menuitem').allTextContents();
-    const expectedMenuKeys = mode === 'bots' ? ['chat.pin', 'actions.delete'] : ['chat.pin', 'chat.profile', 'actions.delete', 'chat.hide'];
+    const expectedMenuKeys = mode === 'bots' ? ['chat.pin', 'actions.delete'] : ['chat.pin', 'actions.delete', 'chat.hide'];
     check(`${mode}: each action has exactly one menu entry`, expectedMenuKeys
       .every(key => menuLabels.filter(label => label.trim() === t[key]).length === 1));
-    if (mode === 'bots') {
-      check('bots: More menu omits redundant Profile entry', menuLabels.every(label => label.trim() !== t['chat.profile']));
-      await page.keyboard.press('Escape');
-      const detailTrigger = row.locator('[data-directory-detail]');
-      await detailTrigger.click();
-      await panel.locator(`[data-bot-detail="${botId}"]`).waitFor();
-      await panel.getByRole('button', { name: t['navigation.returnTo'].replace('{name}', title), exact: true }).click();
-      await detailTrigger.waitFor();
-      await page.waitForFunction(trigger => trigger === document.activeElement, await detailTrigger.elementHandle());
-      check(`${mode}: clicking the row opens detail and returning restores focus to the row`, true);
-    } else {
-      await menu.getByRole('menuitem', { name: t['chat.profile'], exact: true }).click();
-      await panel.locator(`[data-bot-detail="${botId}"]`).waitFor();
-      await panel.getByRole('button', { name: t['navigation.returnTo'].replace('{name}', title), exact: true }).click();
-      await more.waitFor();
-      await page.waitForFunction(trigger => trigger === document.activeElement, await more.elementHandle());
-      check(`${mode}: opening the profile and returning restores focus to More`, true);
-    }
+    check(`${mode}: More omits the visible Profile action`, menuLabels.every(label => label.trim() !== t['chat.profile']));
+    await page.keyboard.press('Escape');
+    const detailTrigger = row.locator('[data-directory-detail]');
+    await detailTrigger.click();
+    await panel.locator(`[data-bot-detail="${botId}"]`).waitFor();
+    await panel.getByRole('button', { name: t['navigation.returnTo'].replace('{name}', title), exact: true }).click();
+    await detailTrigger.waitFor();
+    await page.waitForFunction(trigger => trigger === document.activeElement, await detailTrigger.elementHandle());
+    check(`${mode}: returning from detail restores focus to the visible trigger`, true);
     await selectBotDirectoryAction(panel, botId, t['chat.pin']);
     await row.locator('[data-directory-pinned]').waitFor();
     check(`${mode}: pinned label adds no duplicate button`, await row.getByRole('button').count() === expectedButtons);

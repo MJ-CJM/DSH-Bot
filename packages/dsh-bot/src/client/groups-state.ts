@@ -1,19 +1,21 @@
+import { sendScope } from '../shared/group-preview.js';
+import { SendPlanChanged, type DraftPreview } from './group-preflight.js';
 import { supergroupViewSchema, supergroupSendGroupResultSchema } from '../shared/supergroup.js';
 import type {} from '../shared/supergroup-contract.js';
 import type { BotRecord } from '../shared/schema.js';
 import type { MentionBinding } from './group-mentions.js';
 import type { ModelActions } from './model-catalog-state.js';
 import type { Context } from '@deepseek-ai/cordis';
-import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { SessionSeq } from '@deepseek-ai/dsh-session';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { UiConversation } from '@deepseek-ai/dsh-client-ui-conversation/client';
+import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { GroupMethods } from '../shared/groups-contract.js';
 import type { AutomationRemoteMethods } from '../shared/automation-contract.js';
 import { DEFAULT_POLL_INTERVAL_MS, MIN_POLL_INTERVAL_MS } from './polling-scheduler.js';
 import {
-  groupViewSchema,
+  GROUP_TIMELINE_LIMIT,
   groupSummarySchema,
   type GroupKey,
   type GroupSummary,
@@ -23,29 +25,23 @@ import {
 } from '../shared/groups.js';
 import { createPollingCatalog, type PollingCatalog, type BotCatalogOptions } from './state.js';
 import { GroupReplyFolds } from './group-reply-folds.js';
-export const unwrapGroup = <T>(r: RemoteResult<T>): T => {
-  if (!r.ok) throw r.error;
-  return r.value;
-};
-/** A reused group id cannot supply an earlier generation's history or send target. */
-export function checkedGroupView(key: GroupKey, value: unknown): GroupView {
-  const view = groupViewSchema.parse(value);
-  if (view.group.id !== key.groupId || view.group.createdAt !== key.groupCreatedAt) throw new GroupRouteUnavailable();
-  return view;
-}
+import { checkedGroupView, GroupRouteUnavailable, readConversation, readGroupPage, readHistory, supportsHistory, unwrapGroup } from './group-history.js';
+export { checkedGroupView, GroupRouteUnavailable, unwrapGroup } from './group-history.js';
 export interface GroupDraft {
+  preview?: DraftPreview;
+  /** One outgoing message only. Selecting a recipient does not grant engine permissions. */
+  temporaryReply?: { membershipRevision: number; target: { kind: 'member'; memberId: string } |
+    { kind: 'multiple'; memberIds: string[] } | { kind: 'all' } };
   relayTopic?: { key: string; text: string };
   memoryStatusOnly?: true;
   memoryReferenceId?: string;
+  jointDraft?: { text: string; reviewer: string; partner: string; messageId: string };
   text: string; mentions: string[]; mentionBindings?: MentionBinding[]; followup?: { turnId: string; deliveryId: string }; replyTo?: GroupView['messages'][number];
   uploads: Array<{ id: string; name: string; bytes: number; state: 'uploading' | 'uploaded' | 'uploadFailed'; receiptId?: string }>;
   operation?: { signature: string; request: GroupSend };
   checkRoster?: boolean;
-  sending: boolean; error: boolean; errorCode?: 'memory-text-required' | 'mention-not-member' | 'mention-required' | 'message-too-long' | 'followup-ended' | 'relay-topic-required' | 'guest-ambiguous' | 'leader-unavailable' | 'guest-unavailable' | 'guest-changed' | 'supergroup-conflict' | 'supergroup-unsupported' | 'group-data-blocked' | 'member-limit' | 'membership-changed' | 'reply-changed' | 'send-invalid' | 'send-unavailable' | 'send-denied' | 'engine-denied' | 'send-unsupported' | 'send-not-found' | 'send-failed' | 'conflict' | 'route-unavailable';
+  sending: boolean; error: boolean; errorCode?: 'memory-text-required' | 'mention-not-member' | 'mention-required' | 'message-too-long' | 'followup-ended' | 'relay-topic-required' | 'guest-ambiguous' | 'leader-unavailable' | 'guest-unavailable' | 'guest-changed' | 'supergroup-conflict' | 'supergroup-unsupported' | 'group-data-blocked' | 'member-limit' | 'membership-changed' | 'reply-changed' | 'preview-changed' | 'send-invalid' | 'send-unavailable' | 'send-denied' | 'engine-denied' | 'send-unsupported' | 'send-not-found' | 'send-failed' | 'receipt-unknown' | 'receipt-recovered' | 'conflict' | 'route-unavailable';
   errorDiagnostic?: string;
-}
-export class GroupRouteUnavailable extends Error {
-  constructor() { super('Current group route is unconfirmed'); }
 }
 type GroupRunSource = { messageId: string; seq: number };
 export interface GroupRunRequest { sessionId: string; turnId: string; requestId: number; source?: GroupRunSource }
@@ -82,8 +78,9 @@ export interface GroupActions {
   upload(sessionId: string, file: File, signal: AbortSignal): Promise<{ receiptId: string; name: string; bytes: number }>;
   imageUrl(sessionId: string, attachment: GroupAttachment['attachment']): Promise<string>;
   remote(): GroupMethods;
-  send(key: GroupKey, request: GroupSend, signal?: AbortSignal): Promise<{ turnId?: string }>;
+  send(key: GroupKey, request: GroupSend, signal?: AbortSignal, previewScope?: string): Promise<{ turnId?: string }>;
   catalog: PollingCatalog<{ groups: GroupSummary[] }>;
+  historicalWindow?(key: GroupKey, seq: number, membershipRevision: number): Promise<GroupView | undefined>;
   quotedMessage(key: GroupKey, id: string, signal?: AbortSignal): Promise<GroupView['messages'][number] | undefined>;
   loadThrough(key: GroupKey, seq: number): Promise<void>;
   messageView(key: GroupKey): PollingCatalog<{ view?: GroupView }>;
@@ -149,6 +146,11 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
   const replyFolds = new GroupReplyFolds();
   const modelMetadata = new Map<string, Awaited<ReturnType<ModelActions['modelInfo']>>>();
   const messageViews = new Map<string, PollingCatalog<{ view?: GroupView }>>();
+  // Coalesce a native viewport's old nodes into sequence windows. Do not cache
+  // bodies after the last awaiting component or across a change of readers.
+  const historyReads = new Map<string, Promise<GroupView | undefined>>();
+  const reading = new AbortController();
+  ctx.effect(() => () => { reading.abort(); historyReads.clear(); }, 'dsh-bot: historical group windows');
   const openViews = new Map<PollingCatalog<{ view?: GroupView }>, GroupKey>();
   ctx.effect(() => () => { for (const view of messageViews.values()) view.dispose(); messageViews.clear(); openViews.clear(); }, 'group views');
   const drafts: GroupActions['drafts'] = new Map();
@@ -213,20 +215,32 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     },
     turnExpansion, replyFolds, modelMetadata,
     remote,
-    async send(key, request, signal) {
+    async send(key, request, signal, previewScope) {
       // Directory entries are display caches. Missing/stale entries must never
       // choose the ordinary route for an automatic collaboration group.
       const check = () => { if (!live || signal?.aborted) throw new GroupRouteUnavailable(); };
       check();
       let fresh: GroupView;
-      try { fresh = checkedGroupView(key, unwrapGroup(await remote().view(key, {}))); }
+      try { fresh = await readGroupPage(remote(), key, { scope: 'route' }, signal); }
       catch { throw new GroupRouteUnavailable(); }
       check();
       const group = fresh.group;
+      if (previewScope && (group.supergroup || !fresh.jointReply || sendScope(fresh) !== previewScope)) throw new SendPlanChanged();
       const cached = result.catalog.getSnapshot().groups.find(row => row.group.id === key.groupId && row.group.createdAt === key.groupCreatedAt)?.group;
       if (cached && (cached.rootSessionId !== group.rootSessionId || Boolean(cached.supergroup) !== Boolean(group.supergroup) ||
         cached.supergroup?.workId !== group.supergroup?.workId)) throw new GroupRouteUnavailable();
-      if (!group.supergroup) return { turnId: unwrapGroup(await remote().send(key, request)).id };
+      if (!group.supergroup) {
+        const service = remote();
+        const turn = unwrapGroup(await service.send(key, request));
+        if (supportsHistory(service)) {
+          const accepted = request.followup ? request.followup.turnId === turn.id && turn.followups?.some(row =>
+            row.operationId === request.operationId && row.deliveryId === request.followup?.deliveryId && row.state === 'accepted')
+            : turn.operationId === request.operationId;
+          if (!accepted || turn.group.groupId !== key.groupId || turn.group.groupCreatedAt !== key.groupCreatedAt ||
+            turn.state === 'recovery_needed' || turn.inputSeq === undefined) throw new GroupRouteUnavailable();
+        }
+        return { turnId: turn.id };
+      }
       const rootId = group.rootSessionId;
       if (request.fileReceiptIds?.length || request.round || request.followup || request.memoryStatusOnly || request.expectedGuest || !request.text?.trim()) {
         patchDraft(rootId, value => ({ ...value, errorCode: 'supergroup-unsupported' }));
@@ -297,7 +311,23 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
       },
       options,
     ),
+    historicalWindow(key, seq, membershipRevision) {
+      const beforeSeq = (Math.floor(seq / GROUP_TIMELINE_LIMIT) + 1) * GROUP_TIMELINE_LIMIT;
+      const id = JSON.stringify([key.groupId, key.groupCreatedAt, membershipRevision, beforeSeq]);
+      const active = historyReads.get(id);
+      if (active) return active;
+      const load = readHistory(remote(), key, { scope: 'messages', beforeSeq, limit: GROUP_TIMELINE_LIMIT }, reading.signal)
+        .finally(() => historyReads.delete(id));
+      historyReads.set(id, load);
+      return load;
+    },
     async quotedMessage(key, id, signal) {
+      if (!live || signal?.aborted) return;
+      if (typeof remote().historyPage === 'function') {
+        const direct = await readHistory(remote(), key, { scope: 'message', messageId: id }, signal)
+          .catch(error => { if (!signal?.aborted) throw error; return undefined; });
+        if (direct) return live && !signal?.aborted ? direct.messages.find(row => row.id === id) : undefined;
+      }
       let beforeSeq: number | undefined;
       while (live && !signal?.aborted) {
         const response = await remote().view(key, beforeSeq === undefined ? {} : { beforeSeq });
@@ -318,14 +348,26 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     },
     messageView(key) {
       const id = JSON.stringify(key); let view = messageViews.get(id);
-      if (!view) { view = createPollingCatalog(ctx, {} as { view?: GroupView }, async () => ({ view: checkedGroupView(key, unwrapGroup(await remote().view(key, {}))) }), options); messageViews.set(id, view); }
+      if (!view) {
+        // Native message nodes mount before the composer during session restore.
+        // Do not cache an early page failure while the directory is still starting.
+        view = createPollingCatalog(ctx, {} as { view?: GroupView }, async signal => {
+          if (cold) {
+            const pending = waitForGroupStartup(ctx, signal);
+            if (pending) await pending;
+            signal.throwIfAborted();
+          }
+          return { view: await readConversation(remote(), key, signal) };
+        }, options);
+        messageViews.set(id, view);
+      }
       return view;
     },
     createView(key) {
       const view = createPollingCatalog(
         ctx,
         {} as { view?: GroupView },
-        async () => ({ view: checkedGroupView(key, unwrapGroup(await remote().view(key, {}))) }),
+        async signal => ({ view: await readConversation(remote(), key, signal) }),
         options,
       );
       return {

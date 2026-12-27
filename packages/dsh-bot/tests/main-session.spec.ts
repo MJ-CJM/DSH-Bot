@@ -107,6 +107,23 @@ describe('single main mapping with real JSON store and native title service', ()
     await choose(directory.get(), '/target');
     expect(registerWritableRoot).toHaveBeenLastCalledWith(session, '/target');
   }));
+  it('does not grant on selection or revoke unchanged access, and retires the extra grant on a real switch', async () => fixture(async f => {
+    const { agent, owner, choose, directory, registerWritableRoot, off } = await workspace(f);
+    const access = () => f.mains.workingDirectoryAccess(agent, owner, directory.get());
+    await choose('/before', '/project', false);
+    await expect(access()).resolves.toBe('needsGrant');
+    await choose('/project', '/project', true);
+    await choose('/project', '/project', false);
+    await expect(access()).resolves.toBe('writable');
+    expect(off).not.toHaveBeenCalled();
+    await choose('/project', '/before', false);
+    expect(off).toHaveBeenCalledOnce();
+    await expect(access()).resolves.toBe('writable');
+    await choose('/before', '/project', false);
+    await f.reopen();
+    await expect(access()).resolves.toBe('needsGrant');
+    expect(registerWritableRoot).toHaveBeenCalledOnce();
+  }));
   it('shares only an explicit additional root and disposes completed children independently', async () => fixture(async f => {
     const { choose, capture, child, session, off } = await workspace(f);
     await choose('/before', '/project', false);

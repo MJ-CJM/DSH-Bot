@@ -172,12 +172,13 @@ describe('Issue #60: UI & visual bug fixes', () => {
     await act(async () => root.render(<WorkspaceGroupComposer matched={{ sessionId: id }}
       actions={actions} bots={makeBotCatalog()} onOpenSession={async () => {}} t={t} />));
     expect(list).toHaveBeenCalledTimes(1);
-    expect(element.querySelector('[role="status"]')?.textContent).toBe(t('groups.restoreHint'));
+    expect(element.querySelector('[role="status"]')?.textContent).toBe(t('groups.loading'));
     expect(element.textContent).not.toContain('Remote not registered');
     expect(element.querySelector('textarea')?.disabled).toBe(true);
     const refresh = () => button(element, t('groups.reloadGroup'));
     await click(refresh());
     expect(list).toHaveBeenCalledTimes(2);
+    expect(element.textContent).toContain(t('groups.restoreHint'));
     expect(button(element, t('groups.send')).disabled).toBe(true);
     expect(actions.draft(id).text).toBe('Unsent draft');
     let release!: () => void;

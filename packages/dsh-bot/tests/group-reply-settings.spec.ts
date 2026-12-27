@@ -47,6 +47,26 @@ it('accepts only strict reply preferences and leaves older groups and sends unch
   expect(groupSendSchema.parse({ ...send, expectedReplyMode: chosen }).expectedReplyMode).toEqual(chosen);
 });
 
+it('switches a legacy group to automatic selection and clears the previous override in one revision', () => withIntegrations(async f => {
+  const s = await fixture(f);
+  const codec = groupsSpec.methods['dshBot.groups/setReplyMode'].parameters[1].codec;
+  const request = { expectedRevision: 1, replyMode: null, automatic: true };
+  try {
+    expect(codec.decode(request)).toEqual(request);
+    expect(() => codec.decode({ ...request, replyMode: chosen })).toThrow();
+    expect(() => codec.decode({ ...request, automatic: false })).toThrow();
+    await s.state.putGroup({ ...group, mode: 'round-robin', onDemand: false, replyMode: chosen, playbook: 'Keep roles' });
+    const next = await s.members.setReplyMode(key, request);
+    expect(next).toMatchObject({ mode: 'natural', onDemand: true, membershipRevision: 1, revision: 2, playbook: 'Keep roles' });
+    expect(next).not.toHaveProperty('replyMode');
+    await expect(s.members.setReplyMode(key, request)).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect((await s.members.setReplyMode(key, { ...request, expectedRevision: 2 })).revision).toBe(2);
+    await s.state.putGroup({ ...next, leader: alpha, supervision: true });
+    await expect(s.members.setReplyMode(key, { ...request, expectedRevision: 2 })).rejects.toMatchObject({ code: 'dsh-bot/conflict' });
+    expect(s.state.record(key)).toMatchObject({ revision: 2, leader: alpha, supervision: true });
+  } finally { await s.close(); }
+}));
+
 it('persists exactly one concurrent choice and clears it without changing group routing or membership', () => withIntegrations(async f => {
   const s = await fixture(f);
   try {

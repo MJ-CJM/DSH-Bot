@@ -131,6 +131,7 @@ export function TownPage({
   const [district, setDistrict] = useState<TownDistrict | 'all'>('all');
   const [readiness, setReadiness] = useState<TownReadiness | 'all'>('all');
   const [starterOnly, setStarterOnly] = useState(false);
+  const [browseAll, setBrowseAll] = useState(false);
   const [search, setSearch] = useState('');
   const [installingBot, setInstallingBot] = useState<TownBotCard>();
   const [assemblingGroup, setAssemblingGroup] = useState<TownGroupCard>();
@@ -252,6 +253,11 @@ export function TownPage({
   }, [kind, district, readiness, starterOnly, query, unmatchedLocalBots]);
 
   const customCount = customCatalog.bots.length + customCatalog.groups.length;
+  // A first visit stays small. Every filter, including search, still covers the full catalog.
+  const suggest = !browseAll && !query && kind === 'all' && readiness === 'all' && district === 'all' && !starterOnly &&
+    !customCount && !bots.some(bot => bot.townCardId) && !groups.some(item => item.group.townCardId);
+  const shownGroups = suggest ? visibleGroups.filter(card => card.featured && card.readiness === 'ready').slice(0, 2) : visibleGroups;
+  const shownBots = suggest ? visibleBots.filter(card => card.starter && card.readiness === 'ready').slice(0, 4) : visibleBots;
 
   const handleExport = async () => {
     if (!town) return;
@@ -472,6 +478,7 @@ export function TownPage({
               aria-pressed={kind === value}
               onClick={() => {
                 setKind(value);
+                if (value === 'all') setBrowseAll(true);
                 if (value === 'bots' && district === 'team') setDistrict('all');
               }}
             >
@@ -527,11 +534,17 @@ export function TownPage({
         </div>
       </div>
 
+      {suggest && <div className={styles.starterHeader} data-town-suggestions="">
+        <strong>{t('town.starterHeading')}</strong>
+        <Button variant="ghost" size="sm" data-town-browse-all="" onClick={() => setBrowseAll(true)}>
+          {t('town.browseAll', { count: visibleGroups.length + visibleBots.length })}
+        </Button>
+      </div>}
       {visibleGroups.length === 0 && visibleLocalGroups.length === 0 && visibleBots.length === 0 && visibleLocalBots.length === 0 ? (
         <div className={styles.emptyState}>{t(kind === 'mine' ? 'town.emptyMine' : 'town.emptySearch')}</div>
       ) : (
         <div className={styles.grid}>
-          {visibleGroups.map((card) => {
+          {shownGroups.map((card) => {
             const installed = matchInstalledGroup(card, groups);
             const synthetic = syntheticGroupAvatarProps(card, language);
             const installedMembers = installed
@@ -581,7 +594,7 @@ export function TownPage({
                           data-town-action={card.id}
                           onClick={() => setAssemblingGroup(card)}
                         >
-                          {t('town.assembleGroup')}
+                          {t('town.previewGroup')}
                         </Button>
                       </>
                     ) : (
@@ -592,7 +605,7 @@ export function TownPage({
                         data-town-action={card.id}
                         onClick={() => setAssemblingGroup(card)}
                       >
-                        {t('town.assembleGroup')}
+                        {t('town.previewGroup')}
                       </Button>
                     )}
                     {canCapture && installed && (
@@ -671,7 +684,7 @@ export function TownPage({
             );
           })}
 
-          {visibleBots.map((card) => {
+          {shownBots.map((card) => {
             const installed = matchInstalledBot(card, bots);
             const custom = isCustomCard(card.id);
             const canCapture =
@@ -716,7 +729,7 @@ export function TownPage({
                           {t('town.openInstalled')}
                         </Button>
                         <Button variant="ghost" size="sm" disabled={!town} data-town-action={card.id} onClick={() => setInstallingBot(card)}>
-                          {t('town.reinstall')}
+                          {t('town.previewCopy')}
                         </Button>
                         {canCapture && (
                           <Button
@@ -731,7 +744,7 @@ export function TownPage({
                       </>
                     ) : (
                       <Button variant="primary" size="sm" disabled={!town} data-town-action={card.id} onClick={() => setInstallingBot(card)}>
-                        {t('town.installBot')}
+                        {t('town.previewBot')}
                       </Button>
                     )}
                     {custom && town && (

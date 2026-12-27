@@ -71,11 +71,12 @@ describe('workspace group composer and management', () => {
       expect(picker().textContent).toContain('alpha');
       await fill(field(f.element, f.t('groups.message')), 'Next question');
       await click(picker());
-      await click(button(f.element, f.t('groups.replyPicker.mentions')));
-      expect(picker().textContent).toContain(f.t('groups.replyPicker.mentions'));
+      await click(required(f.element.querySelector('[data-reply-member="member:alpha"]')?.closest('button')));
+      expect(picker().textContent).toContain('alpha');
       await click(picker());
-      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.leader') })));
+      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.replyPicker.lead', { name: 'Same name (beta)' }) })));
       expect(picker().textContent).toContain('beta');
+      expect(f.setReplyMode).not.toHaveBeenCalled();
     } finally { await f.close(); }
   });
   it.each(['en', 'zh'] as const)('%s picks a stable member, previews explicit overrides and restores the group rule', async language => {
@@ -89,27 +90,161 @@ describe('workspace group composer and management', () => {
       const row = () => required(f.element.querySelector('[data-reply-member="member:beta"]')?.closest('button'));
       expect(row().textContent).toContain('beta');
       await click(row());
-      expect(f.setReplyMode).toHaveBeenCalledWith({ groupId: f.data.group.id, groupCreatedAt: 1 }, {
-        expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:beta' },
-      });
+      expect(f.setReplyMode).not.toHaveBeenCalled();
       expect(draft.value).toBe('A draft');
       expect(trigger().textContent).toContain('beta');
       await fill(draft, '@alpha hello');
       expect(trigger().textContent).toContain('alpha');
+      expect(f.element.querySelector('[data-group-recipient-conflict]')).not.toBeNull();
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
       await click(trigger());
       expect(row().hasAttribute('data-menu-selected')).toBe(true);
       await click(trigger());
       await fill(draft, '@everyone hello');
       expect(trigger().textContent).toContain(f.t('groups.replyPicker.all'));
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
       await fill(draft, 'A draft');
       await f.remount();
       expect(trigger().textContent).toContain('beta');
-      await click(trigger());
-      await click(button(f.element, f.t('groups.replyPicker.mentions')));
-      await click(trigger());
-      await click(button(f.element, f.t('groups.replyPicker.default', { rule: f.t('groups.replyPicker.all') })));
-      expect(f.setReplyMode.mock.calls.at(-1)?.[1]).toEqual({ expectedRevision: 3, replyMode: null });
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: 'A draft', memberIds: ['member:beta'], round: false });
+      expect(trigger().textContent).toContain('beta');
+      f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:once' } as never });
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[1]?.[1]).toEqual(f.send.mock.calls[0]?.[1]);
+      expect(trigger().textContent).toContain(f.t('groups.replyPicker.all'));
+      expect(f.setReplyMode).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('sends a selected subset as separate replies in roster order, without touching the message text', async () => {
+    const f = await composer();
+    try {
+      f.data.members.push({ ...required(f.data.members[0]), bot: { botId: 'gamma', botCreatedAt: 1 }, id: 'member:gamma', order: 2 });
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Check the release plan');
+      await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
+      await click(button(f.element, f.t('groups.replyPicker.multiple')));
+      const modal = required(document.querySelector('[data-group-multiple-replies]'));
+      await click(required(modal.querySelector<HTMLInputElement>('input[value="member:gamma"]')));
+      expect(button(modal, f.t('groups.replyPicker.individual', { count: 1 })).disabled).toBe(true);
+      await click(required(modal.querySelector<HTMLInputElement>('input[value="member:alpha"]')));
+      await click(button(modal, f.t('groups.replyPicker.individual', { count: 2 })));
+      expect(draft.value).toBe('Check the release plan');
       expect(f.send).not.toHaveBeenCalled();
+      expect(f.element.querySelector('[data-group-reply-picker]')?.textContent).toContain(f.t('groups.replyPicker.individual', { count: 2 }));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: draft.value, round: false, memberIds: ['member:alpha', 'member:gamma'] });
+      expect(f.setReplyMode).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it.each(['en', 'zh'] as const)('%s inserts an editable joint request only into an empty draft, without sending', async language => {
+    const f = await composer(language, true, bots.map(b => ({ ...b, name: b.id === 'alpha' ? 'Reviewer' : 'Researcher' })));
+    try {
+      f.data.jointReply = true;
+      await f.remount();
+      const choose = async () => {
+        await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
+        await click(button(f.element, f.t('groups.replyPicker.multiple')));
+        const modal = required(document.querySelector('[data-group-multiple-replies]'));
+        for (const check of modal.querySelectorAll<HTMLInputElement>('input')) await click(check);
+        return modal;
+      };
+      const modal = await choose();
+      expect(modal.querySelector('[data-review-subject]')?.textContent).toContain('Historic reply');
+      await click(button(modal, f.t('groups.replyPicker.reviewer', { name: 'Reviewer' })));
+      const draft = field(f.element, f.t('groups.message'));
+      expect(draft.value).toBe(f.t('groups.replyPicker.jointDraft', { first: 'Researcher', last: 'Reviewer' }));
+      expect(f.element.querySelector('[data-group-joint-preview]')?.textContent).toBe(f.t('groups.replyPicker.joint', { first: 'Researcher', last: 'Reviewer' }));
+      expect(f.send).not.toHaveBeenCalled();
+      expect(f.actions.draft('group-root-one').replyTo?.id).toBe('historic-beta');
+      await click(button(f.element, f.t('groups.clearReply')));
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      expect(f.element.textContent).toContain(f.t('groups.replyPicker.reviewChanged'));
+      await fill(draft, 'Keep this draft');
+      expect((await choose()).textContent).not.toContain(f.t('groups.replyPicker.synthesize'));
+      expect(draft.value).toBe('Keep this draft');
+    } finally { await f.close(); }
+  });
+  it('requires an explicit subject and binds both recipients and the selected message even after a newer answer', async () => {
+    const f = await composer('zh', true, bots.map(b => ({ ...b, name: b.id === 'alpha' ? '总管' : '研究员' })));
+    try {
+      f.data.jointReply = true;
+      const target = required(f.data.messages[0]);
+      f.data.messages.push({ ...target, id: 'newer', text: 'Different answer', seq: 2 });
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, '@总管 请与研究员一起分析一下这个方案吧。');
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      expect(f.element.textContent).toContain(f.t('groups.replyPicker.quoteHint'));
+      await act(async () => f.actions.reply('group-root-one', target));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send).toHaveBeenCalledTimes(1);
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({
+        replyTo: 'historic-beta', memberIds: ['member:alpha'], jointPartnerId: 'member:beta',
+      });
+    } finally { await f.close(); }
+  });
+  it('sends to all once and restores the saved quiet preference after a successful submission', async () => {
+    const f = await composer();
+    try {
+      f.data.group.replyMode = { kind: 'mentions' };
+      await f.remount();
+      await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
+      await click(button(f.element, f.t('groups.replyPicker.all')));
+      await fill(field(f.element, f.t('groups.message')), 'Please check');
+      f.send.mockResolvedValueOnce({ ok: true, value: { id: 'turn:once' } as never });
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({ text: 'Please check', round: true, memberIds: [], expectedReplyMode: { kind: 'mentions' } });
+      expect(f.element.querySelector('[data-group-reply-picker]')?.textContent).toContain(f.t('groups.replyPicker.mentions'));
+      expect(f.setReplyMode).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+  it('does not consume saved write access when the picker selects a fixed recipient temporarily', async () => {
+    const f = await composer();
+    try {
+      const route = { memberId: 'member:beta', scope: 'a'.repeat(64), inherited: true, directory: '/project', writable: true, rememberable: true as const,
+        access: { proof: 'b'.repeat(64), write: true, instructions: true } };
+      f.data.group.replyMode = { kind: 'member', memberId: route.memberId };
+      f.data.engines = [route];
+      await f.remount();
+      await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
+      await click(required(f.element.querySelector('[data-reply-member="member:beta"]')?.closest('button')));
+      await fill(field(f.element, f.t('groups.message')), 'Read the sources');
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.send).not.toHaveBeenCalled();
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      const dialog = required(document.querySelector('[data-group-engine-consent]'));
+      expect(dialog.textContent).not.toContain(f.t('groupCode.writeOnce'));
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({
+        memberIds: [route.memberId], engines: [{ memberId: route.memberId, write: false, instructions: false }],
+      });
+      expect(f.send.mock.calls[0]?.[1].engines?.[0]).not.toHaveProperty('defaultTarget');
+      expect(f.send.mock.calls[0]?.[1].engines?.[0]).not.toHaveProperty('remember');
+    } finally { await f.close(); }
+  });
+  it('previews a matching joint request in execution order and requests read-only access for its peer alone', async () => {
+    const f = await composer('zh', true, bots.map(b => ({ ...b, name: b.id === 'alpha' ? '总管' : '研究员' })));
+    try {
+      f.data.engines = [{ memberId: 'member:beta', scope: 'a'.repeat(64), directory: '/project', inherited: true, writable: true, rememberable: true }];
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      const request = '@总管 请与研究员一起分析一下这个方案吧。';
+      const preview = () => f.element.querySelector('[data-group-joint-preview]');
+      await fill(draft, '@总管 @研究员 一起研究');
+      expect(preview()).toBeNull();
+      await fill(draft, request);
+      expect(preview()?.textContent).toBe(f.t('groups.replyPicker.joint', { first: '研究员', last: '总管' }));
+      expect(f.element.querySelector('[data-group-reply-picker]')?.textContent).toContain(f.t('groups.replyPicker.count', { count: 2 }));
+      await click(button(f.element, f.t('groups.send')));
+      expect(f.inspectEngine).toHaveBeenCalledOnce();
+      await click(button(document, f.t('groupCode.sendRead')));
+      expect(f.send.mock.calls[0]?.[1]).toMatchObject({
+        text: request, memberIds: ['member:alpha'], engines: [{ memberId: 'member:beta', delegate: true, write: false }],
+      });
+      await act(async () => f.actions.reply('group-root-one', required(f.data.messages[0])));
+      expect(preview()).toBeNull();
     } finally { await f.close(); }
   });
   it('keeps a legacy Host default read-only without manufacturing a mention', async () => {
@@ -581,7 +716,7 @@ describe('workspace group composer and management', () => {
       ] });
     } finally { await f.close(); }
   });
-  it('keeps the draft on a stale preference and skips engine checks for an unaddressed post', async () => {
+  it('blocks a stale one-off selection and skips engine checks after clearing it for a quiet post', async () => {
     const f = await composer();
     try {
       f.data.group.replyMode = { kind: 'mentions' };
@@ -589,10 +724,14 @@ describe('workspace group composer and management', () => {
       await f.remount();
       const draft = field(f.element, f.t('groups.message'));
       await fill(draft, 'For the record');
-      f.setReplyMode.mockRejectedValueOnce({ code: 'dsh-bot/conflict' });
       await click(required(f.element.querySelector<HTMLButtonElement>('[data-group-reply-picker]')));
       await click(button(f.element, f.t('groups.replyPicker.all')));
-      expect(f.element.textContent).toContain(f.t('groups.replyPicker.changed'));
+      f.data.group.membershipRevision++;
+      await act(async () => f.actions.refreshRoster({ groupId: f.data.group.id, groupCreatedAt: 1 }));
+      expect(f.element.textContent).toContain(f.t('groups.replyPicker.stale'));
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      await click(button(f.element, f.t('groups.replyPicker.reset')));
+      expect(f.setReplyMode).not.toHaveBeenCalled();
       expect(draft.value).toBe('For the record');
       await click(button(f.element, f.t('groups.send')));
       expect(f.inspectEngine).not.toHaveBeenCalled();

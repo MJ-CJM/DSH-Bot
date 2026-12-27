@@ -1,3 +1,6 @@
+import { readdir } from 'node:fs/promises';
+import { reviewEvidence } from './expectation-review.js';
+import { companionFile, prepareSuite } from './acceptance-suite.js';
 import { restrictLocalPrograms } from '../common/restricted-tools.js';
 import { visibleTools } from '../common/visible-tools.js';
 import { parseGroupHandoff } from '../../shared/group-handoff.js';
@@ -6,8 +9,8 @@ import { dispatchIntro } from '../../shared/external-dispatch.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
 import type { StepSpec } from '../../shared/task-plan.js';
 import { reviewVerdict } from './supervision.js';
-import { advancePlan, checkLaunch, checkStart, planContext, prepareDiscussion, refreshPlan, reservedSteps, scopedProgress } from './task-plan.js';
-import { delayed, isJointAssignment, nextReview, obsoleteWatch, remaining, reportBlocked, reviewing, supervised, watching } from './supervision.js';
+import { artifactVersion, advancePlan, checkLaunch, checkStart, planContext, prepareDiscussion, refreshPlan, reservedSteps, scopedProgress } from './task-plan.js';
+import { delayed, unsafe, isJointAssignment, nextReview, obsoleteWatch, ordinaryLeaderIncomplete, remaining, reportBlocked, reviewing, supervised, watching } from './supervision.js';
 import { mayDeliver } from '../owned-skills/gate.js';
 import { isolated } from '../owned-skills/vault.js';
 import { releaseRelayAnswer, readRelayAnswer } from './relay-answer.js';
@@ -15,6 +18,8 @@ import { visibleOutput } from '../common/visible-output.js';
 import { guestContext } from './guest-question.js';
 import { groupMemoryWriteStatus } from './memory-status.js';
 import { readableGroupMessages, groupMessageDigests } from './context-flow.js';
+import { questionHistory } from './question-history.js';
+import { jointReviewSource } from './joint-review.js';
 import { groupMemberModel, proactiveMemberModel } from './model-selection.js';
 import { assertBotRoute } from '../common/model-routes.js';
 import { untilAbort } from './recall-sessions.js';
@@ -22,7 +27,7 @@ import zh from '../../../locale/zh.json' with { type: 'json' };
 import en from '../../../locale/en.json' with { type: 'json' };
 import { verifyOwnerFollowUpChoice } from './owner-follow-up.js';
 import { ConcurrentGroups } from './concurrent.js';
-import { workerResult } from './worker-result.js';
+import { failedTestCommand, nativeApprovalDenied, requestedRuntime, runtimeReceipt, verificationEvidence, unissuedIntent, workerResult } from './worker-result.js';
 import { admitGroupInput, workerReservations } from './worker-tool.js';
 import { randomUUID } from 'node:crypto';
 import { SessionId } from '@deepseek-ai/dsh-session';
@@ -40,6 +45,9 @@ import { ReasoningEffortId, createUserMessage } from '@deepseek-ai/dsh-llm';
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent';
 import type { GroupDelivery, GroupTurn, GroupSpeaker } from '../../shared/groups.js';
 import { OperationError, need, digest } from '../common/operations.js';
+import { checkFingerprints, conflictingVerdict, developmentArtifact, developmentTeam, missingEntry } from './development.js';
+import { completedRetest, pairedRepair, stopAtReport } from './leader-repair.js';
+import { checkExcerpts, recipientDirectory, requestsDispatch } from './leader-dispatch.js';
 import { groupContext, groupParticipantLabel, memberPhase } from './routing.js';
 import { compatibleActivationSpec } from '../common/subagent-activation.js';
 
@@ -192,7 +200,7 @@ export class GroupTurnRunner {
     if (group.archived || group.membershipRevision !== t.membershipRevision) return false;
     if (t.state === 'partial') {
       // A reviewed result may be released after the live runner drained.
-      // Re-enter only the summary phase; no assignment can be replayed.
+      // Resume only a new review or summary. Never replay an assignment.
       if (!assignments.some(row => row.outputMessageId) || this.state.reasons.has(group.id)) return false;
       await this.state.putTurn({ ...t, state: 'accepted' });
       try { await this.enqueue(t, leader, t.inputMessageId, id); }
@@ -298,19 +306,35 @@ export class GroupTurnRunner {
       .filter((row) => t.protocol === 2 ? row.turnId !== t.id : row.ordinal < d.ordinal || row.turnId !== t.id)
       .filter((d) => d.outputMessageId)
       .flatMap((d) => messages.filter((m) => m.id === d.outputMessageId));
+    const peers: string[] = [];
+    const roster = this.state.members(g).filter(m => m.enabled && m.removedAt === undefined);
+    const shortLabels: string[] = [];
+    const names: string[] = [];
     const participantNames = await Promise.all(
-      this.state.members(g).filter(m => m.enabled && m.removedAt === undefined).map(async (d) => {
+      roster.map(async (d, index) => {
         try {
           const b = await this.state.bot(d.bot);
+          if (d.id !== t.leaderMemberId) peers.push(b.name);
+          names[index] = b.name;
+          shortLabels[index] = d.id === t.leaderMemberId ? b.name : `${b.name} (memberId=m${index+1})`;
           return groupParticipantLabel(b, d.id);
         } catch {
           return d.bot.botId;
         }
       }),
     );
-    const summary = d.automatic && (t.leaderMemberId === d.memberId || d.id.startsWith('group-summary:'));
-    const assignments = summary ? this.state.deliveries(t.id).filter(row => row.automatic && row.memberId !== d.memberId) : [];
+    const dispatchReminder = d.id.startsWith('group-review:dispatch-reminder:');
+    const summary = d.automatic && !dispatchReminder && (t.leaderMemberId === d.memberId || d.id.startsWith('group-summary:'));
     const currentPlan=supervised(this.state,t) && this.state.taskRecords ? planContext(this.state,t) : undefined;
+    const owner = messages.find(m => m.id === t.inputMessageId);
+    const team = !d.codex && currentPlan?.row?.root === t.id
+      ? developmentTeam(this.state,g,t,owner,roster,names) : undefined;
+    // A superseded failure stays in the group transcript. Only the latest
+    // assignments can supply a current result or a new repair request.
+    const latest = summary && team ? [currentPlan?.latest.get('build'), currentPlan?.latest.get('qa')] : undefined;
+    const assignments = summary ? this.state.deliveries(t.id).filter(row => row.automatic && row.memberId !== d.memberId &&
+      (!latest || latest.some(s => s?.turnId === t.id && s.delivery === row.id && s.to === row.memberId &&
+        s.request === row.triggerMessageId && (!s.output || s.output === row.outputMessageId)))) : [];
     const ownStep=currentPlan?.history.find(s=>s.delivery===d.id);
     const reviewingStep=currentPlan?.history.find(s=>s.verification?.delivery===d.id);
     const prerequisites=ownStep?.inputs.flatMap(ref=>{
@@ -343,28 +367,139 @@ export class GroupTurnRunner {
       .flatMap(row => messages.filter(m => m.turnId === t.id && m.id === row.outputMessageId && m.seq === row.outputSeq)) : [];
     const joint = assignments.some(row => isJointAssignment(t, row));
     if (joint && reports.length !== 1) throw new OperationError('group-data-blocked');
+    const review = t.jointReplyDigest && t.replyTo
+      ? await jointReviewSource(this.state, g, t.replyTo, allMessages, readable, t.contextThroughSeq) : undefined;
+    if (t.jointReplyDigest && (!review || review.fingerprint !== t.jointReplyDigest ||
+        (!joint && !isJointAssignment(t, d)) || question.id !== t.inputMessageId || question.replyTo !== t.replyTo))
+      throw new OperationError('group-data-blocked');
     if (t.discussion && summary && reports.length !== t.discussion.rounds * t.discussion.memberIds.length)
       throw new OperationError('group-data-blocked');
+    const development = team && !summary && d.memberId === t.leaderMemberId &&
+      question.id === t.inputMessageId && !currentPlan?.history.length ? team.plan : undefined;
+    const verifyDevelopment = Boolean(team && ownStep?.key === 'qa' && ownStep.turnId === t.id &&
+      ownStep.after.length === 1 && ownStep.after[0] === 'build');
+    // Give both assignees the same published counterexample, even if the
+    // leader shortens the repair instructions. Never consult private output.
+    const repairBuild = team && ownStep?.key === 'build' && ownStep.turnId === t.id;
+    const priorBuild = repairBuild && ownStep ? currentPlan?.history.find(s=>s.turnId===t.id &&
+      s.key==='build' && s.to===ownStep.to && s.attempt===ownStep.attempt-1) : undefined;
+    const priorCheck = (verifyDevelopment || repairBuild) && ownStep && ownStep.attempt > 1 ? currentPlan?.history.find(s=>
+      s.turnId === t.id && s.key === 'qa' && s.after.length === 1 && s.after[0] === 'build' &&
+      (verifyDevelopment ? s.to === ownStep.to && s.attempt === ownStep.attempt - 1
+        : s.to !== ownStep.to && priorBuild?.version && s.inputs.some(i=>i.key==='build' && i.version===priorBuild.version)) &&
+      s.reason === 'member-reported-blocker') : undefined;
+    const priorDelivery = priorCheck && this.state.table('deliveries').get(priorCheck.delivery);
+    const retestChecks = verifyDevelopment && ownStep && ownStep.attempt > 1
+      ? priorDelivery?.verificationChecks ?? [] : undefined;
+    if (priorCheck || verifyDevelopment && ownStep && ownStep.attempt > 1) {
+      if (!priorDelivery?.outputMessageId || priorDelivery.state !== 'completed' ||
+          priorDelivery.triggerMessageId !== priorCheck?.request) throw new OperationError('group-data-blocked');
+      const priorReport = messages.find(m=>m.id===priorDelivery.outputMessageId && m.seq===priorDelivery.outputSeq &&
+        priorDelivery.turnId===t.id && priorDelivery.memberId===priorCheck?.to &&
+        m.turnId===t.id && m.authorKind==='bot' && m.speaker?.bot.botId===priorDelivery.bot.botId &&
+        m.speaker.bot.botCreatedAt===priorDelivery.bot.botCreatedAt);
+      if (!priorReport) throw new OperationError('group-data-blocked');
+      if (repairBuild && priorDelivery.verificationSuite) {
+        const path = owner && companionFile(owner.text,priorBuild?.file);
+        if (!path || !priorBuild?.file || !priorDelivery.expectationReview ||
+            await artifactVersion(g.cwd,path) !== priorDelivery.verificationSuite ||
+            await artifactVersion(g.cwd,priorBuild.file) !== priorDelivery.expectationReview.artifact)
+          throw new OperationError('group-data-blocked');
+      }
+      prerequisites.unshift(priorReport);
+    }
+    if (priorBuild || verifyDevelopment && priorCheck) prerequisites.push(need(owner));
+    const checkpoint = summary && reviewing(d) && !watching(d) && currentPlan;
+    const paused = checkpoint && (completedRetest(t.id, checkpoint.latest, checkpoint.history, reports) ||
+      stopAtReport(t.id, question.text, checkpoint.latest, assignments, reports));
+    const build = team && checkpoint ? checkpoint.latest.get('build') : undefined;
+    const absent = !paused && build?.reason==='artifact-unavailable' && !build.version
+      ? await missingEntry(g.cwd,question.text,build.file) : undefined;
+    const pair = checkpoint && !paused && !t.replyTo && !d.codex &&
+      (team || requestsDispatch(question.text, peers))
+      ? pairedRepair(t.id, question.text, checkpoint.latest, assignments, requests, reports, !!team, absent) : undefined;
+    const summaryOnly = paused || (team && checkpoint && !pair);
     const phase = t.discussion && ownStep
       ? { reports: prerequisites.map(m => ({member:m.speaker?.bot.botId ?? '',state:'completed',outputId:m.id})) }
       : summary
       ? { joint, reports: assignments.map(row => ({ member: row.bot.botId, state: forwarded(row)
           ? row.reasonCode === 'handoff-blocked' ? 'handoff-blocked' : 'delegated' : row.state,
-          ...(supervise ? { ordinal: row.ordinal, reason: delayed(d) && d.requestDigest === digest(row.id) && row.state === 'running'
+          ...(supervise || row.reasonCode ? { ordinal: row.ordinal, reason: delayed(d) && d.requestDigest === digest(row.id) && row.state === 'running'
             ? 'no-recent-activity' : row.reasonCode, request: row.triggerMessageId } : {}),
           outputId: reports.find(m => m.id === row.outputMessageId)?.id })),
-          ...(reviewing(d) ? { supervision: { watch: watching(d), delay: delayed(d),
+          ...(team && watching(d) ? { observing:true } : {}),
+          ...(team && summaryOnly ? { deliverySummary:true } : {}),
+          ...(pair ? { repairOnly:true, missingFile:pair.missingFile, reviewInputs:pair.review?.inputs } : {}),
+          ...(reviewing(d) && !summaryOnly ? { supervision: { watch: watching(d), delay: delayed(d),
             slots: Math.max(0, remaining(t, this.state.deliveries(t.id)) - 1 - (currentPlan ? reservedSteps(t, currentPlan.latest) : 0)) } } : {}) }
       : memberPhase(this.state, t, g, d.bot, !!d.codex, bot.tools.deny, d) ?? (!t.leaderMemberId ? undefined
-        : reviewingStep ? 'verify' as const : t.leaderMemberId === d.memberId ? supervise ? 'coordinate' as const : 'lead' as const
+        : reviewingStep ? 'verify' as const : t.leaderMemberId === d.memberId ? development ? 'development' as const : supervise ? 'coordinate' as const : 'lead' as const
+        : team && ownStep?.key === 'build' ? 'implementation' as const
+        : verifyDevelopment ? (retestChecks ? 'retest' as const : 'acceptance' as const)
         : supervise ? 'supervised-assignment' as const : 'assignment' as const);
+    // The owner's question chooses ambient history on every leg. Current
+    // assignments, prerequisites, replies and verified reports are separate.
+    const scoped = t.protocol === 2 && !g.supergroup && !t.discussion &&
+      !t.guestQuestion && !t.proactive && !t.ownerFollowUp && !t.memoryStatusOnly;
+    const ordinary = scoped && !t.leaderMemberId;
+    const history = review || t.discussion && d.automatic ? [] : messages.filter(m => m.seq <= t.contextThroughSeq);
+    const source = scoped && history.length ? messages.find(m => m.id === t.inputMessageId && m.authorKind === 'user') : undefined;
+    // Only the one-pass leader sees these short addresses. They are
+    // resolved against this exact roster before normal membership checks.
+    const recipientAliases = scoped && phase === 'lead' && !d.codex && !t.replyTo &&
+      requestsDispatch(question.text, peers) && roster.every((_,i)=>shortLabels[i])
+      ? recipientDirectory(roster,names,question.text) : undefined;
+    let firstBuildEntry = phase === 'implementation' && ownStep?.attempt === 1 && owner &&
+      ownStep.file === developmentArtifact(owner.text) && companionFile(owner.text,ownStep.file) &&
+      await readdir(g.cwd).then(files=>!files.length,()=>false)
+      ? ownStep.file : undefined;
+    // Redelivery of a missing entry is still its first write. Bind it to
+    // the original empty-workspace receipt even if the directory changed.
+    // A changed assignment must not fall back to general development tools.
+    if (ownStep?.key === 'build' && ownStep.attempt === 2 && !priorCheck) {
+      const first = currentPlan?.history.find(s=>s.turnId===t.id && s.key==='build' && s.attempt===1);
+      const receipt = first && this.state.table('deliveries').get(first.delivery);
+      if (first && receipt?.startedEmpty) {
+        const qa = currentPlan?.latest.get('qa');
+        if (phase !== 'implementation' || !owner || priorBuild !== first || !first.file ||
+            first.file !== ownStep.file || first.to !== d.memberId || first.state !== 'blocked' ||
+            first.reason !== 'artifact-unavailable' || first.version || first.after.length || first.inputs.length ||
+            [first,ownStep].some(s=>s.automatic || s.independent || s.turnId!==t.id) ||
+            receipt.id !== first.delivery || receipt.turnId !== t.id || receipt.memberId !== first.to ||
+            receipt.bot.botId !== d.bot.botId || receipt.bot.botCreatedAt !== d.bot.botCreatedAt ||
+            receipt.triggerMessageId !== first.request || receipt.requestDigest !== digest([first.hash,first.attempt,first.inputs]) ||
+            receipt.state !== 'completed' || receipt.stopReason !== 'completed' || receipt.reasonCode ||
+            !first.output || receipt.outputMessageId !== first.output ||
+            !qa || qa.turnId !== t.id || qa.attempt !== 1 || qa.to === first.to || qa.after.length !== 1 ||
+            qa.after[0] !== 'build' || qa.accepted || this.state.table('deliveries').get(qa.delivery) ||
+            !companionFile(owner.text,first.file) || await missingEntry(g.cwd,owner.text,first.file) !== first.file)
+          throw new OperationError('group-data-blocked');
+        firstBuildEntry = first.file;
+      }
+    }
+    const repairEntry = phase === 'implementation' && priorDelivery?.expectationReview && priorDelivery.verificationSuite
+      ? priorBuild?.file : undefined;
+    if (repairEntry && ownStep?.file !== repairEntry) throw new OperationError('group-data-blocked');
+    const entry = verifyDevelopment && owner ? developmentArtifact(owner.text) : undefined;
+    const checkedBuild = verifyDevelopment && currentPlan?.latest.get('build');
+    const submitted = checkedBuild && checkedBuild.turnId === t.id && !retestChecks
+      ? this.state.table('deliveries').get(checkedBuild.delivery) : undefined;
+    const startedEmpty = submitted?.startedEmpty === true;
+    if (startedEmpty && (!checkedBuild || checkedBuild.attempt > 2 || checkedBuild.file !== entry ||
+        submitted.state !== 'completed' || submitted.turnId !== t.id || submitted.memberId !== checkedBuild.to ||
+        submitted.triggerMessageId !== checkedBuild.request || submitted.outputMessageId !== checkedBuild.output ||
+        submitted.requestDigest !== digest([checkedBuild.hash,checkedBuild.attempt,checkedBuild.inputs])))
+      throw new OperationError('group-data-blocked');
+    const suite = checkedBuild && owner && entry && entry === checkedBuild.file
+      ? await prepareSuite(g.cwd,owner.text,entry,!!retestChecks,priorDelivery?.verificationSuite,startedEmpty) : undefined;
+    if (verifyDevelopment && priorDelivery?.verificationSuite && !suite) throw new OperationError('group-data-blocked');
     const context = groupContext(
       g.name,
       bot.name,
-      participantNames,
+      development && team ? team.labels : recipientAliases ? shortLabels : participantNames,
       question,
-      t.discussion && d.automatic ? [] : messages.filter((m) => m.seq <= t.contextThroughSeq),
-      [...previous, ...messages.filter(m => m.id === (d.triggerMessageId ? question.replyTo : t.replyTo)), ...requests, ...chair, ...earlier, ...reports, ...prerequisites],
+      pair?.review ? [] : source ? questionHistory(source, history, joint || !!isJointAssignment(t, d)) : scoped ? [] : history,
+      pair?.review ? [...requests,...reports].filter(m=>pair.required.includes(m.id)) : review ? reports : [...previous, ...messages.filter(m => m.id === (d.triggerMessageId ? question.replyTo : t.replyTo)), ...(summaryOnly ? [] : requests), ...chair, ...earlier, ...reports, ...prerequisites],
       this.state.registry.config.groupContextMaxBytes,
       g.memberRoles?.find(row => row.bot.botId === bot.id && row.bot.botCreatedAt === bot.createdAt)?.role,
       t.memoryStatusOnly, relay, g.playbook, phase,
@@ -372,13 +507,32 @@ export class GroupTurnRunner {
       chair[0]?.id,
       // A roster change can exclude earlier copies even when the token budget
       // fits. Indicate a gap without revealing the excluded rows or their count.
-      g.membershipRevision > 1 && allMessages.some(m => m.seq <= t.contextThroughSeq && !readable.has(m.id)),
+      !review && g.membershipRevision > 1 && allMessages.some(m => m.seq <= t.contextThroughSeq && !readable.has(m.id)),
+      review, suite, firstBuildEntry ? {entry:firstBuildEntry, repair:false}
+        : repairEntry ? {entry:repairEntry, repair:true} : undefined,
+      (firstBuildEntry || suite?.author) && owner?.authorKind === 'user' && question.text.includes(owner.text) ? owner : undefined,
     );
     if (prerequisites.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
     if ((joint || t.discussion) && reports.some(m=>!context.messageIds.includes(m.id))) throw new OperationError('group-data-blocked');
     const attachmentBlocks = [...new Map(messages.filter(m => context.messageIds.includes(m.id))
       .flatMap(m => m.attachments ?? []).map(block => [`${block.type}:${block.attachment.attachmentId}`, block])).values()] as import('@deepseek-ai/dsh-llm').ContentBlock[];
-    return { context, attachmentBlocks, messageDigests };
+    if (!ordinary || d.codex || d.automatic || d.triggerMessageId || t.replyTo || t.jointReplyDigest ||
+        question.authorKind !== 'user' || question.id !== t.inputMessageId || attachmentBlocks.length)
+      delete context.standaloneQuestionId;
+    const coordination = summaryOnly || (team && watching(d)) ? 'summary' as const : scoped && !d.codex && !t.replyTo && !attachmentBlocks.length && !relay &&
+      t.leaderMemberId === d.memberId && question.authorKind === 'user' && question.id === t.inputMessageId &&
+      (phase === 'lead' || phase === 'coordinate' || phase === 'development' || reviewing(d)) &&
+      (development || pair || requestsDispatch(question.text, peers))
+      ? d.automatic && !dispatchReminder ? 'review' as const : 'dispatch' as const : undefined;
+    const repair = coordination === 'review' && pair?.required.every(id => context.messageIds.includes(id)) ? pair : undefined;
+    if (pair && !repair) throw new OperationError('group-data-blocked');
+    const runtime = phase === 'assignment' && !d.codex && scoped ? requestedRuntime(question.text) : undefined;
+    const checks = scoped && summary && !supervise && !joint && !review && !context.truncated &&
+      d.id.startsWith('group-summary:') && reports.length > 1 && reports.length === assignments.length &&
+      requestsDispatch(question.text,peers) && reports.every(m=>context.outputIds.includes(m.id)) &&
+      /(?:汇总|总结|summari[sz]e)/iu.test(question.text) && /(?:核验|验收|检查|测试|实测|通过数|\b(?:checks?|tests?|results?)\b)/iu.test(question.text)
+      ? reports : undefined;
+    return { context: { ...context, coordination, development, firstBuildEntry, repairEntry, verifyDevelopment, suite, retestChecks, repair, runtime, recipientAliases, checks }, attachmentBlocks, messageDigests };
   }
   async prepareDelivery(t: GroupTurn, deliveryId: string, signal: AbortSignal) {
     return this.state.queue.run(async () => {
@@ -580,23 +734,106 @@ export class GroupTurnRunner {
       }
       if (t.guestQuestion && (d.childSessionId !== childId || !d.childMessageId ||
         (await this.state.bot(d.bot)).updatedAt !== d.botRevision)) throw new OperationError('conflict');
+      const nativeEvents = t.leaderMemberId && !signal.aborted && d.childMessageId
+        ? (this.state.workers.get(childId)?.agent ?? this.state.ctx.agents.get(SessionId(childId)))?.session.snapshotEvents() ?? [] : [];
+      const denied = nativeApprovalDenied(nativeEvents,d.childMessageId);
       // Only a leader step which did not hand off new work may publish a
       // conclusion. In-flight failure notices are internal even if peers finish.
       if (t.leaderMemberId === d.memberId && !signal.aborted &&
           (watching(d) || this.state.deliveries(t.id).some(row =>
             row.automatic && row.memberId !== d.memberId && row.ordinal > d.ordinal))) {
-        await this.state.putDelivery({ ...d, state: 'completed', endedAt: Date.now(), stopReason: result.stopReason });
+        await this.state.putDelivery({ ...d, state: denied ? 'failed' : 'completed', endedAt: Date.now(), stopReason: result.stopReason,
+          ...(denied ? { reasonCode: 'native-approval-denied' } : {}) });
         return;
+      }
+      const active = this.state.workers.get(childId);
+      if (!denied && !signal.aborted && !this.state.cancelledTurns.has(t.id) && supervised(this.state,t) &&
+          d.memberId === t.leaderMemberId && !t.stoppedMemberIds?.length && result.stopReason === 'completed' &&
+          (active?.coordination === 'dispatch' || active?.repair) && !active.repair?.review && !active.planRejected && !active.planAccepted &&
+          unissuedIntent(nativeEvents,d.childMessageId,!!(active.repair || active.development))) {
+        const rows = this.state.deliveries(t.id);
+        const id = `group-review:${active.repair ? 'repair' : 'dispatch'}-reminder:${digest(t.id)}`;
+        if (!rows.some(row => unsafe(row) || row.id === id) && remaining(t, rows) >= 4) {
+          await this.enqueue(t, d.memberId, t.inputMessageId, id);
+          await this.state.putDelivery({ ...d, state:'completed', endedAt:Date.now(), stopReason:result.stopReason });
+          return;
+        }
       }
       const finalPlan=t.leaderMemberId===d.memberId && d.automatic && supervised(this.state,t) &&
         this.state.taskRecords ? await refreshPlan(this.state,t) : undefined;
       const held=finalPlan && scopedProgress(finalPlan,d.memberId,true).filter(s=>s.state!=='submitted');
       const ui=/\p{Script=Han}/u.test(prepared.context.text)?zh.tools:en.tools;
-      const rejected=this.state.workers.get(childId)?.planRejected;
-      const content = rejected && result.stopReason==='completed' ? blocks(ui['group_message.planRejected'])
-        : finalPlan?.history.some(x=>!x.automatic) && held?.length && result.stopReason==='completed'
+      const unconfirmed = active?.repair?.review && !active.planAccepted;
+      const rejected = active?.planRejected || unconfirmed;
+      // The early return above is proof of a real handoff. A textual claim
+      // alone cannot complete an explicit team assignment.
+      const unsent = this.state.workers.get(childId)?.coordination === 'dispatch' && result.stopReason === 'completed';
+      // A developer can reproduce a failing baseline as requested. Only
+      // enforce process evidence on a dependent step, never its prerequisite.
+      const verifyDevelopment = 'verifyDevelopment' in prepared.context && prepared.context.verifyDevelopment &&
+        result.stopReason === 'completed';
+      const suite = 'suite' in prepared.context ? prepared.context.suite : undefined;
+      let diagnostic: { text:string; count:number } | undefined;
+      const receipt = verifyDevelopment ? verificationEvidence(nativeEvents,d.childMessageId,suite,data=>{diagnostic=data;}) : undefined;
+      const evidence = !suite || receipt?.suiteVersion && receipt.suiteVersion ===
+        await artifactVersion(g.cwd,suite.file).catch(()=>undefined) ? receipt : undefined;
+      const required = 'retestChecks' in prepared.context ? prepared.context.retestChecks : undefined;
+      // A completed first pass can use a temporary script. Only a failed
+      // handoff or a retest needs a durable, reproducible command identity.
+      const failedCheck = evidence?.verdict === 'fail';
+      const fingerprints = evidence && (failedCheck || required) ? await checkFingerprints(g.cwd,t.id,evidence.observed) : undefined;
+      const verified = required ? required.length && required.every(key=>fingerprints?.includes(key))
+        : !failedCheck || fingerprints?.length;
+      const verification = verified ? evidence?.verdict : undefined;
+      const ambiguous = verification === 'pass' && conflictingVerdict(textOf(result.output));
+      // A narrative cannot undo an observed run or clear a substantive
+      // blocker. Keep the disagreement explicit and do not order a repair.
+      const disagrees = suite && verification === 'pass' && reportBlocked(this.state,t,d,textOf(result.output));
+      // Only the native failing invocation can nominate counterexamples. Never
+      // extract assertions from the worker's narrative or a stale script.
+      const contract = suite?.request;
+      const artifact = suite && verification === 'fail' && !denied && !signal.aborted
+        ? await artifactVersion(g.cwd,suite.entry).catch(()=>undefined) : undefined;
+      const review = suite && contract && diagnostic && artifact && evidence?.suiteVersion
+        ? await reviewEvidence(suite,contract,diagnostic,artifact,evidence.suiteVersion) : undefined;
+      const checks = verification && (failedCheck || required) && fingerprints ? {
+        verificationChecks:fingerprints, ...(evidence?.suiteVersion && {verificationSuite:evidence.suiteVersion}),
+        ...(review && artifact && {expectationReview:{inputsDigest:digest(review.inputs),expectedDigest:review.expectedDigest,artifact}}),
+      } : {};
+      const failedCommand = verification === 'fail' || d.automatic && !t.discussion && d.memberId !== t.leaderMemberId &&
+        supervised(this.state,t) && this.state.taskRecords && failedTestCommand(nativeEvents,d.childMessageId,
+          planContext(this.state,t).history.find(step=>step.delivery === d.id));
+      const missingReceipt = (verifyDevelopment && !verification) || 'runtime' in prepared.context && prepared.context.runtime &&
+        result.stopReason === 'completed' && !runtimeReceipt(nativeEvents,d.childMessageId,prepared.context.runtime);
+      const heldReasonCode = denied ? 'native-approval-denied' : rejected ? 'plan-rejected' : unsent ? 'handoff-blocked'
+        : failedCommand || missingReceipt ? 'member-reported-blocker' : undefined;
+      // An ordinary summary has no repair phase. Preserve the approved reports
+      // in the transcript and never quote a withheld report or trust a false pass.
+      const reports = t.leaderMemberId === d.memberId && d.id.startsWith('group-summary:') ? this.state.deliveries(t.id) : undefined;
+      const incomplete = reports && ordinaryLeaderIncomplete(t, reports);
+      const excerpts = reports && !incomplete && 'checks' in prepared.context && prepared.context.checks &&
+        result.stopReason==='completed' && visibleOutput(result.output).every(block=>block.type==='text') &&
+        checkExcerpts(prepared.context.checks, textOf(visibleOutput(result.output)));
+      const content = denied ? blocks(ui['group_message.nativeDenied'])
+        : unconfirmed && result.stopReason==='completed' ? blocks(ui['group_message.reviewHeld'])
+        : rejected && result.stopReason==='completed' ? blocks(ui['group_message.planRejected'])
+        : unsent ? blocks(ui['group_message.leaderUnsent'])
+        : disagrees ? blocks(`${ui['group_message.receiptConflict']}\n\`${suite.command}\`\n${textOf(visibleOutput(result.output))}`)
+        : ambiguous ? blocks(ui['group_message.conflictingVerdict'])
+        : missingReceipt ? blocks(ui['group_message.unverifiedRun'])
+        : suite && verification === 'fail' && !review
+        ? blocks(`${ui['group_message.reviewBlocked']}\n${textOf(visibleOutput(result.output))}`)
+        : verification === 'fail' && !/^\s*\[(?:FAIL|BLOCKED)\]/iu.test(textOf(result.output))
+        ? blocks(`${ui['group_message.runFailed']}\n${textOf(visibleOutput(result.output))}`)
+        : incomplete ? blocks(reports.some(row => row.reasonCode === 'export-rejected' || row.reasonCode === 'native-approval-denied')
+          ? ui['group_message.leaderApprovalDenied'] : ui['group_message.leaderIncomplete'])
+        : held?.length && result.stopReason==='completed'
         ? blocks(ui['group_message.planHeld']+held.map(s=>`${s.key} (${s.state} · ${s.reason??'pending'})`).join(', '))
+        : excerpts ? blocks(`${ui['group_message.checkExcerpts']}\n\n${excerpts}`)
         : t.guestQuestion ? result.output.filter(block => block.type === 'text') : visibleOutput(result.output);
+      // These inputs go through the same publication approval as the report.
+      // Only its exact published copy may open the leader's blind review.
+      if (review && !denied) content.push(...blocks(`\n${ui['group_message.reviewInputs']}\n\`${review.inputs}\``));
       const text = textOf(content);
       const decision=d.id.startsWith('verify:') && result.stopReason==='completed' ? reviewVerdict(text) : undefined;
       const completedGuest = !t.guestQuestion || result.stopReason === 'completed' && d.acceptedAt !== undefined;
@@ -604,11 +841,18 @@ export class GroupTurnRunner {
         this.state.registry.config && isolated(this.state.registry.config,d.bot.botId);
       const hasContent = (!guarded || mayDeliver(this.state.workers.get(childId),deliveryId)) && completedGuest && !d.skipped && !signal.aborted &&
         (Boolean(text.trim()) || !t.discussion && content.some((b) => b.type !== 'text'));
+      // After requesting a reply the sender may yield silently. A progress
+      // message, an old dispatch on the same session or an empty answer to
+      // another member is never a substitute for the required result.
+      const yielded = !d.returnMemberId && !d.skipped && t.protocol === 2 && !t.leaderMemberId &&
+        !text.trim() && content.every(block => block.type === 'text') &&
+        this.state.workers.get(childId)?.waitingForReplyFromDelivery === d.id;
       const state = signal.aborted
         ? 'cancelled'
+        : denied ? 'failed'
         : d.skipped && result.stopReason === 'completed'
           ? 'skipped'
-        : result.stopReason === 'completed' && hasContent
+        : result.stopReason === 'completed' && (hasContent || yielded)
           ? 'completed'
           : 'failed';
       // Native local results carry no failure detail. Read only this child's failed turn.
@@ -616,6 +860,10 @@ export class GroupTurnRunner {
         ? memberRunFailure(this.state.workers.get(childId)?.agent ?? this.state.ctx.agents.get(SessionId(childId)), d.startedAt ?? 0, result.stopReason)
         : undefined;
       let output: { outputMessageId: string; outputSeq: number } | undefined;
+      // Keep the constraint across delayed export approval. Only a completed,
+      // published receipt is eligible to start a subsequent assignment.
+      const startedEmpty = 'firstBuildEntry' in prepared.context && prepared.context.firstBuildEntry &&
+        state === 'completed' && result.stopReason === 'completed' ? { startedEmpty:true as const } : {};
       if (hasContent) {
         const b = prepared.bot;
         const speaker: GroupSpeaker = {
@@ -654,7 +902,8 @@ export class GroupTurnRunner {
             JSON.stringify(message), `${deliveryId}:result`, send, signal, true, !t.guestQuestion?.via, undefined, t.guestQuestion?.via ? d : undefined);
         } catch (error) {
           if (!(error instanceof GroupExportError)) throw error;
-          await this.state.putDelivery({ ...d, state: 'failed', endedAt: Date.now(), stopReason: result.stopReason,
+          await this.state.putDelivery({ ...d, ...checks, ...(error.flowId && startedEmpty), state: 'failed', endedAt: Date.now(), stopReason: result.stopReason,
+            ...(heldReasonCode && error.flowId && result.stopReason === 'completed' ? { heldReasonCode } : {}),
             ...(decision?{reviewVerdict:decision}:{}), reasonCode: error.reasonCode, ...(error.flowId ? { exportFlowId: error.flowId } : {}), ...(failure ? { failure } : {}) });
           return;
         }
@@ -666,14 +915,16 @@ export class GroupTurnRunner {
         state,
         endedAt: Date.now(),
         ...output,
+        ...(output && startedEmpty),
+        ...checks,
         ...(decision?{reviewVerdict:decision}:{}),
-        ...(rejected ? {reasonCode:'plan-rejected'} : {}),
+        ...(heldReasonCode ? {reasonCode:heldReasonCode} : {}),
         ...(state === 'completed' && output && reportBlocked(this.state, t, d, text) ? { reasonCode: 'member-reported-blocker' } : {}),
         stopReason: result.stopReason,
         ...(failure ? { failure } : {}),
         ...(state !== 'completed' && state !== 'skipped'
           ? {
-              reasonCode: signal.aborted ? String(signal.reason ?? 'user-stop') : failure?.code === 'DSH_BOT_MEMORY_TOOL_BLOCKED' ||
+              reasonCode: signal.aborted ? String(signal.reason ?? 'user-stop') : denied ? 'native-approval-denied' : failure?.code === 'DSH_BOT_MEMORY_TOOL_BLOCKED' ||
                 failure?.code === 'DSH_BOT_MEMORY_ADMISSION' ? 'memory-admission-blocked' : text.trim() ? 'partial-output' : 'empty-or-failed',
             }
           : {}),
@@ -910,6 +1161,8 @@ export class GroupTurnRunner {
       reservedChild = childId;
       this.state.workers.set(childId, { turnId: t.id, deliveryId: d0.id, childId, rootId: g.rootSessionId, presetId: prepared.d.presetId, modelSelection: prepared.modelSelection, isActive: () => !this.state.stopped && !this.state.cancelledTurns.has(t.id) && !controller.signal.aborted && this.state.workers.get(childId)?.deliveryId === d0.id, audience: groupReaders(this.state, g) });
       const binding = need(this.state.workers.get(childId));
+      if ('replyFormat' in prepared.context) binding.replyFormat = prepared.context.replyFormat;
+      if ('standaloneQuestionId' in prepared.context) binding.standaloneQuestionId = prepared.context.standaloneQuestionId;
       workerReservations.set(childId, binding);
       const prompt = [...blocks(prepared.context.text), ...prepared.attachmentBlocks];
       admitGroupInput(binding, prompt, prepared.root.agent);

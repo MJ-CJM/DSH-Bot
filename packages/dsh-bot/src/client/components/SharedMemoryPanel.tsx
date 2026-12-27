@@ -23,6 +23,7 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
 }) {
   const { catalog } = binding, snapshot = useSyncExternalStore(catalog.subscribe, catalog.getSnapshot, catalog.getSnapshot);
   const uid = useId();
+  const unassigned = scope === 'quarantine';
   const drafts = useRef(memoryDrafts()), [draft, setDraft] = useState<ManagedDraft>(), [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false), [error, setError] = useState(false);
   const [preview, setPreview] = useState<{ row: ManagedMemoryRow; revision: number; scope: MemoryQuery['scope'];
@@ -92,6 +93,7 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
     },
   };
   return <section aria-label={t('shared.title')} data-shared-memory-panel="">
+    {unassigned ? <p className={styles.notice}>{t('shared.assignNotice')}</p> : <>
     <AutoShareStatus binding={binding} t={t} />
     <p className={styles.notice}>{t('shared.manualOnly')}</p>
     <div className={styles.actions}>
@@ -107,7 +109,10 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
         })) as [SegmentedTab<typeof snapshot.input.view>, ...SegmentedTab<typeof snapshot.input.view>[]]}
       />
     </div>
-    <div id={`${uid}-panel`} role="tabpanel" aria-labelledby={`${uid}-${snapshot.input.view}`}>
+    </>}
+    <div id={`${uid}-panel`} {...(!unassigned && {
+      role: 'tabpanel', 'aria-labelledby': `${uid}-${snapshot.input.view}`,
+    })}>
     <form onSubmit={e => { e.preventDefault(); catalog.select({ query, cursor: undefined, revision: undefined }); }}>
       <label>{t('memory.search')}<input type="search" value={query} onChange={e => setQuery(e.target.value)} /></label>
       <button className={styles.button} type="submit">{t('memory.search')}</button>
@@ -118,7 +123,7 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
     {snapshot.error && <p role="alert" className={styles.error}>{t('memory.loadError')}</p>}
     {scope !== 'quarantine' && <button type="button" className={styles.primaryButton} disabled={busy || !!draft}
       onClick={() => change(memoryDraft(snapshot.revision))}>{t('memory.add')}</button>}
-    {draft && <ManagedMemoryEditor draft={draft} change={change} save={() => { void save(); }} close={() => change()}
+    {!unassigned && draft && <ManagedMemoryEditor draft={draft} change={change} save={() => { void save(); }} close={() => change()}
       rebase={() => { void perform(async () => {
         await catalog.refresh();
         if (currentScope.current !== scope) return;
@@ -127,7 +132,7 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
         setComparison({ revision: state.revision,
           content: state.rows.find(row => row.version.memoryId === draft.id)?.payload.content ?? t('shared.unknown') });
       }); }} busy={busy} t={t} />}
-    {draft && comparison && <fieldset aria-label={t('shared.compare')}>
+    {!unassigned && draft && comparison && <fieldset aria-label={t('shared.compare')}>
       <legend>{t('shared.latestContent')}</legend><p>{comparison.content}</p>
       <button type="button" className={styles.button} onClick={() => change({ ...draft, revision: comparison.revision })}>
         {t('shared.adoptRevision')}</button>
@@ -206,12 +211,12 @@ export function SharedMemoryPanel({ binding, scope, botId, statuses, t }: {
       }, () => setPreview(undefined)); }}>{t(actionLabel)}</button>
       <button type="button" className={styles.button} onClick={() => setPreview(undefined)}>{t('actions.cancel')}</button>
     </fieldset>}
-    {snapshot.input.view === 'conflicts' && <MemoryConflicts rows={snapshot.rows} revision={snapshot.revision}
+    {!unassigned && snapshot.input.view === 'conflicts' && <MemoryConflicts rows={snapshot.rows} revision={snapshot.revision}
       resolve={resolve} busy={busy} t={t} />}
     {forget && <ForgetPreview key={`${forget.row.version.memoryId}:${forget.contribution}`} memoryId={forget.row.version.memoryId}
       actions={forgetting} contribution={forget.contribution} close={() => setForget(undefined)} t={t} />}
-    <MemoryCleanupStatus statuses={cleanups} retry={id => perform(() => forgetting.retry(id))} t={t} />
-    <SharedMemoryList rows={snapshot.rows} busy={busy} edit={row => change(memoryDraft(snapshot.revision, row))}
+    {!unassigned && <MemoryCleanupStatus statuses={cleanups} retry={id => perform(() => forgetting.retry(id))} t={t} />}
+    <SharedMemoryList unassigned={unassigned} rows={snapshot.input.scope === scope ? snapshot.rows : []} busy={busy} edit={row => change(memoryDraft(snapshot.revision, row))}
       confirm={row => setPreview({ row, revision: snapshot.revision, scope, botId, target: scope === 'quarantine' ? 'private' : 'shared' })}
       confirmPrivate={scope === 'private' ? row => setPreview({ row, revision: snapshot.revision, scope, botId, target: 'private' }) : undefined}
       forget={row => setForget({ row, contribution: false })}

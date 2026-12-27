@@ -196,6 +196,7 @@
 .mentionInput label, .mentionInput textarea { display: block; width: 100%; }
 .mentionInput textarea { field-sizing: content; max-height: 144px; }
 .mentionMenu button { display: block; width: 100%; border: 0; }
+.quote[data-group-path-note] { overflow-wrap: anywhere; }
 .quote button { border: 0; padding: 0; background: transparent; }
 .editor,
 .composer,
@@ -335,6 +336,38 @@
 .editor fieldset label {
   padding-block: 6px;
 }
+.panel fieldset.memberPicker {
+  display: grid;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+.memberPicker legend { font-size: 13px; font-weight: 500; }
+.memberPicker > p {
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+}
+.memberOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr));
+  align-content: start;
+  gap: 2px;
+  max-block-size: min(220px, 32vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 3px;
+}
+.memberOptions > :where(label) {
+  min-width: 0;
+  padding-inline: 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.memberOptions > label:is(:hover, [data-selected="true"]) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.memberOptions > label:has(input:disabled) { cursor: default; }
+.memberOptions > :where(label) > span { min-width: 0; overflow-wrap: anywhere; }
 .editor ol {
   padding-inline-start: 20px;
   margin: 0;
@@ -456,6 +489,14 @@
   gap: 8px;
   align-items: center;
 }
+.jointPreview {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+  overflow-wrap: anywhere;
+}
+
 .replyPreview span {
   flex: 1 1 12rem;
   min-width: 0;
@@ -613,16 +654,13 @@
   font-size: 13px;
 }
 .directoryEmpty p { margin: 0; }
-.directoryFooter { display: flex; padding-top: 2px; }
-.panel .directoryCreate {
-  display: inline-flex;
+.panel .directoryHeading h2 { margin: 0; }
+.directoryHeading {
+  margin-bottom: 12px;
+  display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 32px;
-  padding: 5px 8px;
-  border: 0;
-  color: var(--dsw-alias-label-secondary);
-  background: transparent;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 .directory :global(.group-avatar-single) { grid-column: 1 / -1; }
 
@@ -700,7 +738,7 @@
   min-height: max-content;
   padding: 2px 0;
 }
-/* Five equal columns always fit; a long label wraps instead of hiding later tabs. */
+/* Equal columns always fit; a long label wraps instead of hiding later tabs. */
 .overviewTabs > div { min-width: 0; }
 .overviewTabs [role="tab"] { height: auto; min-height: 34px; min-width: 0; padding: 4px 6px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
 /* Equal columns always fit the panel: a long label wraps instead of pushing later tabs out of view. */
@@ -1009,8 +1047,23 @@
   border-radius: 8px;
   white-space: nowrap;
 }
-@media (max-width: 600px) {
+.sessionBadgeText {
+  max-width: min(16vw, 180px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sessionMode {
+  color: var(--dsw-alias-label-secondary);
+  border-inline-start: 1px solid var(--dsw-alias-border-l2);
+  padding-inline-start: 6px;
+  margin-inline-start: 2px;
+}
+.sessionBadge:hover { background: var(--dsw-alias-bg-layer-1); }
+@media (max-width: 840px) {
   .sessionBadgeText { display: none; }
+}
+@media (max-width: 600px) {
+  .sessionMode { display: none; }
 }
 /* One input container with a single footer; textarea inherits its outer frame. */
 .modelControl { display: flex; align-items: center; position: relative; min-width: 0; max-width: min(100%, 320px); }
@@ -1053,6 +1106,7 @@
 }
 .workspace .modelChoice { margin-inline-start: auto; }
 .workspace .modelChoice + .sendActions { margin-inline-start: 12px; }
+.workspace .composerTools + .sendActions { margin-inline-start: 0; }
 .workspace .modelChoice .modelIcon { display: none; }
 .workspace .modelTrigger {
   height: 28px;
@@ -1244,8 +1298,17 @@
   background: var(--dsw-alias-interactive-bg-hover);
   color: var(--dsw-alias-label-primary);
 }
+.panel .inlineExecution .workerDetails {
+  min-height: 28px;
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 12px;
+}
+.panel .inlineExecution .workerDetails:hover:enabled { background: var(--dsw-alias-interactive-bg-hover); }
 .memberStatusList > li {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
   min-width: 0;
@@ -1363,6 +1426,7 @@
 .panel .memberExecution .delivery button { min-height: 36px; }
 .panel .groupBack { display: none; }
 @media (pointer: coarse) {
+  .panel .inlineExecution .workerDetails,
   .panel .inlineExecution .memberStatusJump { min-height: 44px; }
 }
 @media (max-width: 760px) {
@@ -1869,7 +1933,8 @@
   overflow-wrap: anywhere;
   text-align: center;
 }
-.groupDetails > [role="tabpanel"] {
+.groupDetails > [role="tabpanel"],
+.groupDetails > .overview {
   min-width: 0;
 }
 @media (max-width: 640px) {
@@ -1902,7 +1967,19 @@
   border-radius: 8px;
   background: var(--dsw-alias-bg-layer-1);
 }
-.collaborationHeader {
+.ruleSections {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+.advancedRules {
+  min-width: 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.advancedRules > .collaborationHeader {
+  padding: 10px 2px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
   margin: 0;
   font-size: 13px;
   font-weight: 600;
@@ -1916,6 +1993,7 @@
   font-size: 13px;
   color: var(--dsw-alias-label-primary);
 }
+.advancedRules[open] > .collaborationField { margin-block: 8px; }
 .collaborationControl {
   box-sizing: border-box;
   width: 100%;
@@ -1947,7 +2025,7 @@
   font-size: 12px;
   color: var(--dsw-alias-state-error-primary);
 }
-.collaborationActions {
+.collaborationActions:not([hidden]) {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
@@ -2039,6 +2117,35 @@
 .panel .replyChoice { max-width: min(200px, 36%); }
 .replyPrefix { color: var(--dsw-alias-label-caption); flex: none; }
 .replyMenu { width: min(252px, calc(100vw - 24px)); max-height: min(400px, 60dvh); overflow-y: auto; }
+.multipleReplies {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  padding: 10px 18px 18px;
+}
+.multipleList {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  overflow-y: auto;
+  max-height: min(40dvh, 340px);
+}
+.multipleReplies .multipleList label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-block: 7px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.multipleSynthesis {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.multipleReplies .multipleSynthesis p { flex-basis: 100%; }
 .replyMember {
   display: flex;
   gap: 8px;
@@ -2075,4 +2182,102 @@
 .workspaceMessage:focus { outline: none; }
 .workspaceMessage:focus .userMessage .messageContent {
   box-shadow: 0 0 0 2px var(--dsw-alias-state-business-primary);
+}
+
+/* The group uses the native session's projected folder. Keep it visible
+   before the user opens the two pickers, with permission controls alongside. */
+.panel .composerFooter .composerToolsToggle {
+  max-width: min(32%, 220px);
+  margin-inline-start: auto;
+  gap: 6px;
+}
+.composerToolsToggle .toolsModelLabel {
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-secondary);
+}
+.composerToolsToggle[aria-expanded="true"] {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.composerToolsToggle[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
+.workspace .composerFooter:has(.composerTools:not([hidden])) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+.workspace .composerTools:not([hidden]) {
+  border: 0;
+  margin: 0;
+  order: 1;
+  flex: 1 1 100%;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 6px;
+  align-items: center;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+}
+.composerTools > * { min-width: 0; max-width: 100%; }
+.workspace .composerTools .modelChoice .modelTriggerLabel { display: block; }
+@container group-composer (max-width: 620px) {
+  .toolsModelLabel { display: none; }
+  .panel .composerFooter .composerToolsToggle { max-width: 28%; gap: 4px; }
+}
+@container group-composer (max-width: 450px) {
+  .panel .composerFooter .composerToolsToggle { padding-inline: 2px; }
+  .workspace .composerFooter:has(.composerTools) { gap: 4px; flex-wrap: wrap; }
+  .workspace .composerTools .modelChoice { max-width: 100%; margin-inline-start: 0; }
+}
+
+/* Fully published rounds need one trace link; unresolved work keeps its controls. */
+.inlineExecution[data-group-turn-compact] { margin-block: 0; }
+.panel .inlineExecution[data-group-turn-compact] .turnSummary {
+  min-height: 26px;
+  gap: 4px;
+  padding-block: 2px;
+}
+.panel .inlineExecution[data-group-turn-compact] .turnSummary:hover,
+.panel .inlineExecution[data-group-turn-compact] .turnSummary:focus-visible {
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.message[data-group-review-source] .replyFoldPreview {
+  flex: 0 1 auto;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.panel .message[data-group-review-source] .replyFoldToggle {
+  justify-content: flex-start;
+}
+.multipleList label:has(input:checked) {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.multipleReplies .multipleList label {
+  padding-inline: 8px;
+  border-radius: 8px;
+}
+.multipleReplies .multipleList label:hover {
+  background: var(--dsw-alias-interactive-bg-hover);
+}
+.multipleReplies .multipleList label:focus-within {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: -2px;
+}
+.multipleSynthesis {
+  padding-block-start: 12px;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.synthesisTitle { font-size: 13px; }
+.multipleReplies .multipleSynthesis p { margin: 0; font-size: 12px; line-height: 1.6; }
+.multipleReplies .synthesisOption {
+  flex: 1 1 8rem;
+  min-width: 0;
+  height: auto;
+  min-height: 32px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }

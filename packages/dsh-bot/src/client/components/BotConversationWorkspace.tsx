@@ -14,7 +14,7 @@ export interface BotWorkspaceInjected {
   };
   canPickDirectory: boolean;
   getDirectoryAccess(bot: BotKey, sessionId: string, cwd: string): Promise<DirectoryAccess>;
-  setDirectory(bot: BotKey, sessionId: string, expectedCwd: string, path: string | null, signal: AbortSignal): Promise<void>;
+  setDirectory(bot: BotKey, sessionId: string, expectedCwd: string, path: string | null, signal: AbortSignal, allowWorkspaceWrite?: boolean): Promise<void>;
 }
 export type BotWorkspaceProps = Pick<PropsRuntime<'conversation.input.left'>, 'sessionId' | 'useSessions'> &
   InjectFace<BotWorkspaceInjected> & PropsLocale<'dsh-bot'>;
@@ -38,6 +38,7 @@ export function BotConversationWorkspace({ sessionId, useSessions, useCatalog, u
   return <div data-bot-conversation-workspace={bot.botId}>
     <ConversationDirectoryPicker key={JSON.stringify([sessionId, bot.botId, bot.botCreatedAt, cwd, mode])}
       ownerWorkspace readAccess={readAccess} cwd={cwd} original={session.cwd} workspaces={workspaces} canPickDirectory={actions.canPickDirectory} t={actions.t}
-      onChoose={(path, signal) => actions.setDirectory(bot, sessionId, cwd, path, signal)} />
+      onChoose={(path, signal) => actions.setDirectory(bot, sessionId, cwd, path, signal, false)}
+      onGrantWrite={signal => actions.setDirectory(bot, sessionId, cwd, cwd, signal, true)} />
   </div>;
 }

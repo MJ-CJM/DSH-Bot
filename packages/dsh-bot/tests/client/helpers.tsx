@@ -128,7 +128,7 @@ export async function mountClient(
     if (contribution?.package === 'dsh-bot/groups') {
       const endpoints = contribution.descriptors?.map(row => `${row.namespace}/${row.method}`).sort();
       if (JSON.stringify(endpoints) !== JSON.stringify(['archive', 'cancel', 'continueTurn', 'create', 'deleteGroup', 'edit', 'list', 'markRead',
-        'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'view',
+        'open', 'openAttachment', 'recallForBot', 'send', 'setModel', 'stopMember', 'operationReceipt', 'previewSend', 'historyPage', 'view',
         'getRelayDetails', 'getExportApprovalSettings', 'setExportApproval', 'reviewExport', 'decideExport', 'discardExport', 'closeStaleExports', 'revokeExport', 'revokeRelayApproval', 'teamList', 'teamCapture', 'teamSave', 'teamRemove', 'teamPreview', 'teamApply', 'teamApplyMembers', 'editMembers', 'getMemberEditResult', 'inspectEngine', 'setEngineAccess', 'revokeEngineAccess', 'setConcurrency', 'setReplyMode', 'setWorkingDirectory', 'taskDetails', 'adjustTask'].map(method => `dshBot.groups/${method}`).sort()))
         throw new Error('Unexpected Groups fixture Remote contract');
       return ctx.provide('remote.dshBot.groups', remote.groups);

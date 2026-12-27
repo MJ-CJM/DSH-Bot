@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import { groupKey, type GroupView } from '../../shared/groups.js';
+import { readGroupPage, mergeGroupHistory } from '../group-history.js';
 import { unwrapGroup, type GroupActions } from '../groups-state.js';
 import styles from '../styles/groups.module.css';
 
@@ -11,8 +12,15 @@ function excerpt(text: string, limit = 28) {
   return [...line].length > limit ? `${[...line].slice(0, limit).join('')}…` : line;
 }
 
-/** Public results and shared inputs of one group, read from an already loaded view. */
-export function GroupMaterialsList({ view, actions, t }: { view: GroupView; actions: GroupActions } & PropsLocale<'dsh-bot'>) {
+/** Discard historical pages on a new group generation or a change of readers. */
+export function GroupMaterialsList(props: { view: GroupView; actions: GroupActions } & PropsLocale<'dsh-bot'>) {
+  const g = props.view.group;
+  return <Materials key={JSON.stringify([g.id, g.createdAt, g.rootSessionId, g.membershipRevision])} {...props} />;
+}
+function Materials({ view: latest, actions, t }: { view: GroupView; actions: GroupActions } & PropsLocale<'dsh-bot'>) {
+  const [history, setHistory] = useState<GroupView>();
+  const view = history ? mergeGroupHistory(latest, history) : latest;
+  const more = history?.hasEarlier ?? latest.hasEarlier;
   const [failed, setFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -34,6 +42,16 @@ export function GroupMaterialsList({ view, actions, t }: { view: GroupView; acti
     });
   };
   const key = groupKey(view.group);
+  const loadOlder = () => open(async signal => {
+    const beforeSeq = view.messages[0]?.seq;
+    if (beforeSeq === undefined) throw new Error('Missing group message cursor');
+    const page = await readGroupPage(actions.remote(), key, {
+      scope: 'messages', beforeSeq, throughSeq: history?.latest?.seq ?? latest.latest?.seq,
+    }, signal);
+    if (signal.aborted) return;
+    if (page.hasEarlier && (page.messages[0]?.seq ?? beforeSeq) >= beforeSeq) throw new Error('Invalid group message cursor');
+    setHistory({ ...mergeGroupHistory(page, view), latest: history?.latest ?? latest.latest });
+  });
   const locale = t('activity.locale');
   const results = view.deliveries.flatMap(delivery => {
     const message = view.messages.find(row => row.id === delivery.outputMessageId);
@@ -60,6 +78,9 @@ export function GroupMaterialsList({ view, actions, t }: { view: GroupView; acti
         {attachment.type === 'file' ? attachment.attachment.name : t('groups.attachments')}
       </Button>)}
     </article>)}</section>}
-    {!results.length && !inputs.length && <p className={styles.modeHint}>{t('botMode.materialsEmpty')}</p>}
+    {more && <Button disabled={busy} variant="ghost" data-group-earlier-materials="" onClick={loadOlder}>
+      {t(busy ? 'groups.loading' : 'groups.older')}
+    </Button>}
+    {!more && !results.length && !inputs.length && <p className={styles.modeHint}>{t('botMode.materialsEmpty')}</p>}
   </section>;
 }

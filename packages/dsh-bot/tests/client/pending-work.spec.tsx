@@ -198,12 +198,13 @@ it('keeps known tasks visible during startup without losing independent retry ac
   expect(f.host.textContent).not.toContain(f.ui['workReview.quiet']);
 });
 
-it('counts a group queue once in global work, keeps the Bot subtotal separate and hides an incomplete total', async () => {
+it('shows pending decisions, group queues and posts in distinct units and hides incomplete totals', async () => {
   const queue = { ...summary(), exportPendingCount: 2 };
   const archived = { ...queue, group: { ...queue.group, id: 'old', archived: true } };
   const global = await mountReview('global', [completed, unknown], { groups: [queue, archived], native: 'pending' });
   const local = await mountReview('overview', [completed, unknown], { native: 'pending' });
-  expect(getCount(global.host)).toBe('3');
+  expect(getCount(global.host)).toBe('2');
+  expect(global.host.textContent).toContain(zh.ui['workReview.summaryCounts'].replace('{count}', '2').replace('{groups}', '1').replace('{reports}', '2'));
   expect(getCount(local.host)).toBe('2');
   expect(ids(global.host)).toEqual(['main', 'unknown']);
   expect(global.host.querySelectorAll('[data-directory-pending-group]')).toHaveLength(1);
@@ -216,9 +217,10 @@ it('counts a group queue once in global work, keeps the Bot subtotal separate an
   expect(global.host.textContent).toContain(zh.ui['receipt.unknown']);
   expect(global.open).not.toHaveBeenCalled();
   await click(button(global.host, `‹ ${zh.ui['workReview.back']}`));
-  expect(getCount(global.host)).toBe('3');
-  await global.answer(); await local.answer();
   expect(getCount(global.host)).toBe('2');
+  expect(global.host.textContent).toContain(zh.ui['workReview.summaryCounts'].replace('{count}', '2').replace('{groups}', '1').replace('{reports}', '2'));
+  await global.answer(); await local.answer();
+  expect(getCount(global.host)).toBe('1');
   expect(getCount(local.host)).toBe('1');
   global.loadGroups.mockRejectedValueOnce(new Error('offline'));
   await global.refreshGroups();
@@ -228,7 +230,8 @@ it('counts a group queue once in global work, keeps the Bot subtotal separate an
   expect(ids(global.host)).toEqual(['unknown']);
   expect(getCount(local.host)).toBe('1');
   await click(button(global.host, zh.ui['actions.retry']));
-  expect(getCount(global.host)).toBe('2');
+  expect(getCount(global.host)).toBe('1');
+  expect(global.host.textContent).toContain(zh.ui['workReview.summaryCounts'].replace('{count}', '1').replace('{groups}', '1').replace('{reports}', '2'));
   global.loadGroups.mockResolvedValueOnce({ groups: [{ ...queue, exportPendingCount: undefined }] });
   await global.refreshGroups();
   expect(getCount(global.host)).toBeUndefined();

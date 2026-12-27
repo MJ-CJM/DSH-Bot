@@ -6,7 +6,7 @@ import { rememberAsset } from '../src/host/owned-skills/privacy.js';
 import { GROUP_ROOT_PRESET, type GroupRecord } from '../src/shared/groups.js';
 import { alpha, beta, flowFixture } from './deepening/managed-flow-fixture.js';
 import { expect, it } from 'vitest';
-import { canCoordinate, nextReview, obsoleteWatch, remaining, reportsBlocker } from '../src/host/groups/supervision.js';
+import { canCoordinate, nextReview, obsoleteWatch, ordinaryLeaderIncomplete, remaining, reportBlocked, reportsBlocker } from '../src/host/groups/supervision.js';
 import { reservedSteps } from '../src/host/groups/task-plan.js';
 import type { StepRecord } from '../src/shared/task-plan.js';
 import type { GroupTurn, GroupDelivery } from '../src/shared/groups.js';
@@ -19,6 +19,65 @@ function delivery(id: string, state: GroupDelivery['state'], memberId = 'worker'
 const fail = delivery('failed', 'failed');
 const slow = delivery('slow', 'running', 'other');
 const done = delivery('slow', 'completed', 'other');
+
+it.each([true, false])('interprets the assigned specialist’s leading failure marker (supervised=%s)', supervised => {
+  const state = { record: () => ({}) } as unknown as GroupState;
+  const task = { ...turn, supervised };
+  for (const marker of ['[FAIL]', '[fail]', '【失败】', '**[未通过]**', '## [FAIL]', '[BLOCKED]', '【受阻】']) {
+    expect(reportBlocked(state, task, done, `\n${marker} 1 assertion failed`)).toBe(true);
+    expect(reportBlocked(state, { ...task, leaderMemberId: undefined }, done, `${marker} detail`)).toBe(false);
+  }
+  for (const text of ['测试结果清晰显示：旧公式导致**2 个测试通过，3 个测试失败**。', '测试失败 3 个用例', '2 tests failed']) {
+    expect(reportBlocked(state, task, done, text)).toBe(true);
+  }
+  for (const text of ['0 个测试失败', '上次 3 个用例失败，复测全部通过', 'Previously 2 tests failed', '> 3 tests failed', '`3 tests failed`', '[PASS] previous status [FAIL]', 'Done\n[FAIL] previous run', '> [FAIL]', '`[FAIL]`', '[failure rate]']) {
+    expect(reportBlocked(state, task, done, text)).toBe(false);
+  }
+  for (const row of [{ ...done, automatic: false }, { ...done, memberId: 'lead' }, { ...done, id: 'verify:review' }]) {
+    expect(reportBlocked(state, task, row, '[FAIL] detail')).toBe(false);
+  }
+});
+
+it('recognizes a current failed command with evidence, never a quoted or resolved check', () => {
+  const state = { record: () => ({}) } as unknown as GroupState;
+  const failed = (text: string) => reportBlocked(state, turn, done, text);
+  const entry = '- `[FAIL] node box23/check.cjs` - 3 失败 / 2 通过';
+  const report = '实测结果显示实现仍用旧规 `Math.floor(n/6)`，测试只在 0 和 6 通过，不符合"不足一箱按一箱计"的新规。按任务要求先把实现退回原开发修改，再派测试重跑。\n\n**测试结果记录**\n'
+    + entry + '\n- 旧规结果对比显示差异确认存在。';
+  expect(failed(report)).toBe(true);
+  expect(failed('测试结果已明确输出。根据任务要求，原样回复控制台的 [FAIL] 一行：\n\n[FAIL]')).toBe(true);
+  expect(failed('实测全部通过，之前的状态是\n[FAIL]')).toBe(false);
+  expect(failed('本次测试如下\n- `[FAIL] pnpm test` — 期望 10，实际 16')).toBe(true);
+  expect(failed('Test results\n* `[FAIL] python check.py` - got -1, expected 0')).toBe(true);
+  for (const text of [
+    '实测结果\n- `[FAIL] check` - 0 失败 / 5 通过',
+    '实测结果\n- `[FAIL] check` - 期望 1，实际 1.0',
+    '实测结果\n- `[FAIL] check` - 无法确认',
+    '实测结果\n[FAIL] previous run', `实测结果\n> ${entry}`, `实测结果\n\`\`\`\n${entry}\n\`\`\``,
+    `实测结果历史回顾\n${entry}`, `实测结果\n${entry}\n修复后复测通过`,
+    `[PASS] ${report}`, `${report}\n[PASS] 5/5`,
+  ]) expect(failed(text), text).toBe(false);
+});
+
+it('does not use a stale worker verdict to override the latest supervised repair', () => {
+  const prior = { ...done, reasonCode: 'member-reported-blocker' };
+  expect(ordinaryLeaderIncomplete(turn, [prior, done])).toBe(false);
+  expect(ordinaryLeaderIncomplete({ ...turn, leaderMemberId: undefined, supervised: false }, [prior])).toBe(false);
+  expect(ordinaryLeaderIncomplete({ ...turn, supervised: false }, [prior, done])).toBe(true);
+});
+
+it('restores only a settled supervised review after publication and keeps its original identity', () => {
+  const partial = { ...turn, state: 'partial' as const };
+  const published = { ...done, outputMessageId: 'approved', outputSeq: 7, reasonCode: 'member-reported-blocker' };
+  expect(nextReview(partial, [published], false)).toBe(need(nextReview(turn, [published], false)));
+  expect(nextReview(partial, [done], false)).toBeUndefined();
+  expect(nextReview(partial, [published, slow], true)).toBeUndefined();
+  expect(nextReview(partial, [published, { ...fail, reasonCode: 'export-rejected' }], false)).toBeUndefined();
+  expect(nextReview({ ...partial, supervised: false }, [published], false)).toBeUndefined();
+  expect(nextReview({ ...partial, stoppedMemberIds: ['other'] }, [published], false)).toBeUndefined();
+  expect(nextReview({ ...partial, continuationAllowance: 1 }, [published], false)).toBeUndefined();
+  expect(nextReview({ ...partial, state: 'recovery_needed' }, [published], false)).toBeUndefined();
+});
 
 it('protects accepted dependencies and independent checks from optional stall notices', () => {
   const limited = { ...turn, continuationAllowance: 5 };
@@ -143,7 +202,11 @@ it('schedules one bounded review per stalled worker and treats an explicit block
   expect(nextReview(turn, [delivery('peer', 'completed'), slow], true, slow.id)).toBe(alert);
   expect(nextReview(turn, [done], true, done.id)).toBeUndefined();
   expect(reportsBlocker('**回执：受阻，产物未创建**')).toBe(true);
-  expect(reportsBlocker('[BLOCKED] awaiting input')).toBe(true);
+  for (const marker of ['[BLOCKED]', '[阻塞]', '【阻塞】', '【受阻】', '[受阻]', '**[阻塞]**', '【blocked】']) {
+    expect(reportsBlocker(`${marker} awaiting input`)).toBe(true);
+  }
+  expect(reportsBlocker('阻塞条件已解除')).toBe(false);
+  expect(reportsBlocker('复核通过，示例中有 [阻塞] 字样')).toBe(false);
   expect(reportsBlocker('本次验证通过。\n之前受阻。')).toBe(false);
   expect(nextReview(turn, [slow, { ...delivery('delivered', 'completed'), reasonCode: 'member-reported-blocker' }], true)).toMatch(/^group-watch:/);
 });

@@ -1,24 +1,33 @@
-.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
+.page { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; min-width: 0; width: 100%; max-width: 68rem; margin-inline: auto; container-type: inline-size; }
 .page > * { min-width: 0; }
-.header { display: flex; gap: 16px; align-items: flex-start; min-width: 0; }
+.header { display: flex; gap: 14px; align-items: center; min-width: 0; padding-block-end: 6px; }
 .identity { flex: 1; min-width: 0; }
 .identity h1 { margin: 0; font-size: 24px; overflow-wrap: anywhere; }
 .identity p { color: var(--dsw-alias-label-secondary); margin: 6px 0 0; overflow-wrap: anywhere; }
 .actions, .settingsNav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
-.tabs { overflow-x: auto; min-width: 0; padding: 4px; }
+.tabs { overflow-x: auto; min-width: 0; padding: 3px; }
 .tabs > div { min-width: max-content; }
 @media (pointer: coarse) {
   .page button { min-height: 44px; }
 }
 .section { padding-block: 16px; }
-.section h2 { margin: 0 0 12px; font-size: 18px; }
+.section + .section { border-top: 1px solid var(--dsw-alias-border-l3); }
+.sectionHeading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.section h2 { margin: 0 0 12px; font-size: 17px; }
+.sectionHeading h2 { margin: 0; }
+.memoryLink { appearance: none; padding: 0; border: 0; background: transparent; color: var(--dsw-alias-state-business-primary); font: inherit; cursor: pointer; }
+.memoryLink:hover { text-decoration: underline; }
+.section > details { padding-block: 8px; color: var(--dsw-alias-label-secondary); font-size: 13px; }
+.section > details > summary { cursor: pointer; }
 .notice { margin: 0 0 12px; color: var(--dsw-alias-label-secondary); font-size: 13px; line-height: 1.5; }
-.persona { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; }
+.persona { white-space: pre-wrap; overflow-wrap: anywhere; max-width: 75ch; line-height: 1.65; margin: 8px 0; }
 .facts { display: grid; grid-template-columns: minmax(100px, 1fr) minmax(0, 3fr); gap: 12px; max-width: 48rem; }
 .facts dt { color: var(--dsw-alias-label-secondary); }
 .facts dd { margin: 0; overflow-wrap: anywhere; }
-.settingsNav { margin-block: 12px; }
-.settingsNav [aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); }
+.settingsNav { gap: 4px; padding-bottom: 10px; border-bottom: 1px solid var(--dsw-alias-border-l3); }
+.settingsNav [aria-pressed="false"] { color: var(--dsw-alias-label-secondary); }
+.settingsNav [aria-pressed="true"] { background: var(--dsw-alias-bg-layer-2); color: var(--dsw-alias-label-primary); font-weight: 600; }
+.settingsNav button:focus-visible, .memoryLink:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 2px; }
 .groupList { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 48rem; }
 .groupItem { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 10px 12px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 8px; background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); text-align: start; font: inherit; cursor: pointer; }
 .groupItem:hover { background: var(--dsw-alias-interactive-bg-hover); }
@@ -26,6 +35,14 @@
 .groupItemName { min-width: 0; font-weight: 500; overflow-wrap: anywhere; }
 .groupItemRole { flex: none; padding: 2px 8px; border: 1px solid var(--dsw-alias-border-l2); border-radius: 999px; background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-secondary); font-size: 12px; }
 @media (max-width: 760px) { .header { flex-wrap: wrap; } .actions { flex-basis: 100%; } .page { gap: 12px; } }
+@container (max-width: 640px) {
+  .header { flex-wrap: wrap; }
+  .actions { flex-basis: 100%; gap: 6px; }
+  .identity h1 { font-size: 20px; }
+  .settingsNav { gap: 2px; }
+  .facts { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .facts dd { padding-block-end: 6px; }
+}
 
 /* Preserve the native window controls' strip, including after a deep scroll. */
 .returnBar {

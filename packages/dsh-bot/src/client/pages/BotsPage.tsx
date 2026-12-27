@@ -1,13 +1,14 @@
+import { WorkspaceNav } from './WorkspaceNav.js';
 import { BuiltinPicker } from './BuiltinPicker.js';
 import { PendingTaskSupport } from '../task-support.js';
 import { PendingWork } from '../pending-work.js';
 import { GroupsPanel } from '../components/GroupsPanel.js';
 import { ManagementWorkspace } from '../components/ManagementWorkspace.js';
-import { SettingsDrafts, useSettingsNavigation } from '../components/SettingsNavigation.js';
+import { SettingsDrafts } from '../components/SettingsNavigation.js';
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { RecentConversations } from './RecentConversations.js';
 import { DirectoryPending } from './DirectoryPending.js';
-import { Button, Toast } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, IconPlusOutlineRegular, Toast } from '@deepseek-ai/dsh-client-ui-primitives';
 import { useStyleSheet } from '../use-style-sheet.js';
 import styles from '../styles/bots.module.css';
 import identityCss from '../styles/identity.module.css?inline';
@@ -29,7 +30,7 @@ export function BotsPage(page: BotsPageProps) {
   const { management, groups, routines, integrations, collaboration, createMemoryPanel, onOpenSession, onRefresh, t } =
     page;
   const model = useBotsPage(page);
-  const settings = useSettingsNavigation(t);
+  const { settings } = model;
   const [creatingGroup, setCreatingGroup] = useState(() => {
     if (page.pageNavigation?.create !== 'group') return false;
     delete page.pageNavigation.create;
@@ -49,6 +50,7 @@ export function BotsPage(page: BotsPageProps) {
   }, [request, page.pageNavigation, settings, model]);
   const text = (key: string) => t(key as Parameters<typeof t>[0]);
   const { snapshot, pageElement, compact, tab, setTab, section, busy, open, entries, unavailable, restartRequired, toast, setToast } = model;
+  const cannotCreate = busy || model.navigating || !snapshot.loaded;
   const removing = busy && model.dialog?.kind === 'delete' ? model.dialog.bot : undefined;
   const refreshRef = useRef(onRefresh);
   refreshRef.current = onRefresh;
@@ -74,7 +76,7 @@ export function BotsPage(page: BotsPageProps) {
   }, [tab, section, creatingGroup]);
   const groupBots = sortGroupCandidateEntries(snapshot.entries, model.activity.bots, model.locale).map((entry) => entry.bot);
   const selectedGroup = groups?.catalog.getSnapshot().groups.find(row => row.group.id === model.selectedGroup?.id && row.group.createdAt === model.selectedGroup.createdAt);
-  const sectionLabel = section === 'bots' ? t('navigation.myBots') : section === 'groups' ? (selectedGroup?.group.name ?? t('groups.title')) : section === 'town' ? t('town.title') : t('chat.recent');
+  const sectionLabel = section === 'pending' ? t('navigation.inbox') : section === 'bots' ? t('navigation.myBots') : section === 'groups' ? (selectedGroup?.group.name ?? t('groups.title')) : section === 'town' ? t('town.title') : t('chat.recent');
   useStyleSheet('bots', css);
   useStyleSheet('identity', identityCss);
   return (
@@ -89,23 +91,31 @@ export function BotsPage(page: BotsPageProps) {
           <header hidden={model.showDetail && tab !== 'management'} className={styles.header}>
             <div className={styles.heading}>
               <h1 className={styles.title}>{t(tab === 'management' ? 'chat.settings' : 'bots.title')}</h1>
-              <p className={styles.subtitle}>{tab === 'management' ? t('navigation.settingsFrom', { name: sectionLabel }) : t('bots.subtitle')}</p>
+              {tab === 'management' && <p className={styles.subtitle}>{t('navigation.settingsFrom', { name: sectionLabel })}</p>}
             </div>
+            {tab !== 'management' && !creatingGroup && (
+              <div className={styles.creationActions}>
+                <Button variant="primary" size="sm" icon={<IconPlusOutlineRegular size={14} />}
+                  className={styles.createButton} data-bots-create-cta="" disabled={cannotCreate || model.pageRestart.bots}
+                  onClick={() => settings.leave(() => {
+                    if (section === 'groups') setTab('bots');
+                    open({ kind: 'create' });
+                  })}>{t('bots.create')}</Button>
+                {groups && section !== 'groups' && (
+                  <Button variant="outline" size="sm" icon={<IconPlusOutlineRegular size={14} />}
+                    className={styles.createButton} disabled={cannotCreate || model.pageRestart.groups}
+                    onClick={() => settings.leave(() => { setTab('groups'); setCreatingGroup(true); })}>
+                    {t('groups.create')}
+                  </Button>
+                )}
+              </div>
+            )}
             <div className={styles.actions}>
               <ReportIssue t={t} />
-              <button type="button" ref={model.settingsButton} className={styles.button} data-settings-navigation="" onClick={() => settings.leave(() => { if (tab === 'management') model.returnFromSettings(); else setTab('management'); })}>{tab === 'management' ? t('navigation.returnTo', { name: sectionLabel }) : text('chat.settings')}</button>
+              <button type="button" ref={model.settingsButton} className={styles.button} data-settings-navigation="" onClick={() => settings.leave(() => { if (tab === 'management') model.returnFromSettings(); else { setCreatingGroup(false); setTab('management'); } })}>{tab === 'management' ? t('navigation.returnTo', { name: sectionLabel }) : text('chat.settings')}</button>
             </div>
           </header>
-          <nav hidden={model.showDetail && tab !== 'management'} className={styles.sectionNavigation} aria-label={t('navigation.sections')}>
-            {(['bots', 'groups', 'town', 'recent'] as const).filter(key => key !== 'groups' || groups).map(key => <button
-              type="button" key={key} className={styles.button} aria-current={tab !== 'management' && section === key ? 'page' : undefined}
-              onClick={() => {
-                if (tab === key && !creatingGroup && !model.showDetail) return;
-                settings.leave(() => { setTab(key); setCreatingGroup(false); model.setShowDetail(false); });
-              }}>
-              {t(key === 'bots' ? 'navigation.myBots' : key === 'groups' ? 'groups.title' : key === 'town' ? 'navigation.town' : 'chat.recent')}
-            </button>)}
-          </nav>
+          <WorkspaceNav page={page} model={model} creatingGroup={creatingGroup} closeCreate={() => setCreatingGroup(false)} />
           {model.restartError && (
             <div role="alert" className={styles.error} data-restart-required="">
               <p>{t('errors.restartRequired')}</p>
@@ -137,13 +147,15 @@ export function BotsPage(page: BotsPageProps) {
             </SettingsDrafts.Provider>
           </>)}
           <div hidden={tab === 'management' || model.showDetail}>
-          {model.directoryVisible && !creatingGroup && groups && !page.pendingWork && <DirectoryPending groups={groups} t={t} />}
-          {model.directoryVisible && !creatingGroup && page.taskSupport && page.openPendingTask && <PendingTaskSupport actions={page.taskSupport} open={page.openPendingTask} t={t} />}
-          {model.directoryVisible && !creatingGroup && page.pendingWork && <PendingWork source={page.pendingWork} groups={groups}
+          {tab === 'pending' && model.directoryVisible && groups && !page.pendingWork && <DirectoryPending groups={groups} t={t} />}
+          {tab === 'pending' && model.directoryVisible && page.taskSupport && page.openPendingTask && <PendingTaskSupport actions={page.taskSupport} open={page.openPendingTask} t={t} />}
+          {tab === 'pending' && model.directoryVisible && page.pendingWork && <PendingWork source={page.pendingWork} groups={groups}
             removing={removing && { botId: removing.id, botCreatedAt: removing.createdAt }}
             useSessionStatus={page.useSessionStatus} t={t} />}
+          {tab === 'pending' && !page.pendingWork && !groups && !page.taskSupport &&
+            <p className={styles.hint}>{t('workReview.partial')}</p>}
           {section === 'bots' && page.onInstallBuiltin && snapshot.loaded &&
-            <BuiltinPicker bots={entries.map(entry => entry.bot)} install={page.onInstallBuiltin} t={t} />}
+            <BuiltinPicker compact={entries.length > 0} bots={entries.map(entry => entry.bot)} install={page.onInstallBuiltin} t={t} />}
           {(section === 'bots' || section === 'recent') && <RecentConversations key={section} page={page} model={model} mode={section} />}
           {section === 'town' && (
             <TownPage
@@ -211,15 +223,6 @@ export function BotsPage(page: BotsPageProps) {
             <div className={styles.empty}>
               <h2>{t('bots.empty')}</h2>
               <p>{t('bots.emptyHint')}</p>
-              <Button
-                variant="primary"
-                size="sm"
-                className={styles.emptyAction}
-                disabled={busy}
-                onClick={() => open({ kind: 'create' })}
-              >
-                {t('bots.create')}
-              </Button>
             </div>
           )}
           </div>

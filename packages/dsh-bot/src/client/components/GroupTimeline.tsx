@@ -1,4 +1,6 @@
 /** biome-ignore-all lint/a11y/noNoninteractiveTabindex: The scrollable log must be reachable for keyboard users. */
+import { replyMismatch } from '../../shared/group-reply-format.js';
+import { reportsBlocker } from '../../shared/group-report.js';
 import { executorNames } from '../../shared/external-dispatch.js';
 import { useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IconChevronDownOutlineRegular, ImageLightbox, MarkdownText, type MarkdownLabels } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -22,7 +24,7 @@ import type { GroupActions } from '../groups-state.js';
 import { exportStatusKey, GroupTurnAttention, turnExportStatus } from './GroupExportReview.js';
 import { GroupExportQueueLink } from './GroupExportQueue.js';
 import { GroupReplyTools, useGroupReplyFold, useProcessVisible } from './GroupReplyFolds.js';
-import { autoFoldLongReplies, type RoundReplyFolds } from '../group-reply-folds.js';
+import { autoFoldLongReplies, completedJointReport, type RoundReplyFolds } from '../group-reply-folds.js';
 import type { ComponentProps } from 'react';
 type Message = GroupView['messages'][number];
 type Turn = GroupView['turns'][number];
@@ -54,11 +56,12 @@ export function GroupMemberJoins({ view, message, bots, position, t }: {
     </div>;
   })}</>;
 }
-export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoading = false, hideQuote = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
+export function GroupMessageCard({ message: m, supervisedCwd, members, bots, quoted, quotedLoading = false, hideQuote = false, reviewSource = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
   members?: GroupView['members']; bots?: readonly BotRecord[];
   message: Message; quoted?: Message; quotedLoading?: boolean; onJump?(id: string): void; labels: MarkdownLabels; onReply(message: Message): void;
   /** The reply answers this round's own question, which is already shown right above it. */
-  hideQuote?: boolean;
+  hideQuote?: boolean; reviewSource?: boolean;
+  supervisedCwd?: string;
   sourceLabel?: string; allowExecutionSource?: boolean;
   fold?: { expanded: boolean; toggle(): void };
   onOpenSession(id: string): Promise<void>;
@@ -70,6 +73,7 @@ export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoad
   const disclosure = fold;
   const partial = Boolean(m.failure || ['error', 'aborted', 'max-tokens', 'refusal'].includes(m.stopReason ?? ''));
   const collapsed = disclosure?.expanded === false;
+  const evidence = collapsed && reviewSource && !partial && !reportsBlocker(m.text);
   const longText = isLongGroupText(m.text);
   const bodyId = useId(), headerButton = useRef<HTMLButtonElement>(null);
   const returnToHeader = useRef(false);
@@ -94,6 +98,13 @@ export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoad
     return duplicate ? `${speaker.name} · ${speaker.bot.botId}` : speaker.name;
   };
   const author = authorOf(m);
+  const mismatch = useMemo(() => !partial && !collapsed && m.authorKind === 'bot' && m.turnId && m.turnId === quoted?.turnId &&
+    m.replyTo === quoted.id && quoted.authorKind === 'user' && !m.guestReply && !m.relayReply
+    ? replyMismatch(quoted.text, m.text) : undefined, [collapsed, partial, m, quoted]);
+  // A generated local reference is neither an artifact receipt nor a
+  // reliable execution directory. Show the current setting separately.
+  const showDirectory = supervisedCwd && !collapsed && m.authorKind === 'bot' && !m.guestReply && !m.relayReply &&
+    /\bfile:\/\/|(?:^|[\s`'"(（:：])(?:~\/|[A-Za-z]:[\\/]|\/[^\s/]+\/)/iu.test(m.text);
   const foldLabel = t(collapsed ? 'groups.replies.expand' : 'groups.replies.collapse', { name: author });
   const identity = <>
     {m.speaker && <BotAvatar bot={{ id: m.speaker.bot.botId, avatar: m.speaker.avatar,
@@ -105,7 +116,7 @@ export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoad
   </>;
   const timestamp = <time dateTime={new Date(m.at).toISOString()} title={new Date(m.at).toLocaleString(t('activity.locale'))}>{new Date(m.at).toLocaleTimeString(t('activity.locale'), { hour: '2-digit', minute: '2-digit' })}</time>;
   return (
-    <div className={`${styles.message} ${m.authorKind === 'user' ? styles.userMessage : styles.botMessage} ${collapsed ? styles.foldedReply : ''}`} data-group-message={m.id} data-group-author={m.authorKind}>
+    <div className={`${styles.message} ${m.authorKind === 'user' ? styles.userMessage : styles.botMessage} ${collapsed ? styles.foldedReply : ''}`} data-group-review-source={evidence ? '' : undefined} data-group-message={m.id} data-group-author={m.authorKind}>
       <div className={`${styles.bar} ${styles.messageHeader}`}>
         {!collapsed && <>{identity}{timestamp}</>}
         {disclosure && <button type="button" ref={headerButton} className={styles.replyFoldToggle} data-group-reply-toggle={m.id}
@@ -114,7 +125,7 @@ export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoad
           aria-label={foldLabel} title={foldLabel} onClick={disclosure.toggle}>
           {collapsed && identity}
           {collapsed && partial && <small>{t('groups.partial')}</small>}
-          {collapsed && <span id={`${bodyId}-preview`} className={styles.replyFoldPreview} data-group-reply-preview="">{excerpt || m.attachments?.[0]?.attachment.name || t(m.attachments?.length ? 'groups.attachments' : 'groups.replies.fullText')}</span>}
+          {collapsed && <span id={`${bodyId}-preview`} className={styles.replyFoldPreview} data-group-reply-preview="">{evidence ? t('groups.replies.reviewSource') : excerpt || m.attachments?.[0]?.attachment.name || t(m.attachments?.length ? 'groups.attachments' : 'groups.replies.fullText')}</span>}
           <span className={styles.replyFoldArrow} aria-hidden="true"><IconChevronDownOutlineRegular size={14} /></span>
         </button>}
         <button type="button" className={styles.replyAction} onClick={() => onReply(m)}>{t('groups.reply')}</button>
@@ -125,9 +136,17 @@ export function GroupMessageCard({ message: m, members, bots, quoted, quotedLoad
         <strong>{authorOf(quoted)}</strong> {groupMessagePreview(quoted.text)}</button>
       </blockquote>}
       {m.replyTo && !quoted && !hideQuote && <p className={styles.quote}>{t(quotedLoading ? 'groups.quoteLoading' : 'groups.quoteUnavailable')}</p>}
+      {showDirectory && <aside className={styles.quote} data-group-path-note="">
+        <strong>{t('groups.currentDirectory')}</strong> <bdi>{supervisedCwd}</bdi>
+        <div>{t('groups.pathNote')}</div>
+      </aside>}
       {expertRequest ? <details className={styles.executionMeta} data-group-expert-request={m.id}>
         <summary>{t('groups.expertRequest')}</summary><pre><code>{m.text}</code></pre>
       </details> : <MarkdownText text={m.text} labels={labels} />}
+      {mismatch && <small className={styles.modeHint} data-reply-mismatch={mismatch.kind}>
+        {mismatch.kind === 'han' ? t('groups.format.han', { count: mismatch.length }) :
+          t(mismatch.kind === 'name' ? 'groups.format.name' : 'groups.format.number')}
+      </small>}
       {Boolean(m.attachments?.length) && <ul className={styles.attachments} aria-label={t('groups.attachments')}>
         {[...new Map(m.attachments?.map(block => [`${block.type}:${block.attachment.attachmentId}`, block])).entries()].map(([id, block]) => <li key={id}>
           <span>{block.attachment.name ?? t('groups.image')} · {formatBytes(block.attachment.bytes, t('activity.locale'))}</span>
@@ -171,11 +190,11 @@ export function coordinationDetail(turn: Turn | undefined, message: Message, del
     !deliveries.some(d => d.turnId === turn.id && d.memberId === turn.leaderMemberId && d.outputMessageId === message.id));
 }
 
-export function PublishedGroupMessage({ round, autoFold, detail, ...props }: ComponentProps<typeof GroupMessageCard> & { round?: RoundReplyFolds; autoFold: boolean; detail?: boolean }) {
+export function PublishedGroupMessage({ round, autoFold, detail, reportId, ...props }: ComponentProps<typeof GroupMessageCard> & { round?: RoundReplyFolds; autoFold: boolean; detail?: boolean; reportId?: string }) {
   const show = useProcessVisible(round);
-  const fold = useGroupReplyFold(round, props.message, autoFold);
+  const fold = useGroupReplyFold(round, props.message, autoFold, reportId);
   if (round && detail && !show) return null;
-  return <GroupMessageCard {...props} fold={fold} />;
+  return <GroupMessageCard {...props} reviewSource={props.message.id === reportId} fold={fold} />;
 }
 
 export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy, onCancel, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, actions, t }: {
@@ -206,15 +225,16 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
     <div className={styles.timeline} role="log" tabIndex={0} aria-label={t('groups.timeline')} aria-live="polite">
       {messages.map(message => {
         const turn = turns.get(message.turnId);
+        const reportId = completedJointReport(turn, view.deliveries);
         const round = actions?.replyFolds?.forTurn(group, turn, message.turnId || message.id);
         return <div key={message.id}>
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="before" t={t} />
-          <PublishedGroupMessage members={view.members} bots={memberBots} detail={coordinationDetail(turn, message, view.deliveries)} round={round} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
+          <PublishedGroupMessage supervisedCwd={turn?.supervised ? view.group.cwd : undefined} members={view.members} bots={memberBots} detail={coordinationDetail(turn, message, view.deliveries)} round={round} reportId={reportId} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
             quoted={message.replyTo ? byId.get(message.replyTo) : undefined} hideQuote={answersOwnQuestion(message, turn)} labels={labels} onReply={onReply}
             onOpenSession={onOpenSession} onOpenAttachment={onOpenAttachment} onPreviewAttachment={onPreviewAttachment} t={t} />
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="after" t={t} />
           {turn?.guestQuestion && turn.inputMessageId === message.id && <p role="status">{guestQuestionStatus(view, turn, t)}</p>}
-          {round && turn?.inputMessageId === message.id && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
+          {round && turn?.inputMessageId === message.id && <GroupReplyTools leaderMemberId={turn.leaderMemberId} round={round} reportId={reportId} autoFold={autoFoldLongReplies(turn)} turnId={turn.id}
             messages={messages} deliveries={view.deliveries} t={t} />}
         </div>;
       })}

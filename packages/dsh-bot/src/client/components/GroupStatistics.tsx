@@ -1,7 +1,9 @@
+import { useGroupDirectory } from '../use-group-directory.js';
+import type { GroupActions } from '../groups-state.js';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { Button, IconChevronDownOutlineRegular, IconDatabaseOutlineRegular, IconGaugeOutlineRegular, Menu, Modal, StateDot, type MenuEntry, type StateDotState } from '@deepseek-ai/dsh-client-ui-primitives';
-import type { GroupDelivery, GroupTurn, GroupView } from '../../shared/groups.js';
+import { groupKey, type GroupDelivery, type GroupTurn, type GroupView } from '../../shared/groups.js';
 import type { BotRecord } from '../../shared/schema.js';
 import type { ExecutionBridge } from '../group-execution.js';
 import { type GroupActivityFocus, guestQuestionStatus } from '../group-management.js';
@@ -161,14 +163,25 @@ export function GroupMemberStatistics({ bridge, parentId, workers, t }: { bridge
     </>}
   </div>;
 }
-export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = true, bots = [], t }: {
+export function GroupStatisticsBar({ view: recentView, actions, bridge, sent, focusRequest, active = true, bots = [], t }: {
+  actions?: GroupActions;
   view: GroupView; bridge: ExecutionBridge; bots?: BotRecord[]; sent?: { turnId: string; followup: boolean; sequence: number };
   focusRequest?: GroupActivityFocus;
   active?: boolean;
 } & Localized) {
+  const [selected, setSelected] = useState<string | undefined>(focusRequest?.turnId ?? sent?.turnId);
+  const [pinned, setPinned] = useState(!!focusRequest || !!sent?.followup), [whole, setWhole] = useState(false), [menu, setMenu] = useState(false), [open, setOpen] = useState(false);
+  const directory = useGroupDirectory(recentView, actions, active && (menu || whole || pinned));
+  const { view } = directory;
   const turns = view.turns.filter(row => row.routing?.reason !== 'unmentioned');
-  const [selected, setSelected] = useState<string | undefined>(focusRequest?.turnId);
-  const [pinned, setPinned] = useState(!!focusRequest), [whole, setWhole] = useState(false), [menu, setMenu] = useState(false), [open, setOpen] = useState(false);
+  const [receipt, setReceipt] = useState({ sent, pending: !!sent });
+  // Acknowledgement precedes the shared view refresh. Release the previous
+  // question immediately and consume each receipt once, even across rerenders.
+  const newReceipt = sent?.sequence !== receipt.sent?.sequence || sent?.turnId !== receipt.sent?.turnId;
+  if (newReceipt) {
+    setReceipt({ sent, pending: !!sent });
+    if (sent) { setSelected(sent.turnId); setPinned(sent.followup); setWhole(false); setMenu(false); setOpen(false); }
+  }
   const [appliedFocus, setAppliedFocus] = useState(focusRequest);
   // Apply explicit navigation before committing subscriptions or showing readings for another turn.
   // Snapshot refreshes and manually chosen scopes do not reapply an already consumed request.
@@ -178,16 +191,23 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
   }
   const initialTurn = selected === undefined ? defaultStatisticsTurn(turns) : undefined;
   useEffect(() => { if (initialTurn) setSelected(initialTurn.id); }, [initialTurn]);
-  // Sending a question shows that question, as before; the whole-group scope is left with it.
-  useEffect(() => { if (sent) { setSelected(sent.turnId); setPinned(sent.followup); setWhole(false); } }, [sent]);
   useEffect(() => { if (!active) { setMenu(false); setOpen(false); } }, [active]);
   const turn = turns.find(row => row.id === selected) ?? initialTurn;
+  const missingReceipt = !whole && !turn && !!sent && selected === sent.turnId;
+  // GroupsPanel already observes this draft and catalog. Its send flag covers
+  // just the accepted operation and its refresh. Never start a parallel read
+  // or substitute old usage while the new question is absent.
+  const draft = missingReceipt && receipt.pending ? actions?.draft(view.group.rootSessionId) : undefined;
+  const refreshing = draft?.sending && !draft.error && !directory.failed && !actions?.messageView(groupKey(view.group)).getSnapshot().error;
+  const awaitingTurn = active && !turn && !whole && (refreshing || (!missingReceipt && pinned && directory.loading));
+  if (receipt.pending && !newReceipt && !refreshing) setReceipt({ sent, pending: false });
   // Guest execution sessions are private. The group has delivery receipts, but no usage stream.
   const receiptOnly = Boolean(turn?.guestQuestion && !whole);
+  if (open && (receiptOnly || (!turn && !whole && !awaitingTurn))) setOpen(false);
   const workers = turn && !whole && !receiptOnly ? statisticsDeliveries(view, turn.id) : [];
   const exportState = turn && !whole ? turnExportStatus(view.group, turn, view.deliveries.filter(delivery => delivery.turnId === turn.id)) : undefined;
   const questionValues = useStatistics(bridge, view.group.rootSessionId, active ? workers : []);
-  const groupRows = whole ? groupStatisticsWorkers(view) : [];
+  const groupRows = whole && !directory.loading && !directory.failed ? groupStatisticsWorkers(view) : [];
   const groupValues = useGroupTotals(bridge, view.group.rootSessionId, groupRows, whole && active);
   const values = whole ? groupValues : questionValues;
   const mode = useStatisticsMode(bridge), sum = aggregateStatistics(values);
@@ -215,7 +235,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
   const title = (row: GroupTurn) => questionLine(text(row));
   const label = (d: GroupDelivery) => bots.find(bot => bot.id === d.bot.botId && bot.createdAt === d.bot.botCreatedAt)?.name ??
     view.messages.find(message => message.speaker?.bot.botId === d.bot.botId && message.speaker.bot.botCreatedAt === d.bot.botCreatedAt)?.speaker?.name ?? d.bot.botId;
-  if (!turns.length) return null;
+  if (!turns.length && !missingReceipt && !awaitingTurn) return null;
   const recent = [...turns].sort((a, b) => b.createdAt - a.createdAt);
   // Rows are built only while the list shows; each carries the native state dot plus time, status and members.
   const questions = (): MenuEntry[] => {
@@ -238,6 +258,7 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
   };
   const current = whole ? t('statistics.wholeGroup') : turn ? title(turn) : '';
   const shown = !current ? t('statistics.select') : pinned || whole ? current : t('statistics.latestQuestion', { title: current });
+  const compactSummary = mode === 'compact' && !whole && !pinned && !receiptOnly && !!turn;
   const tokenCount = mode === 'detailed' && sum.usage && tokenTotal(sum.usage) > 0 ? tokenTotal(sum.usage) : undefined;
   // Per-question lines for the whole-group details; a session shared by questions sits under its first one.
   const breakdown = (row: GroupTurn) => {
@@ -254,40 +275,45 @@ export function GroupStatisticsBar({ view, bridge, sent, focusRequest, active = 
     <Menu open={menu} onClose={() => setMenu(false)} portal autoFocus side="top" className={styles.questionAnchor} listClassName={styles.questionMenu}
       selectedId={whole ? GROUP : pinned ? turn?.id : LATEST}
       anchor={<button type="button" className={`${styles.statPill} ${styles.questionTrigger}`} title={current || undefined}
-        aria-label={`${t('statistics.select')}: ${shown}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
-        <span className={styles.statLabel}>{shown}</span><IconChevronDownOutlineRegular size={12} />
+        disabled={!turns.length} aria-label={`${t('statistics.select')}: ${shown}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}>
+        <span className={styles.statLabel}>{compactSummary ? t('statistics.latestShort') : shown}</span><IconChevronDownOutlineRegular size={12} />
       </button>}
-      items={menu ? questions() : []}
+      items={menu ? directory.loading || directory.failed ? [{ id: 'read-history', label: t(directory.failed ? 'groups.tasks.retry' : 'groups.loading') }] : questions() : []}
       onSelect={id => {
+        if (id === 'read-history') { if (directory.failed) directory.retry(); return; }
         setMenu(false); setWhole(id === GROUP);
         if (id !== GROUP) { setPinned(id !== LATEST); setSelected(id === LATEST ? recent[0]?.id : id); }
       }} />
-    {turn || whole ? <>
+    {whole && (directory.loading || directory.failed)
+      ? <button type="button" disabled={directory.loading} onClick={directory.retry}>{t(directory.failed ? 'groups.tasks.retry' : 'groups.loading')}</button>
+      : turn || whole || awaitingTurn ? <>
       {whole ? <span className={styles.statisticsStatus} data-statistics-status="group"><span className={styles.statLabel}>{t('statistics.questionCount', { count: turns.length })}</span></span>
         : turn && <span className={styles.statisticsStatus} data-statistics-status={turn.state}><StateDot state={exportState === 'groups.export.pending' || exportState === 'groups.export.expiredStatus' ? 'warning' : TURN_DOT[turn.state]} /><span className={styles.statLabel}>{guestQuestionStatus(view, turn, t) ?? t(exportState ?? `statistics.status.${turn.state}`)}</span></span>}
       {mode === 'detailed' && sum.activity && <span className={`${styles.statItem} ${styles.statisticsWide}`} title={scope}><IconGaugeOutlineRegular /><span className={styles.statLabel}>{t('statistics.counts', sum.activity)}</span></span>}
-      {(tokenCount !== undefined || cache !== undefined) && <span className={`${styles.statItem} ${tokenCount === undefined ? styles.statisticsWide : ''}`} data-group-usage="" title={scope}>
+      {!compactSummary && (tokenCount !== undefined || cache !== undefined) && <span className={`${styles.statItem} ${tokenCount === undefined ? styles.statisticsWide : ''}`} data-group-usage="" title={scope}>
         <IconDatabaseOutlineRegular />
         {tokenCount !== undefined && <span data-group-token-total={tokenCount}>{compactTokens(tokenCount, t)} tok</span>}
         {tokenCount !== undefined && cache !== undefined && <span className={`${styles.statSep} ${styles.statisticsWide}`} aria-hidden="true">·</span>}
         {cache !== undefined && <span className={styles.statisticsWide}>{t('statistics.cache', { percent: formatUsagePercent(cache, locale) })}</span>}
       </span>}
-      {!receiptOnly && tokenCount === undefined && !sum.reported && <span className={styles.statItem}>{t(`statistics.${emptyState}`)}</span>}
+      {awaitingTurn ? <span className={styles.statItem} role="status">{t('statistics.loading')}</span>
+        : !receiptOnly && tokenCount === undefined && !sum.reported && <span className={styles.statItem}>{t(`statistics.${emptyState}`)}</span>}
       {!receiptOnly && partial && <span className={`${styles.statItem} ${styles.statisticsWide}`}>{t('statistics.incomplete')} · {coverage}</span>}
       {other > 0 && <button type="button" className={`${styles.statPill} ${styles.statisticsWide}`} onClick={() => setMenu(true)}>{t('statistics.other', { count: other })}</button>}
       {!receiptOnly && <button type="button" className={styles.statPill} aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(true)}>{t('statistics.details')}</button>}
       {!receiptOnly && open && <Modal open title={t('statistics.details')} closeLabel={t('actions.close')} description={t(whole ? 'statistics.groupScope' : 'statistics.scope')}
         className={styles.statisticsDialog} contentClassName={styles.statisticsContent} onClose={() => setOpen(false)}
         footer={<Button size="sm" onClick={() => setOpen(false)}>{t('actions.close')}</Button>}>
-        <section className={styles.statisticsSection} data-statistics-engines="">
+        {awaitingTurn ? <p role="status">{t('statistics.loading')}</p> : <section className={styles.statisticsSection} data-statistics-engines="">
           <h3>{t('statistics.byEngine')}</h3>
+          {cache !== undefined && <p className={styles.statisticsCoverage}>{t('statistics.cache', { percent: formatUsagePercent(cache, locale) })}</p>}
           <dl className={`${styles.statisticsDetails} ${styles.statisticsBreakdown}`}>
             {statisticsByEngine(whole ? groupRows : workers, values).map(e => <div key={e.name}>
               <dt>{e.name} · {t('statistics.reported', { count: e.reported, total: e.count })}</dt>
               <dd>{e.reported && e.usage ? `${number(tokenTotal(e.usage), locale)} tok` : t('statistics.noUsage')}</dd>
             </div>)}
           </dl>
-        </section>
+        </section>}
         {whole ? <>
           <p className={styles.statisticsQuestion}>{t('statistics.wholeGroup')} · {t('statistics.questionCount', { count: turns.length })}</p><p className={styles.statisticsCoverage}>{coverage}</p>
           <section className={styles.statisticsSection}><UsageDetails value={{ usage: sum.usage, activity: sum.activity }} aggregate t={t} /></section>

@@ -57,6 +57,10 @@ export function validateSteps(history:StepRecord[], specs:StepSpec[], members:Se
     unique.add(hash);
     graph.set(s.key,s);
   }
+  for (const s of specs) {
+    if (s.after.some(key => !keys.has(key) && previous.get(key)?.state === 'blocked'))
+      throw new Error('Cannot queue work after a blocked step. Revise the failed step and its prerequisite together.');
+  }
   if (graph.size>64) throw new Error('Plan limit reached');
   const affected=new Set(keys);
   const paths=new Set<string>();
@@ -293,7 +297,7 @@ export function scopedProgress(plan:Plan,memberId:string,leader:boolean) {
   const mine=[...plan.latest.values()].filter(x=>x.to===memberId||x.reviewer===memberId);
   const visible=new Set(mine.flatMap(s=>[s.key,...s.after]));
   return [...plan.latest.values()].filter(s=>leader||visible.has(s.key)).map(s=>({
-    key:s.key,attempt:s.attempt,state:s.state,after:leader||s.to===memberId?s.after:undefined,
+    key:s.key,attempt:s.attempt,state:s.state,...(leader&&s.file?{file:s.file}:{}),after:leader||s.to===memberId?s.after:undefined,
     version:s.version,reason:s.reason,owner:s.to,received:!!s.accepted,requiresVerification:s.independent,reviewer:s.reviewer,verdict:s.verification?.verdict,
   }));
 }

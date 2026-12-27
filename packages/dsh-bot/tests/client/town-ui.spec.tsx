@@ -7,6 +7,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import en from '../../locale/en.json';
+import zh from '../../locale/zh.json';
 import { FirstChatHint } from '../../src/client/components/FirstChatHint.js';
 import { GroupOverview } from '../../src/client/components/GroupOverview.js';
 import { GroupConversation } from '../../src/client/components/GroupsPanel.js';
@@ -30,6 +31,76 @@ afterEach(async () => {
 });
 
 describe('Bot & Group Town Client UI', () => {
+  it('starts with six or fewer ready templates, searches the entire catalog and expands without creating anything', async () => {
+    const app = await mount([], 'zh');
+    await click(button(app.container, zh.ui['navigation.town']));
+    const cards = () => [...app.container.querySelectorAll('[data-town-card]')];
+    expect(cards().length).toBeGreaterThan(0);
+    expect(cards().length).toBeLessThanOrEqual(6);
+    expect(cards().every(card => card.textContent?.includes(zh.ui['town.readiness.ready']))).toBe(true);
+    const search = required(app.container.querySelector<HTMLInputElement>('[data-town-search]'));
+    await fill(search, 'T09');
+    expect(app.container.querySelector('[data-town-action="T09"]')?.textContent).toContain(zh.ui['town.previewGroup']);
+    await fill(search, '');
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-town-browse-all]')));
+    expect(cards()).toHaveLength(126);
+    expect(app.remote.town.assembleGroup).not.toHaveBeenCalled();
+    expect(app.remote.town.installBot).not.toHaveBeenCalled();
+  });
+
+  it('keeps a manual role until the generated version is selected and does not write during comparison', async () => {
+    const app = await mount([], 'en');
+    await click(button(app.container, en.ui['navigation.town']));
+    await fill(required(app.container.querySelector<HTMLInputElement>('[data-town-search]')), 'G07');
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-town-action="G07"]')));
+    const modal = required(document.querySelector('[data-town-install-modal="G07"]'));
+    expect(modal.querySelector('[data-town-bot-impact]')?.textContent).toContain(en.ui['town.noAutomation']);
+    const role = required(modal.querySelector<HTMLTextAreaElement>('[data-town-persona-input]'));
+    await fill(role, 'Keep my edits.');
+    await fill(required(modal.querySelector<HTMLInputElement>('[data-town-param="关注领域"]')), 'Research Methods');
+    expect(role.value).toBe('Keep my edits.');
+    expect(modal.querySelector('[data-town-generated]')?.textContent).toContain('Research Methods');
+    await click(required(modal.querySelector<HTMLElement>('[data-town-compare] summary')));
+    await click(button(modal, en.ui['town.restore']));
+    expect(role.value).toContain('Research Methods');
+    expect(modal.querySelector('[data-town-compare]')).toBeNull();
+    expect(app.remote.town.installBot).not.toHaveBeenCalled();
+  });
+
+  it('tracks member reuse, publication scope, manual role changes and invalid playbooks before writing', async () => {
+    const app = await mount([bot({ id: 'assistant', name: 'Chief' }), bot({ id: 'alternative', name: 'New lead' })], 'en');
+    await click(button(app.container, en.ui['navigation.town']));
+    await fill(required(app.container.querySelector<HTMLInputElement>('[data-town-search]')), 'T05');
+    await click(required(app.container.querySelector<HTMLButtonElement>('[data-town-action="T05"]')));
+    const impact = await vi.waitFor(() => required(document.querySelector('[data-town-group-impact]')));
+    expect(impact.textContent).toContain('1 new group · Create 2 · Reuse 1');
+    expect(impact.textContent).toContain(en.ui['town.groupWorkspace']);
+    expect(impact.textContent).toContain(en.ui['town.exportOn']);
+    const slot = required(document.querySelector('[data-town-slot="role-1"]'));
+    const member = required(slot.querySelector('select'));
+    await fill(member, 'create');
+    expect(impact.textContent).toContain('1 new group · Create 3 · Reuse 0');
+    await fill(member, 'reuse:alternative:1');
+    expect(slot.textContent).toContain(en.ui['town.slotMatch.manual']);
+    expect(impact.textContent).toContain('New lead supervises delivery');
+    await click(required(impact.querySelector('input')));
+    expect(impact.textContent).toContain(en.ui['town.exportOff']);
+    const playbook = required(document.querySelector<HTMLTextAreaElement>('[data-town-playbook-input]'));
+    const submit = required(document.querySelector<HTMLButtonElement>('[data-town-group-submit]'));
+    await fill(playbook, `sk-${'x'.repeat(24)}`);
+    expect(submit.disabled).toBe(true);
+    expect(document.querySelector('[data-town-group-modal] [role="alert"]')?.textContent).toBe(en.ui['town.errorSecret']);
+    await fill(playbook, 'Check the result');
+    expect(document.querySelector('[data-town-compare]')).not.toBeNull();
+    expect(app.remote.town.assembleGroup).not.toHaveBeenCalled();
+    expect(app.remote.town.installBot).not.toHaveBeenCalled();
+    await click(submit);
+    expect(app.remote.town.assembleGroup).toHaveBeenCalledWith(expect.objectContaining({
+      autoAllowExport: false, playbookOverride: 'Check the result',
+      slots: expect.arrayContaining([{ roleId: 'role-1', mode: 'reuse', bot: { botId: 'alternative', botCreatedAt: 1 } }]),
+    }));
+  });
+
   it('navigates to Town, displays 10-district Whale Strip, filters cards, and installs a single Bot', async () => {
     const chief = { ...bot({ id: 'assistant', name: 'Chief' }), builtinRole: 'chief' as const };
     const app = await mount([chief], 'en');

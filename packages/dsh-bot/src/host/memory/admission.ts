@@ -19,7 +19,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { isAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm';
-import { ToolReplay } from '../messaging/tool-replay.js';
+import { ToolReplay, type RequestProjection } from '../messaging/tool-replay.js';
 import { observeReport } from './timeline-health.js';
 import { TimelineRequests, timelineRequest } from './timeline-request.js';
 import { matchesNativeAuxiliary } from './native-auxiliary.js';
@@ -91,7 +91,7 @@ export class MemoryAdmission {
   private readonly agents = new Map<string, Agent>();
   private readonly timeline = new TimelineRequests();
   private readonly replay = new ToolReplay();
-  registerToolReplay(agent: Agent) { return this.replay.register(agent); }
+  registerToolReplay(agent: Agent, project?: RequestProjection) { return this.replay.register(agent, project); }
   private readonly archivedChildren = new WeakSet<Agent>();
   private readonly releaseGuards = new WeakMap<Agent, () => Promise<void>>();
   // A stop can commit while the native provider is streaming an ordinary step.

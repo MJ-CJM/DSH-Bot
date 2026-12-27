@@ -1,3 +1,4 @@
+import { compareTurns, GroupHistoryIndex, RecordIndex } from './history-index.js';
 import { engines } from './engines.js';
 import type { WorkerBinding } from './worker-tool.js';
 import type { SupergroupAuthority, SupergroupExpertHandler } from './supergroup-admission.js';
@@ -24,24 +25,7 @@ import { committedBot } from '../registry/snapshot.js';
 import { OperationError, Serial, need, parse } from '../common/operations.js';
 
 import type { groupExportReviewsDomain, groupsDomain } from './model.js';
-type RecordIndex = { byOwner: Map<string, Set<string>>; ownerById: Map<string, string> };
 const groupOwner = (key: GroupKey) => JSON.stringify([key.groupId, key.groupCreatedAt]);
-
-function indexRecord(index: RecordIndex, id: string, owner?: string) {
-  const previous = index.ownerById.get(id);
-  if (previous === owner) return;
-  if (previous !== undefined) {
-    const ids = index.byOwner.get(previous);
-    ids?.delete(id);
-    if (!ids?.size) index.byOwner.delete(previous);
-    index.ownerById.delete(id);
-  }
-  if (owner === undefined) return;
-  const ids = index.byOwner.get(owner) ?? new Set<string>();
-  ids.add(id);
-  index.byOwner.set(owner, ids);
-  index.ownerById.set(id, owner);
-}
 
 declare module '@deepseek-ai/cordis' {
   interface Events {
@@ -82,8 +66,9 @@ export class GroupState {
   public taskRecords?: Domain<typeof import('./task-records.js').taskDomain>;
   public exportReviews?: Domain<typeof groupExportReviewsDomain>;
   private deliveryWrites = new Map<string, Promise<void>>();
-  private turnIndex: RecordIndex = { byOwner: new Map(), ownerById: new Map() };
-  private deliveryIndex: RecordIndex = { byOwner: new Map(), ownerById: new Map() };
+  readonly historyIndex = new GroupHistoryIndex();
+  private readonly turnIndex = new RecordIndex();
+  private readonly deliveryIndex = new RecordIndex();
   private releaseIndex: () => void;
   constructor(
     public ctx: Context,
@@ -92,24 +77,30 @@ export class GroupState {
     public changed: () => void,
   ) {
     this.releaseIndex = ctx.effect(() => ctx.on('domain/changed', change => this.updateIndex(change)), 'dsh-bot: group record index');
-    for (const [id, turn] of this.table('turns').entries()) indexRecord(this.turnIndex, id, groupOwner(turn.group));
-    for (const [id, delivery] of this.table('deliveries').entries()) indexRecord(this.deliveryIndex, id, delivery.turnId);
+    for (const [id, turn] of this.table('turns').entries()) this.indexTurn(id, turn);
+    for (const [id, delivery] of this.table('deliveries').entries()) this.indexDelivery(id, delivery);
+  }
+  private indexTurn(id: string, turn?: GroupTurn) {
+    this.turnIndex.update(id, turn && groupOwner(turn.group));
+    this.historyIndex.turn(id, turn);
+  }
+  private indexDelivery(id: string, delivery?: GroupDelivery) {
+    this.deliveryIndex.update(id, delivery?.turnId);
+    this.historyIndex.delivery(id, delivery);
   }
   private updateIndex(change: DomainChanged) {
     if (change.domain !== this.domain.name) return;
     if (change.table === 'turns') {
-      const turn = this.table('turns').get(change.key);
-      indexRecord(this.turnIndex, change.key, turn && groupOwner(turn.group));
+      this.indexTurn(change.key, this.table('turns').get(change.key));
     } else if (change.table === 'deliveries') {
-      indexRecord(this.deliveryIndex, change.key, this.table('deliveries').get(change.key)?.turnId);
+      this.indexDelivery(change.key, this.table('deliveries').get(change.key));
     }
   }
   closeIndex() {
     this.releaseIndex();
-    this.turnIndex.byOwner.clear();
-    this.turnIndex.ownerById.clear();
-    this.deliveryIndex.byOwner.clear();
-    this.deliveryIndex.ownerById.clear();
+    this.historyIndex.clear();
+    this.turnIndex.clear();
+    this.deliveryIndex.clear();
   }
   /** Bounded FIFO admission: any released slot may start the next independent work.
    * A function limit is read on every admission, so a live settings change reaches queued work. */
@@ -194,7 +185,7 @@ export class GroupState {
   }
   deliveries(turn: string) {
     const table = this.table('deliveries');
-    return Array.from(this.deliveryIndex.byOwner.get(turn) ?? [], id => table.get(id))
+    return Array.from(this.deliveryIndex.ids(turn), id => table.get(id))
       .filter(row => row !== undefined)
       .sort((a, b) => a.ordinal - b.ordinal);
   }
@@ -207,9 +198,9 @@ export class GroupState {
   }
   turns(g: GroupRecord) {
     const table = this.table('turns');
-    return Array.from(this.turnIndex.byOwner.get(groupOwner({ groupId: g.id, groupCreatedAt: g.createdAt })) ?? [], id => table.get(id))
+    return Array.from(this.turnIndex.ids(groupOwner({ groupId: g.id, groupCreatedAt: g.createdAt })), id => table.get(id))
       .filter(row => row !== undefined)
-      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id));
+      .sort(compareTurns);
   }
   async putGroup(g: GroupRecord) {
     const previous = this.table('groups').get(g.id);

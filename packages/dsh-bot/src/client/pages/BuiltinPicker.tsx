@@ -12,18 +12,19 @@ import type { BotsPageProps } from './bots-page-types.js';
 
 const COLLAPSED_KEY = 'dsh-bot.defaultTeamCard';
 
-function readCollapsed(): boolean {
+function readCollapsed(initial: boolean): boolean {
   try {
-    return window.localStorage.getItem(COLLAPSED_KEY) === 'collapsed';
+    const saved = window.localStorage.getItem(COLLAPSED_KEY);
+    return saved === null ? initial : saved === 'collapsed';
   } catch {
-    return false;
+    return initial;
   }
 }
 
 function writeCollapsed(collapsed: boolean) {
   try {
     if (collapsed) window.localStorage.setItem(COLLAPSED_KEY, 'collapsed');
-    else window.localStorage.removeItem(COLLAPSED_KEY);
+    else window.localStorage.setItem(COLLAPSED_KEY, 'expanded');
   } catch {
     // Browser storage can be disabled; the card then simply reopens next time.
   }
@@ -41,12 +42,13 @@ export function freeBuiltinId(role: BuiltinRole, taken: ReadonlySet<string>): st
  * explains the missing default teammates and adds all of them in one step; giving an existing Bot
  * a role stays available as a secondary, explicit action.
  */
-export function BuiltinPicker({ bots, install, t }: {
+export function BuiltinPicker({ bots, install, t, compact = false }: {
+  compact?: boolean;
   bots: BotRecord[]; install(input: InstallBuiltin): Promise<void>; t: BotsPageProps['t'];
 }) {
   useStyleSheet('default-team', css);
   const uid = useId();
-  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [collapsed, setCollapsed] = useState(() => readCollapsed(compact));
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<{ added: BuiltinRole[]; failed: BuiltinRole[] }>();
   const [assignRole, setAssignRole] = useState<BuiltinRole>();

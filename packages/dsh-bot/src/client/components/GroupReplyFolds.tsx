@@ -1,6 +1,7 @@
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupMessage, GroupView } from '../../shared/groups.js';
+import { reportsBlocker } from '../../shared/group-report.js';
 import { isLongGroupReply } from '../group-reply-preview.js';
 import type { RoundReplyFolds } from '../group-reply-folds.js';
 import styles from '../styles/groups.module.css';
@@ -10,8 +11,16 @@ function publishedReply(message: GroupMessage) {
   return message.authorKind === 'bot' || (!message.authorKind && Boolean(message.speaker));
 }
 
-export function useGroupReplyFold(round: RoundReplyFolds | undefined, message: GroupMessage, autoFold: boolean) {
-  const defaultOpen = !autoFold || !isLongGroupReply(message);
+function openByDefault(message: GroupMessage, autoFold: boolean, reportId?: string) {
+  // Older Hosts could mark a published localized blocker as completed.
+  // Preserve the original receipt and let an explicit folding choice win.
+  if (message.failure || (message.stopReason && message.stopReason !== 'completed') || reportsBlocker(message.text)) return true;
+  // Only the supporting report folds. Keep the synthesis visible even if long.
+  return reportId ? message.id !== reportId : !autoFold || !isLongGroupReply(message);
+}
+
+export function useGroupReplyFold(round: RoundReplyFolds | undefined, message: GroupMessage, autoFold: boolean, reportId?: string) {
+  const defaultOpen = openByDefault(message, autoFold, reportId);
   const published = publishedReply(message);
   const { id, seq } = message;
   useLayoutEffect(() => {
@@ -26,15 +35,16 @@ export function useProcessVisible(round?: RoundReplyFolds) {
 }
 const noProcess = () => false;
 
-export function GroupReplyTools({ round, turnId, messages, deliveries, autoFold, leaderMemberId, t }: {
+export function GroupReplyTools({ round, turnId, messages, deliveries, autoFold, leaderMemberId, reportId, t }: {
   round: RoundReplyFolds; autoFold: boolean; turnId: string; leaderMemberId?: string; messages: readonly GroupMessage[]; deliveries: GroupView['deliveries'];
+  reportId?: string;
 } & PropsLocale<'dsh-bot'>) {
   useLayoutEffect(() => {
     // Also include published replies outside the host's currently mounted chat rows.
     for (const message of messages) {
-      if (message.turnId === turnId && publishedReply(message)) round.observe(message.id, message.seq, !autoFold || !isLongGroupReply(message));
+      if (message.turnId === turnId && publishedReply(message)) round.observe(message.id, message.seq, openByDefault(message, autoFold, reportId));
     }
-  }, [round, turnId, messages, autoFold]);
+  }, [round, turnId, messages, autoFold, reportId]);
   useSyncExternalStore(round.subscribe, round.getRevision);
   let allOpen = true, through = -1;
   for (const [id, reply] of round.replies) {
@@ -58,7 +68,7 @@ export function GroupReplyTools({ round, turnId, messages, deliveries, autoFold,
       </button>
     </div>;
   }
-  if (publishedIds.size < 2 || !round.replies.size) return null;
+  if (reportId || publishedIds.size < 2 || !round.replies.size) return null;
   return <div className={styles.roundReplyTools} data-group-reply-tools={turnId}>
     <span>{t('groups.replies.count', { count: publishedIds.size })}</span>
     <button type="button" onClick={() => round.setAll(!allOpen, through)}>

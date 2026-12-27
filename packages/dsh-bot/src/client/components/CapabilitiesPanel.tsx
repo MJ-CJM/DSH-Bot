@@ -11,7 +11,10 @@ import { useStyleSheet } from '../use-style-sheet.js';
 import styles from '../styles/capabilities.module.css';
 import css from '../styles/capabilities.module.css?inline';
 export type CapabilityKey = `capabilities.${'title' | 'refresh' | 'online' | 'offline' | 'loadedSkills' | 'ownSkills' | 'configuredDirs' | 'tools' | 'toolsHint' | 'unavailable' | 'empty' | 'new' | 'edit' | 'remove' | 'removeConfirm' | 'name' | 'content' | 'save' | 'cancel' | 'error' | 'saved' | 'modelCatalog' | 'modelManual' | 'modelUnavailable' | 'modelUnknown' | 'modelLoaded' | 'modelDefault' | 'chooseDirectory' | 'catalogModel' | 'reasoningDefault' | 'privateHint' | 'skillHint' | 'skillDescription' | 'browser' | 'browserBlocked' | 'browserConnector' | 'voice' | 'voiceSetup' | 'voiceReady' | 'voiceNotReady' | 'dataFlow' | 'flowRestricted' | 'flowScoped' | 'flowUnavailable' | 'freshConversation' | 'freshConfirm' | 'freshHint' | 'freshError' | 'freshBusy'}`;
-export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expanded?: boolean; bot: BotRecord; actions: ModelActions; t: (key: CapabilityKey) => string }) {
+export function CapabilitiesPanel({ bot, actions, t, expanded = false, placement = 'all', mainSessionId }: {
+  expanded?: boolean; bot: BotRecord; actions: ModelActions; t: (key: CapabilityKey) => string;
+  placement?: 'all' | 'history' | 'tools'; mainSessionId?: string;
+}) {
   useStyleSheet('capabilities', css);
   const identity = `${bot.id}/${bot.createdAt}`;
   const epoch = useMemo(() => ({ live: true, identity }), [identity]);
@@ -21,6 +24,7 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
   const [busy, setBusy] = useState(false), [error, setError] = useState(false), [saved, setSaved] = useState(false);
   const [freshError, setFreshError] = useState<'capabilities.freshBusy' | 'capabilities.freshError'>();
   const [confirmAction, setConfirmAction] = useState<'fresh' | 'remove-skill'>();
+  const [reviewedSession, setReviewedSession] = useState<string | null>(null);
   const [edit, setEdit] = useState<{ name: string; content: string; hash: string | null }>();
   const leave = useSettingsLeave();
   const [savedSkill, setSavedSkill] = useState('');
@@ -31,20 +35,21 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
   useSettingsDraft((!!edit && JSON.stringify([edit.name, edit.content]) !== savedSkill) || busy);
   useEffect(() => { if (!epoch.live) return; setData(undefined); setEdit(undefined); setConfirmAction(undefined); setError(false); setBusy(false); setSaved(false); setFreshError(undefined); }, [epoch]);
   useEffect(() => { let active = true;
+    if (placement === 'history') return;
     void actions.inspect({ id: bot.id, createdAt: bot.createdAt }).then(value => { if (active) setData(value); }, () => { if (active) setError(true); });
     return () => { active = false; };
-  }, [actions, bot.id, bot.createdAt]);
+  }, [actions, bot.id, bot.createdAt, placement]);
   const platform = platformSchema.parse(data?.platform);
   const run = async (action: () => Promise<void>) => { setError(false); setSaved(false); setBusy(true);
     try { await action(); } catch { if (isCurrent()) setError(true); } finally { if (isCurrent()) setBusy(false); } };
   const startFreshConversation = () => {
-    if (!data) return;
+    if (busy || confirmAction !== 'fresh') return;
     setConfirmAction(undefined);
     setFreshError(undefined); setBusy(true);
-    const expected = data.mainSessionId ?? null;
-    void actions.freshConversation(bot, expected).then(async sessionId => {
+    void actions.freshConversation(bot, reviewedSession).then(async sessionId => {
       if (!isCurrent()) return;
       actions.openConversation(sessionId);
+      if (placement === 'history') return;
       const value = await actions.inspect(bot); if (isCurrent()) setData(value);
     }).catch(reason => { if (isCurrent()) setFreshError(hasOperationCode(reason, 'busy') ? 'capabilities.freshBusy' : 'capabilities.freshError'); }).finally(() => { if (isCurrent()) setBusy(false); });
   };
@@ -56,6 +61,36 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
       await actions.removeSkill(bot, current.name, current.hash as string); if (!isCurrent()) return; setEdit(undefined); const value = await actions.inspect(bot); if (isCurrent()) setData(value);
     });
   };
+  const recovery = placement !== 'tools' && <>
+    <p>{t('capabilities.freshHint')}</p>
+    <Button type="button" disabled={busy} onClick={() => leave(() => {
+      // Confirm the binding shown at the time of the request, even if the catalog refreshes.
+      setReviewedSession((placement === 'history' ? mainSessionId : data?.mainSessionId) ?? null);
+      setConfirmAction('fresh');
+    })}>{t('capabilities.freshConversation')}</Button>
+    {freshError && <p role="alert">{t(freshError)}</p>}
+  </>;
+  const confirmation = confirmAction && <Modal
+    title={t(confirmAction === 'fresh' ? 'capabilities.freshConversation' : 'capabilities.remove')}
+    closeLabel={actionLabel('actions.close', 'capabilities.cancel')}
+    busy={busy}
+    onClose={() => setConfirmAction(undefined)}
+  >
+    <div className={dialogStyles.editorBody}>
+      <p>{t(confirmAction === 'fresh' ? 'capabilities.freshConfirm' : 'capabilities.removeConfirm')}</p>
+    </div>
+    <footer className={dialogStyles.dialogFooter}>
+      <Button disabled={busy} onClick={() => setConfirmAction(undefined)}>{actionLabel('actions.cancel', 'capabilities.cancel')}</Button>
+      <Button className={confirmAction === 'remove-skill' ? dialogStyles.dangerButton : undefined} variant={confirmAction === 'fresh' ? 'primary' : undefined} disabled={busy}
+        data-capability-confirm={confirmAction}
+        onClick={confirmAction === 'fresh' ? startFreshConversation : removeCurrentSkill}>
+        {t(confirmAction === 'fresh' ? 'capabilities.freshConversation' : 'capabilities.remove')}
+      </Button>
+    </footer>
+  </Modal>;
+  if (placement === 'history') return <section className={styles.panel} aria-label={t('capabilities.freshConversation')}>
+    {recovery}{confirmation}
+  </section>;
   return <details className={styles.panel} open={expanded || undefined}>
     <summary>{t('capabilities.title')}</summary>
     <section aria-label={t('capabilities.title')}>
@@ -68,9 +103,7 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
         <p>{t(data.dataFlow?.state === 'clear' ? 'capabilities.flowScoped' :
           data.dataFlow?.state === 'restricted' || data.dataFlow?.reasons.some(reason => reason !== 'unavailable')
             ? 'capabilities.flowRestricted' : 'capabilities.flowUnavailable')}</p>
-        <p>{t('capabilities.freshHint')}</p>
-        <Button type="button" disabled={busy} onClick={() => setConfirmAction('fresh')}>{t('capabilities.freshConversation')}</Button>
-        {freshError && <p role="alert">{t(freshError)}</p>}
+        {recovery}
       </section>
       <h4>{t('capabilities.loadedSkills')}</h4>
       {!data.skillsAvailable ? <p>{t('capabilities.unavailable')}</p> : <ul>{data.skills.length ? data.skills.map(skill => <li key={skill.name}><strong>{skill.name}</strong> · {skill.description} ({skill.provider})</li>) : <li>{t('capabilities.empty')}</li>}</ul>}
@@ -103,23 +136,6 @@ export function CapabilitiesPanel({ bot, actions, t, expanded = false }: { expan
       {edit.hash !== null && <Button type="button" disabled={busy} onClick={() => setConfirmAction('remove-skill')}>{t('capabilities.remove')}</Button>}
       <Button type="button" disabled={busy} onClick={() => leave(() => setEdit(undefined))}>{t('capabilities.cancel')}</Button>
     </form>}
-    {confirmAction && <Modal
-      title={t(confirmAction === 'fresh' ? 'capabilities.freshConversation' : 'capabilities.remove')}
-      closeLabel={actionLabel('actions.close', 'capabilities.cancel')}
-      busy={busy}
-      onClose={() => setConfirmAction(undefined)}
-    >
-      <div className={dialogStyles.editorBody}>
-        <p>{t(confirmAction === 'fresh' ? 'capabilities.freshConfirm' : 'capabilities.removeConfirm')}</p>
-      </div>
-      <footer className={dialogStyles.dialogFooter}>
-        <Button disabled={busy} onClick={() => setConfirmAction(undefined)}>{actionLabel('actions.cancel', 'capabilities.cancel')}</Button>
-        <Button className={confirmAction === 'remove-skill' ? dialogStyles.dangerButton : undefined} variant={confirmAction === 'fresh' ? 'primary' : undefined} disabled={busy}
-          data-capability-confirm={confirmAction}
-          onClick={confirmAction === 'fresh' ? startFreshConversation : removeCurrentSkill}>
-          {t(confirmAction === 'fresh' ? 'capabilities.freshConversation' : 'capabilities.remove')}
-        </Button>
-      </footer>
-    </Modal>}
+    {confirmation}
   </section></details>;
 }

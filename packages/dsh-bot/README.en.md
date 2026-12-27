@@ -10,6 +10,12 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/main/CHANGELOG.md)
 
+## 0.9.0 · From group setup to delivery
+
+Use **New Bot** or **Create group** at the top of **Bots**. In an ordinary group, **Collaboration** sets the standing rule. **Send to** picks recipients for one message. For development and independent checks, select **Leader coordinates → Supervise delivery** and send the leader [one development request](#create-a-group-and-set-default-replies).
+
+[Release notes and rollback](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.9.0.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.0) · [npm 0.9.0](https://www.npmjs.com/package/dsh-botgroup/v/0.9.0)
+
 ## 0.8.2 Group collaboration and model switching
 
 In a group, try `@Coordinator Can you research this with Analyst?` with your own member names. Once the partner's report is visible in the group, the coordinator can summarize it automatically. Existing approval rules apply. This update also fixes a tool result pairing error that could interrupt older chats after a model switch. See the [upgrade notes in Chinese](https://github.com/MJ-CJM/DSH-Bot/blob/main/docs/releases/v0.8.2.md).
@@ -33,8 +39,8 @@ See the [0.8.0 release notes in Chinese](https://github.com/MJ-CJM/DSH-Bot/blob/
 
 ### Try a red-blue review
 
-1. Open **Bots → Town**, search for `T09` and select **Assemble Team** on **Red-Blue Adversarial Review**. Check the two sides and the referee, reuse or add Bots, then select **Assemble & Open Group**. The new group starts with the referee as leader and supervision enabled.
-2. Use a native DSH model for the leader and enable at least two other members. Under **Replies** below the composer, choose **Group default** or just the leader. You can leave external engines off.
+1. Open **Bots → Town**, search for `T09` and select **Preview team** on **Red-Blue Adversarial Review**. Check the two sides and the referee, reuse or add Bots, then select **Assemble & Open Group**. The new group starts with the referee as leader and supervision enabled.
+2. Use a native DSH model for the leader and enable at least two other members. Under **Send to** below the composer, choose just the leader. You can leave external engines off.
 3. Put the round count at the start. Send the following to the leader alone, without attachments.
 
 > Host a 3-round debate on whether stores should let AI approve refunds automatically. Blue proposes a plan and Red challenges it. End with a verdict to accept, accept with conditions or reject the plan.
@@ -45,24 +51,42 @@ After the opening, members speak in group order. Each receives the previous spea
 
 > Review a proposal to let AI approve refunds. Blue should explain the benefits and pilot scope. Red should test the risks with concrete examples. Ask both sides for more evidence on unresolved issues, then give a verdict with reasons.
 
-### Configure an existing group
+### Create a group and set default replies
 
-Existing groups keep their settings. Open **Manage group → Collaboration rules** and save your choice. To build your own team, select **New Bot** in **Bots** and set a role and model. Then use **Groups → Create group** to add members, assign roles and choose a project directory.
+Open **Bots → Create group**, select at least two Bots, choose a collaboration mode and select **Create group**. Leave the group name blank to use the members’ names. Search appears when more than six Bots are available. Expand **Workspace, roles and starter** to use an existing project or assign roles.
 
-Five built-in Town templates start **new groups** with a leader and supervision enabled. These are T02 Multi-Platform Distributor, T05 Daily Budget Trio, T06 Deep Research & Fact-Check Crew, T09 Red-Blue Adversarial Review and T10 Meeting Action Dispatch Crew. Custom and imported templates retain their own settings.
+**Groups you create manually** start with one automatic responder and a dedicated workspace shared by the members. **Allow direct replies after tool or memory use** is checked by default. You can clear it before creating the group. Private chats and memory remain separate. Existing groups keep their settings.
+
+**Town teams** use the template’s settings. Five built-in templates assign a leader and enable supervision for new groups. These are T02 Multi-Platform Distributor, T05 Daily Budget Trio, T06 Deep Research & Fact-Check Crew, T09 Red-Blue Adversarial Review and T10 Meeting Action Dispatch Crew. The other five built-in templates pick one member automatically. Custom and imported templates retain their own settings.
+
+Select **Collaboration** at the top of a group chat to change the rule. Click the group name to open **Materials and details**, or open **Manage group**. Both have three tabs, **Members**, **Materials** and **Settings**. Go to **Settings → Default replies**, choose a rule and select **Save default replies**. This affects future messages without a recipient.
 
 | Goal | Setting and behavior |
 | --- | --- |
-| Have the best match respond first | Choose **Natural conversation**. New groups without a leader default to **Without an @mention, ask only the most relevant member to reply first**. Local matching uses group roles, names and descriptions, falling back to the first member. Turn it off to reach everyone first. |
-| Give one member responsibility for the answer | Choose **Leader first** and select a leader. The leader can answer directly or delegate and summarize. |
-| Track development, testing and delivery | Also enable **Continuous leader supervision** and use a native DSH model for the leader. The leader can use a task plan, replies and files to decide what happens next. |
-| Ask everyone for an initial response | Use `@everyone` once or select **All Bots** under **Replies**. Ordinary groups default to 16 members, up to 16 initial recipients and four running concurrently. Lower host limits still apply. |
+| Have the best match respond first | Choose **Pick one automatically**. Local matching uses group roles, names and descriptions, falling back to the first member. If the group has a leader, change and save the base rule under **Collaboration** first. |
+| Have the same member reply | Choose **Fixed member** and select a member. That member can use existing engine and write permissions. |
+| Wait for a named recipient | Choose **Only when addressed · Otherwise just post**. Messages without a recipient still appear in the group. |
+| Have a leader delegate and summarize | Under **Collaboration**, choose **Leader coordinates**, choose a leader and select **Save collaboration settings**. The leader can answer directly or delegate. |
+| Track development, testing and delivery | Enable **Supervise delivery** in the leader settings and use a native DSH model for the leader. The leader can use a task plan, replies and files to decide what happens next. |
+| Ask everyone for an initial response | Use `@everyone` once or select **All Bots** under **Send to**. The default limits for ordinary groups are 16 members, 16 initial recipients per message and four running concurrently. Lower host limits still apply. |
 
-**If only one Bot answers, check Replies below the composer.** This choice persists per group and takes precedence over routing rules. Select **Group default** to restore leader routing. An explicit @mention can target a member for one message. With **Leader first**, ordinary quoted follow-ups still go to the leader. **Only when mentioned** keeps unaddressed messages in group history without calling a model. Choosing a responder grants no file access.
+**Collaboration** also offers **Round robin**, **Everyone in order** and **Require a recipient**. The last option requires a recipient before you can send. Saved default replies take precedence over the base rule. If prompted, choose **Follow collaboration mode** under **Default replies** and save it to apply the new rule.
 
-**Local matching only decides who goes first.** DSH members with the group messaging tool can ask the same peer for input and review repeatedly. Spell out who delivers, who checks and who handles failures. Try this in a natural group or send it to a supervised leader.
+**Send to applies to one message. Everyone in the group can still read it.** Below the composer, select a member, **Choose several…** or **All Bots**. You can also use an @mention. Choose **Group default** to clear a temporary selection. Picking recipients grants no new file access.
 
-> Have the developer build a tool that finds free time slots. Have the tester independently write and run tests. Investigate failures, fix the cause and send the result back to the same tester. List the files delivered, test results and remaining issues.
+**Want two members to review the same answer?**
+
+1. In an ordinary group, choose **Reply** on a completed Bot answer. If you type the request yourself, reply to the original message first.
+2. Open **Send to → Choose several…** and select two members. Choose **2 separate replies** for independent responses. For a joint review, check the **Reviewing** preview and select who should summarize.
+3. Picking a reviewer only fills a draft. Check the quoted answer and assignments, then press **Send**. Check group replies, approvals and execution details for progress and results.
+
+**Local matching only decides who goes first.** DSH members with the group messaging tool can ask the same peer for input and review repeatedly.
+
+**Give the leader a development request.** In an ordinary group with task records enabled, choose **Leader coordinates** and turn on **Supervise delivery**. Use a native DSH leader and at least two other available native members. Check the group directory and write access. Pick just the leader under **Send to** and describe the desired behavior.
+
+> Implement a meeting room schedule module `slots.cjs` in an empty project. Callers use `const merge = require('./slots.cjs')`. Each interval in the unsorted list is a pair of integer minutes [start, end), including the start and excluding the end. Merge overlapping or adjacent intervals and return them in ascending order by start. Preserve the input. Return an empty list for empty input and throw RangeError when start is greater than or equal to end. You may create supporting files.
+
+The leader can assign development and testing to different members. Once the tester publishes a reproducible failure in the group, the leader can send it back to the original developer and have the same tester rerun the checks. In this empty project, the tester can create `slots.test.cjs` and then run it with read-only access. An existing file with that name stays intact. Without permission to create supporting files, independent checks stay read-only. Review the commands, results and expected values against your requirements.
 
 There is no need to keep typing “continue” during normal execution. Approvals, missing permissions or inputs, unknown outcomes, execution limits and manual stops can pause or end work. Check execution details before repeating an operation.
 
@@ -78,14 +102,15 @@ There is no need to keep typing “continue” during normal execution. Approval
 <details>
 <summary>Membership, team recipes, guest questions and private replies</summary>
 
-- **Members & roles** lets you add, remove and reorder members, assign group roles and control direct replies. Save routing, the playbook and the starter prompt together under **Collaboration rules**. The playbook guides work after pickup. User instructions and permissions take priority.
+- **Members → Edit members & roles** lets you add, remove and reorder members and assign roles. Confirm the scope of group history when adding members. Membership changes reset direct replies and guest permissions. Manage direct replies under **Members**, or select **Activity** there to see execution history.
+- **Materials** lists results and shared inputs. **Settings → Collaboration** saves the base rule, leader, playbook and starter prompt together. The playbook guides work after pickup. User instructions and permissions take priority.
 - **Settings → Team recipes** lets you preview, save, import or export preferences, or save the team to **My Town**. Review the role mapping and confirm membership changes first. Recipes exclude chats, memories, credentials and execution grants. New members see only records authorized for the current audience.
 - **Group tools** use each member’s search, file, Shell and MCP settings with native approval and sandbox rules. New ordinary groups allow initial members to reply directly after using tools or memory. Turn off direct replies for a member to review sensitive results above the composer. Select replies to send once or choose **Send and always allow in this group**. New arrivals wait for the next batch.
 - **Guest questions.** The @ menu lists group members and `@everyone`. To ask a nonmember, write “Ask Jarvis which migration tasks are still open.” You can also ask a group member to check with Jarvis and report back. Edit quoted excerpts before sending. Expand the relay or select delivery markers to inspect the text you can access.
-- **Guest permissions.** Shared material is the default. Confirm both the handoff and the return of private material. You can authorize the same route for future questions after reviewing recipients, with a separate choice for private memory. Revoke access under **Members & roles**. Membership changes reset it. Earlier pending requests still need approval.
+- **Guest permissions.** Shared material is the default. Confirm both the handoff and the return of private material. You can authorize the same route for future questions after reviewing recipients, with a separate choice for private memory. Revoke access under **Members**. Membership changes reset it. Earlier pending requests still need approval.
 - **Group notes.** Write “Just note this down: …”, use the memory-only option under `+`, or quote a message and write “Just note this down”. Members save private memories individually. The group sees only the status.
 
-You can expand or collapse each question and reply. In multi-member rounds, long replies start as a single line. Short replies and individually addressed answers start open. Once two Bot replies have arrived, you can expand or collapse all replies in that round.
+You can expand or collapse each question and reply. In multi-member rounds, long replies start as a single line. Short replies and individually addressed answers start open. After a joint review, the summary stays open. Select **View the original check** to read the other reviewer’s report. Failed, interrupted or blocked replies start open. Once two Bot replies have arrived, you can expand or collapse all replies in that round.
 
 ![Ordinary group collaboration and member execution example](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-group.png)
 
@@ -95,8 +120,9 @@ This earlier screenshot shows a custom group with its own members.
 
 ## Tasks and work overview
 
-- **Task history** in a group keeps follow-ups, revisions and retests under the original request. Search, jump, merge, move or split tasks, or mark them as casual chat. The right-hand scale jumps to each user message. Execution details show assignments, models, duration, tokens, tools and approvals, including gaps in usage data.
-- **Bots → Needs your attention** collects pending decisions. Open **Work overview** for a Bot to see running, queued, approval, review and failed items. Filter by source and return to the original chat.
+- Select **Tasks** in a group to open **Task history**. Recent tasks appear first. Choose **Load earlier tasks** for another page. Search also checks older tasks you can access. Task numbers stay the same as you load more. Select an ordinary task to jump back to the original message. The right-hand scale jumps to individual user messages.
+- In groups with a leader, users with management access can review follow-ups, revisions and retests under the original request, merge, move or split tasks, or mark them as casual chat. Execution details show assignments, models, duration, tokens, tools and approvals, including gaps in usage data.
+- **Bots → Inbox** collects pending decisions. Open **Overview → Tasks & messages** for a Bot to see running, queued, approval, review and failed items. Filter by source and return to the original chat.
 - **In a direct chat**, type `Team overview` or `What model is Chief using?` for a private local status card. Compare the configured model with the one last used. **Request report** prepares a draft for review.
 
 <details>
@@ -124,9 +150,13 @@ Native background tasks, result review, schedules, Bot messages, document snapsh
 
 ## Working directories and files
 
-New Bots and groups each get their own working directory. Members of a group work in its directory. You can also select an existing project when creating a group. Changing a Bot’s default affects new or reset sessions. Existing sessions keep their paths. **Selecting a directory grants no additional access.** Tool and sandbox rules still apply.
+New Bots and groups each get their own working directory. Members of a group work in its directory. You can also select an existing project when creating a group. Changing a Bot’s default affects new or reset sessions. Existing sessions keep their paths.
 
-Open a Bot under **Bots → My Bots** to check its role, groups, directory, skills and model. The **Files** tab brings these files together.
+**Folder and model** starts collapsed below the group composer. Select the current folder name next to the folder icon to change the working directory, set the **Group default model** or choose **Per-Bot models**. Enter `/model` to open the model menu directly. Changing folders grants no new write access.
+
+**Switching folders in a Bot chat grants no new write access.** Check the current directory, original workspace and sandbox permissions. When the host supports an additional grant and the folder needs one, select **Review write access**, verify the full path and scope, then choose **Allow writing here**. This grant covers the main conversation and its subtasks using the same directory. It can be restored on reopening the chat. Switching to another folder ends this grant. Selecting the same path again leaves it in place. Existing sandbox permissions still apply. On Windows the extra grant applies only to file tools.
+
+Open a Bot under **Bots → My Bots**. Use **Overview** for tasks, messages and conversation history, **Resources** for files, memory and skills, and **Settings** for its role and model. If someone edits the same field, compare the saved value and your draft, choose which to keep, then save. Manage the following under **Resources → Files**.
 
 | Files | What you can do |
 | --- | --- |
@@ -193,7 +223,7 @@ Isolated connections have no network, group, project, history, memory or dispatc
 
 Single-task dispatch depends on the host version, verified official integration and Bot permissions. For engines that support project edits, check the allowed files and access for the turn. Only Codex offers the persistent group grant described below.
 
-1. Choose one Codex member under **Replies**. **Click Codex · Read only even with an empty composer.** In a draft you can also mention just that member.
+1. Choose one Codex member under **Send to**. **Click Codex · Read only even with an empty composer.** In a draft you can also mention just that member.
 2. If the Bot and directory permit edits, keep read-only access, allow changes for the next turn or choose **Always allow changes in this directory**. Select **Save access**. The draft stays unsent.
 3. **Codex · Can edit** indicates persistent access. The group remembers the grant and instruction selection for that member, account and directory after reopening. Multi-member replies, rounds and **@ External team** do not inherit it. Click again to return to read-only or revoke access. Completed edits stay on disk.
 
@@ -212,7 +242,13 @@ See [configuration and API notes](https://github.com/MJ-CJM/DSH-Bot/blob/main/do
 
 ## Meet Chief, Sidekick and Tally
 
-Open **Bots** in a fresh installation to meet your three teammates. In **My Bots** or **Groups**, select a row to inspect details, roles and settings, or select **Chat** on the right to jump straight into the conversation (**Recent conversations** still opens chats on click). Each empty chat introduces the Bot’s role with a prompt to try.
+On a fresh installation, open **Bots → My Bots** to meet your three teammates.
+
+- **Recent conversations** opens an existing chat when you select a row. Use **New Bot** or **Create group** in the header.
+- **Inbox** collects decisions that need your attention and links back to the original work.
+- Open **My Bots**, **Groups** or **Town** directly in the navigation bar. Choose **Settings** beside a Bot to edit it. Select a Bot or group to see its details, or select **Chat** on the right to enter the conversation.
+
+For a **New Bot**, enter a name. The **Role** field is optional. Select the model, workspace or memory setting below the role to change it directly. Find tools under **More settings**, or start with **Town templates**. **Create only** saves the Bot. **Create and chat** also opens the conversation. Neither option calls a model. In an empty chat, **Insert example** fills a draft. Choose **Generate introduction (uses model credits)** to request an introduction.
 
 ![Fresh Bot directory showing Chief, Sidekick and Tally](https://raw.githubusercontent.com/MJ-CJM/DSH-Bot/main/packages/dsh-bot/assets/showcase/en-team.png)
 
@@ -265,7 +301,7 @@ The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup).
 
 | Download | Checksum from the same release | macOS verification |
 | --- | --- | --- |
-| Versioned, e.g. `dsh-botgroup-0.8.2.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| Versioned, e.g. `dsh-botgroup-0.9.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | Fixed name `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### Upgrade and migration

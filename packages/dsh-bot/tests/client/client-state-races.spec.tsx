@@ -609,9 +609,7 @@ describe('Area 3: All 7 SettingsNavigation draft guards', () => {
     await act(async () => root.render(<TabComponent sessionId={data.group.rootSessionId} useTabInfo={() => ({ tab: { visible: true, navigation: { revision: 1, params: { id: data.group.id, createdAt: data.group.createdAt } } } })} t={t} />));
     const tabLabels = [...element.querySelectorAll('[role="tab"]')].map(tab => tab.textContent?.trim());
     expect(tabLabels).toEqual([
-      en.ui['groups.view.membersRoles'],
-      en.ui['groups.view.rules'],
-      en.ui['groups.view.activity'],
+      en.ui['groups.view.members'],
       en.ui['botMode.materials'],
       en.ui['groups.view.settings'],
     ]);

@@ -138,7 +138,7 @@ try {
         assert.equal(await page.getByRole('button', { name: ui['groups.round'] }).count(), 0);
         await page.screenshot({ path: join(dir, `${locale}-group-ready.png`) });
 
-        // Open manual GroupEditor and confirm routing mode + member roles + collaboration fields are exposed directly.
+        // Open manual GroupEditor and confirm automatic routing, member roles and collaboration fields.
         await openBotsPanel(page, 'Bots');
         await page.getByRole('button', { name: ui['groups.title'], exact: true }).click();
         await page.getByRole('button', { name: ui['groups.create'], exact: true }).first().click();
@@ -147,8 +147,8 @@ try {
         assert.equal(await editorForm.locator('input[required]').count(), 0);
         await page.screenshot({ path: join(dir, `${locale}-group-editor-compact.png`) });
         await editorForm.locator('[data-group-create-more] > summary').click();
-        await page.locator('[data-group-routing-section]').waitFor();
-        assert.equal(await page.locator('[data-group-routing-section]').evaluate((el) => Boolean(el.closest('[data-group-create-more]'))), true);
+        await editorForm.locator('[data-group-create-defaults]').waitFor();
+        assert.equal(await editorForm.locator('[data-group-routing-section] select').count(), 0);
         await editorForm.locator('input').first().fill('手工分工测试群');
         const memberChecks = editorForm.locator('fieldset').first().locator('input[type="checkbox"]');
         await memberChecks.nth(0).check();
@@ -167,7 +167,7 @@ try {
         await editorForm.locator('button[type="submit"]').click();
         await page.locator('[data-group-fill-starter]').waitFor();
 
-        // Verify new IA in zh-CN light mode: row click opens Group detail with 5 unified tabs, inline member role editing, single-save rules, clean settings, and Bot detail group list.
+        // Verify new IA in zh-CN light mode: row click opens Group detail with three tabs, inline member role editing, single-save rules, clean settings, and Bot detail group list.
         await openBotsPanel(page, 'Bots');
         await page.getByRole('button', { name: ui['groups.title'], exact: true }).click();
         const customRow = page.locator('[data-group-directory-row]').filter({ hasText: '手工分工测试群' }).first();
@@ -180,9 +180,7 @@ try {
         await overview.waitFor();
         const tabLabels = (await overview.locator('[role="tab"]').allTextContents()).map((s) => s.trim());
         assert.deepEqual(tabLabels, [
-          ui['groups.view.membersRoles'],
-          ui['groups.view.rules'],
-          ui['groups.view.activity'],
+          ui['groups.view.members'],
           ui['botMode.materials'],
           ui['groups.view.settings'],
         ]);
@@ -203,9 +201,10 @@ try {
         await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
         await page.screenshot({ path: join(dir, `${locale}-group-detail-members.png`) });
 
-        await overview.getByRole('tab', { name: ui['groups.view.rules'], exact: true }).click();
-        await overview.locator('[data-group-routing-hint]').waitFor();
-        assert.equal((await overview.locator('[data-group-routing-hint]').innerText()).trim(), ui['groups.rules.routingHint']);
+        await overview.getByRole('tab', { name: ui['groups.view.settings'], exact: true }).click();
+        if (await overview.locator('[data-group-advanced-rules]:not([open])').count()) await overview.locator('[data-group-advanced-rules] > summary').click();
+        await overview.locator('[data-group-mode-hint]').waitFor();
+        assert.equal((await overview.locator('[data-group-mode-hint]').innerText()).trim(), ui['groups.rules.routingHint']);
         await overview.locator('[data-group-collaboration-settings]').waitFor();
         await overview.locator('[data-group-settings-playbook]').fill('先由首席统筹拆题，再交叉核验。');
         await overview.locator('[data-group-collaboration-save]').click();
@@ -235,7 +234,7 @@ try {
         await page.locator(`[data-group-overview="${customGroupId}"]`).waitFor();
       } else {
         // Verify GroupDirectory More menu exposes Save Team to My Town (and omits redundant Profile),
-        // row click opens Group detail with 5 unified tabs, inline roster cancel works, single-save rules, clean settings, and Bot detail group list in dark mode.
+        // row click opens Group detail with three tabs, inline roster cancel works, single-save rules, clean settings, and Bot detail group list in dark mode.
         await page.getByRole('button', { name: ui['groups.title'], exact: true }).click();
         const moreBtn = page.getByRole('button', { name: `${ui['card.more']} · 手工分工测试群`, exact: true });
         await moreBtn.click();
@@ -251,9 +250,7 @@ try {
         await overview.waitFor();
         const tabLabels = (await overview.locator('[role="tab"]').allTextContents()).map((s) => s.trim());
         assert.deepEqual(tabLabels, [
-          ui['groups.view.membersRoles'],
-          ui['groups.view.rules'],
-          ui['groups.view.activity'],
+          ui['groups.view.members'],
           ui['botMode.materials'],
           ui['groups.view.settings'],
         ]);
@@ -266,8 +263,9 @@ try {
         await overview.locator('[data-roster-inline]').getByRole('button', { name: ui['actions.cancel'], exact: true }).click();
         await overview.locator('[data-roster-inline]').waitFor({ state: 'hidden' });
 
-        await overview.getByRole('tab', { name: ui['groups.view.rules'], exact: true }).click();
-        await overview.locator('[data-group-routing-hint]').waitFor();
+        await overview.getByRole('tab', { name: ui['groups.view.settings'], exact: true }).click();
+        if (await overview.locator('[data-group-advanced-rules]:not([open])').count()) await overview.locator('[data-group-advanced-rules] > summary').click();
+        await overview.locator('[data-group-mode-hint]').waitFor();
         await overview.locator('[data-group-collaboration-settings]').waitFor();
         await overview.locator('[data-group-settings-playbook]').fill('Updated dark-mode group playbook.');
         await overview.locator('[data-group-collaboration-save]').click();
@@ -381,9 +379,7 @@ try {
         await details.waitFor();
         const detailTabLabels = (await details.locator('[role="tab"]').allTextContents()).map((s) => s.trim());
         assert.deepEqual(detailTabLabels, [
-          ui['groups.view.membersRoles'],
-          ui['groups.view.rules'],
-          ui['groups.view.activity'],
+          ui['groups.view.members'],
           ui['botMode.materials'],
           ui['groups.view.settings'],
         ]);
@@ -392,7 +388,8 @@ try {
         const tabsBox = await details.locator('[role="tablist"]').boundingBox();
         assert.ok(tabsBox && tabsBox.height >= 34, `Expected visible right-pane tablist, got ${JSON.stringify(tabsBox)}`);
         await page.screenshot({ path: join(dir, `${locale}-group-details-top.png`) });
-        await details.getByRole('tab', { name: ui['groups.view.rules'], exact: true }).click();
+        await details.getByRole('tab', { name: ui['groups.view.settings'], exact: true }).click();
+        if (await details.locator('[data-group-advanced-rules]:not([open])').count()) await details.locator('[data-group-advanced-rules] > summary').click();
         await details.locator('[data-group-collaboration-settings]').waitFor();
         let scroll = await details.evaluate((el) => {
           const before = { scrollHeight: el.scrollHeight, clientHeight: el.clientHeight };

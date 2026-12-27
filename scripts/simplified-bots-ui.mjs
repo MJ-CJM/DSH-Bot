@@ -28,6 +28,8 @@ const redact = value => String(value).replace(/([?&]token=)[^\s&"'<>]+/g, '$1[re
 // Configure the real native permission service only in this isolated browser
 // profile. Full access is advertised to exercise its cancel-only risk dialog.
 const fixtureConfig = [
+  // This offline fixture exercises the Web UI and has no native CUA socket.
+  '- id: cua-runtime', '  disabled: true',
   '- id: permission', '  config:', '    defaultPreset: workspace-write', '    presets:',
   '      read-only:', '        sandbox: read-only', '        approval: ask', '        name: read-only',
   '      workspace-write:', '        sandbox: workspace-write', '        approval: ask', '        name: workspace-write',
@@ -36,7 +38,11 @@ const fixtureConfig = [
 try {
   artifact = { version: JSON.parse(await readFile(resolve(root, 'packages/dsh-bot/package.json'), 'utf8')).version,
     clientSha256: createHash('sha256').update(await readFile(resolve(root, 'packages/dsh-bot/lib/client.js'))).digest('hex') };
-  host = await webHost(dir, 'simplified-bots-ui', artifactPath, resolve(root, 'packages/dsh-bot/tests/simplified-bots-ui-profile.mjs'), fixtureConfig);
+  // Keep the fixture outside the plugin package. Loading it as another bundle
+  // from that root can register a second copy of the worktree client.
+  const entry = resolve(dir, 'ui-fixture.mjs');
+  await writeFile(entry, 'export * from ' + JSON.stringify(resolve(root, 'packages/dsh-bot/tests/simplified-bots-ui-profile.mjs')) + ';');
+  host = await webHost(dir, 'simplified-bots-ui', artifactPath, entry, fixtureConfig);
   if (artifactPath) {
     // webHost audits source→tarball→installed bytes before starting the Web profile.
     const manifest = JSON.parse(await readFile(resolve(dir, 'artifact-manifest.json'), 'utf8'));
@@ -114,58 +120,87 @@ try {
     };
     // Native sidebar navigation is exercised at desktop width, then actual composition is checked at the requested matrix width.
     const openNative = async sessionId => {
-      await page.setViewportSize({ width: 1360, height: 1000 }); await openSidebarSession(page, sessionId);
+      await page.setViewportSize({ width: 1360, height: 1000 });
+      const workspace = page.getByRole('treeitem', { name: sessionId === fixture.sessions[id] ? id : 'Bots', exact: true });
+      const row = page.locator('[data-row-key="session:' + sessionId + '"]:visible');
+      await workspace.or(row).first().waitFor();
+      if (!await row.isVisible() && await workspace.getAttribute('aria-expanded') !== 'true') await workspace.click();
+      await openSidebarSession(page, sessionId);
       await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]:visible`).waitFor();
       await page.setViewportSize({ width, height: 1000 });
     };
     const openManagement = async () => {
       await page.setViewportSize({ width: 1360, height: 1000 }); await openBotsPanel(page, t['bots.title']);
       const panel = page.locator('[data-bots-page]:visible');
-      const recent = panel.getByRole('button', { name: t['chat.recent'], exact: true }); if (await recent.isVisible()) await recent.click();
+      await panel.getByRole('navigation', { name: t['navigation.sections'], exact: true }).getByRole('button', { name: t['chat.recent'], exact: true }).click();
+      await panel.locator('[data-bots-list="recent"]').waitFor();
       return panel;
     };
     try {
       await installOverlayHandler(page, () => {}); await page.goto(host.url, { waitUntil: 'domcontentloaded' });
       await dismissFirstRunOverlays(page, () => {}, 'simplified-bots-ui');
+      await page.getByRole('navigation').getByRole('button', { name: t['bots.title'], exact: true }).waitFor();
       await openNative(fixture.sessions[id]);
       check('ordinary Bot keeps native conversation and is not claimed by group composer', await page.locator('[data-workspace-group-composer]:visible').count() === 0);
       await page.locator('[contenteditable="true"]:visible').first().waitFor(); check('ordinary Bot retains its editable native composer');
       let bots = await openManagement();
-      // A fresh browser context can mount the management shell before its
-      // first complete Bot catalog. Take cancel baselines only after that
-      // real fixture identity is present, as the create action itself does.
+      const openTeam = async (panel, section) => {
+        const nav = panel.getByRole('navigation', { name: t['navigation.sections'], exact: true });
+        await nav.getByRole('button', { name: t[section], exact: true }).click();
+      };
+      // My Bots includes fixture Bots with no recent activity.
+      await openTeam(bots, 'navigation.myBots');
       await bots.locator(`button[data-bot-id="${fixture.mentionBots[0].id}"]`).waitFor();
+      await page.setViewportSize({ width, height: 1000 });
+      const shortcuts = bots.getByRole('navigation', { name: t['navigation.sections'], exact: true });
+      for (const key of ['chat.recent', 'navigation.inbox', 'navigation.myBots', 'groups.title', 'navigation.town'])
+        check('direct destination ' + key, await shortcuts.getByRole('button', { name: t[key], exact: true }).isVisible());
+      check('create actions and settings never require the overflow menu',
+        await bots.locator('[data-bots-create-cta]').isVisible() &&
+        await bots.getByRole('button', { name: t['groups.create'], exact: true }).isVisible() &&
+        await bots.locator('[data-directory-settings]').first().isVisible());
+      await shot('bots-shortcuts');
+      await page.setViewportSize({ width: 1360, height: 1000 });
       const beforeCreate = await bots.locator('button[data-bot-id]').count(), beforeSessions = await page.locator('[data-row-key^="session:"]').count();
-      if (!await bots.locator(`summary[aria-label="${t['chat.new']}"]`).evaluate(element => element.parentElement.open)) await bots.locator(`summary[aria-label="${t['chat.new']}"]`).press('Enter');
-      await bots.getByRole('button', { name: t['bots.create'], exact: true }).click();
-      let createDialog = bots.locator('dialog:visible');
+      await bots.locator('[data-bots-create-cta]').click();
+      const createDialog = page.locator('form[data-create-bot]:visible'); await createDialog.waitFor();
+      check('role is optional and defaults remain accessible', await createDialog.locator('[data-bot-role-field] textarea:visible:not([required])').count() === 1 &&
+        await createDialog.getByRole('group', { name: t['editor.defaults'], exact: true }).getByRole('button').count() === 3 &&
+        await createDialog.locator('[data-creation-config][hidden]').count() === 1);
       check('name-only creation has a single visible required input', await createDialog.locator('input:visible[required]').count() === 1);
-      check('default create keeps advanced fields collapsed', await createDialog.locator('input:visible').count() === 1 && await createDialog.locator('select:visible').count() === 0 && await createDialog.locator('details[open]').count() === 0);
+      check('default create keeps advanced fields collapsed', await createDialog.locator('input:visible').count() === 1 && await createDialog.locator('select:visible').count() === 0 && await createDialog.locator('details[open]:visible').count() === 0);
       await createDialog.getByRole('textbox', { name: t['editor.name'], exact: true }).fill(`Cancel ${id}`);
       await createDialog.getByRole('button', { name: t['actions.cancel'], exact: true }).click();
+      await page.getByRole('button', { name: t['navigation.discardLeave'], exact: true }).click();
+      await createDialog.waitFor({ state: 'hidden' });
       check('cancel creation adds no Bot row', await bots.locator('button[data-bot-id]').count() === beforeCreate);
       check('cancel creation adds no native session', await page.locator('[data-row-key^="session:"]').count() === beforeSessions);
-      if (!await bots.locator(`summary[aria-label="${t['chat.new']}"]`).evaluate(element => element.parentElement.open)) await bots.locator(`summary[aria-label="${t['chat.new']}"]`).press('Enter');
-      await bots.getByRole('button', { name: t['bots.create'], exact: true }).click();
-      createDialog = bots.locator('dialog:visible');
+      await bots.locator('[data-bots-create-cta]').click(); await createDialog.waitFor();
       await createDialog.getByRole('textbox', { name: t['editor.name'], exact: true }).fill(`Name only ${id}`);
       await page.setViewportSize({ width, height: 1000 }); await shot('name-only-create');
       await createDialog.getByRole('button', { name: t['chat.createAndChat'], exact: true }).click();
       await createDialog.waitFor({ state: 'hidden' });
+      await page.locator('[contenteditable="true"]:visible').first().waitFor();
       check('name-only create navigates to native chat', await page.locator('[data-bots-page]:visible').count() === 0);
       check('new Bot retains native composer', await page.locator('[data-workspace-group-composer]:visible').count() === 0);
       bots = await openManagement();
 
-      if (!await bots.locator(`summary[aria-label="${t['chat.new']}"]`).evaluate(element => element.parentElement.open)) await bots.locator(`summary[aria-label="${t['chat.new']}"]`).press('Enter');
       await bots.getByRole('button', { name: t['groups.create'], exact: true }).click();
       const form = bots.getByRole('form', { name: t['groups.create'], exact: true });
       const groupName = `Workspace ${id}`;
       await form.getByRole('textbox', { name: t['groups.name'], exact: true }).fill(groupName);
-      check('new group defaults to natural', await form.locator('select').inputValue() === 'natural');
+      check('new group displays defaults without requiring a mode selection',
+        await form.locator('[data-group-create-defaults]').isVisible() && await form.locator('[data-group-create-more]:not([open])').count() === 1 &&
+        await form.locator('[data-group-settings-mode]').isVisible() &&
+        await form.locator('[data-group-settings-mode]').inputValue() === 'natural');
       const teammate = fixture.mentionBots[1].id;
       await form.getByRole('checkbox', { name: new RegExp(fixture.mentionBots[0].id) }).check(); await form.getByRole('checkbox', { name: new RegExp(teammate) }).check();
-      await form.getByRole('checkbox', { name: t['groups.historyConsent'], exact: true }).check();
-      await form.getByRole('button', { name: t['integrations.save'], exact: true }).click();
+      check('new group has no past history and shows its export policy', await form.locator('[data-group-history-consent]').count() === 0 &&
+        await form.getByRole('checkbox', { name: t['groups.autoAllowExport'], exact: true }).isChecked());
+      await page.setViewportSize({ width, height: 1000 });
+      await shot('create-group-mode');
+      await page.setViewportSize({ width: 1360, height: 1000 });
+      await form.getByRole('button', { name: t['groups.createSubmit'], exact: true }).click();
       const groupComposer = page.locator('[data-workspace-group-composer]:visible'); await groupComposer.waitFor();
       const groupRoot = await groupComposer.getAttribute('data-workspace-group-composer'); check('creation opens native workspace root directly', /^group-root-/.test(groupRoot ?? ''));
       const native = page.locator(`[data-conversation-content][data-conversation-session="${groupRoot}"]:visible`); await native.waitFor();
@@ -174,11 +209,31 @@ try {
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
       check('empty group keeps its name and reopens from the native sidebar before any user message');
       await page.setViewportSize({ width, height: 1000 });
+      const modeShortcut = page.locator('[data-group-mode-opener]:visible');
+      await modeShortcut.waitFor();
+      check('group mode reachable in header', await modeShortcut.evaluate(button => {
+        const rect = button.getBoundingClientRect();
+        return rect.left >= 0 && rect.right <= innerWidth && rect.height >= 24;
+      }));
+      if (width >= 1000) {
+        await modeShortcut.click();
+        const detail = page.locator('[data-group-details]:visible');
+        const mode = detail.locator('[data-group-settings-mode]');
+        await mode.waitFor({ state: 'visible' });
+        check('one click reveals the active mode without expanding advanced settings', await mode.inputValue() === 'natural' &&
+          await detail.locator('[data-group-advanced-rules]:not([open])').count() === 1 &&
+          await detail.locator('[data-group-default-reply]').inputValue() === 'default');
+        await shot('group-mode');
+        await detail.getByRole('button', { name: t['actions.close'], exact: true }).click();
+        await detail.waitFor({ state: 'hidden' });
+      }
       const permissionTrigger = () => groupComposer.getByRole('button', { name: new RegExp(`^${t['groups.permission']}:`) });
       await permissionTrigger().waitFor();
       const permissionLabel = value => ({ 'read-only': t['groups.permissionReadOnly'], 'workspace-write': t['groups.permissionWorkspaceWrite'], 'danger-full-access': t['groups.permissionFull'], auto: t['groups.permissionAuto'] })[value]
         ?? fixture.permissionCatalog.options.find(option => option.value === value)?.name ?? value;
       const initialPermission = await permissionProbe(groupRoot, 'initial');
+      const groupRecord = initialPermission.groupView.group;
+      check('new group persists natural mode with automatic selection', groupRecord.mode === 'natural' && groupRecord.onDemand === true);
       check('group access mode is read from the real root projection', await permissionTrigger().getAttribute('aria-label') === `${t['groups.permission']}: ${permissionLabel(initialPermission.currentValue)}`);
       const safePermission = fixture.permissionCatalog.options.find(option => ['workspace-write', 'read-only'].includes(option.value) && option.value !== initialPermission.currentValue);
       assert.ok(safePermission, `${id}: the real native catalog must provide an alternate safe preset for permission transport verification`);
@@ -226,7 +281,20 @@ try {
       const readModelCalls = async () => (await readFile(resolve(dir, 'ui-model-calls.jsonl'), 'utf8')).trim().split('\n').filter(Boolean).map(JSON.parse).filter(call => call.parentSession === groupRoot);
       const modelFixture = fixture.modelChoices, alternateModel = modelFixture.models[1], chosenEffort = modelFixture.efforts[1];
       const modelTrigger = () => groupComposer.getByRole('button', { name: new RegExp(`^${t['groups.model']}:`) });
-      await modelTrigger().waitFor();
+      const toolToggle = groupComposer.locator('[data-group-tools-toggle]');
+      const tools = groupComposer.locator('[data-group-tools]');
+      const folderTrigger = tools.locator('button[aria-label^="' + t['chat.currentDirectory'] + ' · "]');
+      const openTools = async () => {
+        await toolToggle.waitFor();
+        if (await toolToggle.getAttribute('aria-expanded') === 'false') await toolToggle.click();
+        await tools.waitFor(); await modelTrigger().waitFor(); await folderTrigger.waitFor();
+        check('folder summary reflects the actual working directory',
+          await toolToggle.getAttribute('title') === t['groups.composer.tools'] + ' · ' + await folderTrigger.getAttribute('title'));
+      };
+      await toolToggle.waitFor();
+      check('folder and model start collapsed while access remains visible',
+        await toolToggle.getAttribute('aria-expanded') === 'false' && !await tools.isVisible() && await permissionTrigger().isVisible());
+      await openTools();
       check('new group starts with each Bot model', await modelTrigger().getAttribute('aria-label') === `${t['groups.model']}: ${t['groups.modelDefault']}`);
       await modelTrigger().focus(); await modelTrigger().press('Enter');
       let modelMenu = page.getByRole('menu'); await modelMenu.waitFor();
@@ -248,6 +316,7 @@ try {
       await groupComposer.getByRole('button', { name: chosenLabel, exact: true }).waitFor();
       check('reasoning choice uses native catalog effort label');
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
+      await openTools();
       await groupComposer.getByRole('button', { name: chosenLabel, exact: true }).waitFor();
       check('model and reasoning survive native session switching without menu reload');
       await shot('model-reopened');
@@ -298,12 +367,18 @@ try {
       check('same-name members have distinct stable identities', memberIds[alphaId] !== memberIds[betaId]);
       await assertMemberSources({ [alphaId]: t['groups.modelSourceMember'], [betaId]: t['groups.modelSourceMember'] }, 'member-model-sources');
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
+      await openTools();
       await groupComposer.getByRole('button', { name: `${t['groups.model']}: ${t['groups.modelPerBot']}`, exact: true }).waitFor();
       await assertMemberSources({ [alphaId]: t['groups.modelSourceMember'], [betaId]: t['groups.modelSourceMember'] }, 'member-model-reopened');
       check('two member selections and source labels persist after native reopen');
-      let composer = groupComposer.getByRole('textbox', { name: t['groups.message'], exact: true });
+      let composer = groupComposer.getByRole('combobox', { name: t['groups.message'], exact: true });
       const question = `Workspace question ${id}`; await composer.fill(`**${question}**`);
       check('plain natural message is sendable', await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).isEnabled());
+      // Exercise both worker routes without changing the saved automatic default.
+      const recipient = groupComposer.locator('[data-group-reply-picker]');
+      await recipient.click();
+      await page.getByRole('menu').getByRole('menuitem', { name: t['groups.replyPicker.all'], exact: true }).click();
+      await recipient.filter({ hasText: t['groups.replyPicker.all'] }).waitFor();
       check('selected model and access controls do not intercept the Send target', await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).evaluate(button => {
         const box = button.getBoundingClientRect(), hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
         return hit !== null && button.contains(hit);
@@ -317,8 +392,10 @@ try {
       await page.locator(`[data-row-key="session:${groupRoot}"]`).filter({ hasText: groupName }).waitFor({ state: 'attached' });
       check('native sidebar session row retains group name after sending');
       await page.setViewportSize({ width, height: 1000 });
+      // Verify both replies even if the second arrives after the native title refresh.
+      await botCards.nth(1).waitFor();
       const identities = await botCards.evaluateAll(cards => cards.map(card => card.getAttribute('data-group-message')));
-      check('every Bot message has one exclusive native card', identities.length > 0 && new Set(identities).size === identities.length);
+      check('every Bot message has one exclusive native card', identities.length === 2 && identities.every(Boolean) && new Set(identities).size === identities.length);
       for (const messageId of identities) check(`no duplicate renderer for ${messageId}`, await native.locator(`[data-group-message="${messageId}"]`).count() === 1);
       await page.waitForFunction(rootId => {
         const root = document.querySelector(`[data-conversation-content][data-conversation-session="${rootId}"]`);
@@ -329,8 +406,6 @@ try {
       }, groupRoot);
       check('native fallback does not render an extra copy of Bot response text');
       check('group composer has no second timeline', await groupComposer.locator('[role="log"]').count() === 0);
-      // Both deterministic fixture members return text; wait for their actual native nodes before checking quotes.
-      await botCards.nth(1).waitFor();
       await page.waitForFunction(rootId => document.querySelector(`[data-conversation-content][data-conversation-session="${rootId}"]`)?.querySelectorAll('[data-group-turn-state="accepted"],[data-group-turn-state="running"]').length === 0, groupRoot);
       const modelCalls = await readModelCalls(), firstModelReceipt = await permissionProbe(groupRoot, 'member-model-worker-routes');
       const expectedMemberRoutes = { [alphaId]: { provider: modelFixture.provider, model: modelFixture.models[0].id, reasoningEffort: chosenEffort.id },
@@ -361,6 +436,7 @@ try {
       await writeModel('reset-beta-only', () => page.getByRole('menu').getByRole('menuitem', { name: t['groups.modelFollowGroup'], exact: true }).click());
       await groupComposer.getByRole('button', { name: `${t['groups.model']}: ${t['groups.modelDefault']}`, exact: true }).waitFor();
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
+      await openTools();
       await groupComposer.getByRole('button', { name: `${t['groups.model']}: ${t['groups.modelDefault']}`, exact: true }).waitFor();
       await assertMemberSources({ [alphaId]: t['groups.modelSourceBot'], [betaId]: t['groups.modelSourceBot'] });
       check('clearing overrides restores each Bot model after reopen');
@@ -368,19 +444,40 @@ try {
       await page.waitForFunction(({ rootId, loading, missing }) => {
         const surface = document.querySelector(`[data-conversation-content][data-conversation-session="${rootId}"]`);
         const responses = surface ? [...surface.querySelectorAll('[data-group-message]')].filter(card => card.textContent?.includes('DP_LOOPBACK_OK')) : [];
-        return responses.length > 0 && responses.every(card => card.querySelector('blockquote button')) && !surface.textContent.includes(loading) && !surface.textContent.includes(missing);
+        return responses.length >= 2 && responses.every(card => !card.querySelector('blockquote')) && !surface.textContent.includes(loading) && !surface.textContent.includes(missing);
       }, { rootId: groupRoot, loading: t['groups.quoteLoading'], missing: t['groups.quoteUnavailable'] });
-      check('existing fixture originals resolve before capture with no false unavailable quote');
+      const originals = firstModelReceipt.groupView.messages;
+      const answers = originals.filter(m => m.authorKind === 'bot' && m.text.includes('DP_LOOPBACK_OK'));
+      check('original question resolves without repeated quotes or unavailable notices', answers.length >= 2 &&
+        answers.every(answer => originals.some(m => m.id === answer.replyTo && m.text.includes(question))) &&
+        await allCards.filter({ hasText: question }).count() === 1);
       await composer.scrollIntoViewIfNeeded();
-      const attachBox = await groupComposer.getByRole('button', { name: t['groups.attach'], exact: true }).boundingBox(), modelBox = await modelTrigger().boundingBox(), permissionBox = await permissionTrigger().boundingBox(), sendBox = await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).boundingBox();
-      check('attachment and right-aligned send share one footer', attachBox && sendBox && sendBox.x > attachBox.x && Math.abs((attachBox.y + attachBox.height / 2) - (sendBox.y + sendBox.height / 2)) < 3);
-      check('model control shares the attachment and send footer', modelBox && attachBox && sendBox && modelBox.x > attachBox.x && modelBox.x + modelBox.width <= sendBox.x && Math.abs((modelBox.y + modelBox.height / 2) - (sendBox.y + sendBox.height / 2)) < 3);
-      check('access control shares the same unclipped footer', permissionBox && modelBox && sendBox && permissionBox.x >= modelBox.x + modelBox.width && permissionBox.x + permissionBox.width <= sendBox.x && permissionBox.width > 24 && Math.abs((permissionBox.y + permissionBox.height / 2) - (sendBox.y + sendBox.height / 2)) < 3);
-      check('native footer controls remain inside the input frame', await groupComposer.locator('form').evaluate(form => {
-        const frame = form.getBoundingClientRect(); return [...form.querySelectorAll('button[aria-haspopup="menu"],button[type="submit"]')].every(button => {
-          const box = button.getBoundingClientRect(); return box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
-        });
-      }));
+      const attach = groupComposer.locator('[data-group-command-launcher]');
+      check('attachment launcher offers commands', await attach.getAttribute('aria-label') === t['groups.addOrCommand']);
+      const sendButton = groupComposer.getByRole('button', { name: t['groups.send'], exact: true });
+      const frameFits = () => groupComposer.locator('form').evaluate(form => {
+        const frame = form.getBoundingClientRect();
+        return [...form.querySelectorAll('[data-group-command-launcher],[data-group-tools-toggle],button[aria-haspopup="menu"],button[type="submit"]')]
+          .filter(button => button.getClientRects().length).every(button => {
+            const box = button.getBoundingClientRect();
+            return box.width > 0 && box.left >= frame.left && box.right <= frame.right && box.top >= frame.top && box.bottom <= frame.bottom;
+          });
+      });
+      const boxes = (...controls) => Promise.all(controls.map(item => item.boundingBox()));
+      const [modelBox, folderBox, expandedToggle] = await boxes(modelTrigger(), folderTrigger, toolToggle);
+      check('expanded directory and model stay inside the input frame below their toggle', modelBox && folderBox && expandedToggle &&
+        modelBox.y >= expandedToggle.y + expandedToggle.height && folderBox.y >= expandedToggle.y + expandedToggle.height && await frameFits());
+      await modelTrigger().focus(); await modelTrigger().press('Escape');
+      await tools.waitFor({ state: 'hidden' });
+      check('Escape returns focus to the tools toggle', await toolToggle.evaluate(button => document.activeElement === button));
+      const [attachBox, pickerBox, permissionBox, toggleBox, sendBox] = await boxes(attach, recipient, permissionTrigger(), toolToggle, sendButton);
+      const sharesFooter = box => box && sendBox && Math.abs((box.y + box.height / 2) - (sendBox.y + sendBox.height / 2)) < 3;
+      check('attachment and right-aligned send share one footer', sharesFooter(attachBox) && sendBox.x > attachBox.x);
+      check('model and directory toggle shares the attachment and send footer', sharesFooter(toggleBox) &&
+        toggleBox.x > attachBox.x && toggleBox.x + toggleBox.width <= sendBox.x);
+      check('recipient and access controls share the same unclipped footer', sharesFooter(pickerBox) && sharesFooter(permissionBox) &&
+        permissionBox.x >= pickerBox.x + pickerBox.width && permissionBox.x + permissionBox.width <= toggleBox.x && permissionBox.width > 24);
+      check('native footer controls remain inside the input frame', await frameFits());
       check('textarea has no nested border or resize corner', await composer.evaluate(input => getComputedStyle(input).borderTopWidth === '0px' && getComputedStyle(input).resize === 'none'));
       await shot('native-group');
 
@@ -390,13 +487,13 @@ try {
       await openNative(fixture.sessions[id]);
       check('switching to ordinary Bot releases custom group composer', await page.locator('[data-workspace-group-composer]:visible').count() === 0);
       await openNative(groupRoot);
-      composer = page.locator(`[data-workspace-group-composer="${groupRoot}"]:visible`).getByRole('textbox', { name: t['groups.message'], exact: true });
+      composer = page.locator(`[data-workspace-group-composer="${groupRoot}"]:visible`).getByRole('combobox', { name: t['groups.message'], exact: true });
       check('draft survives native session switching', await composer.inputValue() === draft);
       check('reply target survives native session switching', await groupComposer.getByRole('button', { name: t['groups.clearReply'], exact: true }).isVisible());
       await shot('retained-draft');
       await groupComposer.getByRole('button', { name: t['groups.clearReply'], exact: true }).click();
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
-      composer = groupComposer.getByRole('textbox', { name: t['groups.message'], exact: true });
+      composer = groupComposer.getByRole('combobox', { name: t['groups.message'], exact: true });
       check('explicitly cleared reply does not reappear after session switching', await groupComposer.getByRole('button', { name: t['groups.clearReply'], exact: true }).count() === 0);
       await botCards.first().getByRole('button', { name: t['groups.reply'], exact: true }).click();
       await composer.fill(`Quoted followup ${id}`); await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
@@ -405,8 +502,8 @@ try {
       await unlink(resolve(dir, 'release-work')).catch(() => {});
       await composer.fill(`V060_HOLD_WORK ${id}`); await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
       const currentWork = page.locator('[data-workspace-group-message]').filter({ has: page.locator('[data-group-message]', { hasText: `V060_HOLD_WORK ${id}` }) }).last().locator('[data-group-turn]');
-      await currentWork.locator('button[aria-expanded]').click();
-      const supplement = currentWork.getByRole('button', { name: t['groups.supplement'], exact: true }).first(); await supplement.waitFor();
+      await currentWork.locator(':scope > button[aria-expanded="false"]').click();
+      const supplement = currentWork.locator('[data-group-execution-card] [data-group-supplement-action]').first(); await supplement.waitFor();
       check('work status belongs to its question, outside the composer', await currentWork.locator('[data-group-execution-card]').count() > 0 && await groupComposer.locator('[data-group-execution-card]').count() === 0);
       await supplement.click(); await composer.fill(`V060 worker supplement ${id}`);
       await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click(); await composer.waitFor();
@@ -424,16 +521,33 @@ try {
       check('Tab picks one stable member without sending', (await composer.inputValue()).includes('@研究员 Researcher') && !await candidates.isVisible());
       await shot('mention-selection');
       check('confirmed group @ is accepted by composer', await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).isEnabled());
-      const beforeMention = await allCards.count(); await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
-      await page.waitForFunction(({ root, before }) => document.querySelectorAll(`[data-conversation-content][data-conversation-session="${root}"] [data-workspace-group-message] [data-group-message]`).length > before, { root: groupRoot, before: beforeMention });
-      await composer.fill('');
-      await groupComposer.locator('input[type="file"]').setInputFiles({ name: `workspace-${id}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`Synthetic workspace attachment ${id}`) });
+      const sendMention = groupComposer.getByRole('button', { name: t['groups.send'], exact: true });
+      await sendMention.click();
+      // Neither a late reply to the previous turn nor a disabled file input counts
+      // as admission. Avoid modifying a draft that the client is still submitting.
+      await allCards.filter({ hasText: 'A directed @' }).first().waitFor();
+      await groupComposer.locator('input[type="file"]:enabled').waitFor({ state: 'attached' });
+      check('mention submission clears the composer without clearing it in the fixture', await composer.inputValue() === '');
+      await groupComposer.locator('input[type="file"]:enabled').setInputFiles({ name: `workspace-${id}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`Synthetic workspace attachment ${id}`) });
       await groupComposer.getByText(t['groups.uploaded'], { exact: false }).waitFor();
+      await groupComposer.getByRole('button', { name: `${t['groups.permission']}: ${permissionLabel(safePermission.value)}`, exact: true }).waitFor();
+      await sendMention.and(page.locator(':enabled')).waitFor();
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
-      composer = groupComposer.getByRole('textbox', { name: t['groups.message'], exact: true });
+      composer = groupComposer.getByRole('combobox', { name: t['groups.message'], exact: true });
       await groupComposer.getByRole('list', { name: t['groups.attachments'], exact: true }).locator('li > span')
         .filter({ hasText: `workspace-${id}.txt` }).waitFor();
       await groupComposer.getByText(t['groups.uploaded'], { exact: false }).waitFor();
+      // Native attachment and permission projections recover independently.
+      // Require the same grant, an unchanged preview and an enabled submit.
+      // Never click through a warning to make a restored draft pass.
+      const pendingAccess = groupComposer.locator('[data-group-preview-change]');
+      const pendingAtRestore = await pendingAccess.isVisible();
+      const restoration = Date.now();
+      await groupComposer.getByRole('button', { name: `${t['groups.permission']}: ${permissionLabel(safePermission.value)}`, exact: true }).waitFor();
+      await pendingAccess.waitFor({ state: 'hidden' });
+      await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).and(page.locator(':enabled')).waitFor();
+      if (pendingAtRestore) console.log('Native access restored', id, Date.now() - restoration, 'ms');
+      check('restored attachment keeps original permission and needs no acknowledgement', !(await pendingAccess.isVisible()));
       check('accepted upload receipt survives switching away and back', await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).isEnabled());
       await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
       await page.waitForFunction(({ rootId, name }) => {
@@ -444,8 +558,14 @@ try {
       check('pure attachment is admitted by real native upload receipt'); await shot('native-attachment');
 
       await page.setViewportSize({ width: 1360, height: 1000 });
-      await page.getByRole('button', { name: `${t['groups.manage']} · ${groupName}`, exact: true }).click();
-      const management = page.locator('[data-bots-page]:visible'); await management.waitFor();
+      await page.locator('[data-group-details-opener="' + groupRecord.id + '"]:visible').first().click();
+      const details = page.locator('[data-group-details="' + groupRecord.id + '"]:visible'); await details.waitFor();
+      check('native details show the current group', await details.getByRole('heading', { name: groupName, exact: true }).isVisible());
+      await details.getByRole('button', { name: t['actions.close'], exact: true }).click();
+      await details.waitFor({ state: 'hidden' });
+      const management = await openManagement();
+      await openTeam(management, 'groups.title');
+      await management.locator('[data-group-directory-row="' + groupRecord.id + '"]').click();
       const groupArticle = management.getByRole('article', { name: groupName, exact: true }); await groupArticle.waitFor();
       check('plugin group page only manages and opens groups', await groupArticle.locator('textarea,[role="log"],[data-group-message]').count() === 0);
       await groupArticle.getByRole('button', { name: t['groups.open'], exact: true }).click();
@@ -458,25 +578,31 @@ try {
 
       // Exercise reversible preferences and the unchanged deletion confirmation on a dedicated new Bot.
       bots = await openManagement();
+      await openTeam(bots, 'navigation.myBots');
       const createdName = `Name only ${id}`, createdButton = bots.getByRole('button', { name: createdName, exact: true }); await createdButton.waitFor();
       const createdId = await createdButton.getAttribute('data-bot-id'); check('created Bot uses a generated stable identity', Boolean(createdId) && !createdId.includes(createdName));
       const recentRow = bots.locator(`[data-directory-kind="bot"][data-directory-id="${createdId}"]`);
       await selectBotDirectoryAction(bots, createdId, t['chat.pin']);
+      await recentRow.locator('[data-directory-pinned]').waitFor();
+      await bots.getByRole('navigation', { name: t['navigation.sections'], exact: true }).getByRole('button', { name: t['chat.recent'], exact: true }).click();
+      await bots.locator('[data-bots-list="recent"]').waitFor();
       await recentRow.locator('[data-directory-pinned]').waitFor();
       check('pin is reflected in recent conversations', await recentRow.locator('[data-directory-pinned]').innerText() === t['chat.pinned']);
       await selectBotDirectoryAction(bots, createdId, t['chat.hide']);
       check('hidden conversation leaves recent list', await createdButton.count() === 0);
       await bots.getByRole('button', { name: t['chat.hidden'], exact: true }).click(); await createdButton.waitFor();
       await selectBotDirectoryAction(bots, createdId, t['chat.restore']);
-      await bots.getByRole('button', { name: t['chat.recent'], exact: true }).click(); await createdButton.waitFor();
+      await bots.locator('[data-bots-list="recent"]').getByRole('button', { name: t['chat.recent'], exact: true }).click(); await createdButton.waitFor();
       check('hidden conversation can be restored without creating another identity', await createdButton.getAttribute('data-bot-id') === createdId);
       await selectBotDirectoryAction(bots, createdId, t['actions.delete']);
-      let deletion = bots.locator('dialog:visible'); await deletion.waitFor();
-      check('delete retains prior data defaults', await deletion.getByRole('checkbox', { name: t['delete.memories'], exact: true }).isChecked() && !await deletion.getByRole('checkbox', { name: t['delete.home'], exact: true }).isChecked());
+      const deletion = page.getByRole('dialog', { name: t['delete.title'], exact: true }); await deletion.waitFor();
+      for (const key of ['delete.session', 'delete.memories', 'delete.home']) {
+        check(key + ' is opt-in on deletion', !await deletion.getByRole('checkbox', { name: t[key], exact: true }).isChecked());
+      }
       await deletion.getByRole('button', { name: t['actions.cancel'], exact: true }).click();
       check('delete cancel keeps the same Bot identity', await createdButton.getAttribute('data-bot-id') === createdId);
       await selectBotDirectoryAction(bots, createdId, t['actions.delete']);
-      deletion = bots.locator('dialog:visible'); await page.setViewportSize({ width, height: 1000 }); await shot('delete-confirmation');
+      await deletion.waitFor(); await page.setViewportSize({ width, height: 1000 }); await shot('delete-confirmation');
       await deletion.getByRole('button', { name: t['actions.delete'], exact: true }).click(); await deletion.waitFor({ state: 'hidden' });
       check('confirmed synthetic Bot is deleted from recent conversations', await createdButton.count() === 0);
       check('all named single-user model writes succeed without conflict or retry', modelOperations.length === 10 && modelRequests.length === modelOperations.length && modelResponses.length === modelOperations.length && modelResponses.every(response => JSON.parse(response.body).result?.ok === true));

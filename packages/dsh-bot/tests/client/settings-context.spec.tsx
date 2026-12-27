@@ -17,6 +17,7 @@ describe('settings shared Bot incarnation', () => {
     const app = await mountClient(bots);
     try {
       await openSettings(app); expect(app.container.querySelector('form')).toBeNull();
+      expect(app.container.querySelector('[data-management-scope="mixed"]')?.textContent).toContain(t['connectors.sharedDefinitions']);
       await select(app, 'beta');
       for (const key of ['notifications.notifications', 'manage.memoryTools', 'team.title', 'connectors.connectors'] as const) {
         await click(button(app.container, t[key]));
@@ -26,10 +27,17 @@ describe('settings shared Bot incarnation', () => {
       expect(app.container.querySelector(`section[aria-label="${t['manage.statistics']}"]`)).toBeNull();
       await click(button(app.container, t['routine.title']));
       expect(app.container.textContent).toContain(t['settings.allBots']);
-      expect(app.container.querySelector(`section[aria-label="${t['manage.statistics']}"]`)).toBeTruthy();
+      const stats = requireValue(app.container.querySelector(`section[aria-label="${t['manage.statistics']}"]`));
+      expect(stats.closest('[data-settings-bot]')).toBeNull();
+      expect(stats.closest('[data-management-scope="global"]')).toBeTruthy();
+      expect(app.container.querySelector(`select[aria-label="${t['integrations.bot']}"]`)).toBeNull();
       await click(button(app.container, t['notifications.notifications']));
       await click(button(app.container, t['notifications.newPolicy']));
+      expect(app.container.querySelector('[data-management-scope="bot"]')?.textContent).toContain(t['settings.notificationScope']);
       await fill(field(app.container, t['integrations.id']), 'beta-only');
+      await click(button(app.container, t['routine.title']));
+      await click(button(app.container, t['notifications.notifications']));
+      expect(field(app.container, t['integrations.id']).value).toBe('beta-only');
       await select(app, 'alpha');
       await click(button(requireValue(app.container.querySelector('dialog')), t['navigation.keepEditing']));
       expect(field(app.container, t['integrations.bot']).value).toBe('beta');
@@ -39,6 +47,8 @@ describe('settings shared Bot incarnation', () => {
       expect(field(app.container, t['integrations.bot']).value).toBe('alpha');
       expect(app.container.querySelector('form')).toBeNull();
       expect(app.remote.notifications.savePolicy).not.toHaveBeenCalled();
+      await click(button(app.container, t['routine.title']));
+      expect(app.container.contains(stats)).toBe(true);
     } finally { await app.dispose(); }
   });
   it('requires explicit selection after same-ID replacement and drops old drafts', async () => {
@@ -47,8 +57,11 @@ describe('settings shared Bot incarnation', () => {
       await openSettings(app); await select(app, 'beta');
       await click(button(app.container, t['connectors.newConnector']));
       await fill(field(app.container, t['integrations.label']), 'old incarnation');
+      await click(button(app.container, t['routine.title']));
       app.remote.data.records = [requireValue(bots[0]), { ...bot({ id: 'beta', name: 'Beta replacement' }), createdAt: 22 }];
       await refreshBots(app);
+      expect(app.container.textContent).not.toContain(t['settings.botUnavailable']);
+      await click(button(app.container, t['connectors.connectors']));
       expect(field(app.container, t['integrations.bot']).value).toBe('');
       expect(app.container.textContent).toContain(t['settings.botUnavailable']);
       expect(app.container.querySelector('form')).toBeNull();

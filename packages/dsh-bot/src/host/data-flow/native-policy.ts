@@ -64,7 +64,7 @@ export function nativePolicy(agent: Agent, bot: BotKey, registry: DshBotRegistry
   const assertAllowed = (exec: ToolExecution) => {
     exec.signal.throwIfAborted();
     if (exec.agent !== agent || !owns(exec.name)) throw new Error('Native tool identity changed or unavailable');
-    assertWorkerExecution(agent, exec.name);
+    assertWorkerExecution(agent, exec.name, exec);
     if (exec.name === 'subagent' && (exec.parent !== undefined || !isWorkspaceChildRequest(exec.arguments) ||
         !registry.memoryAdmission?.offersWorkspaceSubagent(agent))) throw new Error(WORKSPACE_CHILD_REQUIRED);
     flow.kernel.assertReadable(); flow.kernel.assertOwnership();

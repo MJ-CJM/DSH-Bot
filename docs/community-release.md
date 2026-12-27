@@ -1,6 +1,6 @@
 # 社区发布与候选准备
 
-公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。本次以 npm 0.7.8 为比较基线，新版 DSH 升级顺序、权限边界与兼容性见 [0.7.10 发布说明](releases/v0.7.10.md)。
+公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。0.9.0 的升级基线为 npm 0.8.2 原包。升级顺序、权限边界与兼容性见 [0.9.0 版本说明](releases/v0.9.0.md)，可复现步骤见[测试指南](testing.md)。
 
 ## 本地检查与唯一候选
 

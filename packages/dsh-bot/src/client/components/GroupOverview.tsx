@@ -26,8 +26,12 @@ import { GroupAvatar } from './GroupAvatar.js';
 import { GroupStatisticsBar } from './GroupStatistics.js';
 import { Modal } from './Modal.js';
 import { RetainedPanel } from './RetainedPanel.js';
+import { useGroupDirectory } from '../use-group-directory.js';
 import { GroupMaterialsList } from './GroupMaterials.js';
 import { GroupConcurrencyControl } from './GroupConcurrencyControl.js';
+import { GroupBehavior } from './GroupBehavior.js';
+import { GroupDefaultReply } from './GroupDefaultReply.js';
+import { replyLabels, replyName, replyTargets } from '../group-reply.js';
 import { useSettingsDraft, useSettingsLeave } from './SettingsNavigation.js';
 import { FollowUpPanel, type FollowUpNavigation } from '../proactive/FollowUpPanel.js';
 import { followUpSessionTarget } from '../proactive/follow-up-state.js';
@@ -37,6 +41,24 @@ import css from '../styles/groups.module.css?inline';
 import styles from '../styles/groups.module.css';
 
 export type GroupOverviewSection = 'members' | 'rules' | 'activity' | 'materials' | 'settings';
+const mainSections = ['members', 'materials', 'settings'] as const;
+type MainSection = typeof mainSections[number];
+const labels = { members: 'groups.view.members', materials: 'botMode.materials', settings: 'groups.view.settings' } as const;
+
+// Old rules links open the same editor at the top of Settings. Activity is
+// a child of Members. Preserve the underlying run focus when opening a link.
+export function GroupTabs({ uid, section, onChange, compact, t }: PropsLocale<'dsh-bot'> & {
+  uid: string; section: GroupOverviewSection; onChange(section: MainSection): void; compact?: boolean;
+}) {
+  const value = section === 'rules' ? 'settings' : section === 'activity' ? 'members' : section;
+  const tabs = mainSections.map(key => ({
+    value: key, label: t(labels[key]), id: `${uid}-${key}`, panelId: `${uid}-${key}-panel`,
+  })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<MainSection>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<MainSection>[]];
+  return <div className={compact ? styles.groupDetailsTabs : styles.overviewTabs}>
+    <SegmentedTabs label={t(compact ? 'botMode.detailsAndMaterials' : 'groups.manage')} value={value} items={tabs} onChange={onChange} />
+  </div>;
+}
+
 const noMembersView = () => undefined;
 const subscribeNoMembersView = () => () => {};
 
@@ -44,13 +66,16 @@ function canEditMembers(view: GroupView) {
   return view.group.state === 'ready' && !view.group.archived && !view.group.supergroup;
 }
 
-function MemberEditAction({ view, onEdit, disabled, t }: { view: GroupView; onEdit(view: GroupView): void; disabled?: boolean } & PropsLocale<'dsh-bot'>) {
+function MemberEditAction({ view, onEdit, onActivity, disabled, t }: { view: GroupView; onEdit(view: GroupView): void; onActivity?(): void; disabled?: boolean } & PropsLocale<'dsh-bot'>) {
   const count = view.members.filter(member => member.removedAt === undefined).length;
   const limit = view.memberLimit ?? GROUP_MEMBER_LIMIT;
   const label = t('groups.roster.editInline');
   return <div className={styles.rosterHeading}>
     <strong>{t('groups.memberCapacity', { count, limit })}</strong>
-    <Button variant="outline" size="sm" disabled={disabled} data-group-edit-members="" onClick={() => onEdit(view)}>{label}</Button>
+    <div className={styles.settingsBlockActions}>
+      {onActivity && <Button variant="ghost" size="sm" data-group-open-activity="" onClick={onActivity}>{t('groups.view.activity')}</Button>}
+      <Button variant="outline" size="sm" disabled={disabled} data-group-edit-members="" onClick={() => onEdit(view)}>{label}</Button>
+    </div>
   </div>;
 }
 
@@ -158,7 +183,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
 }
 
 export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDelete, onDeleted, onOpenRun, onAskBot, executionBridge, permissionState,
-  section: requestedSection, onSectionChange, showHeader = true, showTabs = true, compactSettings = false, visible = true, focusTurnId, focusRequest, t }: {
+  section: requestedSection, tabPrefix, onSectionChange, showHeader = true, showTabs = true, compactSettings = false, visible = true, focusTurnId, focusRequest, t }: {
   summary: GroupSummary;
   actions: GroupActions;
   bots: BotRecord[];
@@ -171,6 +196,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   executionBridge?: ExecutionBridge;
   permissionState?: GroupPermissionState;
   section?: GroupOverviewSection;
+  tabPrefix?: string;
   onSectionChange?(section: GroupOverviewSection): void;
   showHeader?: boolean;
   showTabs?: boolean;
@@ -180,6 +206,10 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   focusRequest?: GroupActivityFocus;
 } & PropsLocale<'dsh-bot'>) {
   const { id: groupId, createdAt: groupCreatedAt } = summary.group;
+  const [section, setSection] = useState<GroupOverviewSection>(requestedSection ?? 'members');
+  const route = requestedSection ?? section;
+  const currentSection = route === 'rules' ? 'settings' : route;
+  const needsDirectory = currentSection === 'activity';
   const [owned, setOwned] = useState<{ id: string; createdAt: number; source: ReturnType<GroupActions['createView']> }>();
   useEffect(() => {
     const source = actions.createView({ groupId, groupCreatedAt });
@@ -188,10 +218,9 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   }, [actions, groupId, groupCreatedAt]);
   const catalog = owned?.id === groupId && owned.createdAt === groupCreatedAt ? owned.source : undefined;
   const snapshot = useSyncExternalStore(catalog?.subscribe ?? subscribeNoMembersView, catalog?.getSnapshot ?? noMembersView, catalog?.getSnapshot ?? noMembersView);
-  const view = snapshot?.view;
+  const directory = useGroupDirectory(snapshot?.view, actions, needsDirectory);
+  const { view } = directory;
   const leaveSettings = useSettingsLeave();
-  const [section, setSection] = useState<GroupOverviewSection>(requestedSection ?? 'members');
-  const currentSection = requestedSection ?? section;
   const [editingRoster, setEditingRoster] = useState(false);
   const selectSection = (next: GroupOverviewSection) => {
     if (next === currentSection) return;
@@ -228,6 +257,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     starterPrompt: string;
   }>();
   const [collabSavedKey, setCollabSavedKey] = useState<string>();
+  const [replyPending, setReplyPending] = useState(false);
   const activeMode = collabDraft?.base === collabBaselineKey ? collabDraft.mode : committedMode;
   const activeSupervision = collabDraft?.base === collabBaselineKey ? collabDraft.supervision : committedSupervision;
   const activeLeader = collabDraft?.base === collabBaselineKey ? collabDraft.leaderId : committedLeader;
@@ -265,10 +295,11 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
     const owner = navigation.current;
     return () => owner.abort();
   }, []);
-  const uid = useId();
+  const generatedId = useId();
+  const uid = tabPrefix ?? generatedId;
   const viewMatched = Boolean(catalog && view && view.group.id === summary.group.id && view.group.createdAt === summary.group.createdAt && view.group.rootSessionId === summary.group.rootSessionId);
   useStyleSheet('groups', css, viewMatched);
-  if (!catalog || !view) return <p role={restart || snapshot?.error ? 'alert' : 'status'}>{t(restart ? 'errors.restartRequired' : snapshot?.error ? 'groups.disconnected' : 'groups.loading')}</p>;
+  if (!catalog || !snapshot || !view) return <p role={restart || snapshot?.error ? 'alert' : 'status'}>{t(restart ? 'errors.restartRequired' : snapshot?.error ? 'groups.disconnected' : 'groups.loading')}</p>;
   if (!viewMatched)
     return <p role="alert">{t('groups.disconnected')}</p>;
   const open = async () => {
@@ -291,6 +322,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
   const active = members.filter(member => member.enabled);
   const chosenLeader = active.find(member => member.id === activeLeader && !view.unavailableMemberIds.includes(member.id));
   const replyMode = view.group.replyMode;
+  const targets = replyTargets(view, bots, t);
   const overridesLeader = chosenLeader && replyMode && (replyMode.kind !== 'member' || replyMode.memberId !== chosenLeader.id);
   const canSaveGroupToTown = Boolean(actions.saveToTown && !view.group.supergroup && !view.group.archived && active.length >= 2);
   const saveGroupToTown = () => {
@@ -325,25 +357,12 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       return actions.openRun(subject.group, origin.turnId, signal);
     },
   };
-  const tabLabels: Record<GroupOverviewSection, Parameters<typeof t>[0]> = {
-    members: 'groups.view.membersRoles',
-    rules: 'groups.view.rules',
-    activity: 'groups.view.activity',
-    materials: 'botMode.materials',
-    settings: 'groups.view.settings',
-  };
-  const tabs = (['members', 'rules', 'activity', 'materials', 'settings'] as const).map(value => ({
-    value,
-    label: t(tabLabels[value]),
-    id: `${uid}-${value}`,
-    panelId: `${uid}-${value}-panel`,
-  })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<GroupOverviewSection>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<GroupOverviewSection>[]];
   return <article className={styles.overview} aria-label={view.group.name} data-group-overview={view.group.id}>
     {showHeader && <header className={styles.overviewHeader}>
       <GroupAvatar size={48} members={members} bots={bots} label={view.group.name} />
       <div className={styles.overviewIdentity}>
         <h3>{view.group.name}</h3>
-        <p>{t('navigation.memberCount', { count: members.length })} · {t(view.group.leader ? 'groups.leader' : `groups.${view.group.mode}`)}</p>
+        <p>{t('navigation.memberCount', { count: members.length })} · {view.group.supergroup ? t('simple.automaticTeam') : replyLabels(view.group, targets, t).effective}</p>
       </div>
       <div className={styles.overviewActions}>
         <Button variant="primary" disabled={busy} onClick={() => { void open(); }}>{t('groups.open')}</Button>
@@ -359,11 +378,11 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
         {permissionState && <GroupPermissionLabel state={permissionState} t={t} />}
       </div>
     )}
-    {showTabs && <div className={styles.overviewTabs}><SegmentedTabs label={t('groups.manage')} value={currentSection}
-      onChange={selectSection} items={tabs} /></div>}
-    <RetainedPanel active={currentSection === 'members'} id={`${uid}-members-panel`} labelledBy={`${uid}-members`}>
+    {showTabs && <GroupTabs uid={uid} section={currentSection} onChange={selectSection} t={t} />}
+    <RetainedPanel active={currentSection === 'members' || currentSection === 'activity'} id={`${uid}-members-panel`} labelledBy={`${uid}-members`}>
+      <div hidden={currentSection === 'activity'}>
       {visible && currentSection === 'members' && <GroupExportSettings group={view.group} actions={actions} bots={bots} onSaved={catalog.refresh} t={t} />}
-      {!editingRoster && <MemberEditAction view={view} onEdit={next => { if (onEdit) onEdit(next); else setEditingRoster(true); }} disabled={busy || !!snapshot.error || !canEditMembers(view)} t={t} />}
+      {!editingRoster && <MemberEditAction view={view} onActivity={() => selectSection('activity')} onEdit={next => { if (onEdit) onEdit(next); else setEditingRoster(true); }} disabled={busy || !!snapshot.error || !canEditMembers(view)} t={t} />}
       {editingReason && <p role="status">{t(editingReason)}</p>}
       {editingRoster ? (
         <InlineRosterManagement
@@ -383,45 +402,52 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
       {!editingRoster && followUp && <FollowUpPanel source={followUp} subject={subject} mode="summary" editable={!view.group.archived}
         active={visible && currentSection === 'members'} onShowAll={() => {
           selectSection('activity');
-          document.getElementById(`${uid}-activity`)?.focus();
         }} t={t} />}
+      </div>
+      {currentSection === 'activity' && <>
+        <div className={styles.rosterHeading}>
+          <h3>{t('groups.view.activity')}</h3>
+          <Button variant="outline" size="sm" data-group-back-members=""
+            onClick={() => selectSection('members')}>{t('groups.backMembers')}</Button>
+        </div>
+      {followUp && <FollowUpPanel source={followUp} subject={subject} mode="detail" editable={!view.group.archived}
+        active={visible && currentSection === 'activity'} navigation={openFollowUp} groupContinuation={groupContinuation} t={t} />}
+      {directory.loading && <p role="status">{t('groups.loading')}</p>}
+      {directory.failed && <button type="button" onClick={directory.retry}>{t('groups.tasks.retry')}</button>}
+      {!directory.loading && !directory.failed && <GroupActivityView view={view} bots={bots} actions={actions} executionBridge={executionBridge}
+        active={currentSection === 'activity'} focusTurnId={focusTurnId} focusRequest={focusRequest} t={t}
+        onOpenRun={onOpenRun ?? ((target, turnId) => {
+          setError(false);
+          void actions.openRun(groupKey(target.group), turnId, navigation.current.signal).catch(() => setError(true));
+        })} />}
+      </>}
     </RetainedPanel>
-    <RetainedPanel active={currentSection === 'rules'} id={`${uid}-rules-panel`} labelledBy={`${uid}-rules`}>
+    <RetainedPanel active={currentSection === 'materials'} id={`${uid}-materials-panel`} labelledBy={`${uid}-materials`}>
+      {currentSection === 'materials' && <>
+        <p className={styles.modeHint}>{t('botMode.materialScope')}</p>
+        <GroupMaterialsList view={view} actions={actions} t={t} />
+      </>}
+    </RetainedPanel>
+    <RetainedPanel active={currentSection === 'settings'} id={`${uid}-settings-panel`} labelledBy={`${uid}-settings`}>
       {view.group.supergroup ? (
         <p>{t('simple.automaticTeam')}</p>
       ) : (
-        <section className={styles.collaborationSettings} data-group-collaboration-settings="" aria-label={t('groups.view.rules')}>
-          <h4 className={styles.collaborationHeader}>{t('groups.view.rules')}</h4>
-          {activeMode !== 'leader' && <p className={styles.modeHint} data-group-routing-hint="">{t('groups.rules.routingHint')}</p>}
-          <label className={styles.collaborationField}>
-            <span>{t('groups.mode')}</span>
-            <select
-              className={`${styles.collaborationControl} ${styles.collaborationSelect}`}
-              data-group-settings-mode=""
-              value={activeMode}
-              disabled={busy || view.group.archived || view.group.state !== 'ready'}
-              onChange={(event) => {
-                const nextMode = event.currentTarget.value as GroupRecord['mode'] | 'leader';
-                setCollabSavedKey(undefined);
-                setCollabDraft({
-                  base: collabBaselineKey, supervision: activeSupervision,
-                  leaderId: activeLeader,
-                  mode: nextMode,
-                  onDemand: nextMode === 'natural'
-                    ? (activeMode === 'natural' ? activeOnDemand : (view.group.onDemand ?? true))
-                    : activeOnDemand,
-                  playbook: activePlaybook,
-                  starterPrompt: activeStarter,
-                });
-              }}
-            >
-              <option value="natural">{t('groups.natural')}</option>
-              <option value="mention">{t('groups.mention')}</option>
-              <option value="round-robin">{t('groups.round-robin')}</option>
-              <option value="leader">{t('groups.leader')}</option>
-            </select>
-          </label>
-          <p className={styles.modeHint} data-group-mode-hint="">{t(`groups.modeHint.${activeMode}`)}</p>
+        <div className={styles.ruleSections}>
+        <fieldset className={styles.collaborationSettings} data-group-collaboration-settings="" disabled={replyPending} aria-label={t('groups.mode')}>
+          {view.group.leader && <span className={styles.modeHint} data-group-leader-status="">
+            {t('groups.leaderLabel')} · {replyName(targets, committedLeader, t)}
+            {committedSupervision && <> · {t('groups.supervision')}</>}
+          </span>}
+          {activeMode !== 'leader' && replyMode && <p className={styles.modeHint} data-group-routing-hint="">
+            {t('groups.replyPicker.override', { name: replyLabels(view.group, targets, t).effective })}
+          </p>}
+          <GroupBehavior mode={activeMode} onDemand={activeOnDemand}
+            disabled={busy || view.group.archived || view.group.state !== 'ready'} t={t}
+            onChange={(mode, onDemand) => {
+              setCollabSavedKey(undefined);
+              setCollabDraft({ base: collabBaselineKey, supervision: activeSupervision, leaderId: activeLeader,
+                mode, onDemand, playbook: activePlaybook, starterPrompt: activeStarter });
+            }} />
           {activeMode === 'leader' && <>
             <label className={styles.onDemandToggle}>
               <input type="checkbox" data-group-settings-supervision="" checked={activeSupervision}
@@ -435,7 +461,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
             </label>
             <p className={styles.modeHint}>{t('groups.supervisionHint')}</p>
             {overridesLeader && <p className={styles.modeHint} role="status" data-group-leader-reply-hint="">
-              {t('groups.leaderReplyOverride', { rule: t('groups.replyPicker.default', { rule: t('groups.leader') }) })}
+              {t('groups.leaderReplyOverride', { rule: t('groups.replyPicker.followMode') })}
             </p>}
           </>}
           {activeMode === 'leader' ? <label className={styles.collaborationField}>
@@ -449,38 +475,13 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
               }}>
               <option value="" disabled>{t('groups.leaderChoose')}</option>
               {active.map(member => <option key={member.id} value={member.id} disabled={view.unavailableMemberIds.includes(member.id)}>
-                {rosterMemberName(view, member.bot, bots)}
+                {view.unavailableMemberIds.includes(member.id) ? rosterMemberName(view, member.bot, bots) : replyName(targets, member.id, t)}
               </option>)}
             </select>
             {committedMode === 'leader' && !chosenLeader && <span role="alert">{t('groups.leaderUnavailable')}</span>}
-          </label> : activeMode === 'natural' ? (
-            <>
-              <label className={styles.onDemandToggle}>
-                <input
-                  type="checkbox"
-                  data-group-settings-ondemand=""
-                  checked={activeOnDemand}
-                  disabled={busy || view.group.archived || view.group.state !== 'ready'}
-                  onChange={(event) => {
-                    const nextOnDemand = event.currentTarget.checked;
-                    setCollabSavedKey(undefined);
-                    setCollabDraft({
-                      base: collabBaselineKey, supervision: activeSupervision,
-                      leaderId: activeLeader,
-                      mode: activeMode,
-                      onDemand: nextOnDemand,
-                      playbook: activePlaybook,
-                      starterPrompt: activeStarter,
-                    });
-                  }}
-                />
-                {t('teams.onDemand')}
-              </label>
-              <p className={styles.modeHint}>{t('teams.onDemandHint')}</p>
-            </>
-          ) : (
-            <p className={styles.modeHint} data-group-ondemand-note="">{t('teams.onDemandNaturalOnly')}</p>
-          )}
+          </label> : null}
+          <details key={`advanced:${currentGroupKey}`} className={styles.advancedRules} data-group-advanced-rules="">
+            <summary className={styles.collaborationHeader}>{t('groups.rules.advanced')}</summary>
           <label className={styles.collaborationField}>
             <span>{t('groups.collaboration.playbook')}</span>
             <textarea
@@ -532,6 +533,7 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
             />
           </label>
           <p className={styles.modeHint}>{t('groups.collaboration.starterHint')}</p>
+          </details>
           <div className={styles.collaborationActions}>
             <Button
               variant="primary"
@@ -585,26 +587,12 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
             )}
           </div>
           {collabSaved && <p role="status" className={styles.modeHint} data-group-collaboration-saved="">{t('groups.collaboration.saved')}</p>}
-        </section>
+        </fieldset>
+        <GroupDefaultReply key={currentGroupKey} view={view} members={targets} onPendingChange={setReplyPending}
+          actions={actions} disabled={collabDirty || busy || restart || !!snapshot.error} t={t} />
+        {(replyPending || collabDirty) && <p className={styles.modeHint} role="status">{t('groups.rules.pending')}</p>}
+        </div>
       )}
-    </RetainedPanel>
-    <RetainedPanel active={currentSection === 'activity'} id={`${uid}-activity-panel`} labelledBy={`${uid}-activity`}>
-      {followUp && <FollowUpPanel source={followUp} subject={subject} mode="detail" editable={!view.group.archived}
-        active={visible && currentSection === 'activity'} navigation={openFollowUp} groupContinuation={groupContinuation} t={t} />}
-      <GroupActivityView view={view} bots={bots} actions={actions} executionBridge={executionBridge}
-        active={currentSection === 'activity'} focusTurnId={focusTurnId} focusRequest={focusRequest} t={t}
-        onOpenRun={onOpenRun ?? ((target, turnId) => {
-          setError(false);
-          void actions.openRun(groupKey(target.group), turnId, navigation.current.signal).catch(() => setError(true));
-        })} />
-    </RetainedPanel>
-    <RetainedPanel active={currentSection === 'materials'} id={`${uid}-materials-panel`} labelledBy={`${uid}-materials`}>
-      {currentSection === 'materials' && <>
-        <p className={styles.modeHint}>{t('botMode.materialScope')}</p>
-        <GroupMaterialsList view={view} actions={actions} t={t} />
-      </>}
-    </RetainedPanel>
-    <RetainedPanel active={currentSection === 'settings'} id={`${uid}-settings-panel`} labelledBy={`${uid}-settings`}>
       <section className={styles.settingsBlock} data-group-settings-info="" aria-label={t('groups.settings.info')}>
         <h4 className={styles.settingsBlockHeading}>{t('groups.settings.info')}</h4>
         <GroupSettingsView view={view} bots={bots} t={t} />

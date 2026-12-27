@@ -23,29 +23,48 @@
   padding: 0 clamp(24px, 4vw, 48px) 48px;
 }
 .pageContent {
+  container-type: inline-size;
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
 }
-.sectionNavigation {
+.workspaceNavigation {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 24px;
+  gap: 4px;
+  margin-bottom: 18px;
+  border-bottom: 1px solid var(--dsw-alias-border-l1);
 }
-.sectionNavigation button[aria-current="page"] {
-  border-color: var(--dsw-alias-state-business-primary);
-  background: var(--dsw-alias-bg-layer-1);
+.workspaceNavigation button {
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 6px 6px 0 0;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary);
+  min-height: 40px;
+  padding: 9px 12px;
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.workspaceNavigation button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.workspaceNavigation button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+.workspaceNavigation button[aria-current="page"] {
+  color: var(--dsw-alias-state-business-primary);
+  border-bottom-color: currentColor;
   font-weight: 600;
 }
 .header {
   display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
+  align-items: center;
   flex-wrap: wrap;
   gap: 16px;
-  padding-top: 28px;
-  margin-bottom: 32px;
+  padding-top: 24px;
+  margin-bottom: 12px;
 }
 /* Locked rc.2 AppFrame adds a 48px macOS window-control clearance. Keep its
    28 + 48px measure without depending on the frame's private CSS variable. */
@@ -76,6 +95,15 @@
   gap: 16px;
   white-space: nowrap;
 }
+.header .actions, .creationActions {
+  display: flex;
+  flex-wrap: wrap;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 8px;
+}
+.header .actions { margin-inline-start: auto; white-space: normal; }
 .createButton {
   height: 32px;
   padding: 0 12px;
@@ -248,9 +276,6 @@
 .empty p {
   margin: 0;
 }
-.emptyAction {
-  margin-top: 16px;
-}
 .empty p,
 .loading,
 .notice,
@@ -318,6 +343,27 @@
   margin: 0;
   padding: 0 24px 16px;
 }
+.draftReview {
+  display: grid;
+  gap: 12px;
+  padding: 14px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-base);
+  overflow-wrap: anywhere;
+}
+
+.draftReview p,
+.draftReview dd { margin: 0; }
+
+.draftReview dt { color: var(--dsw-alias-label-secondary); }
+
+.draftReview dd {
+  white-space: pre-wrap;
+  max-height: 10rem;
+  overflow: auto;
+}
+
 .editorBody {
   display: grid;
   gap: 20px;
@@ -682,20 +728,123 @@
 .page .pendingLocator { max-width: 100%; min-height: 36px; height: auto; white-space: normal; overflow-wrap: anywhere; text-align: start; }
 .recentRow > div { min-width: 0; }
 
-.sectionNavigation[hidden] { display: none; }
+
 
 .identityEditor { display: flex; align-items: end; gap: 12px; }
 .identityEditor > label { flex: 1; min-width: 0; }
 .identityEditor > button { flex: none; width: 60px; height: 60px; padding: 6px; }
+.createDialog {
+  width: min(540px, 100%);
+  container-type: inline-size;
+}
+.createDialog .dialogHeader { border-bottom: 0; padding-bottom: 4px; }
+.createDialog .editorBody { gap: 16px; }
+.createDialog [data-bot-role-field] > textarea { min-height: 80px; }
+.optional, .createDialog .hint { color: var(--dsw-alias-label-secondary); font-weight: 400; }
+.createDialog .editorBody > .hint { margin: -10px 0 0; line-height: 1.55; }
+.createDialog .dialogNotice { padding-block: 0 14px; line-height: 1.6; }
+[data-bot-profile-editor] .editorBody { padding: 4px 0 0; gap: 16px; }
+[data-bot-profile-editor] .editorBody > .hint { margin: -10px 0 0; }
+[data-bot-profile-editor] .dialogFooter { padding: 14px 0 20px; }
+[data-edit-bot] .editorBody, .createDialog .editorBody { grid-template-columns: minmax(0, 1fr); }
+.advancedFields:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr); }
+.advancedFields > p { margin: 6px 0 12px; }
+.advancedFields > details {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  background: transparent;
+}
+.advancedFields > details[open] { padding-block-end: 14px; }
+.advancedFields > details > summary {
+  padding-block: 12px;
+  color: var(--dsw-alias-label-primary);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.advancedFields > details > summary :where(span) {
+  margin-inline-start: 10px;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
+}
+.advancedFields > details > summary:hover { color: var(--dsw-alias-state-business-primary); }
+.advancedFields > details > summary:focus-visible,
+.createOptions button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+.editorBody .advancedFields > details > .hint { margin: 5px 0 10px; }
+.advancedFields > details > .field { margin-block: 10px; }
+.advancedFields > details > .checkboxField { margin-block: 8px; }
+.createOptions, .defaults { display: flex; align-items: center; flex-wrap: wrap; min-width: 0; }
+.createOptions { justify-content: space-between; gap: 2px 8px; }
+.editorBody fieldset.defaults { display: flex; padding: 0; border: 0; gap: 0 2px; }
+.createOptions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 5px;
+  max-width: 100%;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--dsw-alias-label-secondary);
+  background: transparent;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.defaults button + button::before {
+  content: '';
+  width: 1px;
+  height: 12px;
+  background: var(--dsw-alias-border-l2);
+  margin-inline-end: 6px;
+  flex: none;
+}
+.createOptions > button { color: var(--dsw-alias-label-primary); }
+.createOptions button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.createDialog :is(input, textarea, select, summary, button) { scroll-margin-block: 10px 92px; }
+.createDialog .dialogFooter {
+  position: sticky;
+  inset-block-end: 0;
+  background: var(--dsw-alias-bg-layer-1);
+}
+.createDialog .dialogFooter > .button:first-child { margin-inline-end: auto; }
+@container (max-width: 415px) {
+  .createDialog .editorBody, .createDialog .dialogHeader, .createDialog .dialogFooter, .createDialog .dialogNotice { padding-inline: 14px; }
+  .createDialog .dialogHeader, .createDialog .dialogHeaderActions { flex-wrap: wrap; gap: 6px; }
+  .createDialog .dialogHeaderActions { flex: 0 1 auto; }
+  .createDialog .dialogHeader h2 { font-size: 18px; }
+  .createDialog .dialogFooter { gap: 6px; }
+  .createDialog .defaults { width: 100%; flex-wrap: nowrap; align-items: stretch; }
+  .createDialog .defaults button { min-width: 0; padding-inline: 3px; }
+  .createDialog .defaults button + button::before { margin-inline-end: 2px; }
+  .createDialog .createOptions button { min-height: 36px; }
+  .createDialog .dialogFooter button { padding-inline: 10px; min-height: 40px; }
+}
 
 .page [hidden] { display: none; }
 .recentRow > button, .recentRow > div > button { min-height: 32px; }
-@media (max-width: 640px) {
+@container (max-width: 640px) {
+  .header { gap: 8px; }
+  .creationActions { flex-basis: 100%; order: 1; }
+  .workspaceNavigation { gap: 2px; }
+  .workspaceNavigation button { padding-inline: 8px; min-height: 44px; }
   .recentSearch { flex-basis: 100%; max-width: none; order: -1; }
   .recentRow > button, .recentRow > div > button { min-height: 44px; }
   .recentRow .relativeTime { display: none; }
 }
 
+@container (max-width: 430px) {
+  .recentRow { flex-wrap: wrap; justify-content: flex-end; }
+  .recentRow .recentOpen { flex: 1 0 100%; box-sizing: border-box; padding-bottom: 2px; }
+  .recentRow .directoryPinned { margin-inline-end: auto; }
+}
 .conversationDirectory { display: inline-flex; align-items: center; min-width: 0; vertical-align: middle; }
 .conversationDirectory .directoryTrigger {
   display: inline-flex; align-items: center; gap: 5px; padding-inline: 6px;
@@ -711,3 +860,12 @@
 .directoryInfo span { display: block; overflow-wrap: anywhere; white-space: normal; color: var(--dsw-alias-label-primary); }
 .directoryInfo p { margin: 0; white-space: normal; }
 .directoryHeading { padding: .5rem .75rem .25rem; color: var(--dsw-alias-label-secondary); }
+
+.createDialog .identityEditor > button {
+  order: -1;
+  border: 0;
+  border-radius: 15px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.createDialog .identityEditor > button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.createOptions > button[aria-expanded=true] svg { transform: rotate(180deg); }

@@ -204,7 +204,7 @@ export const townAssembleSlotSchema = z.discriminatedUnion('mode', [
 export const townAssembleGroupInputSchema = z.strictObject({
   operationId: resourceId,
   cardId: townCardIdSchema,
-  groupName: nonEmptySafe(BOT_NAME_MAX_CHARS).optional(),
+  groupName: nonEmptySafe(BOT_NAME_MAX_CHARS * 2).refine(value => [...value].length <= BOT_NAME_MAX_CHARS).optional(),
   language: z.enum(['zh', 'en']),
   params: townParamsMapSchema.default({}),
   playbookOverride: nonEmptySafe(GROUP_PLAYBOOK_MAX_BYTES).refine((v) => utf8Bytes(v) <= GROUP_PLAYBOOK_MAX_BYTES, 'Playbook exceeds 4 KiB').optional(),

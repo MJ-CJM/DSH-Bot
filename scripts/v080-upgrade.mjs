@@ -7,16 +7,24 @@ import { auditArtifact, command, sha256 } from './p34-artifact.mjs';
 
 const root = process.cwd(), home = resolve('.dsh-dev');
 assert.equal(process.env.DSH_HOME, home);
-assert.equal(process.argv.length, 4, 'Use scripts/v080-upgrade.mjs <published-0.7.10.tgz> <candidate-0.8.0.tgz>');
+assert.equal(process.argv.length, 4, 'Use scripts/v080-upgrade.mjs <published.tgz> <candidate.tgz>');
 const [old, next] = await Promise.all(process.argv.slice(2).map(file => realpath(file)));
 for (const file of [old, next]) assert.ok(file.startsWith(root + '/'));
-const hash = 'e35af4f8c03007057b73c1f012ac40a560ed27d172e0e5fc833e1276930f9d46';
-assert.equal(sha256(await readFile(old)), hash, 'Expected the original 0.7.10 release asset');
+// Pin each published baseline to its corresponding target. Never derive
+// the expected candidate from the supplied filename or an unverified archive.
+const releases = new Map([
+  ['e35af4f8c03007057b73c1f012ac40a560ed27d172e0e5fc833e1276930f9d46', ['0.7.10', '0.8.0']],
+  ['24cee4907784a8375aa0c87011acabb589c678fc50130a70ee334f7b61573bef', ['0.8.2', '0.9.0']],
+]);
+const hash = sha256(await readFile(old));
+const versions = releases.get(hash);
+assert.ok(versions, 'Expected the original 0.7.10 or 0.8.2 release asset');
+const [previous, target] = versions;
 const run = await mkdtemp(join(home, 'upgrade-080-'));
 console.log(run);
 const dir = join(run, 'profile'), backup = join(run, 'backup');
 const artifact = await auditArtifact(root, next, run);
-assert.equal(artifact.version, '0.8.0');
+assert.equal(artifact.version, target);
 const exec = async (file, args, options) => {
   const { code, output } = await command(file, args, options);
   assert.equal(code, 0, output);
@@ -65,4 +73,4 @@ await cp(backup, dir, copy);
 await assert.rejects(readFile(fence), { code: 'ENOENT' });
 await boot('restore');
 await writeFile(join(run, 'result.json'), JSON.stringify({ old: hash, candidate: artifact.sha256, status: 'PASS' }));
-console.log('PASS cold 0.7.10 → 0.8.0 → ACP → restart → complete 0.7.10 restore', artifact.sha256);
+console.log(`PASS cold ${previous} → ${target} → ACP → restart → complete ${previous} restore`, artifact.sha256);

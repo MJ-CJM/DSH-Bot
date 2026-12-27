@@ -32,6 +32,7 @@ describe('background refresh across mounted Bot surfaces', () => {
       });
       cleanups.push(app.dispose);
       expect(app.remote.groups.list).not.toHaveBeenCalled();
+      await click(button(app.container, zh.ui['navigation.inbox']));
       expect(app.container.textContent).toContain(zh.ui['workReview.quiet']);
       expect(app.container.textContent).not.toContain(zh.ui['groups.disconnected']);
       expect(app.container.textContent).not.toContain(zh.ui['workReview.queue']);
@@ -54,6 +55,7 @@ describe('background refresh across mounted Bot surfaces', () => {
       expect(app.remote.groups.list).not.toHaveBeenCalled();
       await act(async () => vi.advanceTimersByTimeAsync(DEFAULT_POLL_INTERVAL_MS));
       expect(app.remote.groups.list).toHaveBeenCalledTimes(1);
+      await click(button(app.container, en.ui['navigation.inbox']));
       expect(app.container.textContent).toContain(en.ui['groups.disconnected']);
       expect(app.remote.groups.send).not.toHaveBeenCalled();
     } finally { vi.useRealTimers(); }
@@ -80,6 +82,7 @@ describe('background refresh across mounted Bot surfaces', () => {
     expect(app.remote.groups.list).toHaveBeenCalledTimes(2);
     expect(app.container.textContent).not.toContain(zh.ui['groups.disconnected']);
     expect(app.container.textContent).not.toContain(zh.ui['workReview.queue']);
+    await click(button(app.container, zh.ui['navigation.inbox']));
     // The shared mock has no dispatch summary. Its independent error must
     // remain visible until that source actually answers, even after recovery.
     expect(app.container.textContent).toContain(zh.ui['workReview.dispatch']);
@@ -120,6 +123,7 @@ describe('background refresh across mounted Bot surfaces', () => {
     });
     cleanups.push(app.dispose);
     expect(app.remote.groups.list).toHaveBeenCalledTimes(2);
+    await click(button(app.container, en.ui['navigation.inbox']));
     expect(app.container.textContent).toContain(en.ui['workReview.quiet']);
     expect(app.container.textContent).not.toContain(en.ui['groups.disconnected']);
     expect(app.container.textContent).not.toContain(en.ui['workReview.queue']);
@@ -137,6 +141,7 @@ describe('background refresh across mounted Bot surfaces', () => {
       });
       cleanups.push(app.dispose);
       expect(app.remote.groups.list).toHaveBeenCalledTimes(attempts);
+      await click(button(app.container, en.ui['navigation.inbox']));
       expect(app.container.textContent).toContain(en.ui['groups.disconnected']);
       expect(app.container.querySelector('[data-work-pending-count]')).toBeNull();
       app.remote.groups.list.mockResolvedValueOnce({ ok: true, value: [] });
@@ -390,7 +395,7 @@ describe('background refresh across mounted Bot surfaces', () => {
   it('drops the memory-count retry in the delete dialog only once the Bot service is confirmed withdrawn', async () => {
     const app = await mount();
     const actions = app.main.inject?.() as unknown as BotsPageInjected;
-    app.remote.methods.memory.count.mockResolvedValue(withdrawn('dshBot.memory/count'));
+    app.remote.methods.memory.removalScope.mockResolvedValue(withdrawn('dshBot.memory/removalScope'));
     await click(button(app.container, `${en.ui['card.more']} Alpha Bot`));
     await click(button(app.container, en.ui['actions.delete']));
     const dialog = requireValue(app.container.querySelector<HTMLElement>('dialog'));
@@ -404,9 +409,9 @@ describe('background refresh across mounted Bot surfaces', () => {
     expect(dialog.querySelector('[data-restart-required]')?.textContent).toBe(en.ui['errors.restartRequired']);
     expect(dialog.textContent).toContain(en.ui['delete.countError']);
     expect([...dialog.querySelectorAll('button')].map(node => node.textContent?.trim())).not.toContain(en.ui['actions.retry']);
-    const calls = app.remote.methods.memory.count.mock.calls.length;
+    const calls = app.remote.methods.memory.removalScope.mock.calls.length;
     expect(button(dialog, en.ui['actions.delete']).disabled).toBe(true);
-    expect(app.remote.methods.memory.count).toHaveBeenCalledTimes(calls);
+    expect(app.remote.methods.memory.removalScope).toHaveBeenCalledTimes(calls);
     app.remote.methods.list.mockImplementation(load);
   });
 

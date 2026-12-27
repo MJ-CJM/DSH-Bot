@@ -178,7 +178,77 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(secondCall?.memberRoles).toEqual([]);
   });
 
-  it('GroupOverview exposes 5 unified tabs, saves mode+onDemand+playbook+starter in one edit, supports inline roster roles, and keeps settings clean', async () => {
+  it('edits the group default only on save, preserves the base rule, and refuses to rebase stale drafts', async () => {
+    const t = makeT('zh');
+    const current = view();
+    current.group = { ...current.group, mode: 'natural', onDemand: true, replyMode: { kind: 'all' } };
+    const ctx = new Context();
+    cleanups.push(() => ctx.fiber.dispose());
+    const setReplyMode = vi.fn<GroupMethods['setReplyMode']>(async (_key, input) => {
+      current.group = { ...current.group, replyMode: input.replyMode ?? undefined, revision: current.group.revision + 1 };
+      return { ok: true, value: current.group };
+    });
+    ctx.provide('remote.dshBot.groups', {
+      view: async () => ({ ok: true, value: current }),
+      list: async () => {
+        const { turns: _t, deliveries: _d, messages: _m, hasEarlier: _h, ...summary } = current;
+        return { ok: true, value: [summary] };
+      },
+      setReplyMode,
+    } as unknown as GroupMethods);
+    const actions = createGroupActions(ctx, {});
+    const key = { groupId: current.group.id, groupCreatedAt: current.group.createdAt };
+    const app = await mountNode(<GroupOverview summary={current} actions={actions} bots={fixtureBots} section="rules" showTabs={false} showHeader={false} t={t} />);
+    const select = app.container.querySelector('[data-group-default-reply]') as HTMLSelectElement;
+    expect(select.closest('details')).toBeNull();
+    expect(app.container.querySelector<HTMLDetailsElement>('[data-group-advanced-rules]')?.open).toBe(false);
+    const save = app.container.querySelector('[data-group-default-save]') as HTMLButtonElement;
+    expect(select.value).toBe('all');
+    expect(save.disabled).toBe(true);
+    await fill(select, 'member');
+    expect(app.container.querySelector<HTMLFieldSetElement>('[data-group-collaboration-settings]')?.disabled).toBe(true);
+    expect(save.disabled).toBe(true);
+    await fill(app.container.querySelector('[data-group-default-member]') as HTMLSelectElement, 'bot:member:beta');
+    expect(setReplyMode).not.toHaveBeenCalled();
+    expect(app.container.querySelector('[data-group-default-active]')?.textContent).toContain(t('groups.replyPicker.all'));
+    await click(save);
+    expect(setReplyMode).toHaveBeenCalledWith(key, { expectedRevision: 1, replyMode: { kind: 'member', memberId: 'member:beta' } });
+    expect(app.container.querySelector('[data-group-default-active]')?.textContent).toContain('Same name (beta)');
+    expect(app.container.querySelector<HTMLFieldSetElement>('[data-group-collaboration-settings]')?.disabled).toBe(false);
+    await fill(select, 'mentions');
+    current.group = { ...current.group, revision: current.group.revision + 1 };
+    await act(async () => actions.refreshRoster(key));
+    expect(save.disabled).toBe(true);
+    expect(app.container.textContent).toContain(t('groups.replyPicker.changed'));
+    await fill(select, 'default');
+    await click(save);
+    expect(setReplyMode.mock.calls[1]?.[1]).toEqual({ expectedRevision: 3, replyMode: null });
+    expect(app.container.querySelector('[data-group-default-active]')?.textContent).toContain(t('groups.replyPicker.demand'));
+  });
+
+  it('keeps the selected fallback if an older Host refuses automatic routing', async () => {
+    const t = makeT('en');
+    const current = view();
+    const ctx = new Context();
+    cleanups.push(() => ctx.fiber.dispose());
+    const setReplyMode = vi.fn<GroupMethods['setReplyMode']>().mockRejectedValue(new Error('unsupported parameter'));
+    ctx.provide('remote.dshBot.groups', {
+      view: async () => ({ ok: true, value: current }), list: async () => ({ ok: true, value: [] }), setReplyMode,
+    } as unknown as GroupMethods);
+    const actions = createGroupActions(ctx, {});
+    const app = await mountNode(<GroupOverview summary={current} actions={actions} bots={fixtureBots} section="rules" t={t} />);
+    const select = app.container.querySelector('[data-group-default-reply]') as HTMLSelectElement;
+    expect(select.value).toBe('default');
+    expect(app.container.textContent).toContain(t('groups.replyPicker.requiredRule'));
+    await fill(select, 'automatic');
+    await click(app.container.querySelector('[data-group-default-save]') as HTMLButtonElement);
+    expect(setReplyMode.mock.calls[0]?.[1]).toEqual({ expectedRevision: 1, replyMode: null, automatic: true });
+    expect(setReplyMode).toHaveBeenCalledOnce();
+    expect(app.container.textContent).toContain(t('groups.replyPicker.autoFailed'));
+    expect(app.container.querySelector('[data-group-default-active]')?.textContent).toContain(t('groups.mention'));
+  });
+
+  it('GroupOverview exposes three tabs, saves mode+onDemand+playbook+starter in one edit, supports inline roster roles, and keeps settings clean', async () => {
     const t = makeT('zh');
     let current: GroupView = view();
     current.group = { ...current.group, mode: 'natural', onDemand: true, replyMode: { kind: 'all' }, playbook: 'Old playbook', starterPrompt: 'Old starter' };
@@ -264,9 +334,7 @@ describe('Manual group creation & settings collaboration UI', () => {
     // Unified tabs in exact order; materials joined management in the desktop run of 2026-12-02.
     const tabLabels = [...app.container.querySelectorAll('[role="tab"]')].map((tab) => tab.textContent?.trim());
     expect(tabLabels).toEqual([
-      t('groups.view.membersRoles'),
-      t('groups.view.rules'),
-      t('groups.view.activity'),
+      t('groups.view.members'),
       t('botMode.materials'),
       t('groups.view.settings'),
     ]);
@@ -281,10 +349,17 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(editMembers).toHaveBeenCalledOnce();
     expect(editMembers.mock.calls[0]?.[1]?.memberRoles).toEqual([{ bot: { botId: 'alpha', botCreatedAt: 1 }, role: '调研统筹' }]);
 
-    // Switch to Collaboration rules tab: all 4 fields share one draft and save in ONE edit call.
-    await click(button(app.container, t('groups.view.rules')));
+    // Open advanced rules in Settings: all 4 fields share one draft and save in ONE edit call.
+    await click(button(app.container, t('groups.view.settings')));
     await vi.waitFor(() => expect(app.container.querySelector('[data-group-collaboration-settings]')).not.toBeNull());
-    expect(app.container.querySelector('[data-group-routing-hint]')?.textContent).toBe(t('groups.rules.routingHint'));
+    const advanced = app.container.querySelector('[data-group-advanced-rules]') as HTMLDetailsElement;
+    expect(advanced.open).toBe(false);
+    expect(app.container.querySelector('[data-group-settings-mode]')?.closest('details')).toBeNull();
+    expect(app.container.querySelector('[data-group-collaboration-save]')?.closest('details')).toBeNull();
+    expect(advanced.querySelector('[data-group-settings-playbook]')).not.toBeNull();
+    await click(advanced.querySelector('summary') as HTMLElement);
+    expect(advanced.open).toBe(true);
+    expect(app.container.querySelector('[data-group-routing-hint]')?.textContent).toBe(t('groups.replyPicker.override', { name: t('groups.replyPicker.all') }));
 
     const playbookArea = app.container.querySelector('[data-group-settings-playbook]') as HTMLTextAreaElement;
     const starterInput = app.container.querySelector('[data-group-settings-starter]') as HTMLInputElement;
@@ -294,10 +369,13 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(saveBtn.disabled).toBe(true);
 
     // Toggle onDemand + edit playbook & starter without firing any immediate edit call.
-    const onDemandCheckbox = app.container.querySelector('[data-group-settings-ondemand]') as HTMLInputElement;
-    await click(onDemandCheckbox);
+    const behavior = app.container.querySelector('[data-group-settings-mode]') as HTMLSelectElement;
+    expect(behavior.value).toBe('natural');
+    await fill(behavior, 'broadcast');
+    expect(app.container.querySelector('[data-group-mode-hint]')?.textContent).toBe(t('groups.behavior.broadcastHelp'));
     await fill(playbookArea, 'New strict playbook');
     await fill(starterInput, 'New starter prompt');
+    expect(app.container.querySelector<HTMLSelectElement>('[data-group-default-reply]')?.disabled).toBe(true);
     expect(edit).not.toHaveBeenCalled();
     expect(saveBtn.disabled).toBe(false);
 
@@ -318,7 +396,7 @@ describe('Manual group creation & settings collaboration UI', () => {
 
     // Switch mode + clear playbook & starter -> saves in ONE edit call with explicit null values.
     await fill(app.container.querySelector('[data-group-settings-mode]') as HTMLSelectElement, 'mention');
-    await vi.waitFor(() => expect(app.container.querySelector('[data-group-ondemand-note]')).not.toBeNull());
+    expect(app.container.querySelector('[data-group-mode-hint]')?.textContent).toBe(t('groups.modeHint.mention'));
     expect(edit).toHaveBeenCalledTimes(1);
     await fill(app.container.querySelector('[data-group-settings-playbook]') as HTMLTextAreaElement, '');
     await fill(app.container.querySelector('[data-group-settings-starter]') as HTMLInputElement, '');
@@ -337,7 +415,7 @@ describe('Manual group creation & settings collaboration UI', () => {
     const selectedLeader = current.members[1];
     if (!selectedLeader) throw new Error('Missing second member');
     await fill(leader, selectedLeader.id);
-    expect(overrideHint()?.textContent).toContain(t('groups.replyPicker.default', { rule: t('groups.leader') }));
+    expect(overrideHint()?.textContent).toContain(t('groups.replyPicker.followMode'));
     const supervision=app.container.querySelector('[data-group-settings-supervision]') as HTMLInputElement;
     expect(supervision.checked).toBe(false);
     await click(supervision);
@@ -361,6 +439,9 @@ describe('Manual group creation & settings collaboration UI', () => {
     expect(app.container.querySelector('[data-group-settings-danger]')).not.toBeNull();
     expect(app.container.querySelector('[data-group-archive]')).not.toBeNull();
     expect(app.container.querySelector('[data-group-delete]')).not.toBeNull();
+    expect(app.container.querySelector('[data-group-open-rules]')).toBeNull();
+    expect(app.container.querySelectorAll('[data-group-default-reply]')).toHaveLength(1);
+    expect(app.container.querySelector('[role="tabpanel"]:not([hidden]) [data-group-default-reply]')).not.toBeNull();
   });
 
   it.each([
@@ -371,7 +452,7 @@ describe('Manual group creation & settings collaboration UI', () => {
   ] as const)('only warns when the saved recipient overrides the selected leader (%j)', async (replyMode, conflict) => {
     const t = makeT('en');
     const current = view();
-    current.group = { ...current.group, mode: 'natural', leader: current.members[0]?.bot, replyMode };
+    current.group = { ...current.group, mode: 'natural', leader: current.members[0]?.bot, supervision: true, replyMode };
     const ctx = new Context();
     cleanups.push(() => ctx.fiber.dispose());
     ctx.provide('remote.dshBot.groups', {
@@ -379,8 +460,12 @@ describe('Manual group creation & settings collaboration UI', () => {
     } as unknown as GroupMethods);
     const app = await mountNode(<GroupOverview summary={current} actions={createGroupActions(ctx, {})} bots={fixtureBots} section="rules" t={t} />);
     await vi.waitFor(() => expect(app.container.querySelector('[data-group-settings-leader]')).not.toBeNull());
+    expect(app.container.querySelector('[data-group-settings-leader]')?.closest('details')).toBeNull();
+    expect(app.container.querySelector('[data-group-settings-supervision]')?.closest('details')).toBeNull();
+    expect(app.container.querySelector('[data-group-leader-status]')?.textContent).toContain(t('groups.supervision'));
+    expect(app.container.querySelector('[data-group-leader-status]')?.textContent).toContain('alpha');
     const hint = app.container.querySelector('[data-group-leader-reply-hint]');
-    if (conflict) expect(hint?.textContent).toContain(t('groups.replyPicker.default', { rule: t('groups.leader') }));
+    if (conflict) expect(hint?.textContent).toContain(t('groups.replyPicker.followMode'));
     else expect(hint).toBeNull();
   });
 
@@ -410,6 +495,7 @@ describe('Manual group creation & settings collaboration UI', () => {
     await vi.waitFor(() => expect(app.container.querySelector('[data-group-collaboration-settings]')).not.toBeNull());
     const playbook = app.container.querySelector('[data-group-settings-playbook]') as HTMLTextAreaElement;
     const save = app.container.querySelector('[data-group-collaboration-save]') as HTMLButtonElement;
+    await click(app.container.querySelector('[data-group-advanced-rules] summary') as HTMLElement);
     await fill(playbook, 'Unsaved playbook');
     await click(save);
     await vi.waitFor(() => expect(app.container.querySelector('[role="alert"]')?.textContent).toBe(t('groups.conflict')));

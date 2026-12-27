@@ -85,11 +85,12 @@ describe('native directory identity and display preferences', () => {
 
 async function directory(language: 'en' | 'zh' = 'en', mode: 'bots' | 'recent' = 'bots') {
   const record = bot({ id: 'planner-alpha', name: 'Planner', description: 'Release review' });
-  const entries = [{ bot: record }];
+  const entries = [{ bot: record, status: { mainSessionId: 'live', preset: { state: 'ok' } } }];
+  const sessions = [{ sessionId: 'live', botId: record.id, botCreatedAt: record.createdAt, lastMessage: { at: 42 } }];
   const start = vi.fn(async () => {}), exact = vi.fn(async (_bot: unknown, _signal: AbortSignal) => {}), showBot = vi.fn(), errors: unknown[] = [];
   const labels = (language === 'zh' ? zh : en).ui;
   const translate = ((key: keyof typeof en.ui, params?: Record<string, unknown>) => labels[key].replace(/\{(\w+)\}/g, (_m, name: string) => String(params?.[name] ?? name))) as typeof t;
-  const model = { entries, activity: { bots: [], sessions: [] }, snapshot: { loaded: true }, pageState: { lists: { [mode]: { query: '', hidden: false } } },
+  const model = { entries, activity: { bots: [], sessions }, snapshot: { loaded: true }, pageState: { lists: { [mode]: { query: '', hidden: false } } },
     showBot, navigate: async (action: (signal: AbortSignal) => Promise<void>) => { try { await action(new AbortController().signal); } catch (error) { errors.push(error); } } } as unknown as BotsPageModel;
   const page = { t: translate, onStart: start, onStartExact: exact } as unknown as BotsPageProps;
   const element = document.createElement('div'); document.body.append(element); const root = createRoot(element);
@@ -100,29 +101,44 @@ async function directory(language: 'en' | 'zh' = 'en', mode: 'bots' | 'recent' =
 }
 
 describe.each(['bots', 'recent'] as const)('%s directory actions', mode => {
+  it('keeps all same-name actions distinct when filtering by ID', async () => {
+    const f = await directory('en', mode);
+    const other = { ...f.record, id: 'planner-beta' };
+    Object.assign(f.model, { entries: [...f.model.entries, { bot: other }] });
+    await f.render();
+    await fill(field(f.element, f.translate(mode === 'bots' ? 'navigation.searchBots' : 'chat.search')), f.record.id);
+    const row = requireValue(f.element.querySelector('[data-directory-id="planner-alpha"]'));
+    expect(row.textContent).toContain(f.record.id);
+    for (const action of row.querySelectorAll('button')) {
+      expect(action.getAttribute('aria-label')).toContain(f.record.id);
+    }
+    expect(row.querySelector('button')?.getAttribute('aria-description')).toBe(f.translate(mode === 'bots' ? 'chat.profile' : 'chat.openChat'));
+  });
+
   it.each(['en', 'zh'] as const)('uses row click and explicit actions per directory mode (%s)', async language => {
     const f = await directory(language, mode);
     await fill(field(f.element, f.translate(mode === 'bots' ? 'navigation.searchBots' : 'chat.search')), 'planner-alpha release');
     const row = requireValue(f.element.querySelector('[data-directory-id="planner-alpha"]'));
     expect(row.getAttribute('data-directory-created-at')).toBe(String(f.record.createdAt));
     const primary = button(row, 'Planner'), more = button(row, `${f.translate('card.more')} Planner`);
+    const shortcut = button(row, `${f.translate(mode === 'bots' ? 'detail.settings' : 'chat.profile')} · Planner`);
     const chat = mode === 'bots' ? requireValue(row.querySelector<HTMLButtonElement>('[data-directory-chat]')) : primary;
-    expect([...row.querySelectorAll('button')]).toEqual(mode === 'bots' ? [primary, chat, more] : [primary, more]);
+    expect([...row.querySelectorAll('button')]).toEqual(mode === 'bots' ? [primary, chat, shortcut, more] : [primary, shortcut, more]);
     await click(more);
     expect([...row.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)).toEqual(
       mode === 'bots'
         ? [f.translate('chat.pin'), f.translate('actions.delete')]
-        : [f.translate('chat.pin'), f.translate('chat.hide'), f.translate('chat.profile'), f.translate('actions.delete')],
+        : [f.translate('chat.pin'), f.translate('chat.hide'), f.translate('actions.delete')],
     );
     await click(button(row, f.translate('chat.pin')));
     expect(row.querySelector('[data-directory-pinned]')?.textContent).toBe(f.translate('chat.pinned'));
-    expect([...row.querySelectorAll('button')]).toEqual(mode === 'bots' ? [primary, chat, more] : [primary, more]);
+    expect([...row.querySelectorAll('button')]).toEqual(mode === 'bots' ? [primary, chat, shortcut, more] : [primary, shortcut, more]);
     await click(more); await click(button(row, f.translate('chat.unpin')));
     expect(row.querySelector('[data-directory-pinned]')).toBeNull();
     if (mode === 'bots') {
       await click(primary);
     } else {
-      await click(more); await click(button(row, f.translate('chat.profile')));
+      await click(shortcut);
     }
     expect(f.showBot).toHaveBeenCalledExactlyOnceWith(f.record);
     expect(f.exact).not.toHaveBeenCalled(); expect(f.start).not.toHaveBeenCalled();
@@ -183,7 +199,7 @@ it('searches group ID and member names, retains filters on remount, and separate
   const group = summary(), open = vi.fn(async () => {}), select = vi.fn();
   const element = document.createElement('div'), root = createRoot(element);
   cleanups.push(async () => { await act(async () => root.unmount()); });
-  const render = async (key: string) => act(async () => root.render(<GroupDirectory key={key} rows={[group]} bots={[bot({ id: 'alpha', name: 'Researcher' })]} onOpen={open} onSelect={select} onCreate={() => {}} onRefresh={() => {}} t={t} />));
+  const render = async (key: string) => act(async () => root.render(<GroupDirectory key={key} rows={[group]} bots={[bot({ id: 'alpha', name: 'Researcher' })]} onOpen={open} onSelect={select} onRefresh={() => {}} t={t} />));
   await render('one'); await fill(field(element, en.ui['groups.search']), 'group:one researcher');
   expect(element.querySelector('[data-group-directory-row]')).not.toBeNull();
   await render('two'); expect(field(element, en.ui['groups.search']).value).toBe('group:one researcher');
@@ -197,7 +213,7 @@ it('pins and unpins the chosen group from its labelled menu without navigating',
   const first = summary(), second = { ...first, group: { ...first.group, id: 'group:two', name: 'Zeta group' } };
   const open = vi.fn(async () => {}), select = vi.fn(), element = document.createElement('div'), root = createRoot(element);
   cleanups.push(async () => { await act(async () => root.unmount()); });
-  await act(async () => root.render(<GroupDirectory rows={[first, second]} bots={[]} onOpen={open} onSelect={select} onCreate={() => {}} onRefresh={() => {}} t={t} />));
+  await act(async () => root.render(<GroupDirectory rows={[first, second]} bots={[]} onOpen={open} onSelect={select} onRefresh={() => {}} t={t} />));
   const order = () => [...element.querySelectorAll('[data-group-directory-row]')].map(row => row.getAttribute('data-group-directory-row'));
   const menu = () => button(element, `${en.ui['card.more']} · ${second.group.name}`);
   expect(order()).toEqual([first.group.id, second.group.id]);
@@ -215,7 +231,7 @@ it('deduplicates group opening and cancels pending navigation when management ta
   const open = vi.fn(async (_group: unknown, _signal?: AbortSignal) => new Promise<void>(resolve => { finish = resolve; }));
   const element = document.createElement('div'), root = createRoot(element);
   cleanups.push(async () => { await act(async () => root.unmount()); });
-  await act(async () => root.render(<GroupDirectory rows={[group]} bots={[]} onOpen={open} onSelect={select} onCreate={() => {}} onRefresh={() => {}} t={t} />));
+  await act(async () => root.render(<GroupDirectory rows={[group]} bots={[]} onOpen={open} onSelect={select} onRefresh={() => {}} t={t} />));
   const target = element.querySelector('[data-directory-open]') as HTMLButtonElement;
   await act(async () => { target.click(); target.click(); });
   expect(open).toHaveBeenCalledOnce();

@@ -13,7 +13,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
-import { groupKey, type GroupKey, type GroupView } from '../../shared/groups.js';
+import { generatedGroupName, groupKey, type GroupKey, type GroupView } from '../../shared/groups.js';
 import { GROUP_MEMBER_LIMIT } from '../../shared/group-limits.js';
 import type { BotKey } from '../../shared/identity.js';
 import { hasCredential } from '../../shared/secrets.js';
@@ -931,7 +931,7 @@ export class Supergroup {
               : originCwd;
           }
         }
-        const group = await this.groups.createSupergroup({ operationId: work.id, name: runtime.text.trim().slice(0, 64),
+        const group = await this.groups.createSupergroup({ operationId: work.id, name: generatedGroupName(runtime.text),
           ...(inheritedCwd ? { cwd: inheritedCwd } : {}),
           members: need(memberIds).map(id => need(work.readers.find(key => key.botId === id))), mode: 'natural', historyConfirmed: true }, runtime.authority);
         work = await recordReceipt({ group: groupKey(group) });

@@ -45,6 +45,8 @@ export function pairedHistory(messages: RequestMessage[], sessionId: string): Re
   return output ?? messages;
 }
 
+export type RequestProjection = (options: GenerateOptions) => Pick<GenerateOptions, 'messages' | 'tools'> | undefined;
+
 interface Admission {
   agent: Agent;
   recheck: () => void;
@@ -75,22 +77,36 @@ export class ToolReplay {
     return true;
   }
 
-  register(agent: Agent) {
+  register(agent: Agent, projectQuestion?: RequestProjection) {
     const replay = this;
-    return agent.ctx.on('llm/stream', async function* (options, next) {
+    // A nested public stream prepares the provider again. Do not project a
+    // question across a provider registration change on this worker.
+    let changed = false;
+    const offUpdates = projectQuestion ? agent.ctx.on('llm/adapters-updated', () => { changed = true; }) : undefined;
+    const offStream = agent.ctx.on('llm/stream', async function* (options, next) {
       const admission = replay.active.get(options);
       if (admission?.agent !== agent || options.sessionId !== agent.session.id) { yield* next(); return; }
-      const messages = pairedHistory(options.messages, agent.session.id);
+      const ordered = pairedHistory(options.messages, agent.session.id);
+      const projection = projectQuestion && !changed && ordered === options.messages &&
+        options.purpose === undefined && isAgentLoopRequest(options) ? projectQuestion(options) : undefined;
+      const messages = projection?.messages ?? ordered;
       if (messages === options.messages) { yield* next(); return; }
       options.signal?.throwIfAborted();
       Object.freeze(messages);
       // Timeline identifies the original loop call by signal identity. Forward
       // cancellation without replacing that snapshot with a reordered prefix.
+      // Clear historical declarations only on an approved first-question
+      // projection. Native tool authorization and session history stay intact.
       const request = Object.freeze({ ...options, messages,
+        ...(projection && { tools: projection.tools, toolHistory: undefined }),
         ...(options.signal ? { signal: AbortSignal.any([options.signal]) } : {}) });
-      replay.copies.set(request, admission.recheck);
+      replay.copies.set(request, !projection ? admission.recheck : () => {
+        if (changed) throw new Error('Model adapter changed during group dispatch');
+        admission.recheck();
+      });
       try { yield* this.stream(request); }
       finally { replay.copies.delete(request); }
     });
+    return () => { offStream(); offUpdates?.(); };
   }
 }

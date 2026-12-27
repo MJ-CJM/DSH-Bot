@@ -103,6 +103,10 @@ describe('group-turn-status pure helpers', () => {
     expect(deliveryReasonKey({ state: 'completed', reasonCode: 'member-reported-blocker' })).toBeUndefined();
     expect(deliveryReasonKey({ state: 'failed', reasonCode: 'configured-timeout' })).toBe('execution.timeout');
     expect(deliveryReasonKey({ state: 'failed', reasonCode: 'export-approval-required' }, 'groups.export.pending')).toBeUndefined();
+    const denied = { state: 'failed', reasonCode: 'native-approval-denied' } as const;
+    expect(deliveryReasonKey(denied)).toBe('execution.nativeDenied');
+    expect(deliveryStatusKey(denied)).toBe('execution.nativeDenied');
+    expect(deliveryReasonKey(denied, 'groups.export.pending')).toBeUndefined();
     expect(deliveryReasonKey({ state: 'failed', reasonCode: 'model-error' })).toBe('execution.failed');
     expect(deliveryReasonKey({ state: 'completed', reasonCode: 'other-note' })).toBeUndefined();
   });
@@ -341,14 +345,18 @@ describe('GroupTurnExecution per-member real status & reply correlation', () => 
       expect(alphaRow.querySelector('[data-group-delivery-duration="del-alpha"]')?.textContent).toBe(f.t('timeline.elapsed', { seconds: 4 }));
       const alphaJump = must(alphaRow.querySelector<HTMLButtonElement>('button[data-group-jump-reply="reply-alpha"]'), 'alpha jump');
 
-      // Beta: running + disambiguated duplicate name + ongoing dot + non-button (no reply yet)
+      // Beta: running + disambiguated duplicate name + ongoing dot + direct execution access (no reply yet)
       const betaRow = must(statusList.querySelector('[data-group-member-status="del-beta"]'), 'beta status');
       expect(betaRow.getAttribute('data-group-delivery-state')).toBe('running');
       expect(betaRow.querySelector('[data-state-dot]')?.getAttribute('data-state-dot')).toBe('ongoing');
       expect(betaRow.textContent).toContain('Same name · beta');
       expect(betaRow.textContent).toContain(f.t('groups.running'));
       expect(betaRow.querySelector('[data-group-jump-reply]')).toBeNull();
-      expect(betaRow.querySelectorAll('button')).toHaveLength(1);
+      expect(betaRow.querySelectorAll('button')).toHaveLength(2);
+      const details = must(betaRow.querySelector<HTMLButtonElement>('button[data-group-worker-details="del-beta"]'));
+      expect(details.textContent).toBe(f.t('execution.inspectWorker'));
+      await act(async () => details.click());
+      expect(f.bridge.open).toHaveBeenCalledExactlyOnceWith('child-beta');
       expect(betaRow.querySelector('button[data-group-stop-member="del-beta"]')?.getAttribute('aria-label'))
         .toBe(f.t('execution.stopNamed', { name: 'Same name · beta' }));
       expect(betaRow.querySelector('[data-group-delivery-duration="del-beta"]')).not.toBeNull();

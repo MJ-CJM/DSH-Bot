@@ -321,6 +321,7 @@ describe('MemoryPanel integrated with the public Client slots', () => {
     expect(app.remote.methods.memory.list).toHaveBeenCalledTimes(2);
     await click(button(dialog, t['detail.settings']));
     expect(document.head.querySelector('style[data-dsh-bot-style="memory"]')).not.toBeNull();
+    await click(button(dialog, t['detail.resources']));
     await click(button(dialog, t['detail.memory']));
     expect(app.remote.methods.memory.list).toHaveBeenCalledTimes(2);
     await click(button(app.container, 'Back to My Bots'));

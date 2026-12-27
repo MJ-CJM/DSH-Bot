@@ -1,3 +1,5 @@
+import { groupPreviewSchema } from './group-preview.js';
+import { historyQuerySchema, historyResultSchema, operationReceiptSchema } from './group-history.js';
 import { taskBook, taskChange, taskDetail } from './task-records.js';
 import { relayDetailsRequestSchema, relayDetailsSchema } from './group-relay-details.js';
 import { z } from 'zod';
@@ -144,6 +146,18 @@ export const groupsSpec = {
       ...base, parameters:[param('group',groupKeySchema),param('scope',z.string().length(64))],
       result:codec('EngineInspection',z.strictObject({ proof:z.string(), account:z.string(), model:z.string(),
         source:z.enum(['local','bundled']),version:z.string() })),
+    },
+    'dshBot.groups/previewSend': {
+      ...base, parameters: [param('group', groupKeySchema), param('input', groupSendSchema)],
+      result: codec('SendPreview', groupPreviewSchema),
+    },
+    'dshBot.groups/operationReceipt': {
+      ...base, parameters: [param('group', groupKeySchema), param('input', groupSendSchema)],
+      result: codec('OperationReceipt', operationReceiptSchema),
+    },
+    'dshBot.groups/historyPage': {
+      ...base, parameters: [param('group', groupKeySchema), param('query', historyQuerySchema)],
+      result: codec('HistoryPage', historyResultSchema),
     },
     'dshBot.groups/view': {
       ...base,

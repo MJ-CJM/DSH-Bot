@@ -61,3 +61,16 @@ fieldset.root { border: 0; padding: 0; margin: 0; }
 .root [data-directory-export-pending] { border-top: 1px solid var(--dsw-alias-border-l2); padding-block-start: 8px; }
 .root [data-directory-export-pending] h2 { margin: 0 0 4px; color: var(--dsw-alias-label-secondary); font-weight: 500; font-size: 12px; }
 .root [data-directory-export-pending] button { max-width: 100%; }
+
+.badge, .incomplete {
+  display: inline-block;
+  margin-inline-start: 6px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--dsw-alias-bg-layer-2);
+  color: var(--dsw-alias-state-business-primary);
+  font-size: 12px;
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.incomplete { color: var(--dsw-alias-state-warn-label); }

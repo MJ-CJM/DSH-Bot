@@ -48,7 +48,7 @@ describe('group directory', () => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
     const element = document.createElement('div'), root = createRoot(element);
     try {
-      await act(async () => root.render(<GroupDirectory rows={[summary()]} bots={bots} onSelect={() => {}} onCreate={() => {}} onRefresh={() => {}} t={t} />));
+      await act(async () => root.render(<GroupDirectory rows={[summary()]} bots={bots} onSelect={() => {}} onRefresh={() => {}} t={t} />));
       expect(element.querySelector('[data-group-avatar="members"]')?.getAttribute('data-group-avatar-count')).toBe('2');
       expect(element.querySelectorAll('input[type="checkbox"]')).toHaveLength(0);
       await click(button(element, en.ui['groups.filter']));
@@ -341,9 +341,10 @@ it('on-demand settings preserve disabled members and header counts and avatars i
     await act(async () => root.render(<GroupOverview summary={data} actions={actions} bots={bots} section="rules" t={t} />));
     expect(element.querySelector('header')?.textContent).toContain(t('navigation.memberCount', { count: 2 }));
     expect(element.querySelector('header [data-group-avatar-count]')?.getAttribute('data-group-avatar-count')).toBe('2');
-    const onDemand = [...element.querySelectorAll('label')].find(label => label.textContent === t('teams.onDemand'))?.querySelector('input');
-    if (!onDemand) throw new Error('Missing on-demand setting');
-    await click(onDemand);
+    const behavior = element.querySelector<HTMLSelectElement>('[data-group-settings-mode]');
+    if (!behavior) throw new Error('Missing group behavior');
+    expect(behavior.value).toBe('broadcast');
+    await fill(behavior, 'natural');
     await click(element.querySelector('[data-group-collaboration-save]') as HTMLElement);
     expect(edit).toHaveBeenCalledExactlyOnceWith({ groupId: data.group.id, groupCreatedAt: data.group.createdAt }, expect.objectContaining({
       members: data.members.map(member => member.bot), onDemand: true,

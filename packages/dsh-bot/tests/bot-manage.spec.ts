@@ -101,6 +101,17 @@ describe('bot_manage through published ToolRuntime, approval audit and JSON-back
     }
   }));
 
+  it('does not erase newly added private notes after approving the previous inventory', async () =>
+    withFixture(async ({ ctx, registry, create, execute }) => {
+      await registry.create({ id: 'alpha', name: 'Alpha' });
+      const owner = create();
+      ctx.on('approval/request', async () => {
+        await registry.memoryFor('alpha').save({ content: 'Added during approval' });
+        return 'allowed-once';
+      });
+      failure(await execute(owner.agent, { action: 'delete', id: 'alpha' }), 'bot/conflict');
+      expect(await registry.memoryFor('alpha').count()).toBe(1);
+    }));
   it('fails closed if the pre-approval memory count fails', async () => withFixture(async ({ ctx, registry, create, execute, disk, presets }) => {
     await registry.create({ id: 'alpha', name: 'Alpha' });
     const owner = create();
@@ -109,7 +120,7 @@ describe('bot_manage through published ToolRuntime, approval audit and JSON-back
     const answer = vi.fn(async (): Promise<ApprovalOutcome> => 'allowed-once');
     ctx.on('approval/request', answer);
     const memory = registry.memoryFor('alpha');
-    const counter = vi.spyOn(memory, 'count').mockRejectedValueOnce(new DshBotError('store/unavailable', 'Count unavailable'));
+    const counter = vi.spyOn(memory, 'removalScope').mockRejectedValueOnce(new DshBotError('store/unavailable', 'Count unavailable'));
     const facade = vi.spyOn(registry, 'memoryFor').mockReturnValueOnce(memory);
     try { failure(await execute(owner.agent, { action: 'delete', id: 'alpha' }), 'store/unavailable'); }
     finally { counter.mockRestore(); facade.mockRestore(); }

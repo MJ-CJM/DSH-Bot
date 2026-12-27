@@ -75,6 +75,9 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     await submit(app.container);
     expect(app.remote.methods.create).not.toHaveBeenCalled();
     expect(app.container.querySelector('[role="alert"]')?.textContent).toContain(t['validation.name']);
+    expect(document.activeElement).toBe(field(app.container, t['editor.name']));
+    expect(app.container.querySelector('[data-creation-config]')?.hasAttribute('hidden')).toBe(true);
+    await click(button(app.container, t['editor.advanced']));
     await fill(field(app.container, t['editor.name']), 'New Bot');
     await fill(field(app.container, t['editor.description']), 'New description');
     await fill(field(app.container, t['editor.persona']), 'Be precise.\nAsk when needed.');
@@ -84,6 +87,8 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     await submit(app.container);
     expect(app.remote.methods.create).not.toHaveBeenCalled();
     expect(app.container.querySelector('[role="alert"]')?.textContent).toContain(t['validation.memory']);
+    expect(document.activeElement).toBe(field(app.container, t['editor.injectLimit']));
+    expect(document.activeElement?.closest('details')?.open).toBe(true);
     await fill(field(app.container, t['editor.injectLimit']), '7');
     await click(button(app.container, t['editor.avatar']));
     await click(button(app.container, '🧠'));
@@ -96,7 +101,136 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     expect(app.remote.methods.list.mock.calls.length).toBeGreaterThanOrEqual(2);
     expect(app.container.querySelector('dialog,[role="dialog"]')).toBeNull();
     expect(app.container.textContent).toContain('New Bot');
-    expect(app.remote.methods.openConversation).toHaveBeenCalledWith(requireValue(app.remote.data.records.at(-1)).id);
+    const created = requireValue(app.remote.data.records.at(-1));
+    expect(app.remote.methods.openConversationExact).toHaveBeenCalledExactlyOnceWith({ botId: created.id, botCreatedAt: created.createdAt });
+    expect(app.remote.methods.startOnboarding).not.toHaveBeenCalled();
+    expect(app.remote.methods.retryOnboarding).not.toHaveBeenCalled();
+  });
+
+  it.each(['zh', 'en'] as const)('creates without opening a session or spending model credits (%s)', async language => {
+    const app = await mount([], language);
+    const ui = language === 'zh' ? zh.ui : t;
+    await click(button(app.container, ui['bots.create']));
+    await fill(field(app.container, ui['editor.name']), 'Release Reviewer');
+    await fill(field(app.container, ui['editor.persona']), 'Check the version');
+    await click(button(app.container, ui['chat.createOnly']));
+    expect(app.remote.methods.createForChat).toHaveBeenCalledOnce();
+    expect(app.remote.data.records[0]).toMatchObject({ name: 'Release Reviewer', persona: { prefix: 'Check the version' } });
+    expect(app.remote.methods.openConversation).not.toHaveBeenCalled();
+    expect(app.remote.methods.openConversationExact).not.toHaveBeenCalled();
+    expect(app.remote.methods.startOnboarding).not.toHaveBeenCalled();
+    expect(app.remote.methods.retryOnboarding).not.toHaveBeenCalled();
+    expect(app.container.querySelector('dialog')).toBeNull();
+  });
+
+  it('links compact settings to the exact control and reveals invalid model fields', async () => {
+    const app = await mount();
+    await click(button(app.container, t['bots.create']));
+    await fill(field(app.container, t['editor.name']), 'Reviewer');
+    await click(button(app.container, t['editor.privateFolder']));
+    expect(document.activeElement).toBe(field(app.container, t['editor.defaultCwd']));
+    await click(button(app.container, t['editor.memoryOn']));
+    expect(document.activeElement).toBe(field(app.container, t['editor.memory']));
+    await click(button(app.container, t['profile.inheritModel']));
+    expect(document.activeElement).toBe(field(app.container, t['manage.modelOverride']));
+    await click(field(app.container, t['manage.modelOverride']));
+    await click(button(app.container, t['editor.advanced']));
+    await submit(app.container);
+    expect(app.remote.methods.createForChat).not.toHaveBeenCalled();
+    expect(document.activeElement?.getAttribute('aria-invalid')).toBe('true');
+    expect(document.activeElement?.closest('[hidden]')).toBeNull();
+    expect(app.container.textContent).toContain(t['validation.model']);
+  });
+
+  it.each(['actions.cancel', 'actions.close'] as const)('protects a new Bot draft on %s and discards only on confirmation', async action => {
+    const app = await mount();
+    await click(button(app.container, t['bots.create']));
+    const dialog = requireValue(app.container.querySelector('[data-create-bot]')?.closest('dialog'));
+    await fill(field(dialog, t['editor.name']), 'Release Reviewer');
+    await click(button(dialog, t[action]));
+    await click(button(app.container, t['navigation.keepEditing']));
+    expect(field(dialog, t['editor.name']).value).toBe('Release Reviewer');
+    await click(button(dialog, t[action]));
+    await click(button(app.container, t['navigation.discardLeave']));
+    expect(app.container.querySelector('[data-create-bot]')).toBeNull();
+    expect(app.remote.methods.createForChat).not.toHaveBeenCalled();
+    await click(button(app.container, t['bots.create']));
+    await click(button(requireValue(app.container.querySelector('[data-create-bot]')), t['actions.cancel']));
+    expect(app.container.querySelector('dialog')).toBeNull();
+  });
+
+  it.each(['zh', 'en'] as const)('opens only the requested setting and takes a hidden folder error back to its field (%s)', async language => {
+    const ui = language === 'zh' ? zh.ui : t;
+    const app = await mount([], language);
+    await click(button(app.container, ui['bots.create']));
+    const form = requireValue(app.container.querySelector('[data-create-bot]'));
+    await fill(field(form, ui['editor.name']), 'Release Reviewer');
+    const shortcut = button(form, ui['editor.privateFolder']);
+    const folder = requireValue(form.querySelector<HTMLDetailsElement>('[data-bot-directory-settings]'));
+    expect(shortcut.getAttribute('aria-controls')).toBe(folder.id);
+    await click(shortcut);
+    expect([...form.querySelectorAll('details[open]')]).toEqual([folder]);
+    expect(folder.querySelector('[data-config-field="model"]')).toBeNull();
+    await fill(field(folder, ui['editor.defaultCwd']), 'relative/folder');
+    await click(button(form, ui['editor.advanced']));
+    await submit(form.parentElement ?? app.container);
+    expect(document.activeElement).toBe(field(folder, ui['editor.defaultCwd']));
+    expect(folder.closest('[hidden]')).toBeNull();
+    expect(folder.open).toBe(true);
+    expect(app.remote.methods.createForChat).not.toHaveBeenCalled();
+  });
+
+  it('keeps inline editing compact, shows the configured model, and preserves untouched defaults', async () => {
+    const original = bot({ id: 'alpha-bot', name: 'Alpha', model: { provider: 'local', model: 'custom-example' }, defaultCwd: '/work/example' });
+    const app = await mount([original]);
+    await openEditor(app);
+    const form = requireValue(app.container.querySelector('[data-edit-bot]'));
+    expect(form.querySelector('details[open]')).toBeNull();
+    expect(form.querySelector('[data-compatibility-settings] summary')?.textContent).toContain('local / custom-example');
+    expect(form.querySelector('[data-bot-directory-settings] summary')?.textContent).toContain(t['editor.projectFolder']);
+    expect(form.querySelector('[data-bot-tools-settings]')?.contains(field(form, t['manage.skillDirs']))).toBe(true);
+    await fill(field(form, t['editor.description']), 'Review releases');
+    await submit(app.container);
+    expect(app.remote.methods.update).toHaveBeenCalledExactlyOnceWith(original.id, {
+      description: 'Review releases', expectedCreatedAt: original.createdAt, expectedUpdatedAt: original.updatedAt,
+    });
+  });
+
+  it('keeps a new Bot draft when cancelling the jump to Town templates', async () => {
+    const app = await mount();
+    await click(button(app.container, t['bots.create']));
+    await fill(field(app.container, t['editor.name']), 'My draft');
+    await click(button(app.container, t['editor.fromTown']));
+    await click(button(app.container, t['navigation.keepEditing']));
+    expect(field(app.container, t['editor.name']).value).toBe('My draft');
+    await click(button(app.container, t['editor.fromTown']));
+    await click(button(app.container, t['navigation.discardLeave']));
+    expect(app.container.querySelector('[data-create-bot]')).toBeNull();
+    expect(app.remote.methods.createForChat).not.toHaveBeenCalled();
+    expect(app.container.textContent).toContain(t['town.title']);
+  });
+
+  it('keeps history in Overview and files, memory and skills in Resources', async () => {
+    const app = await mount([bot()]);
+    await openProfile(app);
+    const detail = requireValue(app.container.querySelector('[data-bot-detail]'));
+    const labels = [...detail.querySelectorAll('[data-detail-navigation] [role="tab"]')].map(row => row.textContent);
+    expect(labels).toEqual([t['detail.overview'], t['detail.resources'], t['detail.settings']]);
+    await click(button(detail, t['detail.history']));
+    expect(detail.querySelector('[data-detail-section="history"]')).not.toBeNull();
+    await click(button(detail, t['capabilities.freshConversation']));
+    expect(detail.querySelector('dialog')?.textContent).toContain(t['capabilities.freshConfirm']);
+    await click(button(requireValue(detail.querySelector('dialog')), t['actions.cancel']));
+    expect(app.openSession).not.toHaveBeenCalled();
+    await click(button(detail, t['detail.resources']));
+    expect(detail.querySelector('[data-detail-section="materials"]')).not.toBeNull();
+    await click(button(detail, t['detail.memory']));
+    expect(detail.querySelector('[data-detail-section="memory"]')).not.toBeNull();
+    await click(button(detail, t['detail.skills']));
+    expect(detail.querySelector('[data-bot-skills="alpha-bot"]')).not.toBeNull();
+    await click(button(detail, t['detail.manageTools']));
+    expect(button(detail, t['detail.capabilities']).getAttribute('aria-pressed')).toBe('true');
+    expect(app.remote.methods.update).not.toHaveBeenCalled();
   });
 
   it('keeps the id immutable and sends null when an avatar is cleared, retaining advanced persona options', async () => {
@@ -154,11 +288,56 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     expect(app.container.querySelector('[data-bot-detail] form')).not.toBeNull();
     expect(app.container.querySelectorAll('[role="alert"]').length).toBeGreaterThan(0);
     expect((field(app.container, t['editor.name']) as HTMLInputElement).value).toBe('Changed locally');
-    expect(app.remote.methods.list).toHaveBeenCalledTimes(1);
+    expect(app.remote.methods.list).toHaveBeenCalledTimes(2);
+    expect(app.container.textContent).toContain(t['editor.versionConflict']);
     await submit(app.container);
     expect(app.remote.methods.update).toHaveBeenCalledTimes(2);
     expect(app.container.querySelector('dialog,[role="dialog"]')).toBeNull();
     expect(app.container.textContent).toContain('Changed locally');
+  });
+
+  it('merges unrelated role and memory edits against the observed instance and revision', async () => {
+    const original = bot();
+    const app = await mount([original]);
+    await openEditor(app);
+    await fill(field(app.container, t['editor.persona']), 'Local role');
+    await fill(field(app.container, t['editor.injectLimit']), '7');
+    app.remote.data.records = [{ ...original, updatedAt: 6, name: 'Other window',
+      persona: { prefix: '', suffix: 'Saved remotely', complete: true }, memory: { enabled: false, injectLimit: 20 } }];
+    await refreshBots(app);
+    await submit(app.container);
+    expect(app.remote.methods.update).toHaveBeenCalledExactlyOnceWith(original.id, {
+      expectedCreatedAt: 1, expectedUpdatedAt: 6,
+      persona: { prefix: 'Local role', suffix: 'Saved remotely', complete: true },
+      memory: { enabled: false, injectLimit: 7 },
+    });
+    expect(app.remote.data.records[0]?.name).toBe('Other window');
+  });
+
+  it.each(['editor.useDraft', 'editor.useSaved'] as const)('reviews concurrent changes without discarding the rest of the draft (%s)', async choice => {
+    const original = bot();
+    const app = await mount([original]);
+    await openEditor(app);
+    await fill(field(app.container, t['editor.name']), 'My name');
+    await fill(field(app.container, t['editor.persona']), 'Keep this role');
+    app.remote.data.records = [{ ...original, updatedAt: 2, name: 'Other name' }];
+    app.remote.methods.update.mockResolvedValueOnce({ ok: false, error: new RemoteError('bot/conflict', 'Changed', {}) });
+    await submit(app.container);
+    expect(app.remote.methods.update).toHaveBeenCalledExactlyOnceWith(original.id, {
+      expectedCreatedAt: 1, expectedUpdatedAt: 1, name: 'My name', persona: { prefix: 'Keep this role' },
+    });
+    const review = requireValue(app.container.querySelector('[data-bot-draft-conflict]'));
+    expect(review.textContent).toContain('My name');
+    expect(review.textContent).toContain('Other name');
+    await submit(app.container);
+    expect(app.remote.methods.update).toHaveBeenCalledOnce();
+    await click(button(review, t[choice]));
+    expect(app.remote.methods.update).toHaveBeenCalledOnce();
+    await submit(app.container);
+    expect(app.remote.methods.update).toHaveBeenLastCalledWith(original.id, {
+      expectedCreatedAt: 1, expectedUpdatedAt: 2, ...(choice === 'editor.useDraft' ? { name: 'My name' } : {}),
+      persona: { prefix: 'Keep this role' },
+    });
   });
 
   it('shows an initial read failure and a manual refresh recovers the list', async () => {
@@ -229,9 +408,10 @@ describe('Bots editor, explicit launch and lifecycle', () => {
       return dialog;
     };
     let dialog = await openDelete();
-    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(true);
+    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(false);
     expect(dialog.textContent).toContain(t['delete.description'].replace('{name}', 'Alpha Bot'));
-    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(true);
+    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(false);
+    await click(field(dialog, t['delete.session']));
     expect(dialog.textContent).toContain(t['delete.sessionWarning']);
     await click(field(dialog, t['delete.session']));
     expect(dialog.textContent).toContain(t['delete.history']);
@@ -239,13 +419,15 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     await click(button(dialog, t['actions.cancel']));
     expect(app.remote.methods.delete).not.toHaveBeenCalled();
     dialog = await openDelete();
-    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(true);
+    expect((field(dialog, t['delete.session']) as HTMLInputElement).checked).toBe(false);
+    await click(field(dialog, t['delete.session']));
+    await click(field(dialog, t['delete.memories']));
     await click(button(dialog, t['actions.delete']));
     expect(app.remote.methods.delete).toHaveBeenCalledOnce();
     const call = app.remote.methods.delete.mock.calls[0];
     expect(call).toHaveLength(2);
     expect(call?.[0]).toBe('alpha-bot');
-    expect(call?.[1]).toEqual({ deleteSession: true, deleteMemories: true, deleteHome: false, expectedCreatedAt: 1, expectedUpdatedAt: 1 });
+    expect(call?.[1]).toEqual({ deleteSession: true, deleteMemories: true, reviewedMemories: 'b'.repeat(64), deleteHome: false, expectedCreatedAt: 1, expectedUpdatedAt: 1 });
     expect(app.remote.methods.list).toHaveBeenCalledTimes(2);
     expect(app.container.querySelectorAll('article')).toHaveLength(0);
     expect(app.container.textContent).toContain(t['delete.success']);
@@ -260,13 +442,14 @@ describe('Bots editor, explicit launch and lifecycle', () => {
       return app.container.querySelector('dialog') as HTMLDialogElement;
     };
     let dialog = await openDelete();
-    await click(field(dialog, t['delete.memories']));
     expect(dialog.textContent).toContain(t['delete.keepMemories']);
+    await click(field(dialog, t['delete.memories']));
+    await click(field(dialog, t['delete.memories']));
     expect(dialog.textContent).not.toContain(t['delete.memoriesWarning']);
     await click(button(dialog, t['actions.cancel']));
     dialog = await openDelete();
-    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(true);
-    await click(field(dialog, t['delete.memories']));
+    expect((field(dialog, t['delete.memories']) as HTMLInputElement).checked).toBe(false);
+    await click(field(dialog, t['delete.session']));
     await click(button(dialog, t['actions.delete']));
     expect(app.remote.methods.delete).toHaveBeenCalledExactlyOnceWith('alpha-bot', { deleteSession: true, deleteMemories: false, deleteHome: false, expectedCreatedAt: 1, expectedUpdatedAt: 1 });
     expect(app.container.textContent).toContain(t['delete.keptSuccess']);

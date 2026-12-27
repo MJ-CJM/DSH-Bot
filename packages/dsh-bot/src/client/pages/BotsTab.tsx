@@ -1,5 +1,6 @@
 import { ExternalDispatchPanel } from '../components/ExternalDispatch.js';
 import { WorkMaterials } from '../work-materials.js';
+import { PendingWork } from '../pending-work.js';
 import { BotMaterialsWorkspace, ChatEngineProfile, WorkspaceDiagnostics } from '../components/BotMaterialsWorkspace.js';
 import { builtinDescription, builtinPersona } from '../builtin-cards.js';
 import { builtinName, alternateBuiltinName } from '../../shared/builtin-team.js';
@@ -35,7 +36,13 @@ import { MemoryTab } from './BotMemoryTab.js';
 import { useProactiveWork } from '../proactive/work-state.js';
 import workspaceStyles from '../proactive/workspace.module.css';
 
-type Section = 'materials' | 'overview' | 'work' | 'memory' | 'settings' | 'history';
+type Section = 'materials' | 'overview' | 'work' | 'memory' | 'settings' | 'history' | 'skills';
+const primaryTabs = ['overview', 'resources', 'settings'] as const;
+type PrimaryTab = (typeof primaryTabs)[number];
+function primaryTab(section: Section): PrimaryTab {
+  if (section === 'materials' || section === 'memory' || section === 'skills') return 'resources';
+  return section === 'settings' ? 'settings' : 'overview';
+}
 type SettingsSection = 'profile' | 'capabilities' | 'connectors' | 'notifications';
 const emptyGroupCatalog = { groups: [], loading: false, loaded: true, pollIntervalMs: 0 };
 const subscribeNoGroups = () => () => {};
@@ -68,27 +75,35 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   const targetKind = destination?.target?.kind;
   const onTargetReached = model.onDetailTargetReached;
   const otherWork = useRef<HTMLElement>(null);
+  const messages = useRef<HTMLElement>(null);
+  const focusedRequest = useRef<number>();
+  const uid = useId(), { t } = page, navigation = useSettingsNavigation(t);
   const [settingsPanel, setSettingsPanel] = useState<SettingsSection>('profile');
   const [panel, setPanel] = useState<Section>(destinationSection ?? 'overview');
   useLayoutEffect(() => {
     if (requestId !== undefined) {
       setPanel(destinationSection ?? 'overview');
       if (requestedSection === 'capabilities') setSettingsPanel('capabilities');
+      if (requestedSection === 'settings') setSettingsPanel('profile');
     }
   }, [requestId, destinationSection, requestedSection]);
   useEffect(() => {
-    if (panel !== 'work' || targetKind !== 'other-work' || requestId === undefined || !otherWork.current) return;
-    otherWork.current.focus({ preventScroll: true });
-    otherWork.current.scrollIntoView?.({ block: 'nearest' });
-    onTargetReached(requestId);
-  }, [panel, targetKind, requestId, onTargetReached]);
+    if (!destinationSection || panel !== destinationSection || requestId === undefined || focusedRequest.current === requestId) return;
+    // A suggestion or ticket manages its own focus, including after its target is consumed.
+    focusedRequest.current = requestId;
+    if (targetKind === 'suggestion' || targetKind === 'work') return;
+    const target = targetKind === 'messages' ? messages.current : targetKind === 'other-work' ? otherWork.current
+      : document.getElementById(`${uid}-${panel}`);
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView?.({ block: 'nearest' });
+    if (targetKind) onTargetReached(requestId);
+  }, [panel, destinationSection, targetKind, requestId, onTargetReached, uid]);
   const [profileMounted, setProfileMounted] = useState(false);
   const [more, setMore] = useState(false);
   const profileActive = panel === 'settings' && settingsPanel === 'profile';
   useEffect(() => {
     if (profileActive) setProfileMounted(true);
   }, [profileActive]);
-  const uid = useId(), { t } = page, navigation = useSettingsNavigation(t);
   const groupsSnapshot = useSyncExternalStore(
     page.groups?.catalog.subscribe ?? subscribeNoGroups,
     page.groups?.catalog.getSnapshot ?? getEmptyGroupCatalog,
@@ -99,16 +114,24 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   useStyleSheet('detail', css, activeDetail);
   if (!activeDetail) return null;
   const bot = selected.bot, bots = [bot];
+  const summary = panel === 'overview' && page.pendingWork?.forOwner({ botId: bot.id, botCreatedAt: bot.createdAt });
   const start = () => navigation.leave(() => {
     void model.navigate(signal => page.onStartExact ? page.onStartExact(bot, signal) : page.onStart(bot.id, signal), 'errors.start');
   });
   const back = () => navigation.leave(model.returnFromDetail);
-  const openFromMaterials = (section: 'memory' | 'settings') => {
+  const openFromMaterials = (section: 'memory' | 'settings' | 'skills') => {
     if (section === 'settings') setSettingsPanel('capabilities');
     setPanel(section);
-    document.getElementById(`${uid}-${section}`)?.focus();
+    document.getElementById(`${uid}-${primaryTab(section)}`)?.focus();
   };
-  const sections = ['overview', ...(page.materialsWorkspace ? ['materials' as const] : []), 'work', 'memory', 'settings', 'history'] as const;
+  const primary = primaryTab(panel);
+  const resources: Section[] = [...(page.materialsWorkspace ? ['materials' as const] : []), 'memory', ...(page.models ? ['skills' as const] : [])];
+  const openSection = (next: Section) => {
+    if (next === panel) return;
+    if (panel === 'work') leaveWork.current(() => setPanel(next));
+    else setPanel(next);
+  };
+  const firstPanel = (value: PrimaryTab): Section => value === 'resources' ? page.materialsWorkspace ? 'materials' : 'memory' : value;
   const settingsSections: SettingsSection[] = ['profile', ...(page.models ? ['capabilities' as const] : []), ...(page.integrations ? ['connectors' as const, 'notifications' as const] : [])];
   return <SettingsDrafts.Provider value={navigation.registry}>
     <SettingsBotContext.Provider value={{ bot, select: () => {} }}>
@@ -156,33 +179,48 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
         </div>
       </header>
       {selected.status?.preset.state !== 'ok' && <p role="status">{t(selected.status?.preset.state === 'broken' ? 'card.statusBroken' : selected.status?.preset.state === 'missing' ? 'card.statusMissing' : 'card.statusUnknown')} {selected.status?.preset.reason}</p>}
-      <div className={detailStyles.tabs}><SegmentedTabs label={t('detail.navigation')} value={panel} onChange={next => {
-        if (next === panel) return;
-        if (panel === 'work') leaveWork.current(() => setPanel(next));
-        else setPanel(next);
-      }}
-        items={sections.map(value => ({ value, label: t(`detail.${value}`), id: `${uid}-${value}`, panelId: `${uid}-${value}-panel` })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Section>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<Section>[]]} /></div>
+      <div className={detailStyles.tabs} data-detail-navigation={primary}>
+        <SegmentedTabs label={t('detail.navigation')} value={primary} onChange={next => openSection(firstPanel(next))}
+          items={primaryTabs.map(value => ({ value, label: t(`detail.${value}`), id: `${uid}-${value}`,
+            panelId: `${uid}-${value === primary ? panel : firstPanel(value)}-panel` })) as [import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<PrimaryTab>, ...import('@deepseek-ai/dsh-client-ui-primitives').SegmentedTab<PrimaryTab>[]]} />
+      </div>
+      {primary !== 'settings' && <div className={detailStyles.settingsNav} data-detail-section={panel}>
+        {(primary === 'resources' ? resources : ['overview', 'work', 'history'] as const).map(key =>
+          <Button key={key} id={key === 'overview' ? `${uid}-summary` : `${uid}-${key}`} variant="ghost"
+            aria-pressed={panel === key} onClick={() => openSection(key)}>
+            {t(key === 'overview' ? 'detail.summary' : `detail.${key}`)}
+          </Button>)}
+      </div>}
       {panel === 'materials' && page.materialsWorkspace && <RetainedPanel active id={`${uid}-materials-panel`} labelledBy={`${uid}-materials`}>
         <BotMaterialsWorkspace key={JSON.stringify([bot.id, bot.createdAt, selected.status?.mainSessionId])} entry={selected}
           actions={page.materialsWorkspace} onSettings={() => { setSettingsPanel('profile'); setPanel('settings'); }} onMemory={() => openFromMaterials('memory')}
-          onSkills={page.models && (() => openFromMaterials('settings'))} t={t} />
+          onSkills={page.models && (() => openFromMaterials('skills'))} t={t} />
+      </RetainedPanel>}
+      {panel === 'skills' && page.models && <RetainedPanel active id={`${uid}-skills-panel`} labelledBy={`${uid}-skills`}>
+        <BotSkills key={`${bot.id}:${bot.createdAt}`} bot={bot} actions={page.models} t={t} />
+        <Button variant="ghost" onClick={() => openFromMaterials('settings')}>{t('detail.manageTools')}</Button>
       </RetainedPanel>}
       <RetainedPanel active={panel === 'overview'} id={`${uid}-overview-panel`} labelledBy={`${uid}-overview`}>
-        {page.models && panel === 'overview' && <BotSkills key={`${bot.id}:${bot.createdAt}`} bot={bot} actions={page.models} t={t} />}
-        {page.followUp && <div className={detailStyles.section}><FollowUpPanel source={page.followUp}
+        {summary && <PendingWork source={summary} mode="overview" useSessionStatus={page.useSessionStatus}
+          onShowAll={() => { setPanel('work'); document.getElementById(`${uid}-work`)?.focus(); }} t={t} />}
+        {!page.pendingWork && page.followUp && <div className={detailStyles.section}><FollowUpPanel source={page.followUp}
           subject={{ kind: 'bot', bot: { botId: bot.id, botCreatedAt: bot.createdAt } }} mode="summary" active={panel === 'overview'}
           onShowAll={() => { setPanel('work'); document.getElementById(`${uid}-work`)?.focus(); }} t={t} /></div>}
         <section data-bot-persona={bot.id} className={detailStyles.section}>
-          <Button variant="ghost" onClick={() => { setPanel('settings'); setSettingsPanel('profile'); model.cancelNavigation(); }}>{t('card.edit')}</Button>
-          <h2>{t('persona.title')}</h2><p className={detailStyles.persona}>{builtinPersona(bot, t('activity.locale')) || t('persona.empty')}</p>
+          <div className={detailStyles.sectionHeading}>
+            <h2>{t('persona.title')}</h2>
+            <Button variant="ghost" onClick={() => { setPanel('settings'); setSettingsPanel('profile'); model.cancelNavigation(); }}>{t('card.edit')}</Button>
+          </div>
+          <p className={detailStyles.persona}>{builtinPersona(bot, t('activity.locale')) || t('persona.empty')}</p>
           {page.onEditPersona && <Button variant="ghost" disabled={busy || model.navigating || !model.ready} onClick={() => navigation.leave(() => { void model.navigate(async () => { await page.onEditPersona?.(bot); }, 'errors.start'); })}>{t('persona.edit')}</Button>}
-          <dl className={detailStyles.facts}><dt>{t('manage.model')}</dt><dd>{bot.model ? `${bot.model.provider} / ${bot.model.model}` : t('capabilities.modelDefault')}</dd>
-            <dt>{t('memory.title')}</dt><dd>{t(bot.memory.enabled ? 'detail.memoryEnabled' : 'memory.disabled')}</dd></dl>
+          <dl className={detailStyles.facts}><dt>{t('manage.model')}</dt><dd>{bot.model ? `${bot.model.provider} / ${bot.model.model}` : t('profile.inheritModel')}</dd>
+            <dt><button type="button" className={detailStyles.memoryLink} onClick={() => openFromMaterials('memory')}>{t('detail.memory')}</button></dt>
+            <dd>{t(bot.memory.enabled ? 'editor.enabled' : 'editor.disabled')}</dd></dl>
            {bot.builtinRole === 'sidekick' && !bot.model && <Button variant="ghost" onClick={() => {
             setPanel('settings'); setSettingsPanel('profile');
           }}>{t('teamUsage.chooseModel')}</Button>}
           <details onToggle={e => setDiagnostics(e.currentTarget.open)}><summary>{t('botPanel.moreInfo')}</summary>{diagnostics && panel === 'overview' && page.materialsWorkspace?.files &&
-            <WorkspaceDiagnostics entry={selected} actions={page.materialsWorkspace} onSkills={() => openFromMaterials('settings')} t={t} />}</details>
+            <WorkspaceDiagnostics entry={selected} actions={page.materialsWorkspace} onSkills={page.models && (() => openFromMaterials('skills'))} t={t} />}</details>
           <details><summary>{t('detail.identity')}</summary><code>{bot.id}</code></details>
         </section>
         {page.groups && (() => {
@@ -233,7 +271,10 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
             {page.background && <BackgroundTasksPanel bot={bot} actions={page.background} t={t} />}
             {page.routines && <RoutinePanel actions={page.routines} bots={bots} botId={bot.id} onOpenSession={page.onOpenSession} t={t} />}
           </section>
-          {panel === 'work' && page.messages && <MessageOverviewPanel botId={bot.id} actions={page.messages} onOpen={page.onOpenSession} t={t} />}
+          {panel === 'work' && <section ref={messages} tabIndex={-1} data-bot-messages="" aria-label={t('botPanel.messages')}>
+            {page.messages ? <MessageOverviewPanel botId={bot.id} actions={page.messages} onOpen={page.onOpenSession} t={t} />
+              : <p role="status">{t('messages.disabled')}</p>}
+          </section>}
           {panel === 'work' && page.materialsWorkspace && selected.status?.mainSessionId &&
             <WorkMaterials scope={{ bot: { botId: bot.id, botCreatedAt: bot.createdAt } }} sessionId={selected.status.mainSessionId}
               actions={page.materialsWorkspace.work} bots={[bot]} t={t} />}
@@ -248,26 +289,32 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
         <div className={detailStyles.settingsNav}>{settingsSections.map(key => <Button key={key} variant="ghost" aria-pressed={settingsPanel === key} onClick={() => setSettingsPanel(key)}>{t(`detail.${key}`)}</Button>)}</div>
         <RetainedPanel active={settingsPanel === 'profile'}>
           {(profileActive || profileMounted) && (
-            <div className={detailStyles.section} data-bot-profile-editor="">
-              <h2>{t('detail.profile')}</h2>
+            <section className={detailStyles.section} data-bot-profile-editor="" aria-label={t('detail.profile')}>
               <p className={detailStyles.notice}>{t('bots.newSessionsNotice')}</p>
-              {profileActive && selected.status?.mainSessionId && page.materialsWorkspace?.dispatch &&
-                <ChatEngineProfile bot={bot} sessionId={selected.status.mainSessionId} actions={page.materialsWorkspace.dispatch} t={t} />}
-              {profileActive && page.materialsWorkspace?.dispatch && <ExternalDispatchPanel key={JSON.stringify([bot.id, bot.createdAt])} settings bot={bot} actions={page.materialsWorkspace.dispatch} t={t} />}
               <BotEditor key={`${bot.id}:${bot.createdAt}`} embedded bot={bot} avatarWarning={selected.status?.warnings?.includes('avatar/invalid')} models={page.models} busy={busy}
                 onEnsureHome={page.onEnsureHome} onEnsureBotsWorkspace={page.onEnsureBotsWorkspace} onPickDirectory={page.onPickDirectory}
                 onCancel={() => {}}
                 onSave={async input => { setSaving(true); try { await page.onUpdate(bot.id, input); if (live.current) { model.setToast({ text: t('bots.saveSuccess'), error: false }); } } finally { if (live.current) setSaving(false); } }} t={t} />
-            </div>
+              {profileActive && selected.status?.mainSessionId && page.materialsWorkspace?.dispatch &&
+                <ChatEngineProfile bot={bot} sessionId={selected.status.mainSessionId} actions={page.materialsWorkspace.dispatch} t={t} />}
+              {profileActive && page.materialsWorkspace?.dispatch && <ExternalDispatchPanel key={JSON.stringify([bot.id, bot.createdAt])} settings bot={bot} actions={page.materialsWorkspace.dispatch} t={t} />}
+            </section>
           )}
         </RetainedPanel>
-        {page.models && <RetainedPanel active={settingsPanel === 'capabilities'}><CapabilitiesPanel expanded bot={bot} actions={page.models} t={t} /></RetainedPanel>}
+        {page.models && <RetainedPanel active={settingsPanel === 'capabilities'}>
+          <Button variant="ghost" onClick={() => openFromMaterials('skills')}>{t('detail.skills')}</Button>
+          <CapabilitiesPanel expanded placement="tools" bot={bot} actions={page.models} t={t} />
+        </RetainedPanel>}
         {page.integrations && <>
           <RetainedPanel active={settingsPanel === 'connectors'}><ConnectorsPanel actions={page.integrations} active={panel === 'settings' && settingsPanel === 'connectors'} bots={bots} onOpenSession={page.onOpenSession} t={t} /></RetainedPanel>
           <RetainedPanel active={settingsPanel === 'notifications'}><NotificationsPanel actions={page.integrations} bots={bots} onOpenSession={page.onOpenSession} t={t} /></RetainedPanel>
         </>}
       </RetainedPanel>
-      <RetainedPanel active={panel === 'history'} id={`${uid}-history-panel`} labelledBy={`${uid}-history`}><BotSessionHistory page={page} model={model} /></RetainedPanel>
+      <RetainedPanel active={panel === 'history'} id={`${uid}-history-panel`} labelledBy={`${uid}-history`}>
+        <BotSessionHistory page={page} model={model} />
+        {panel === 'history' && page.models && selected.status && <CapabilitiesPanel placement="history" bot={bot}
+          mainSessionId={selected.status.boundMainSessionId ?? selected.status.mainSessionId} actions={page.models} t={t} />}
+      </RetainedPanel>
       {navigation.confirmation}
     </article>
     </SettingsBotContext.Provider>
@@ -298,7 +345,7 @@ function BotWorkSection({ page, model, bot, active, onSettings, children }: {
         ? <ProactiveSetup setup={proactive.setup} refresh={refresh} t={t} /> : null} t={t} /></div>}
     {active && proactive && <SuggestionPanel actions={proactive} bot={bot} snapshot={snapshot} refresh={refresh} followUpControls={!!followUp}
       continuationPolicy={continuationPolicy}
-      target={destination?.target?.kind === 'other-work' ? undefined : destination?.target} onTargetReached={() => {
+      target={destination?.target?.kind === 'work' || destination?.target?.kind === 'suggestion' ? destination.target : undefined} onTargetReached={() => {
         if (destination) model.onDetailTargetReached(destination.requestId);
       }} onOpen={page.onOpenSession} t={t} />}
     {children}

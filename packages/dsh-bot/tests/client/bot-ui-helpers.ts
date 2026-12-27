@@ -5,7 +5,7 @@ import zh from '../../locale/zh.json';
 import { button, click, type mountClient } from './helpers.js';
 import type { BotsPageInjected } from '../../src/client/pages/BotsPage.js';
 type App = Awaited<ReturnType<typeof mountClient>>;
-export async function openProfile(app: App, language: 'en' | 'zh' = 'en', id = 'alpha-bot') {
+export async function openProfile(app: App, _language: 'en' | 'zh' = 'en', id = 'alpha-bot') {
   const detailBtn = app.container.querySelector<HTMLButtonElement>(`[data-bot-id="${id}"][data-directory-detail]`);
   if (detailBtn) {
     await click(detailBtn);
@@ -13,8 +13,7 @@ export async function openProfile(app: App, language: 'en' | 'zh' = 'en', id = '
   }
   const row = app.container.querySelector(`[data-bot-id="${id}"]`)?.closest('li');
   if (!row) throw new Error(`Missing recent Bot ${id}`);
-  await click(requireValue(row.querySelector<HTMLButtonElement>('[aria-haspopup="menu"]')));
-  await click(button(requireValue(row.querySelector('[role="menu"]')), (language === 'zh' ? zh.ui : en.ui)['chat.profile']));
+  await click(requireValue(row.querySelector<HTMLButtonElement>('[data-directory-detail]')));
 }
 export async function openHistory(app: App, language: 'en' | 'zh' = 'en') {
   await openProfile(app, language);

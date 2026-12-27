@@ -4,6 +4,7 @@ import { Context } from '@deepseek-ai/cordis';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import { GroupComposerTools } from '../../src/client/components/GroupComposerTools.js';
 import { GroupModelControl } from '../../src/client/components/GroupModelControl.js';
 import type { ModelActions } from '../../src/client/model-catalog-state.js';
 import type { GroupActions } from '../../src/client/groups-state.js';
@@ -288,7 +289,27 @@ describe('group model control', () => {
     expect(button(f.element, f.t('groups.modelRetry')).disabled).toBe(true);
     await click(button(f.element, f.t('groups.modelRetry'))); expect(f.setModel).toHaveBeenCalledOnce();
   });
-  it('keeps native toolbar order and submits the preserved draft to the group only after a model change', async () => {
+  it('names only the active managed group folder and retains the full path on disclosure', async () => {
+    const f = await mount();
+    const t = ((key: keyof typeof en.ui) => en.ui[key]) as PropsLocale<'dsh-bot'>['t'];
+    const groupId = `group:${'ab'.repeat(32)}`;
+    for (const [cwd, expected] of [
+      ['/home/dsh-bot/groups/group-abababababab', en.ui['groups.composer.managed']],
+      ['C:\\DSH-Bot\\groups\\alpha-team-abababababab', en.ui['groups.composer.managed']],
+      ['/project/groups/group-abababababab', 'group-abababababab'],
+      ['/home/dsh-bot/groups/group-123456789abc', 'group-123456789abc'],
+      ['/home/dsh-bot/groups/group-abababababab/project', 'project'],
+    ] as const) {
+      await act(async () => f.root.render(<GroupComposerTools cwd={cwd} groupId={groupId} openRequest={0} t={t}>
+        <span />
+      </GroupComposerTools>));
+      const toggle = f.element.querySelector('[data-group-tools-toggle]');
+      expect(toggle?.textContent).toContain(expected);
+      expect(toggle?.getAttribute('title')).toContain(cwd);
+    }
+  });
+
+  it('discloses folder and model together while keeping permissions, return focus and draft state intact', async () => {
     const f = await mount(), ctx = new Context(), data = view(); data.group.mode = 'natural';
     const send = vi.fn(async () => ({ ok: true, value: { id: 'turn:sent' } }));
     let settle!: (value: Awaited<ReturnType<GroupMethods['setModel']>>) => void;
@@ -298,16 +319,33 @@ describe('group model control', () => {
     const t = ((key: keyof typeof en.ui) => ({ ...en.ui, ...labels.en })[key]) as PropsLocale<'dsh-bot'>['t'];
     try {
       await act(async () => f.root.render(<GroupConversation workspace summary={summary()} actions={actions} models={f.models}
-        permissionState={readOnlyPermission(data.group.rootSessionId)} directoryControl={<button type="button" aria-label={en.ui['chat.currentDirectory']} />}
+        permissionState={readOnlyPermission(data.group.rootSessionId)} directoryControl={(model, request) =>
+          <GroupComposerTools cwd="/example/workspace" openRequest={request} t={t}>
+            <button type="button" aria-label={en.ui['chat.currentDirectory']} />{model}
+          </GroupComposerTools>}
         bots={bots} expandedTurns={{}} onExpandTurn={() => {}} onOpenSession={async () => {}} t={t} />));
       await vi.waitFor(() => expect(f.element.querySelector('textarea')).toBeTruthy());
       expect(f.element.querySelector('textarea')?.rows).toBe(1);
       const footer = f.trigger().closest('form')?.lastElementChild;
       expect(Array.from(footer?.querySelectorAll('button') ?? [], item => item.getAttribute('aria-label'))).toEqual([
-        en.ui['groups.addOrCommand'], en.ui['groups.replyPicker.current'], expect.stringMatching(`^${en.ui['groups.permission']}:`), en.ui['chat.currentDirectory'],
+        en.ui['groups.addOrCommand'], en.ui['groups.replyPicker.current'], expect.stringMatching(`^${en.ui['groups.permission']}:`),
+        `${en.ui['groups.composer.tools']} · /example/workspace`, en.ui['chat.currentDirectory'],
         f.trigger().getAttribute('aria-label'), en.ui['groups.send'],
       ]);
       expect(footer?.querySelector('button[type="submit"]')?.getAttribute('aria-label')).toBe(en.ui['groups.send']);
+      const toggle = footer?.querySelector<HTMLButtonElement>('[data-group-tools-toggle]');
+      if (!toggle) throw Error('Missing folder and model toggle');
+      const tools = footer?.querySelector<HTMLElement>('[data-group-tools]');
+      expect(toggle.textContent).toContain('workspace');
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(tools?.hidden).toBe(true);
+      expect(f.trigger().closest('[hidden]')).toBe(tools);
+      await click(toggle);
+      expect(tools?.hidden).toBe(false);
+      await act(async () => { f.trigger().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
+      expect(tools?.hidden).toBe(true);
+      expect(document.activeElement).toBe(toggle);
+      await click(toggle);
       let finishRefresh!: () => void;
       vi.spyOn(actions.catalog, 'refresh').mockImplementationOnce(() => new Promise<void>(resolve => { finishRefresh = resolve; }));
       await fill(field(f.element, en.ui['groups.message']), 'A preserved draft');

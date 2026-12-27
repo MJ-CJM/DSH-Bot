@@ -119,6 +119,16 @@ export class GroupsRemote extends TypertRemoteService {
   @Remote async adjustTask(group: GroupKey,edit:TaskChange) {
     this.owner(); return this.groups.adjustTask(group,edit);
   }
+  @Remote async previewSend(group: GroupKey, input: unknown) {
+    this.owner();
+    return this.groups.previewSend(group, input);
+  }
+  @Remote async operationReceipt(group: GroupKey, input: unknown) {
+    return this.groups.operationReceipt(group, input, this.ctx.invocation?.peer.principal.kind === 'owner');
+  }
+  @Remote async historyPage(group: GroupKey, query: unknown) {
+    return this.groups.historyPage(group, query, this.ctx.invocation?.peer.principal.kind === 'owner');
+  }
   @Remote async view(group: GroupKey, page: unknown) {
     return this.groups.view(group, page, this.ctx.invocation?.peer.principal.kind==='owner');
   }

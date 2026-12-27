@@ -4,7 +4,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 're
 import { createPortal } from 'react-dom';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { GROUP_TIMELINE_LIMIT, type GroupView, type GroupMessage } from '../../shared/groups.js';
-import { checkedGroupView, unwrapGroup, type GroupActions } from '../groups-state.js';
+import { readGroupPage } from '../group-history.js';
+import { useTaskDirectory } from '../use-task-directory.js';
+import type { GroupActions } from '../groups-state.js';
 import { groupMessagePreview } from '../group-reply-preview.js';
 import styles from '../styles/task-history.module.css';
 import css from '../styles/task-history.module.css?inline';
@@ -60,13 +62,17 @@ export function GroupTaskHistory(props: Props) {
     setSurface(root?.dataset.conversationSession === session ? root : undefined);
   }, [session]);
   return <><span hidden ref={marker} />{surface && createPortal(
-    <HistoryPanel key={session} {...props} surface={surface} />, surface)}</>;
+    <HistoryPanel key={JSON.stringify([session, props.view.group.createdAt, props.view.group.membershipRevision])} {...props} surface={surface} />, surface)}</>;
 }
 
-function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HTMLElement }) {
+function HistoryPanel({ view: recent, actions, surface, t, name }: Props & { surface: HTMLElement }) {
   const [open, setOpen] = useState(false), [native, setNative] = useState(false);
   const [active, setActive] = useState(''), [query, setQuery] = useState('');
+  const [selected,setSelected]=useState(''),[includeChat,setIncludeChat]=useState(false);
+  const directory = useTaskDirectory(recent, actions, open, !!query.trim() && !selected);
+  const { view, numbers } = directory;
   const [past, setPast] = useState<Preview[]>([]);
+  const [readBefore, setReadBefore] = useState<number>();
   const [historyError, setHistoryError] = useState(false);
   const [jumpError, setJumpError] = useState(false), [compact, setCompact] = useState(false);
   const panel = useRef<HTMLDivElement>(null), toggle = useRef<HTMLButtonElement>(null);
@@ -77,21 +83,26 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
   const { id: groupId, createdAt: groupCreatedAt } = view.group;
   const key = useMemo(() => ({ groupId, groupCreatedAt }), [groupId, groupCreatedAt]);
   const group = `${groupId}:${groupCreatedAt}`;
-  const [selected,setSelected]=useState(''),[includeChat,setIncludeChat]=useState(false);
-  const inputs = useMemo(() => [...past, ...taskPreviews(view.messages)], [view.messages, past]);
+  const inputs = useMemo(() => [...(numbers ? [] : past), ...taskPreviews(view.messages)], [view.messages, past, numbers]);
   const all = useMemo(() => taskStarts(view, inputs), [view, inputs]);
   const {taskIndex}=view;
   const byTurn=new Map(taskIndex?.rows.map(r=>[r.turnId,r]));
   const starts=new Map(all.map(x=>[x.turnId,x]));
-  const prompts = useMemo(() => promptMarks(all, inputs), [all, inputs]);
+  // Paging the directory must not re-number the visible conversation rail.
+  const prompts = useMemo(() => {
+    if (!numbers) return promptMarks(all, inputs);
+    const visible = taskPreviews(recent.messages);
+    return promptMarks(taskStarts(recent, visible), visible);
+  }, [all, inputs, recent, numbers]);
   const reading = prompts.find(prompt => prompt.id === active);
   const activeRoot = reading && (byTurn.get(reading.turnId)?.root ?? reading.turnId);
   // Near the end several jumps can clamp to the same physical scroll offset.
   const jumpAtEnd = useRef<{ id: string; top: number; last: string } | undefined>(undefined);
-  const tasks = taskIndex ? all.flatMap(x=>{
+  const tasks = !numbers && (directory.loading || directory.failed) ? [] : all.flatMap(x=>{
     const row=byTurn.get(x.turnId);
-    return !row ? [x] : row.root===x.turnId && (includeChat||row.kind!=='chat') ? [{...x,number:row.number}] : [];
-  }) : all;
+    return !row ? [{ ...x, number: numbers?.get(x.turnId) ?? x.number }] :
+      row.root===x.turnId && (includeChat||row.kind!=='chat') ? [{...x,number:row.number}] : [];
+  }).reverse();
   const current=selected && byTurn.get(selected)?.root===selected && starts.has(selected) ? selected : '';
   const groups=new Map<string,typeof view.turns>(), deliveries=new Map<string,typeof view.deliveries>();
   for (const turn of view.turns) {
@@ -107,23 +118,30 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
     const bucket=plans.get(r.root)??[];bucket.push(...r.plan);plans.set(r.root,bucket);
   }
   const cursor = view.messages[0]?.seq;
-  const missing = all.some(task => task.text === undefined);
+  // Pre-sequence turns have no inputSeq. Discover their published starts
+  // from earlier pages too, even when the visible page contains only replies.
+  const missing = directory.legacy && view.hasEarlier && cursor !== readBefore;
+  const throughSeq = view.latest?.seq;
   const locale = t('activity.locale');
   const stamp = useMemo(() => new Intl.DateTimeFormat(locale, {
     month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }), [locale]);
 
-  // The regular view pages messages, but supplies all task identities. Read earlier
-  // pages only when the directory is opened. Never retain the published bot text.
+  // Fetch titles only for an open directory. Do not retain published bot text.
   useEffect(() => {
-    if (!open || !missing || cursor === undefined || historyError) return;
+    if (!open || directory.loading || directory.failed || !missing || cursor === undefined || historyError) return;
+    const controller = new AbortController();
     let cancelled = false;
     void (async () => {
       let beforeSeq = cursor;
       const earlier: Preview[] = [];
       while (!cancelled) {
-        const page = checkedGroupView(key, unwrapGroup(await actions.remote().view(key, { beforeSeq, limit: GROUP_TIMELINE_LIMIT })));
+        const page = await readGroupPage(actions.remote(), key, {
+          scope: 'messages', beforeSeq, throughSeq, limit: GROUP_TIMELINE_LIMIT,
+        }, controller.signal);
         if (cancelled) return;
+        if (page.group.rootSessionId !== view.group.rootSessionId || page.group.membershipRevision !== view.group.membershipRevision)
+          throw new Error('Group membership changed');
         earlier.push(...taskPreviews(page.messages));
         if (!page.hasEarlier) break;
         const next = page.messages[0]?.seq;
@@ -132,11 +150,12 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
       }
       if (!cancelled) {
         setPast(earlier);
-        setHistoryError(!earlier.length);
+        setReadBefore(cursor);
+        setHistoryError(false);
       }
     })().catch(() => { if (!cancelled) setHistoryError(true); });
-    return () => { cancelled = true; };
-  }, [actions, cursor, key, open, missing, historyError]);
+    return () => { cancelled = true; controller.abort(); };
+  }, [actions, cursor, key, open, missing, historyError, directory.loading, directory.failed, throughSeq, view.group.rootSessionId, view.group.membershipRevision]);
 
   useLayoutEffect(() => {
     const scroll = surface.querySelector<HTMLElement>('[data-conversation-scroll]');
@@ -274,7 +293,7 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
       if (!controller.signal.aborted) { setJumpError(true); setOpen(true); }
     }
   };
-  if (!all.length) return null;
+  if (!open && !all.length && !recent.hasEarlier) return null;
   const filter = query.trim().toLocaleLowerCase();
   const hits=new Set(all.filter(task=>task.text?.toLocaleLowerCase().includes(filter)).map(task=>byTurn.get(task.turnId)?.root ?? task.turnId));
   const shown = tasks.filter(task => !filter || hits.has(task.turnId) || (`#${task.number}`).includes(filter));
@@ -296,8 +315,9 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
     </nav>}
     {open && <section id={panelId} role="dialog" aria-label={title} className={styles.taskPanel} data-detail={current ? 'true':undefined}>
       {current ? <TaskRecord key={current} root={current} view={view} actions={actions} t={t} name={name}
+        earlier={directory.earlier ? { loading: directory.loading, failed: directory.failed, load: directory.failed ? directory.retry : directory.more } : undefined}
         title={id=>{const item=starts.get(id);return item?label(item):t('groups.tasks.missing');}}
-        close={close} back={()=>setSelected('')} jump={id=>{const start=starts.get(id);if(start)void jump(start);}}/> : <>
+        close={close} back={() => { setSelected(''); directory.retry(); }} jump={id=>{const start=starts.get(id);if(start)void jump(start);}}/> : <>
       <header><strong>{title}</strong><span>{tasks.length}</span>
         <button type="button" onClick={close} aria-label={t('groups.close')}>×</button>
       </header>
@@ -309,7 +329,9 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
         {includeChat?t('groups.tasks.hideChat'):t('groups.tasks.showChat')}</button>
         <small>{t('groups.tasks.pending')} · {taskIndex.rows.filter(r=>r.kind==='pending').length}</small></div>}
       {jumpError && <p role="status">{t('groups.tasks.unavailable')}</p>}
-      {historyError && <button type="button" onClick={() => setHistoryError(false)}>{t('groups.tasks.retry')}</button>}
+      {directory.loading && <p role="status">{t('groups.loading')}</p>}
+      {directory.failed && <button type="button" onClick={directory.retry}>{t('groups.tasks.retry')}</button>}
+      {directory.legacy && historyError && <button type="button" onClick={() => setHistoryError(false)}>{t('groups.tasks.retry')}</button>}
       <div className={styles.taskList} ref={list}>
         {shown.map(task => <button type="button" key={task.id} data-task-start={task.number}
           aria-current={activeRoot === task.turnId || undefined} onClick={() => byTurn.has(task.turnId)?setSelected(task.turnId):void jump(task)}>
@@ -321,7 +343,9 @@ function HistoryPanel({ view, actions, surface, t, name }: Props & { surface: HT
               : byTurn.get(task.turnId)?.kind==='chat'?t('groups.tasks.chat'):t('groups.tasks.pending')} · {groups.get(task.turnId)?.length} {t('groups.tasks.rounds')}</>}
           </time>
         </button>)}
-        {!shown.length && <p role="status">{t(missing && !historyError ? 'groups.loading' : 'groups.tasks.empty')}</p>}
+        {directory.earlier && !directory.loading && !directory.failed &&
+          <button type="button" data-group-earlier-tasks="" onClick={directory.more}>{t('groups.tasks.earlier')}</button>}
+        {!shown.length && !directory.earlier && !directory.loading && !directory.failed && <p role="status">{t(missing && !historyError ? 'groups.loading' : 'groups.tasks.empty')}</p>}
       </div>
       <footer>
         <button type="button" onClick={() => { setNative(!native); close(); }}>

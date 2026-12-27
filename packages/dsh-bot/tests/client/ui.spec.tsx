@@ -167,7 +167,7 @@ describe('Bots main page through the public Cordis and Slot registration contrac
 
   it('counts all memories before Bot deletion and blocks when the count fails', async () => {
     const app = await mount([bot()], 'en', (remote) => {
-      remote.methods.memory.count.mockResolvedValueOnce({ ok: false, error: new RemoteError('store/unavailable', 'offline', {}) });
+      remote.methods.memory.removalScope.mockResolvedValueOnce({ ok: false, error: new RemoteError('store/unavailable', 'offline', {}) });
     });
     await click(button(app.container, `${t['card.more']} Alpha Bot`));
     await click(button(app.container, t['actions.delete']));
@@ -176,7 +176,7 @@ describe('Bots main page through the public Cordis and Slot registration contrac
     expect(dialog.textContent).toContain(t['delete.countError']);
     expect(button(dialog, t['actions.delete']).disabled).toBe(true);
     expect(app.remote.methods.memory.list).not.toHaveBeenCalled();
-    app.remote.methods.memory.count.mockResolvedValueOnce({ ok: true, value: 205 });
+    app.remote.methods.memory.removalScope.mockResolvedValueOnce({ ok: true, value: { count: 205 } });
     await click(button(dialog, t['actions.retry']));
     expect(dialog.textContent).toContain(t['delete.memoryCount'].replace('{count}', '205'));
     expect(button(dialog, t['actions.delete']).disabled).toBe(false);
