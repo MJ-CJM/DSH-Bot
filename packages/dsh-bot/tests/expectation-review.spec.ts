@@ -159,6 +159,23 @@ it.each(['tap','spec'])('records direct runtime failures and binds only exact ca
   }
 });
 
+it('accepts known Node spec formats while rejecting other error labels and runner frames', async () => {
+  const {suite,diagnostic,verify} = await fixture(runtimeTests,2,'spec',badEntry);
+  const plain = diagnostic.text
+    .replaceAll('TypeError [Error]:','TypeError:')
+    .replaceAll('Test.runInAsyncScope (node:internal/test_runner/test:', 'Test.runInAsyncScope (node:async_hooks:');
+  const tagged = plain.replaceAll('TypeError:', 'TypeError [Error]:')
+    .replaceAll('Test.runInAsyncScope (node:async_hooks:', 'Test.runInAsyncScope (node:internal/test_runner/test:');
+  for (const text of [plain,tagged]) {
+    expect(await verify({...diagnostic,text})).toEqual({inputs:'["","\\u0020a\\u0020"]',expectedDigest:digest(['','a'])});
+  }
+  for (const text of [
+    tagged.replace('[Error]:','[ERR_ASSERTION]:'),
+    tagged.replace('node:internal/test_runner/test:', 'node:internal/test_runner/helper:'),
+    plain.replace('TypeError:', 'Error:'),
+  ]) expect(runtimeFailures(text,2,suite)).toBe(false);
+});
+
 it.each(['tap','spec'])('requires literal owner examples before reviewing crashes on separate branches in %s', async reporter => {
   const build = badEntry.replace('return transform(value);', 'if (value) return transform(value);\n  return transform();');
   const {suite,diagnostic,verify} = await fixture(runtimeTests,2,reporter,build);

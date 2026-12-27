@@ -109,7 +109,8 @@ function runtimeCases(output: string, count: number, suite: AcceptanceSuite) {
       if (cause && cause !== current) throw new Error('Multiple runtime errors');
       cause = current;
       // Reject partial stacks, intervening helpers and user-supplied causes.
-      if (!/^Test\.runInAsyncScope \(node:async_hooks:\d+:\d+\)$/u.test(readFrame()) ||
+      // Node may implement this frame in async_hooks or the test runner itself.
+      if (!/^Test\.runInAsyncScope \(node:(?:async_hooks|internal\/test_runner\/test):\d+:\d+\)$/u.test(readFrame()) ||
           !/^Test\.run \(node:internal\/test_runner\/test:\d+:\d+\)$/u.test(readFrame()))
         throw new Error('Missing runner');
       while (lines[i]?.startsWith(prefix)) {
@@ -161,7 +162,8 @@ function runtimeCases(output: string, count: number, suite: AcceptanceSuite) {
         requireLine('');
         const location = /^test at (.+)$/u.exec(take())?.[1];
         requireLine(name);
-        const kind = /^ {2}(TypeError|ReferenceError) \[Error\]: .+$/u.exec(take())?.[1];
+        // Node 24.18 spec omits the [Error] suffix emitted by newer reporters.
+        const kind = /^ {2}(TypeError|ReferenceError)(?: \[Error\])?: .+$/u.exec(take())?.[1];
         if (!location || !kind) return;
         stack(location,kind);
       }
