@@ -1340,6 +1340,8 @@ describe('group-local model selection and admission snapshots', () => {
   }));
   it('keeps admitted and queued work on its snapshot while later work uses the changed override', () => withIntegrations(async f => {
     const s = await fixture(f);
+    let ready!: () => void;
+    const started = new Promise<void>(resolve => { ready = resolve; });
     let release!: () => void;
     const gate = new Promise<void>(resolve => { release = resolve; });
     try {
@@ -1347,15 +1349,24 @@ describe('group-local model selection and admission snapshots', () => {
       const g = await s.createGroup('snapshot', 'mention'), key = groupKey(g);
       const selection = { provider: 'alternate', model: 'second', reasoningEffort: 'high' };
       await s.groups.setModel(key, { expectedModelRevision: 0, modelSelection: selection });
-      s.setOnStart(async (_input, index) => { if (index === 1) await gate; return answer('model fixture'); });
+      // Hold the first member across the model change without spending the turn deadline on storage I/O.
+      vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] });
+      s.setOnStart(async (_input, index) => {
+        if (index === 1) { ready(); await gate; }
+        return answer('model fixture');
+      });
       const first = await s.groups.send(key, { operationId: 'active-model', text: 'first', round: true, expectedMembershipRevision: 1 });
-      await vi.waitFor(() => expect(s.calls).toHaveLength(1));
+      await started;
+      await vi.advanceTimersByTimeAsync(1); // Give the queued turn a distinct admission time.
       const queued = await s.groups.send(key, { operationId: 'queued-model', text: 'queued', round: true, expectedMembershipRevision: 1 });
       expect(first.modelSelection).toEqual(selection); expect(queued.modelSelection).toEqual(selection);
       const latest = (await s.groups.view(key)).group;
       await s.groups.setModel(key, { expectedModelRevision: latest.modelRevision ?? 0, modelSelection: { provider: 'synthetic', model: 'loopback' } });
+      expect(s.calls).toHaveLength(1);
       expect(s.calls[0]?.signal.aborted).toBe(false);
-      release(); await s.settle(g);
+      release();
+      const settled = await s.settle(g);
+      expect(settled.deliveries.map(row => row.state)).toEqual(Array(4).fill('completed'));
       expect(s.calls).toHaveLength(4);
       expect(s.calls.every(call => JSON.stringify(call.route) === JSON.stringify(selection))).toBe(true);
       const next = await s.groups.send(key, { operationId: 'new-model', text: 'new', round: true, expectedMembershipRevision: 1 });
@@ -1363,7 +1374,11 @@ describe('group-local model selection and admission snapshots', () => {
       expect(next.modelSelection).toEqual({ provider: 'synthetic', model: 'loopback' });
       expect(s.calls.at(-1)?.route).toEqual({ provider: 'synthetic', model: 'loopback', reasoningEffort: undefined });
       expect(Object.hasOwn(s.calls.at(-1)?.route ?? {}, 'reasoningEffort')).toBe(true);
-    } finally { release?.(); await s.close(); }
+    } finally {
+      release();
+      vi.useRealTimers();
+      await s.close();
+    }
   }));
 });
 
