@@ -18,6 +18,8 @@
 
 在「管理群聊」的「成员」页签可编辑成员和分工，打开「活动」可定位某条需求的执行记录。清理记忆后，已经保存的角色和工作指令仍生效。
 
+[版本说明与回退](docs/releases/v0.9.1.md) · [GitHub 安装包](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 版本列表](https://www.npmjs.com/package/dsh-botgroup?activeTab=versions)
+
 ## 0.9.0 · 从建群到交付
 
 在 **Bots** 顶部直接新建 Bot 或群聊。在普通群顶部点 **协作方式** 设置长期规则，在输入框下点 **本条发给** 临时选人。需要跟进开发和验收时，选 **负责人统筹 → 持续监督交付**，把[一条业务需求](#建群和设置默认回复)发给负责人。
@@ -326,7 +328,7 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
 | 下载的安装包 | 同一 Release 的校验文件 | macOS 校验命令 |
 | --- | --- | --- |
-| 版本名，例如 `dsh-botgroup-0.9.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| 版本名，例如 `dsh-botgroup-0.9.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | 固定名 `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### 升级与迁移

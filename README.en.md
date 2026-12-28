@@ -18,6 +18,8 @@ For supported single-file Node projects, the tester writes independent tests fro
 
 Open the members tab in group management to edit the roster and roles. Activity links each request to its run. Saved roles and working instructions remain in effect after memory cleanup.
 
+[Release notes and rollback](docs/releases/v0.9.1.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm versions](https://www.npmjs.com/package/dsh-botgroup?activeTab=versions)
+
 ## 0.9.0 · From group setup to delivery
 
 Use **New Bot** or **Create group** at the top of **Bots**. In an ordinary group, **Collaboration** sets the standing rule. **Send to** picks recipients for one message. For development and independent checks, select **Leader coordinates → Supervise delivery** and send the leader [one development request](#create-a-group-and-set-default-replies).
@@ -311,7 +313,7 @@ The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup).
 
 | Download | Checksum from the same release | macOS verification |
 | --- | --- | --- |
-| Versioned, e.g. `dsh-botgroup-0.9.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| Versioned, e.g. `dsh-botgroup-0.9.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | Fixed name `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### Upgrade and migration
