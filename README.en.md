@@ -20,7 +20,7 @@ Start with a parking fee question, then use the same rules to build a small Node
 
 ![Bots in the DSH sidebar with New Bot and Create group at the top of My Bots](docs/screenshots/v091/en-directory.png)
 
-> These screenshots show DSH-Bot `0.9.1` in DSH `0.4.0-rc.1`. The example replies and usage figures come from a scripted model in an isolated profile. See [Validation and limits](#validation-and-limits) for live model results. Your provider may charge for messages.
+> The GIFs and screenshots show DSH-Bot `0.9.1` running in DSH `0.4.0-rc.1`. The bar above each recording describes the current step. A scripted model provides the example replies and usage figures. See [Validation and limits](#validation-and-limits) for live model results. Your provider may charge for messages.
 
 ### Create a Bot and start a chat
 
@@ -30,7 +30,12 @@ Start with a parking fee question, then use the same rules to build a small Node
 
 2. Keep the DSH default model and select **Create and chat**. The conversation opens with no messages sent.
 
-<img src="docs/screenshots/v091/en-create.png" width="540" alt="Developer with a role description and the Create only and Create and chat buttons">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/en-create.png">
+  <img src="docs/screenshots/v091/en-create-bot.gif" alt="Create Developer, enter the role, open a direct chat and check the four parking fees">
+</picture>
+
+[Open the GIF · Create a Bot and chat (12 seconds)](docs/screenshots/v091/en-create-bot.gif)
 
 Send Developer this question.
 
@@ -39,7 +44,9 @@ Send Developer this question.
 Expect **0, 300, 300 and 600 cents**. At 45 minutes, subtracting the free period leaves exactly one 30-minute block.
 
 <details>
-<summary>See the direct conversation</summary>
+<summary>See stills of the Bot form and first conversation</summary>
+
+<img src="docs/screenshots/v091/en-create.png" width="540" alt="Developer with a role description and the Create only and Create and chat buttons">
 
 ![Developer explains why the second charge starts at minute 46](docs/screenshots/v091/en-direct.png)
 
@@ -54,12 +61,19 @@ Expect **0, 300, 300 and 600 cents**. At 45 minutes, subtracting the free period
 2. Select **Create group** and name it `Parking fees`. Check **Chief**, **Developer** and **Tester**. The member list may show Chief as **总管 Bot**. If Chief is missing, choose **Add missing teammates** under **My Bots**.
 3. For everyday questions, keep **Pick one automatically**. For this example, set **Collaboration** to **Leader coordinates**, select **Chief** as leader and check **Supervise delivery**. Keep the dedicated group workspace and choose **Create group**.
 
-![The Parking fees group with three members, Chief selected as leader and Supervise delivery checked](docs/screenshots/v091/en-supervised-form.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/en-supervised-form.png">
+  <img src="docs/screenshots/v091/en-create-group.gif" alt="Select three members, enable supervised delivery with Chief, ask Tester once and see the recipient return to Chief">
+</picture>
+
+[Open the GIF · Create a group, choose a leader and ask Tester once (19 seconds)](docs/screenshots/v091/en-create-group.gif)
 
 <details>
-<summary>How do I switch modes in an existing group?</summary>
+<summary>See stills of the group form and settings for an existing group</summary>
 
-Select **Collaboration** in the group header, change the leader or supervision setting, then choose **Save collaboration settings**. For a single question, use **Send to** instead.
+![The Parking fees group with three members, Chief selected as leader and Supervise delivery checked](docs/screenshots/v091/en-supervised-form.png)
+
+In an existing group, select **Collaboration** in the header, change the leader or supervision setting, then choose **Save collaboration settings**. For a single question, use **Send to** instead.
 
 <img src="docs/screenshots/v091/en-supervised.png" width="584" alt="Existing group settings showing the leader, supervision option and save button">
 
@@ -389,7 +403,12 @@ These screenshots come from an isolated DSH profile with a scripted model. The n
 
 Open **Bots → Town** to search 126 offline cards across 10 districts, including 116 individual Bots and 10 teams. Thanks to 麦当 mdldm for permission to adapt cards from [Grok Bot Town](https://www.mdldm.club/grok-bots).
 
-![Town with district filters, search and featured Bots and teams](docs/screenshots/v091/en-town.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/en-town.png">
+  <img src="docs/screenshots/v091/en-town-team.gif" alt="Find T05, reuse three existing Bots, open the group and fill in the starter as a draft">
+</picture>
+
+[Open the GIF · Assemble a team from a Town template (13 seconds)](docs/screenshots/v091/en-town-team.gif)
 
 - **Add a Bot.** Search for `L02`, choose **Preview role** on **Fridge Recipe Planner**, fill in dietary preferences and select **Install Only** or **Install & Open Chat**.
 - **Assemble a group.** Search for `T05` and select **Preview team** on **Daily Budget Trio**. Review matches for Chief, Sidekick and Tally, fill missing roles, check the workspace and direct posting permissions, then choose **Assemble & Open Group**. Reused Bots keep their settings. The starter prompt stays unsent. Templates do not enable schedules or external connections.
@@ -401,7 +420,9 @@ Send this to **Fridge Recipe Planner**. Check that the recipes respect your save
 > I have eggs, tomatoes, tofu and scallions. What three dishes can I make in 30 minutes for three people? Put the steps in cooking order and list anything I need to buy separately.
 
 <details>
-<summary>Preview the role, team setup and My Town</summary>
+<summary>See stills of Town, role setup, team assembly and My Town</summary>
+
+![Town with district filters, search and featured Bots and teams](docs/screenshots/v091/en-town.png)
 
 ![L02 Fridge Recipe Planner with food preferences and kitchen tools](docs/screenshots/v091/en-install-bot.png)
 

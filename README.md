@@ -20,7 +20,7 @@
 
 ![DSH 侧栏中的 Bots 入口和「我的 Bots」顶部的新建 Bot、新建群聊按钮](docs/screenshots/v091/zh-directory.png)
 
-> 截图来自 DSH `0.4.0-rc.1` 加载的 DSH-Bot `0.9.1`。对话和用量用隔离环境中的脚本模型演示。[真实模型验收范围](#验证与边界)另列。使用自己的模型发送消息可能产生费用。
+> 动图和截图录自 DSH `0.4.0-rc.1` 中的 DSH-Bot `0.9.1`，动图上方是操作提示。示例回复和用量来自隔离环境的脚本模型。[真实模型验收范围](#验证与边界)另列。使用自己的模型发送消息可能产生费用。
 
 ### 创建 Bot 并私聊
 
@@ -30,7 +30,12 @@
 
 2. 沿用 DSH 默认模型，点 **创建并对话**。打开对话后还需要自己发出第一条消息。
 
-<img src="docs/screenshots/v091/zh-create.png" width="540" alt="新建开发 Bot，填写角色说明，底部可选仅创建或创建并对话">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/zh-create.png">
+  <img src="docs/screenshots/v091/zh-create-bot.gif" alt="新建开发 Bot，填写名称和角色说明，点创建并对话，发出停车计费问题并查看回答">
+</picture>
+
+[单独查看动图 · 创建 Bot 并私聊（约 12 秒）](docs/screenshots/v091/zh-create-bot.gif)
 
 把下面的问题发给开发 Bot。
 
@@ -39,7 +44,9 @@
 依次应收 **0、300、300、600 分**。45 分钟减去免费时段，刚好只算一个计费时段。
 
 <details>
-<summary>查看私聊示例</summary>
+<summary>查看静态图 · 新建 Bot 和首次私聊</summary>
+
+<img src="docs/screenshots/v091/zh-create.png" width="540" alt="新建开发 Bot，填写角色说明，底部可选仅创建或创建并对话">
 
 ![开发 Bot 解释为什么第 46 分钟才开始收第二笔费用](docs/screenshots/v091/zh-direct.png)
 
@@ -54,12 +61,19 @@
 2. 点 **新建群聊**，群名称填 `停车计费小组`，勾选 **总管 Bot、开发 Bot、测试 Bot**。缺少总管时，在 **我的 Bots** 顶部点 **添加缺少的队友**。
 3. 日常问答可保留 **自动选一人**。要继续下面的示例，请在 **协作方式** 选 **负责人统筹**，指定 **总管 Bot**，勾选 **持续监督交付**。保留独立群工作区，点 **创建群聊**。
 
-![停车计费小组已勾选三名成员，负责人为总管 Bot，持续监督交付已开启](docs/screenshots/v091/zh-supervised-form.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/zh-supervised-form.png">
+  <img src="docs/screenshots/v091/zh-create-group.gif" alt="勾选三位成员，指定总管并开启持续监督交付，临时点名测试 Bot，发送后收件人恢复为总管">
+</picture>
+
+[单独查看动图 · 新建群聊、设置负责人和临时点名（约 19 秒）](docs/screenshots/v091/zh-create-group.gif)
 
 <details>
-<summary>已有群聊怎么切换协作方式？</summary>
+<summary>查看静态图 · 新建群聊和已有群聊的协作设置</summary>
 
-点群顶部的 **协作方式**，修改负责人和监督选项，再点 **保存协作设置**。想让某个人只回答一次，用下方的「本条发给」即可。
+![停车计费小组已勾选三名成员，负责人为总管 Bot，持续监督交付已开启](docs/screenshots/v091/zh-supervised-form.png)
+
+已有群聊可以点群顶部的 **协作方式**，修改负责人和监督选项，再点 **保存协作设置**。想让某个人只回答一次，用下方的「本条发给」即可。
 
 <img src="docs/screenshots/v091/zh-supervised.png" width="584" alt="已有群聊的设置面板，显示协作方式、负责人和保存按钮">
 
@@ -387,7 +401,12 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
 **Bots → 小镇** 提供 10 个街区、126 张离线模板卡，包括 116 个个人 Bot 和 10 个团队。可按名称、编号或用途搜索。感谢麦当（mdldm）授权使用 [Grok Bot 小镇](https://www.mdldm.club/grok-bots) 的角色卡。
 
-![Bot & Group 小镇首页，可按街区浏览或搜索个人 Bot 和团队模板](docs/screenshots/v091/zh-town.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/zh-town.png">
+  <img src="docs/screenshots/v091/zh-town-team.gif" alt="搜索 T05，复用三位默认队友，创建并打开群聊，填入开场示例并保留为草稿">
+</picture>
+
+[单独查看动图 · 从小镇模板组队（约 13 秒）](docs/screenshots/v091/zh-town-team.gif)
 
 - **添一个 Bot**。搜索 `L02`，在 **冰箱菜谱 Bot** 点「预览角色」，填好人数、口味和忌口后选「仅创建 Bot」或「创建并打开对话」。
 - **组一个群**。搜索 `T05`，在 **日常省钱三人组** 点「预览团队」。预览里可以复用已有的 Chief、Sidekick 和 Tally，也可以补齐缺少的成员。核对新建与复用人数、工作区和直接发言权限后点「创建并打开群聊」。复用的 Bot 保留原设置。开场示例不会自动发送，模板也不会自动启用定时任务或外部连接。
@@ -399,7 +418,9 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 > 冰箱里有鸡蛋、番茄、豆腐和小葱。今晚三个人吃，30 分钟内可以做哪三道菜？按动手顺序列出做法，需要补买的食材单独列出。
 
 <details>
-<summary>查看入驻、组队和「我的小镇」的操作截图</summary>
+<summary>查看静态图 · 小镇、入驻、组队和「我的小镇」</summary>
+
+![Bot & Group 小镇首页，可按街区浏览或搜索个人 Bot 和团队模板](docs/screenshots/v091/zh-town.png)
 
 ![L02 入驻窗口，可填写饮食偏好、预览角色设定并创建 Bot](docs/screenshots/v091/zh-install-bot.png)
 
