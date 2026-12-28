@@ -2,6 +2,8 @@
 
 公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。0.9.1 的升级基线为 npm 0.9.0 原包。升级顺序、权限边界与兼容性见 [0.9.1 版本说明](releases/v0.9.1.md)，可复现步骤见[测试指南](testing.md)。
 
+0.9.1 的[来源清单](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/release.json)记录了合并提交、源码树和构建检查。发布时已从 GitHub 固定版本和 latest 各回下载 6 个附件，逐字节核对通过。核对 npm 时请查看版本清单中的 `dist.integrity` 并与来源清单的 `integrity` 比较。回查旧版时请使用固定版本地址，latest 会随新版本变化。
+
 ## 本地检查与唯一候选
 
 用已有的 Node 环境从仓库根运行以下检查。

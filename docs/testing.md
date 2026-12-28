@@ -9,6 +9,8 @@ scripts/pnpm check
 
 `check` builds the current source, runs the default Vitest suite, checks TypeScript, and lints the package. `scripts/pnpm test` alone expects that build to exist. No historical tarballs, existing DSH profile, desktop installation, model credentials, or Git history are needed. Test-owned temporary files and synthetic receipts are created under `.dsh-dev/`; existing local data is preserved.
 
+For the separate API probes, run `scripts/pnpm check:spikes` after the commands above. If you only need the probes, run `scripts/pnpm install --frozen-lockfile`, `scripts/pnpm build`, then `scripts/pnpm check:spikes`. Install the full workspace so each probe has its own dependencies. The P34 probe imports the built Host registry from `packages/dsh-bot/lib/host/registry.js`.
+
 The default suite includes real Node subprocesses, local loopback fixtures, property sequences, and DOM doubles. A passing default check does not prove complete DSH CLI Host activation, desktop/browser interaction, or real-model behavior. Existing `it.fails` cases retain their explicit expected-failure semantics.
 
 Linux and macOS CI run the full default suite and the POSIX tooling fixtures. Windows Server 2025 CI builds the plugin with native Node and runs the client, Host main-session and dependency-notice tests. It checks access to the coordinator's SQLite directory and launches the packaged worker through DSH on Node 24.18.0 and 26.1.0 to read a Bot's follow-up state. All three jobs typecheck, lint, check manifest paths and module stamping, and verify the packed plugin before uploading it. Windows desktop installation and UI are separate runtime checks.
