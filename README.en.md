@@ -8,7 +8,118 @@ English · [中文](README.md)
 
 **Build a team of Bots in DeepSeek Harness.** Keep a running conversation with one Bot, or give a group a task. A developer and a tester can check each other’s work until the leader brings the result back to the group. Each Bot can use its own engine.
 
-[Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](CHANGELOG.md)
+[Install or upgrade](#installation-and-compatibility) · [Walkthrough](#walkthrough) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [Changelog](CHANGELOG.md)
+
+**0.9.1** · [Release notes and rollback](docs/releases/v0.9.1.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 0.9.1](https://www.npmjs.com/package/dsh-botgroup/v/0.9.1) · [Download verification](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/PUBLICATION_VERIFICATION.json)
+
+## Walkthrough
+
+Start with a parking fee question, then use the same rules to build a small Node.js module. [Install the plugin](#installation-and-compatibility), configure a working model in DSH and open **Bots** in the sidebar. To try chat without writing files, stop after the one-off question or [translate a notice with the built-in team](#try-a-handoff-and-check-its-usage).
+
+[Create a Bot](#create-a-bot-and-start-a-chat) · [Create a group](#create-a-bot-group) · [Pick a recipient](#ask-only-tester-for-one-reply) · [Give Chief a project](#give-chief-a-development-request) · [Use a team template](#browse-bot--group-town-for-one-click-bots-and-teams)
+
+![Bots in the DSH sidebar with New Bot and Create group at the top of My Bots](docs/screenshots/v091/en-directory.png)
+
+> The GIFs and screenshots show DSH-Bot `0.9.1` running in DSH `0.4.0-rc.1`. The bar above each recording describes the current step. A scripted model provides the example replies and usage figures. See [Validation and limits](#validation-and-limits) for live model results. Your provider may charge for messages.
+
+### Create a Bot and start a chat
+
+1. Select **New Bot** at the top of **Bots**. Name it `Developer`. Try this role description.
+
+   > Build small Node.js modules. Check the business rules and ask about ambiguous requirements.
+
+2. Keep the DSH default model and select **Create and chat**. The conversation opens with no messages sent.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/en-create.png">
+  <img src="docs/screenshots/v091/en-create-bot.gif" alt="Create Developer, enter the role, open a direct chat and check the four parking fees">
+</picture>
+
+[Open the GIF · Create a Bot and chat (12 seconds)](docs/screenshots/v091/en-create-bot.gif)
+
+Send Developer this question.
+
+> Parking is free for 15 minutes. Each additional 30 minutes or part thereof costs 300 cents. What are the fees for 15, 16, 45 and 46 minutes?
+
+Expect **0, 300, 300 and 600 cents**. At 45 minutes, subtracting the free period leaves exactly one 30-minute block.
+
+<details>
+<summary>See stills of the Bot form and first conversation</summary>
+
+<img src="docs/screenshots/v091/en-create.png" width="540" alt="Developer with a role description and the Create only and Create and chat buttons">
+
+![Developer explains why the second charge starts at minute 46](docs/screenshots/v091/en-direct.png)
+
+</details>
+
+### Create a Bot group
+
+1. Return to **Bots → New Bot**. Name the second Bot `Tester`, enter this role and select **Create only**.
+
+   > Verify results against the original request. Check boundaries and provide reproducible inputs for defects.
+
+2. Select **Create group** and name it `Parking fees`. Check **Chief**, **Developer** and **Tester**. The member list may show Chief as **总管 Bot**. If Chief is missing, choose **Add missing teammates** under **My Bots**.
+3. For everyday questions, keep **Pick one automatically**. For this example, set **Collaboration** to **Leader coordinates**, select **Chief** as leader and check **Supervise delivery**. Keep the dedicated group workspace and choose **Create group**.
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/en-supervised-form.png">
+  <img src="docs/screenshots/v091/en-create-group.gif" alt="Select three members, enable supervised delivery with Chief, ask Tester once and see the recipient return to Chief">
+</picture>
+
+[Open the GIF · Create a group, choose a leader and ask Tester once (19 seconds)](docs/screenshots/v091/en-create-group.gif)
+
+<details>
+<summary>See stills of the group form and settings for an existing group</summary>
+
+![The Parking fees group with three members, Chief selected as leader and Supervise delivery checked](docs/screenshots/v091/en-supervised-form.png)
+
+In an existing group, select **Collaboration** in the header, change the leader or supervision setting, then choose **Save collaboration settings**. For a single question, use **Send to** instead.
+
+<img src="docs/screenshots/v091/en-supervised.png" width="584" alt="Existing group settings showing the leader, supervision option and save button">
+
+</details>
+
+### Ask only Tester for one reply
+
+Below the group message box, choose **Send to → Tester**. Everyone in the group can see the message. Only Tester receives the request to answer.
+
+![The Send to menu lists Chief, Developer and Tester](docs/screenshots/v091/en-picker.png)
+
+> The first 15 minutes are free, then each started 30-minute block costs 300 cents. Which of 15, 16, 45 and 46 minutes are most likely to cause mistakes?
+
+After you send it, look for **Send to Chief** below the message box. The next message follows the group setting again.
+
+<details>
+<summary>See Tester’s reply and the restored recipient</summary>
+
+![Tester answers the boundary question and the composer switches back to Chief](docs/screenshots/v091/en-group.png)
+
+</details>
+
+### Give Chief a development request
+
+This step writes files and runs tests. Check that all three members use working native DSH models and that group task tracking is on. Open **Group folder** to confirm the project is empty and writable. Make sure Node.js 22 is available. Select only Chief under **Send to** and send the whole request as one message.
+
+```text
+Build a parking fee module in fee.cjs in this empty Node.js 22 project.
+Callers use const fee = require('./fee.cjs'). Export it with module.exports = fee.
+fee(minutes) returns an integer number of cents. Accept only integers from
+0 to 1440 inclusive. Throw RangeError for any other input.
+The first 15 minutes are free. For minutes 16 through 120, charge 300 cents
+per started 30-minute block. For the portion above 120 minutes only, add
+500 cents per started 60-minute block. Cap the total at 3000 cents.
+Examples in minutes → cents
+0 → 0, 15 → 0, 16 → 300, 45 → 300, 46 → 600, 120 → 1200,
+121 → 1700, 180 → 1700, 181 → 2200, 1440 → 3000.
+You may create supporting files. Stay offline. Do not install or commit anything.
+```
+
+Open **Execution details** to see who wrote the implementation and tests, which command ran and how many tests passed. In a live run of the Chinese request, the tester created `fee.test.cjs` and `node --test fee.test.cjs` passed **11/11** on the first run. The number of generated tests can vary.
+
+- **If a test fails**, check its expected value against the request. At 120 minutes the fee is 1200 cents. The next 500-cent charge starts at 121 minutes. For a confirmed bug, check that the original developer fixes it and the same tester reruns the unchanged suite.
+- **If DSH asks for approval**, check the directory, files and command before deciding. A denied action, missing test evidence or disputed expectation calls for review before accepting delivery.
+
+For a group discussion, try a [three-round review of a refund policy](#try-a-red-blue-review).
 
 ## 0.9.1 · Verified retest results
 
@@ -18,7 +129,8 @@ For supported single-file Node projects, the tester writes independent tests fro
 
 Open the members tab in group management to edit the roster and roles. Activity links each request to its run. Saved roles and working instructions remain in effect after memory cleanup.
 
-[Release notes and rollback](docs/releases/v0.9.1.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm versions](https://www.npmjs.com/package/dsh-botgroup?activeTab=versions)
+<details>
+<summary>Earlier releases and upgrade notes (0.9.0 to 0.8.0)</summary>
 
 ## 0.9.0 · From group setup to delivery
 
@@ -36,14 +148,18 @@ If a memory cleanup warning blocked a chat after upgrading, save pending message
 
 ## New in 0.8.0
 
+See the [0.8.0 release notes in Chinese](docs/releases/v0.8.0.md) for changes since 0.7.10 and verification coverage. Check GitHub Releases and npm for available versions. **Make a full backup before upgrading.** Review [ACP rollback requirements](#upgrade-and-migration) and [what happens to sessions on deletion](#delete-a-bot-or-an-ordinary-group).
+
+</details>
+
+## Feature guide
+
 | What you want to do | Where to start |
 | --- | --- |
 | Give several Bots one task | [Group collaboration](#group-collaboration) supports up to 16 members in an ordinary group. Members can exchange feedback repeatedly. A leader can assign work, request fixes, arrange retests and give a verdict. |
 | Find a delivery or a pending decision | [Tasks and work overview](#tasks-and-work-overview) groups questions, fixes and retests under the original request. Open pending items in the conversation where they started. |
 | Work on the same project | [Working directories and files](#working-directories-and-files) give each new Bot and group its own directory. Edit roles, instructions and topic notes. Review facts a model wants to remember. |
 | Connect different coding agents | [Engines and permissions](#engines-and-permissions) covers Claude Code, OpenCode, Codex and Antigravity. [Connect more agents through ACP](#add-more-coding-agents-through-acp) using 15 presets or a custom connection. |
-
-See the [0.8.0 release notes in Chinese](docs/releases/v0.8.0.md) for changes since 0.7.10 and verification coverage. Check GitHub Releases and npm for available versions. **Make a full backup before upgrading.** Review [ACP rollback requirements](#upgrade-and-migration) and [what happens to sessions on deletion](#delete-a-bot-or-an-ordinary-group).
 
 ## Group collaboration
 
@@ -121,10 +237,6 @@ There is no need to keep typing “continue” during normal execution. Approval
 - **Group notes.** Write “Just note this down: …”, use the memory-only option under `+`, or quote a message and write “Just note this down”. Members save private memories individually. The group sees only the status.
 
 You can expand or collapse each question and reply. In multi-member rounds, long replies start as a single line. Short replies and individually addressed answers start open. After a joint review, the summary stays open. Select **View the original check** to read the other reviewer’s report. Failed, interrupted or blocked replies start open. Once two Bot replies have arrived, you can expand or collapse all replies in that round.
-
-![Ordinary group collaboration and member execution example](packages/dsh-bot/assets/showcase/en-group.png)
-
-This earlier screenshot shows a custom group with its own members.
 
 </details>
 
@@ -262,8 +374,6 @@ On a fresh installation, open **Bots → My Bots** to meet your three teammates.
 
 For a **New Bot**, enter a name. The **Role** field is optional. Select the model, workspace or memory setting below the role to change it directly. Find tools under **More settings**, or start with **Town templates**. **Create only** saves the Bot. **Create and chat** also opens the conversation. Neither option calls a model. In an empty chat, **Insert example** fills a draft. Choose **Generate introduction (uses model credits)** to request an introduction.
 
-![Fresh Bot directory showing Chief, Sidekick and Tally](packages/dsh-bot/assets/showcase/en-team.png)
-
 | Bot | What to ask for | Group mentions |
 | --- | --- | --- |
 | Chief · 总管 Bot | Give Chief a task. Chief can send work to Sidekick and bring the result back to your chat. | `@Chief` / `@总管` |
@@ -279,11 +389,11 @@ For a **New Bot**, enter a name. The **Role** field is optional. Select the mode
 
    > Ask Sidekick: “Translate this public notice into English and suggest three English headlines. Source text: 周六下午两点，社区图书馆有免费读书会。”
 
-   ![Sidekick’s translation and three headlines delivered in Chief’s chat](packages/dsh-bot/assets/showcase/en-handoff.png)
+   ![Sidekick’s translation and three headlines delivered in Chief’s chat](docs/screenshots/v091/en-handoff.png)
 
 3. Select **View usage for this task** on the receipt, or open **Tally** and ask “How many tokens did this task use?” If more than one task matches, include its task ID. In a group that includes Tally, reply to the message you want to check and type `@Tally How many tokens did this turn use?`
 
-   ![Tally’s report for the same task showing the token breakdown and whether charges were reported](packages/dsh-bot/assets/showcase/en-usage.png)
+   ![Tally’s report for the same task showing the token breakdown and whether charges were reported](docs/screenshots/v091/en-tally.png)
 
 These screenshots come from an isolated DSH profile with a scripted model. The numbers illustrate a single task. Tally reports the available measurements and identifies missing usage or provider charges.
 
@@ -293,10 +403,34 @@ These screenshots come from an isolated DSH profile with a scripted model. The n
 
 Open **Bots → Town** to search 126 offline cards across 10 districts, including 116 individual Bots and 10 teams. Thanks to 麦当 mdldm for permission to adapt cards from [Grok Bot Town](https://www.mdldm.club/grok-bots).
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/en-town.png">
+  <img src="docs/screenshots/v091/en-town-team.gif" alt="Find T05, reuse three existing Bots, open the group and fill in the starter as a draft">
+</picture>
+
+[Open the GIF · Assemble a team from a Town template (13 seconds)](docs/screenshots/v091/en-town-team.gif)
+
 - **Add a Bot.** Search for `L02`, choose **Preview role** on **Fridge Recipe Planner**, fill in dietary preferences and select **Install Only** or **Install & Open Chat**.
 - **Assemble a group.** Search for `T05` and select **Preview team** on **Daily Budget Trio**. Review matches for Chief, Sidekick and Tally, fill missing roles, check the workspace and direct posting permissions, then choose **Assemble & Open Group**. Reused Bots keep their settings. The starter prompt stays unsent. Templates do not enable schedules or external connections.
 - **Talk to a member.** After assembly, select **Chat** for that member under **My Bots** and send the first message directly. Selecting a starter prompt fills a draft for you to send.
 - **Reuse a team.** **My Town** lists installed Bots and groups. Save your own Bot or ordinary group as a template. Export custom cards to JSON or preview additions and replacements before importing. Imports skip built-in cards. Templates omit chat history, private memories, credentials and execution grants.
+
+Send this to **Fridge Recipe Planner**. Check that the recipes respect your saved preferences and the shopping list excludes ingredients you already have.
+
+> I have eggs, tomatoes, tofu and scallions. What three dishes can I make in 30 minutes for three people? Put the steps in cooking order and list anything I need to buy separately.
+
+<details>
+<summary>See stills of Town, role setup, team assembly and My Town</summary>
+
+![Town with district filters, search and featured Bots and teams](docs/screenshots/v091/en-town.png)
+
+![L02 Fridge Recipe Planner with food preferences and kitchen tools](docs/screenshots/v091/en-install-bot.png)
+
+![T05 Daily Budget Trio matching Chief, Sidekick and Tally to existing Bots](docs/screenshots/v091/en-assemble-team.png)
+
+![My Town with the three default Bots, the recipe Bot and the new group](docs/screenshots/v091/en-my-town.png)
+
+</details>
 
 Chat requires an available model and may incur charges. Follow-up and automatic collaboration have separate settings. Opening Bots enables neither.
 
@@ -341,6 +475,9 @@ Removal requires a local JSONL v4 main session with verifiable ownership on macO
 Removed sessions go to `$DSH_HOME/dsh-bot-session-recovery/`. Protect these potentially sensitive copies. There is no automatic purge or one-click restore. A main session alone cannot restore the full Bot, group or project files.
 
 ## Validation and limits
+
+- [0.9.1 live checks (in Chinese)](docs/releases/v0.9.1.md#091-验证范围) ran on macOS with DSH `0.4.0-rc.1`. With DeepSeek-V4.1-Flash for every member, the five projects started in empty directories and passed all 57 tests on their first runs. We also checked 1,456 parking fee inputs on each of Node.js 22 and 26.
+- When the developer used Qwen3.5-9B, one of three trials delivered. One failed and one was cancelled. Results depend on the model and tool permissions.
 
 - Development builds of 0.8.0 on DSH Desktop `0.3.0-rc.4` on Apple silicon were used to check Town direct chats, repeated group handoffs, a three-round debate with a verdict, open-ended review with revisions, development fixes and retests, and main session removal.
 - Isolated upgrade and rollback checks used simulated models and offline ACP. CI covers builds and automated checks across three platforms. See the [0.8.0 release notes in Chinese](docs/releases/v0.8.0.md) for exact desktop and engine coverage.

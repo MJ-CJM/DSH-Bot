@@ -8,7 +8,116 @@
 
 **在 DeepSeek Harness 里组建自己的 Bot 团队。** 可以和一位 Bot 长期对话，也可以把一项需求发到群里，让开发和测试反复核对，由总管在原群交付结果。每位 Bot 都能独立选择执行引擎。
 
-[安装与升级](#安装与兼容性) · [首次使用](#认识总管杂活哥和额度管家) · [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [更新记录](CHANGELOG.md)
+[安装与升级](#安装与兼容性) · [上手示例](#上手示例) · [默认队友](#认识总管杂活哥和额度管家) · [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [更新记录](CHANGELOG.md)
+
+**0.9.1** · [版本说明与回退](docs/releases/v0.9.1.md) · [GitHub 安装包](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 0.9.1](https://www.npmjs.com/package/dsh-botgroup/v/0.9.1) · [下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/PUBLICATION_VERIFICATION.json)
+
+## 上手示例
+
+从一个停车计费问题开始，先私聊，再组队实现计费模块。先[安装插件](#安装与兼容性)，在 DSH 配好可用模型，再打开侧栏 **Bots**。仅体验对话时，可以在临时点名后停下。也可以直接[让内置队友翻译一则通知](#试一单派活再查这单用量)。
+
+[创建 Bot](#创建-bot-并私聊) · [创建群聊](#创建-bot-群聊) · [临时点名](#只让测试-bot-回答一次) · [开发交付](#把开发需求发给总管) · [用模板组队](#逛-bot--group-小镇一键入驻或组队)
+
+![DSH 侧栏中的 Bots 入口和「我的 Bots」顶部的新建 Bot、新建群聊按钮](docs/screenshots/v091/zh-directory.png)
+
+> 动图和截图录自 DSH `0.4.0-rc.1` 中的 DSH-Bot `0.9.1`，动图上方是操作提示。示例回复和用量来自隔离环境的脚本模型。[真实模型验收范围](#验证与边界)另列。使用自己的模型发送消息可能产生费用。
+
+### 创建 Bot 并私聊
+
+1. 在 **Bots** 顶部点 **新建 Bot**，名称填 `开发 Bot`。角色说明可以填下面这句。
+
+   > 用 Node.js 实现小型模块。先核对业务规则，遇到歧义先提问。
+
+2. 沿用 DSH 默认模型，点 **创建并对话**。打开对话后还需要自己发出第一条消息。
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/zh-create.png">
+  <img src="docs/screenshots/v091/zh-create-bot.gif" alt="新建开发 Bot，填写名称和角色说明，点创建并对话，发出停车计费问题并查看回答">
+</picture>
+
+[单独查看动图 · 创建 Bot 并私聊（约 12 秒）](docs/screenshots/v091/zh-create-bot.gif)
+
+把下面的问题发给开发 Bot。
+
+> 停车前 15 分钟免费，此后每 30 分钟收 300 分，不足 30 分钟按 30 分钟算。停 15、16、45、46 分钟各收多少？
+
+依次应收 **0、300、300、600 分**。45 分钟减去免费时段，刚好只算一个计费时段。
+
+<details>
+<summary>查看静态图 · 新建 Bot 和首次私聊</summary>
+
+<img src="docs/screenshots/v091/zh-create.png" width="540" alt="新建开发 Bot，填写角色说明，底部可选仅创建或创建并对话">
+
+![开发 Bot 解释为什么第 46 分钟才开始收第二笔费用](docs/screenshots/v091/zh-direct.png)
+
+</details>
+
+### 创建 Bot 群聊
+
+1. 回到 **Bots → 新建 Bot**，名称填 `测试 Bot`，这次点 **仅创建**。角色说明可以直接填入这句。
+
+   > 根据原始需求独立验证结果。重点检查边界值，发现问题时给出可复现的输入。
+
+2. 点 **新建群聊**，群名称填 `停车计费小组`，勾选 **总管 Bot、开发 Bot、测试 Bot**。缺少总管时，在 **我的 Bots** 顶部点 **添加缺少的队友**。
+3. 日常问答可保留 **自动选一人**。要继续下面的示例，请在 **协作方式** 选 **负责人统筹**，指定 **总管 Bot**，勾选 **持续监督交付**。保留独立群工作区，点 **创建群聊**。
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/zh-supervised-form.png">
+  <img src="docs/screenshots/v091/zh-create-group.gif" alt="勾选三位成员，指定总管并开启持续监督交付，临时点名测试 Bot，发送后收件人恢复为总管">
+</picture>
+
+[单独查看动图 · 新建群聊、设置负责人和临时点名（约 19 秒）](docs/screenshots/v091/zh-create-group.gif)
+
+<details>
+<summary>查看静态图 · 新建群聊和已有群聊的协作设置</summary>
+
+![停车计费小组已勾选三名成员，负责人为总管 Bot，持续监督交付已开启](docs/screenshots/v091/zh-supervised-form.png)
+
+已有群聊可以点群顶部的 **协作方式**，修改负责人和监督选项，再点 **保存协作设置**。想让某个人只回答一次，用下方的「本条发给」即可。
+
+<img src="docs/screenshots/v091/zh-supervised.png" width="584" alt="已有群聊的设置面板，显示协作方式、负责人和保存按钮">
+
+</details>
+
+### 只让测试 Bot 回答一次
+
+在群输入框下点 **本条发给 → 测试 Bot**。群成员都能看到这条消息，只有测试 Bot 接到这次提问。
+
+![本条发给菜单列出总管、开发和测试三位成员](docs/screenshots/v091/zh-picker.png)
+
+> 停车前 15 分钟免费，之后每 30 分钟收 300 分。15、16、45、46 分钟这四个输入，哪些边界最容易写错？
+
+发出后，检查输入框下方是否恢复为 **本条发给 总管 Bot**。下条消息会继续沿用群设置。
+
+<details>
+<summary>查看测试 Bot 的回答和恢复后的收件人</summary>
+
+![测试 Bot 在群内回答边界问题，输入框下方的收件人已恢复为总管 Bot](docs/screenshots/v091/zh-group.png)
+
+</details>
+
+### 把开发需求发给总管
+
+这一步会写文件并运行测试。确认三位成员都使用可用的 DSH 原生模型，群已开启任务记录。打开 **群目录**，核对项目为空且可写，确认能运行 Node.js 22。在 **本条发给** 里只选总管 Bot，把下方需求整段发一次。
+
+```text
+请在空项目实现停车场单次计费模块 fee.cjs。部署环境为 Node.js 22。
+调用方 const fee = require('./fee.cjs')，直接导出函数 module.exports = fee。
+fee(minutes) 返回整数分。分钟数必须是 0 到 1440 的整数，其他输入抛 RangeError。
+前 15 分钟免费。第 16 至 120 分钟的部分每 30 分钟收 300 分，不满 30 分钟按 30 分钟收。
+超过 120 分钟后只对超出的部分每 60 分钟加收 500 分，不满一小时按一小时收。
+整笔费用最多 3000 分。
+0 → 0，15 → 0，16 → 300，45 → 300，46 → 600，120 → 1200，
+121 → 1700，180 → 1700，181 → 2200，1440 → 3000。
+允许创建配套文件，不联网、不安装、不提交。
+```
+
+打开 **执行详情**，核对谁写了实现、谁写了测试、实际执行的命令和通过数。这个案例在本地实测时，测试 Bot 创建了 `fee.test.cjs`，`node --test fee.test.cjs` 首轮通过 **11/11**。不同模型生成的用例数可能不同。
+
+- **测试失败时**，先按原需求核对预期。例如 120 分钟应收 1200 分，121 分钟才加收 500 分。确认实现有误后，查看原开发成员的修复和原测试成员使用同一份测试的复测结果。
+- **遇到审批时**，核对目录、文件和命令再决定是否允许。拒绝执行、缺少实测记录或预期有分歧时，检查阻塞原因，暂缓验收。
+
+想试试多人讨论，可以让[红蓝双方评审退款方案](#快速体验一次红蓝评审)。
 
 ## 0.9.1 · 核对实际复测结果
 
@@ -18,7 +127,8 @@
 
 在「管理群聊」的「成员」页签可编辑成员和分工，打开「活动」可定位某条需求的执行记录。清理记忆后，已经保存的角色和工作指令仍生效。
 
-[版本说明与回退](docs/releases/v0.9.1.md) · [GitHub 安装包](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 版本列表](https://www.npmjs.com/package/dsh-botgroup?activeTab=versions)
+<details>
+<summary>旧版本更新与升级说明（0.9.0 至 0.8.0）</summary>
 
 ## 0.9.0 · 从建群到交付
 
@@ -36,14 +146,18 @@
 
 ## 0.8.0 新功能
 
+[0.8.0 发布说明](docs/releases/v0.8.0.md)列出相对 0.7.10 的完整变化和验证范围。可下载版本以 GitHub Releases 和 npm 为准。**升级前请完整备份**，尤其要留意 [ACP 回退条件](#升级与迁移)和[删除会话的影响](#删除-bot-或普通群)。
+
+</details>
+
+## 功能导航
+
 | 你想做什么 | 从这里开始 |
 | --- | --- |
 | 让多个 Bot 一起完成任务 | [群聊与多轮协作](#群聊与多轮协作)支持最多 16 人的普通群。成员可以反复交接，也可以由 Leader 安排分工、返工、复测和裁决。 |
 | 找到上次的交付和待办 | [任务与工作概览](#任务与工作概览)把追问、返工和复测归到原需求下，从待处理事项可直接回到原对话。 |
 | 让队友在同一份项目上工作 | [工作目录与文件](#工作目录与文件)让每个新 Bot 和群有自己的目录。可以编辑角色、工作指令和主题笔记，核对模型要记住的事实。 |
 | 接入多种 Coding Agent | [执行引擎与权限](#执行引擎与权限)支持 Claude Code、OpenCode、Codex、Antigravity。还可[通过 ACP 接入其他智能体](#通过-acp-添加更多编程智能体)，从 15 个预设中选择或自定义连接。 |
-
-[0.8.0 发布说明](docs/releases/v0.8.0.md)列出相对 0.7.10 的完整变化和验证范围。可下载版本以 GitHub Releases 和 npm 为准。**升级前请完整备份**，尤其要留意 [ACP 回退条件](#升级与迁移)和[删除会话的影响](#删除-bot-或普通群)。
 
 ## 群聊与多轮协作
 
@@ -121,10 +235,6 @@
 - **群内记录**可输入「只记下来：要记录的内容」，从 `+` 选择「只记录记忆」，或引用消息后说「只记下来」。成员各自保存私有记忆，群里只报告状态。
 
 群里的提问和每条回复都可以单独展开、收起。多人回复时，长回复默认折成一行，短回复和单独点名的答复默认展开。两人联合复核完成后，汇总结论保持展开，点「查看核对原文」可读另一位成员的报告。失败、中断或受阻的回复默认展开。同一轮收到至少两条 Bot 回复后，可以一起展开或收起。
-
-![普通群协作与成员执行过程示例](packages/dsh-bot/assets/showcase/zh-group.png)
-
-图中为早期版本的自建普通群。
 
 </details>
 
@@ -262,8 +372,6 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
 **新建 Bot** 时填写名称，角色说明可留空。点下方的模型、工作目录或记忆设置可直接修改，工具选项在「更多设置」里。也可点「从小镇选模板」。选「仅创建」保存 Bot，「创建并对话」还会打开会话。两者都不会自动让 Bot 发言。空白会话中的「填入示例」只准备草稿。点「生成介绍（使用模型额度）」才会请求模型生成介绍。
 
-![首次打开 Bots，目录中显示总管 Bot、杂活哥和额度管家](packages/dsh-bot/assets/showcase/zh-team.png)
-
 | Bot | 适合交给它的事 | 群内点名 |
 | --- | --- | --- |
 | 总管 Bot · Chief | 接任务，把适合的工作交给杂活哥，再把结果带回原对话。 | `@总管` / `@Chief` |
@@ -279,13 +387,13 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
    > 请让杂活哥：「把这条公开通知翻成英文，再给三个英文标题。通知原文：周六下午两点，社区图书馆有免费读书会。」
 
-   ![杂活哥的英文译文和三个标题回到总管的对话](packages/dsh-bot/assets/showcase/zh-handoff.png)
+   ![杂活哥的英文译文和三个标题回到总管的对话](docs/screenshots/v091/zh-handoff.png)
 
 3. 点回执上的**查看本次用量**，也可以打开**额度管家**问「刚才这单用了多少 token？」。如果有多笔候选，就带上要查的任务 ID。在额度管家所在的群里，可以回复目标消息并输入 `@额度管家 这次用了多少 token？`。
 
-   ![额度管家按同一单任务列出各阶段 token 用量和费用上报情况](packages/dsh-bot/assets/showcase/zh-usage.png)
+   ![额度管家按同一单任务列出各阶段 token 用量和费用上报情况](docs/screenshots/v091/zh-tally.png)
 
-这三张图截自隔离的 DSH，使用脚本模型演示一单任务。实际用量以该单记录为准，缺失的用量和供应商费用会在报告里标明。
+这两张图用脚本模型演示同一单任务。实际用量以该单记录为准，缺失的用量和供应商费用会在报告里标明。
 
 **从旧版升级？** 原有 Bot、聊天和记忆会保留。**我的 Bots** 顶部会列出还缺少的默认队友，点**添加缺少的队友**即可一次补齐。也可以展开「让已有 Bot 担任某个角色」，把总管等角色交给已有 Bot。
 
@@ -293,21 +401,32 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
 **Bots → 小镇** 提供 10 个街区、126 张离线模板卡，包括 116 个个人 Bot 和 10 个团队。可按名称、编号或用途搜索。感谢麦当（mdldm）授权使用 [Grok Bot 小镇](https://www.mdldm.club/grok-bots) 的角色卡。
 
-![Bot & Group 小镇首页，可按街区浏览或搜索个人 Bot 和团队模板](docs/screenshots/bot-town/zh-town.png)
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/v091/zh-town.png">
+  <img src="docs/screenshots/v091/zh-town-team.gif" alt="搜索 T05，复用三位默认队友，创建并打开群聊，填入开场示例并保留为草稿">
+</picture>
+
+[单独查看动图 · 从小镇模板组队（约 13 秒）](docs/screenshots/v091/zh-town-team.gif)
 
 - **添一个 Bot**。搜索 `L02`，在 **冰箱菜谱 Bot** 点「预览角色」，填好人数、口味和忌口后选「仅创建 Bot」或「创建并打开对话」。
 - **组一个群**。搜索 `T05`，在 **日常省钱三人组** 点「预览团队」。预览里可以复用已有的 Chief、Sidekick 和 Tally，也可以补齐缺少的成员。核对新建与复用人数、工作区和直接发言权限后点「创建并打开群聊」。复用的 Bot 保留原设置。开场示例不会自动发送，模板也不会自动启用定时任务或外部连接。
 - **单独找成员聊**。组队后，从「我的 Bots」打开成员的「对话」即可直接发送第一条消息。开场示例只会填入草稿。
 - **找回自己的阵容**。「我的小镇」列出已入驻的 Bot 和群聊，也可以把自己的 Bot 或普通群存为模板。
 
+试试给 **冰箱菜谱 Bot** 发一条消息，看看它能否结合入驻时填写的人数，区分已有食材和需要补买的食材。
+
+> 冰箱里有鸡蛋、番茄、豆腐和小葱。今晚三个人吃，30 分钟内可以做哪三道菜？按动手顺序列出做法，需要补买的食材单独列出。
+
 <details>
-<summary>查看入驻、组队和「我的小镇」的操作截图</summary>
+<summary>查看静态图 · 小镇、入驻、组队和「我的小镇」</summary>
 
-![L02 入驻窗口，可填写饮食偏好、预览角色设定并创建 Bot](docs/screenshots/bot-town/zh-install-bot.png)
+![Bot & Group 小镇首页，可按街区浏览或搜索个人 Bot 和团队模板](docs/screenshots/v091/zh-town.png)
 
-![T05 组队窗口显示三个岗位以及各自匹配到的已有 Bot](docs/screenshots/bot-town/zh-assemble-team.png)
+![L02 入驻窗口，可填写饮食偏好、预览角色设定并创建 Bot](docs/screenshots/v091/zh-install-bot.png)
 
-![入驻 L02 并创建 T05 后，我的小镇中显示三个默认 Bot、冰箱菜谱 Bot 和新群聊](docs/screenshots/bot-town/zh-my-town.png)
+![T05 组队窗口显示三个岗位以及各自匹配到的已有 Bot](docs/screenshots/v091/zh-assemble-team.png)
+
+![入驻 L02 并创建 T05 后，我的小镇中显示三个默认 Bot、冰箱菜谱 Bot 和新群聊](docs/screenshots/v091/zh-my-town.png)
 
 </details>
 
@@ -356,6 +475,9 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 移出的主会话保存在 `$DSH_HOME/dsh-bot-session-recovery/`，可能含敏感内容。插件不会自动清空，也不提供一键恢复。该副本只能保留主会话，无法还原完整 Bot、群或工作文件。
 
 ## 验证与边界
+
+- [0.9.1 实测记录](docs/releases/v0.9.1.md#091-验证范围)覆盖 macOS 上的 DSH `0.4.0-rc.1`。全部成员使用 DeepSeek-V4.1-Flash 的五个空项目首轮通过 57 项测试。停车计费案例还在 Node.js 22 和 26 上各核对了 1,456 个输入。
+- 将开发成员换成 Qwen3.5-9B 后，三次试验中只有一项交付。另两项分别未通过和手动取消。模型和工具权限都会影响结果。
 
 - 在 Apple 芯片 Mac 的 DSH Desktop `0.3.0-rc.4` 上，0.8.0 开发期间的构建分别实测了小镇成员单聊、自然群反复交接、三轮评审与裁决、开放评审追加修订、开发群返工复测和主会话移除。
 - 隔离升级与回退使用模拟模型和离线 ACP。三平台 CI 覆盖构建与自动化检查。各引擎和桌面组合的实测范围见 [0.8.0 发布说明](docs/releases/v0.8.0.md)。

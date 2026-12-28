@@ -2,7 +2,7 @@
 
 ## 0.9.1
 
-[持续监督交付修复与升级说明](docs/releases/v0.9.1.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 版本列表](https://www.npmjs.com/package/dsh-botgroup?activeTab=versions) · [构建与校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/release.json)
+[持续监督交付修复与升级说明](docs/releases/v0.9.1.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 0.9.1](https://www.npmjs.com/package/dsh-botgroup/v/0.9.1) · [下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/PUBLICATION_VERIFICATION.json) · [构建与校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/release.json)
 
 - 修复异常退出后已有新进程接管，但系统复用旧进程号导致 Bot 启动失败的问题。当前写入进程仍在运行或身份不明时，继续阻止重复接管。
 - 修复群聊中“又发出 31 支，还剩多少支？”这类中英文追问丢失上轮数量的问题。连续追问可沿用原题单位，英文也支持把 “only” 放在数字格式要求的末尾。显式引用和新话题仍按原有规则处理。
