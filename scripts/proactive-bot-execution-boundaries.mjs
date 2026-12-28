@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { proactiveRuntime } from './deepening/desktop-runtime.mjs';
 import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -8,7 +8,7 @@ import { webHost } from './deepening/b4-web-host.mjs';
 import { scratch } from './proactive/worker.mjs';
 
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
-assert.equal(execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim(), '0.2.1-rc.2');
+const nativeVersion = proactiveRuntime();
 assert.equal(process.argv.length, 3, 'Pass the exact built plugin tarball');
 const dir = await scratch('execution-boundaries');
 const project = resolve(dir, 'fixture-project');
@@ -47,8 +47,8 @@ request.end(marker);`);
   const result = JSON.parse(await readFile(file, 'utf8'));
   assert.equal(result.modelRequests, host.requests());
   assert.equal(markerRequests, 0);
-  await writeFile(file, JSON.stringify({ ...result, markerRequests, nativeVersion: '0.2.1-rc.2' }, null, 2));
-  console.log(`PASS actual rc.2 execution boundaries ${dir}`);
+  await writeFile(file, JSON.stringify({ ...result, markerRequests, nativeVersion }, null, 2));
+  console.log(`PASS actual ${nativeVersion} execution boundaries ${dir}`);
 } finally {
   await host?.stop();
 }

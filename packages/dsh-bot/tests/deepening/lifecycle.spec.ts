@@ -13,6 +13,64 @@ import { acquireMemoryOwner } from '../../src/host/memory/owner-lease.js';
 import { v2Fixture } from './v2-fixtures.js';
 
 describe('I13 owner lifecycle', () => {
+  it('ignores PID reuse on superseded local owners but fences the latest writer', async () => {
+    const f = await v2Fixture();
+    try {
+      const path = join(f.root, 'reused-pid');
+      const first = await acquireMemoryOwner(path); await first.close();
+      const second = await acquireMemoryOwner(path); await second.close();
+      const third = await acquireMemoryOwner(path);
+      // Simulate two crashes followed by successful takeovers. The old PIDs now
+      // belong to a live process, while the records and successors stay intact.
+      await rm(join(path, `released-${first.token}`));
+      await rm(join(path, `released-${second.token}`));
+      const before = await readFile(join(path, 'owner.json'), 'utf8');
+      await expect(acquireMemoryOwner(path)).rejects.toThrow('alive');
+      third.assertOwner(); await third.close();
+      const contenders = await Promise.allSettled([acquireMemoryOwner(path), acquireMemoryOwner(path)]);
+      const winners = contenders.filter(entry => entry.status === 'fulfilled');
+      expect(winners).toHaveLength(1);
+      for (const { value } of winners) {
+        value.assertOwner();
+        await expect(acquireMemoryOwner(path)).rejects.toThrow('alive');
+        await value.close();
+      }
+      expect(await readFile(join(path, 'owner.json'), 'utf8')).toBe(before);
+    } finally { await f.close(); }
+  });
+  it('rejects an invalid successor without taking over a historical local owner', async () => {
+    const f = await v2Fixture();
+    try {
+      const path = join(f.root, 'invalid-successor');
+      const first = await acquireMemoryOwner(path); await first.close();
+      const second = await acquireMemoryOwner(path); await second.close();
+      await rm(join(path, `released-${first.token}`));
+      const successor = join(path, `after-${first.token}.json`);
+      const content = await readFile(successor, 'utf8');
+      await writeFile(successor, '{');
+      await expect(acquireMemoryOwner(path)).rejects.toThrow(SyntaxError);
+      await writeFile(successor, JSON.stringify({ ...JSON.parse(content), token: first.token }));
+      await expect(acquireMemoryOwner(path)).rejects.toThrow('cycle');
+      await rm(successor);
+      await writeFile(join(path, 'other.json'), content);
+      await symlink(join(path, 'other.json'), successor);
+      await expect(acquireMemoryOwner(path)).rejects.toThrow('symlink');
+      await rm(successor);
+      await expect(acquireMemoryOwner(path)).rejects.toThrow('alive');
+    } finally { await f.close(); }
+  });
+  it('does not treat a successor as proof of release for an unknown machine', async () => {
+    const f = await v2Fixture();
+    try {
+      const path = join(f.root, 'unverified-machine');
+      const first = await acquireMemoryOwner(path); await first.close();
+      const next = await acquireMemoryOwner(path); await next.close();
+      await rm(join(path, `released-${first.token}`));
+      const owner = join(path, 'owner.json');
+      await writeFile(owner, JSON.stringify({ ...JSON.parse(await readFile(owner, 'utf8')), host: `other-${hostname()}` }));
+      await expect(acquireMemoryOwner(path)).rejects.toThrow('identity unknown');
+    } finally { await f.close(); }
+  });
   it('accepts a renamed machine only with exact release receipts and still checks the newest writer', async () => {
     const f = await v2Fixture();
     try {

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createGroupTrigger } from '../../src/client/group-trigger.js';
+import { createGroupTrigger, triggerRuntime } from '../../src/client/group-trigger.js';
 import { reconcileMentionBindings, resolveGroupMentions } from '../../src/client/group-mentions.js';
 const targetA = { id: 'member-a', name: '研究员', botId: 'research' }, targetB = { id: 'member-b', name: '研究员', botId: 'review' };
 const targets = [{ id: 'member-a', name: '研究员', botId: 'research' }, { id: 'member-b', name: '研究员', botId: 'review' }];
@@ -30,4 +30,12 @@ describe('real rc.2 public InputTriggerController isolated bridge', () => {
     expect(resolveGroupMentions('email a@research.com\n```\n@research\n```\n> @review\n`@research`', targets).memberIds).toEqual([]);
     expect(resolveGroupMentions('Hi @everyone', targets).memberIds).toEqual(['member-a', 'member-b']);
   });
+});
+
+it('loads the split trigger runtime only when the menu lacks its constructors', async () => {
+  const menu = await import('@deepseek-ai/dsh-client-ui-input-trigger/client');
+  const fromMenu = triggerRuntime(menu, () => { throw new Error('unexpected fallback'); });
+  expect(fromMenu.InputTriggerController).toBe(menu.InputTriggerController);
+  expect(triggerRuntime({}, () => menu)).toBe(menu);
+  expect(triggerRuntime({ InputTriggerService:menu.InputTriggerService }, () => menu)).toBe(menu);
 });

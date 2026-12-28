@@ -305,6 +305,27 @@ export function requiredCases(request: string) {
   } catch { /* Prose or ambiguous syntax does not specify a closed list. */ }
 }
 
+// A passing case can regress on the next edit. Derive this hint from the
+// complete owner contract on every attempt, never from test code or history.
+export function preservedWhitespace(request: string): string[] {
+  const kept = new Set<string>();
+  for (const [input, output] of requiredCases(request) ?? []) {
+    if (input !== output) continue;
+    const value: unknown = JSON.parse(input);
+    if (typeof value !== 'string') continue;
+    for (const char of value) {
+      if (!char.trim()) kept.add('U+' + char.charCodeAt(0).toString(16).toUpperCase().padStart(4, '0'));
+    }
+  }
+  return [...kept];
+}
+
+// A planning hint, never a coverage ceiling. Explicit testing requirements
+// take priority and a valid larger suite remains admissible.
+export function compactExampleCount(request: string, examples = requiredCases(request)) {
+  if (examples && examples.size >= 3 && !/(?:用例|测试|tests?|cases?)/iu.test(request)) return examples.size;
+}
+
 // Quote only the owner's matching examples. Do not take any answer from
 // either worker. Keep an explicit escaped spelling for invisible characters.
 export function reviewExamples(request: string, inputs: unknown[]) {

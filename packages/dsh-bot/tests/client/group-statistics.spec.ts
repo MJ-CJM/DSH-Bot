@@ -68,7 +68,8 @@ describe('native group statistics', () => {
     for (let n = 0; n < 20; n++) {
       const a = source.source('parent', 'child'), b = source.source('parent', 'child'); expect(a).toBe(b);
       const offA = a.subscribe(() => {}), offB = b.subscribe(() => {}); await Promise.resolve();
-      expect(f.retain).toHaveBeenLastCalledWith({ parentSessionId: 'parent', childSessionId: 'child', mode: 'unknown' }, { source: 'dshBotGroupStatistics' });
+      expect(f.retain).toHaveBeenLastCalledWith({ parentSessionId: 'parent', childSessionId: 'child', mode: 'unknown' },
+        { source: 'dshBotGroupStatistics', facets: { conversation: true } });
       expect(a.getSnapshot().usage).toEqual(usage(100, 80));
       offA(); expect(f.release).toHaveBeenCalledTimes(n); offB(); offB(); expect(f.listeners.size).toBe(0);
       expect(f.release).toHaveBeenCalledTimes(n + 1);

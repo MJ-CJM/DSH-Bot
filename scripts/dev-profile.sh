@@ -29,9 +29,9 @@ dsh_bot_version=$(scripts/dsh --version)
 node --input-type=module - "$dsh_bot_version" "$dsh_bot_mode" <<'NODE'
 const [version, mode] = process.argv.slice(2);
 // The declared >=0.2.1-rc.2 <0.3.0 range admits rc.2+ for 0.2.1,
-// and stable 0.2.1+ releases; other prerelease tuples are not admitted.
+// and stable 0.2.1+ releases. Only the named 0.4 candidate is added.
 const match = /^0\.2\.(0|[1-9]\d*)(?:-rc\.(0|[1-9]\d*))?(?:\+[\da-zA-Z.-]+)?$/.exec(version);
-const compatible = match && (match[2] === undefined
+const compatible = version === '0.4.0-rc.1' || match && (match[2] === undefined
   ? Number(match[1]) >= 1
   : Number(match[1]) === 1 && Number(match[2]) >= 2);
 if (mode === 'rc2' ? version !== '0.2.1-rc.2' : !compatible) {

@@ -1,3 +1,4 @@
+import { workspaceDirectory } from './registry/private-workspace.js';
 import { randomUUID } from 'node:crypto';
 import { lstatSync, realpathSync } from 'node:fs';
 import { realpath, stat } from 'node:fs/promises';
@@ -594,11 +595,11 @@ export class MainSessions {
       if (!meta?.cwd) return;
       const workspace = typeof registry.resolveByPath === 'function'
         ? await registry.resolveByPath(meta.cwd)
-        : registry.list().find(entry => entry.path === meta.cwd);
-      if (!workspace || meta.cwd !== workspace.path || meta.createdAt < Date.parse(workspace.createdAt)) return;
+        : registry.list().find(entry => workspaceDirectory(registry,entry) === meta.cwd);
+      if (!workspace || meta.cwd !== workspaceDirectory(registry,workspace) || meta.createdAt < Date.parse(workspace.createdAt)) return;
       let authorized = false;
       if (typeof this.bots.matchesExistingWorkspace === 'function') {
-        authorized = await this.bots.matchesExistingWorkspace(bot, workspace.path);
+        authorized = await this.bots.matchesExistingWorkspace(bot, meta.cwd);
       } else {
         const own = await this.bots.ensureBotWorkspace(bot.id, bot.createdAt).catch(() => undefined);
         const shared = own?.workspaceId === workspace.id ? undefined : await this.bots.ensureBotsWorkspace().catch(() => undefined);

@@ -6,7 +6,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { scratch } from './proactive/worker.mjs';
 import { webHost } from './deepening/b4-web-host.mjs';
-import { openBotsPanel, openSidebarSession } from './deepening/sidebar-session.mjs';
+import { openBotsPanel } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 
 const [proofDirectory, archive, captureLocale] = process.argv.slice(2);
@@ -48,7 +48,14 @@ try {
       await installOverlayHandler(page, () => {});
       await page.goto(host.url, { waitUntil: 'domcontentloaded' });
       await dismissFirstRunOverlays(page, () => {}, 'default-team');
-      await openBotsPanel(page, 'Bots');
+      const ui = JSON.parse(await readFile(resolve('packages/dsh-bot/locale', locale.slice(0, 2) + '.json'))).ui;
+      // Opening a chat makes Recent conversations the default on the next visit.
+      const openDirectory = async () => {
+        await openBotsPanel(page, 'Bots');
+        await page.locator('[data-bots-page]:visible').getByRole('navigation', { name: ui['navigation.sections'], exact: true })
+          .getByRole('button', { name: ui['navigation.myBots'], exact: true }).click();
+      };
+      await openDirectory();
       const rows = page.locator('[data-bots-list="bots"]:visible [data-directory-kind="bot"]');
       await rows.first().waitFor();
       assert.equal(await rows.count(), 3);
@@ -56,7 +63,6 @@ try {
         assert.ok((await rows.and(page.locator('[data-directory-id="' + id + '"]')).innerText()).includes(names[i]));
       }
       if (directoryOnly) {
-        const ui = JSON.parse(await readFile(resolve('packages/dsh-bot/locale', locale.slice(0, 2) + '.json'))).ui;
         for (const role of ['chief', 'sidekick', 'tally']) {
           await rows.getByText(ui['builtin.' + role + '.description'], { exact: true }).waitFor();
         }
@@ -71,7 +77,7 @@ try {
         const english = locale === 'en-US';
         const waitForCompletion = chat => chat.getByText(/^(?:已完成[，,]\s*用时|Completed in)\s*\d/i).nth(index).waitFor();
         const openChat = async (id, session) => {
-          await openBotsPanel(page, 'Bots');
+          await openDirectory();
           await page.locator('[data-bots-list="bots"]:visible [data-directory-id="' + id + '"] [data-directory-open]').click();
           const content = page.locator('[data-conversation-content][data-conversation-session="' + session + '"]:visible');
           await content.waitFor();
@@ -107,7 +113,8 @@ try {
         checks.push({ locale, names, instruction, id, text });
         continue;
       }
-      await openSidebarSession(page, proof.chiefSession);
+      await rows.and(page.locator('[data-directory-id="assistant"]')).locator('[data-directory-open]').click();
+      await page.locator(`[data-conversation-content][data-conversation-session="${proof.chiefSession}"]:visible`).waitFor();
       const receipts = page.locator('[data-conversation-content]:visible article[data-message-mode="reply"][data-message-direction="received"]');
       const complete = receipts.getByRole('button', { name: action, exact: true }).first();
       await complete.click();
@@ -119,10 +126,12 @@ try {
       assert.ok(proof.cases.some(task => text.includes(task.requestId)));
       await report.scrollIntoViewIfNeeded();
       await page.screenshot({ path: join(dir, locale + '-receipt.png') });
-      const groupRow = page.getByRole('treeitem').filter({ hasText: 'Team mentions' });
-      await groupRow.click();
+      await openBotsPanel(page, 'Bots');
+      await page.locator('[data-bots-page]:visible').getByRole('button', { name: ui['groups.title'], exact: true }).click();
+      const groupRow = page.locator('[data-directory-kind="group"]').filter({ hasText: 'Team mentions' });
+      await groupRow.locator('[data-directory-open]').click();
       const composer = page.locator('[data-workspace-group-composer]:visible');
-      const input = composer.getByRole('combobox');
+      const input = composer.locator('textarea:visible');
       const foreignAliases = locale === 'zh-CN' ? ['CHIEF', 'Sidekick', 'Tally'] : ['总管', '杂活哥', '额度管家'];
       for (const [i, alias] of foreignAliases.entries()) {
         await input.fill('@' + alias);

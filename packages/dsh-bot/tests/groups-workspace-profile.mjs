@@ -93,12 +93,18 @@ export function apply(ctx, config) {
       const botsWorkspace = await registry.ensureBotsWorkspace();
       assert.notEqual(group.cwd, botsWorkspace.path);
       assert.notEqual(opened.workspaceId, botsWorkspace.workspaceId);
-      assert.equal(ctx.workspaceRegistry.get(opened.workspaceId).path, group.cwd);
+      const mainDirectory = id => {
+        const workspace = ctx.workspaceRegistry.get(id);
+        return 'defaultEnvironmentId' in workspace
+          ? ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
+          : workspace.path;
+      };
+      assert.equal(mainDirectory(opened.workspaceId), group.cwd);
       assert.ok(ctx.workspaceRegistry.get(opened.workspaceId).sessionIds.includes(group.rootSessionId));
       const resolved = await ctx.sessionController.resolveAgent(opened.sessionId); assert.equal(resolved.agent, beforeRoot);
       await wait(async () => (await groups.view(key(group))).turns.find(t => t.id === turn.id)?.state === 'idle');
       const firstView = await groups.view(key(group)); assert.equal(firstView.messages.length, 3);
-      const legacyOpened = await invoke('open', { group: key(legacy) }); assert.equal(ctx.workspaceRegistry.get(legacyOpened.workspaceId).path, legacyCwd);
+      const legacyOpened = await invoke('open', { group: key(legacy) }); assert.equal(mainDirectory(legacyOpened.workspaceId), legacyCwd);
       await assert.rejects(() => invoke('open', { group: key(group), workspaceId: 'forged' }));
       await save('first-open', { group, legacy, opened, legacyOpened, firstView });
       await mark('dispose-first-owner'); await productFork.dispose(); productFork = undefined;

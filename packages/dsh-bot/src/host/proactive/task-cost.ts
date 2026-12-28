@@ -1,3 +1,4 @@
+import { sessionReceipt } from './session-receipt.js';
 import type { Context } from '@deepseek-ai/cordis';
 import { SessionId } from '@deepseek-ai/dsh-session';
 import type { ProactiveWork } from '../../shared/proactive/work.js';
@@ -31,7 +32,7 @@ export async function taskCost(ctx: Context, attempts: ProactiveWork[]) {
             const deliveries = view.deliveries.filter(row => row.turnId === turn.id && row.memberId === memberId && row.reasonCode !== 'message-published' && !row.joinedDeliveryId);
             const delivery = deliveries[0];
             if (deliveries.length !== 1 || !delivery?.childSessionId || !delivery.childMessageId || delivery.state !== 'completed') throw new Error();
-            const session = await ctx.sessionController.inspect(SessionId(delivery.childSessionId));
+            const session = await sessionReceipt(ctx, SessionId(delivery.childSessionId));
             const inputIndex = session.events.findIndex(event => event.type === 'user/message' && event.data.id === delivery.childMessageId && event.data.source.kind === 'dsh-bot-group-proactive' && event.data.source.assignmentId === work.assignmentId && event.data.source.ticketId === work.ticketId && event.data.source.turnId === turn.id);
             if (inputIndex < 0) throw new Error();
             const events = session.events.slice(inputIndex + 1);

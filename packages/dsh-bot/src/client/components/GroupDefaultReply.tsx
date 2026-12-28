@@ -1,3 +1,4 @@
+import { groupChoice } from './group-choice.js';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -84,7 +85,7 @@ export function GroupDefaultReply({ view, members, actions, disabled, onPendingC
     <label className={styles.collaborationField}>
       <span className={styles.settingsBlockHeading}>{t('groups.replyPicker.saved')}</span>
       <select className={`${styles.collaborationControl} ${styles.collaborationSelect}`} data-group-default-reply=""
-        value={picking ? 'member' : selected} disabled={blocked} onChange={event => choose(event.currentTarget.value)}>
+        value={picking ? 'member' : selected} disabled={blocked} {...groupChoice(choose)}>
         <option value="default">{t('groups.replyPicker.followMode')}</option>
         <option value="member">{t('groups.replyPicker.fixed')}</option>
         <option value="mentions">{t('groups.replyPicker.quietRule')}</option>
@@ -97,7 +98,7 @@ export function GroupDefaultReply({ view, members, actions, disabled, onPendingC
     {picking && <label className={styles.collaborationField}>
       <span>{t('groups.replyPicker.fixed')}</span>
       <select className={`${styles.collaborationControl} ${styles.collaborationSelect}`} data-group-default-member=""
-        disabled={blocked} value={selected} onChange={event => choose(event.currentTarget.value)}>
+        disabled={blocked} value={selected} {...groupChoice(choose)}>
         {missing && <option value={selected} disabled>{t(selected === 'member' ? 'groups.leaderChoose' : 'groups.unavailable')}</option>}
         {members.map(member => <option key={member.id} value={`bot:${member.id}`}>{replyName(members, member.id, t)}</option>)}
       </select>

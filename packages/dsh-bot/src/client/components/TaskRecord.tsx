@@ -1,4 +1,6 @@
 import { PlanProgress, planLabel } from './PlanProgress.js';
+import { turnReviewsById } from './GroupExportReview.js';
+import { deliveryPresentation } from '../group-turn-status.js';
 import { useEffect, useMemo, useState } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupView, GroupTurn, GroupDelivery } from '../../shared/groups.js';
@@ -18,12 +20,16 @@ const elapsed=(start:number,end:number) => {
 };
 const receipt=(d:GroupDelivery)=>/^group-message:[a-f0-9]{64}$/u.test(d.id) || d.reasonCode==='message-published';
 const running=(t:GroupTurn)=>t.state==='accepted'||t.state==='running';
-export function taskState(turns:GroupTurn[], deliveries:GroupDelivery[],t:T) {
+export function taskState(group:GroupView['group'],turns:GroupTurn[],deliveries:GroupView['deliveries'],t:T) {
   if (turns.some(running)) return t('groups.running');
   if (turns.some(x=>x.state==='recovery_needed')) return t('groups.recovery_needed');
-  if (deliveries.some(d=>d.reasonCode==='export-approval-required' && !('staleExportClosedAt' in d && d.staleExportClosedAt))) return t('groups.pending');
   const last=turns.at(-1);
   if (!last) return t('groups.unknown');
+  const reviews=[...turnReviewsById(group,turns,deliveries).values()];
+  if (reviews.includes('groups.export.pending')) return t('groups.export.pending');
+  if (reviews.includes('groups.export.expiredStatus')) return t('groups.export.expiredStatus');
+  const status=reviews.at(-1);
+  if (status) return t(status);
   if (last.state==='idle'||last.state==='completed') {
     if (deliveries.some(d=>d.state==='failed' && d.turnId===last.id)) return t('groups.partial');
     return t('groups.tasks.settled');
@@ -107,7 +113,7 @@ export function TaskRecord({view,actions,root,t,name,back,close,jump,title,earli
       <button type="button" onClick={close} aria-label={t('groups.close')}>×</button></header>
     <div className={styles.recordBody} data-task-record={root}>
       <div className={styles.recordTop}><strong>{titleFor(first)}</strong>
-        <small>{(!active && planLabel(history,t))||taskState(turns,deliveries,t)} · {elapsed(firstAt,last)} · {t('groups.tasks.finished',{n:points,total:workers.length})}</small>
+        <small>{(!active && planLabel(history,t))||taskState(group,turns,deliveries,t)} · {elapsed(firstAt,last)} · {t('groups.tasks.finished',{n:points,total:workers.length})}</small>
         <small>{new Date(first.createdAt).toLocaleString(t('activity.locale'))} · {turns.length} {t('groups.tasks.rounds')}</small>
       </div>
       {failed ? <button type="button" onClick={()=>{void actions.refreshRoster(key).catch(()=>setFailed(true));setRefresh(n=>n+1);}}>{t('groups.tasks.refresh')}</button>
@@ -167,7 +173,7 @@ export function TaskRecord({view,actions,root,t,name,back,close,jump,title,earli
             const assignment=phase==='execute' && d.triggerMessageId && published.get(d.triggerMessageId)?.text;
             return <details key={d.id}>
               <summary><span>{name?.(d.memberId)??d.bot.botId} · {t(`groups.tasks.${phase}`)}</span>
-                <small>{t(`groups.${d.state}`)} · {d.startedAt && (d.endedAt||d.state==='running') ? elapsed(d.startedAt,d.endedAt??now):missing}</small></summary>
+                <small>{t(deliveryPresentation(view,d).label)} · {d.startedAt && (d.endedAt||d.state==='running') ? elapsed(d.startedAt,d.endedAt??now):missing}</small></summary>
               {assignment && assignment!==titleFor(turn) && <div>{t('groups.tasks.assignment')} · {assignment}</div>}
               {text && <div>{text}</div>}
               {review && <small>{t(review.allowed?'groups.tasks.allowed':'groups.tasks.rejected')} · {new Date(review.at).toLocaleString(t('activity.locale'))}</small>}

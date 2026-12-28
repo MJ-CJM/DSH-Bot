@@ -132,6 +132,12 @@ test("new responsibility defaults off, exposes only available actions, and sends
 			).options,
 		].map((option) => option.value),
 	).toEqual(["inspect-ci-result"]);
+	expect(
+		(getByLabelText(container, "responsibility.limit.taskTokens") as HTMLInputElement).valueAsNumber,
+	).toBe(12288);
+	expect(
+		(getByLabelText(container, "responsibility.limit.dailyTokens") as HTMLInputElement).valueAsNumber,
+	).toBe(32768);
 	await change(container, "responsibility.name", "Build analysis");
 	await change(container, "responsibility.jobs", "build,");
 	expect(
@@ -212,6 +218,15 @@ test("an unknown write blocks new edits and reconciles with the same operation I
 	await click(container, "responsibility.reconcile");
 	expect(mutate).toHaveBeenCalledTimes(2);
 	expect(mutate.mock.calls[1]).toEqual(first);
+});
+
+test("opening an older inspection rule preserves its original allowance without a write", async () => {
+	const { container, mutate } = await mount([view]);
+	await click(container, "responsibility.edit");
+	expect(
+		(getByLabelText(container, "responsibility.limit.taskTokens") as HTMLInputElement).valueAsNumber,
+	).toBe(4096);
+	expect(mutate).not.toHaveBeenCalled();
 });
 
 test("invalid token limits never reach the mutation boundary", async () => {

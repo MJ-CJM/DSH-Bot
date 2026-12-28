@@ -17,13 +17,16 @@ const artifact = resolve(candidate);
 const dir = await scratch('group-guest');
 console.log(dir);
 const audit = await auditArtifact(process.cwd(), artifact, dir);
-const profile = resolve('packages/dsh-bot/tests/group-guest-profile.mjs');
-const patch = ['- id: agent-default-model', '  config:', '    provider: guest-offline', '    model: fixture'];
+// Mount from the isolated profile so DSH loads only the archived client bundle.
+const profile = resolve(dir, 'guest-fixture.mjs');
+await writeFile(profile, 'export { inject, apply } from ' +
+  JSON.stringify(resolve('packages/dsh-bot/tests/group-guest-profile.mjs')) + ';');
+const patch = ['- id: cua-runtime', '  disabled: true', '- id: agent-default-model', '  config:', '    provider: guest-offline', '    model: fixture'];
 const start = preserveProfile => webHost(dir, 'native-bots-workspace', artifact, profile, patch,
   { artifactAudit: audit, mockModel: false, preserveProfile });
 const { chromium } = createRequire(resolve('packages/dsh-bot/package.json'))('playwright-core');
 const cache = join(homedir(), 'Library/Caches/ms-playwright');
-const executablePath = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+const executablePath = process.env.DSH_BOT_CHROMIUM ?? (existsSync(cache) ? await readdir(cache) : []).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
   .flatMap(n => ['arm64', 'x64'].map(arch => join(cache, n, 'chrome-headless-shell-mac-' + arch, 'chrome-headless-shell'))).find(existsSync);
 let host;
 let browser;
@@ -60,14 +63,14 @@ try {
     await input.fill('@');
     await memberOption.waitFor();
     const labels = await mentionMenu.getByRole('option').locator('strong').allTextContents();
-    assert.deepEqual(labels.sort(), ['everyone', 'deep', '研究员'].sort());
+    assert.deepEqual(labels.sort(), ['所有人', 'deep', '研究员'].sort());
     await page.screenshot({ path: join(dir, 'member-mentions-' + theme + '.png') });
     await input.fill('');
   }
   await page.emulateMedia({ colorScheme: 'light' });
   await input.fill('请帮忙 @');
   await memberOption.waitFor();
-  assert.deepEqual((await mentionMenu.getByRole('option').locator('strong').allTextContents()).sort(), ['everyone', 'deep', '研究员'].sort());
+  assert.deepEqual((await mentionMenu.getByRole('option').locator('strong').allTextContents()).sort(), ['所有人', 'deep', '研究员'].sort());
   await input.fill('@Jar');
   await mentionMenu.waitFor({ state: 'hidden' });
   for (const prefix of ['@', '＠']) {

@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { webHost } from './deepening/b4-web-host.mjs';
+import { closeWebFixture, webHost } from './deepening/b4-web-host.mjs';
 import { openSidebarSession, openBotsPanel, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
@@ -22,7 +22,7 @@ if (selectedIds) assert.ok(selectedIds.length && selectedIds.every(id => allMatr
 const matrix = selectedIds ? allMatrix.filter(item => selectedIds.includes(`${item.language}-${item.theme}-${item.width}`)) : allMatrix;
 const coverage = { mode: selectedIds ? 'filtered-debug' : 'full', totalCases: allMatrix.length, selectedCases: matrix.length, selectedIds, hostBudgetMs: 300000 };
 
-const results = [], pageErrors = []; let host, browser, phase = 'host';
+const results = [], pageErrors = []; let summary, host, browser, phase = 'host';
 let artifact;
 const redact = value => String(value).replace(/([?&]token=)[^\s&"'<>]+/g, '$1[redacted]');
 // Configure the real native permission service only in this isolated browser
@@ -211,11 +211,22 @@ try {
       await page.setViewportSize({ width, height: 1000 });
       const modeShortcut = page.locator('[data-group-mode-opener]:visible');
       await modeShortcut.waitFor();
+      // The native title bar moves into its narrow layout after a resize.
+      // Wait for a real hit target, then require the full button to fit.
+      await page.waitForFunction(expectedWidth => {
+        if (innerWidth !== expectedWidth) return false;
+        return [...document.querySelectorAll('[data-group-mode-opener]')].some(button => {
+          const rect = button.getBoundingClientRect();
+          return rect.width > 0 && rect.height >= 24 && rect.left >= 0 && rect.right <= innerWidth &&
+            button.contains(document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2));
+        });
+      }, width, { timeout: 5_000 });
       check('group mode reachable in header', await modeShortcut.evaluate(button => {
         const rect = button.getBoundingClientRect();
-        return rect.left >= 0 && rect.right <= innerWidth && rect.height >= 24;
+        return rect.left >= 0 && rect.right <= innerWidth && rect.top >= 0 && rect.bottom <= innerHeight &&
+          rect.height >= 24 && rect.width > 0;
       }));
-      if (width >= 1000) {
+      {
         await modeShortcut.click();
         const detail = page.locator('[data-group-details]:visible');
         const mode = detail.locator('[data-group-settings-mode]');
@@ -508,6 +519,9 @@ try {
       await supplement.click(); await composer.fill(`V060 worker supplement ${id}`);
       await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click(); await composer.waitFor();
       await page.waitForFunction(rootId => document.querySelector(`[data-workspace-group-composer="${rootId}"] textarea`)?.value === '', groupRoot);
+      // The text resets while the supplement is still being submitted.
+      // Wait for admission before testing the next independent mention.
+      await groupComposer.locator('input[type="file"]:enabled').waitFor({ state: 'attached' });
       check('specified worker supplement is accepted without clearing context into broadcast'); await shot('running-supplement');
       await writeFile(resolve(dir, 'release-work'), 'release');
       await composer.fill('A directed @');
@@ -614,9 +628,12 @@ try {
     } finally { await context.close(); }
   }
   assert.deepEqual(pageErrors, []);
-  await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'PASS', results, pageErrors, realModelRequests: 0, loopbackRequests: host.requests(), isolatedHost: true, chromiumSandbox: true, artifact, coverage: { ...coverage, matrixElapsedMs: Date.now() - matrixStartedAt }, sidebarNavigationWidth: 1360 }, null, 2));
-  console.log(JSON.stringify({ status: 'PASS', dir, matrixMode: coverage.mode, cases: results.length, screenshots: results.flatMap(result => result.screenshots).length }));
+  summary = { status: 'PASS', results, pageErrors, realModelRequests: 0, loopbackRequests: host.requests(), isolatedHost: true, chromiumSandbox: true, artifact, coverage: { ...coverage, matrixElapsedMs: Date.now() - matrixStartedAt }, sidebarNavigationWidth: 1360 };
 } catch (error) {
   await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'FAIL', phase, coverage, results, pageErrors, error: redact(error), stack: redact(error.stack), realModelRequests: 0, artifact }, null, 2));
   console.error(JSON.stringify({ status: 'FAIL', phase, dir, error: redact(error) })); process.exitCode = 1;
-} finally { await browser?.close(); await host?.stop(); }
+} finally { await closeWebFixture(browser, host); }
+if (summary) {
+  await writeFile(resolve(dir, 'summary.json'), JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify({ status: 'PASS', dir, matrixMode: coverage.mode, cases: results.length, screenshots: results.flatMap(result => result.screenshots).length }));
+}

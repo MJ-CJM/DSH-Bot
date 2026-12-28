@@ -1,3 +1,4 @@
+import { groupChoice } from './group-choice.js';
 import { useId } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupRecord } from '../../shared/groups.js';
@@ -20,11 +21,10 @@ export function GroupBehavior({ mode, onDemand, disabled, onChange, t }: {
       <span>{t('groups.mode')}</span>
       <select className={`${styles.collaborationControl} ${styles.collaborationSelect}`}
         data-group-settings-mode="" aria-describedby={hint} disabled={disabled} value={value}
-        onChange={event => {
-          const next = event.currentTarget.value;
+        {...groupChoice(next => {
           if (next === 'natural' || next === 'broadcast') onChange('natural', next === 'natural');
           else if (next === 'leader' || next === 'mention' || next === 'round-robin') onChange(next, onDemand);
-        }}>
+        })}>
         <option value="natural">{t('groups.replyPicker.demand')}</option>
         <option value="leader">{t('groups.leader')}</option>
         <option value="round-robin">{t('groups.round-robin')}</option>

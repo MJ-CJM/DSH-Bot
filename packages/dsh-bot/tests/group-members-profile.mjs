@@ -134,7 +134,8 @@ async function run(ctx, config, signal, disposers) {
       await save('cold-result.json', { status: 'PASS', checks, fixtureRequests: 0, realModelRequests: 0 }); return;
     }
     const bots = [], receipts = [];
-    for (let i = 0; i < 7; i++) {
+    const expectedLimit = 16;
+    for (let i = 0; i <= expectedLimit; i++) {
       const bot = await ctx.dshBots.create({ id: `members-fixture-${i}`, name: `Member fixture ${i}`, template: 'minimal',
         memory: { enabled: true, injectLimit: 0 }, model: { provider: 'dp-loopback', model: 'fixture' } });
       bots.push({ botId: bot.id, botCreatedAt: bot.createdAt });
@@ -176,7 +177,8 @@ async function run(ctx, config, signal, disposers) {
     await unchanged(key, async () => invoke('editMembers', { group: key, input: await editInput(key, bots, { historyConfirmed: true }) }));
     await unchanged(key, async () => invoke('editMembers', { group: key, input: await editInput(key,
       [bots[0], bots[1], { ...bots[6], botCreatedAt: bots[6].botCreatedAt + 1 }], { historyConfirmed: true }) }));
-    const maximum = await edit(key, bots.slice(0, 6), { historyConfirmed: true }); receipts.push({ key, ...maximum });
+    assert.equal((await view(key)).memberLimit, expectedLimit);
+    const maximum = await edit(key, bots.slice(0, expectedLimit), { historyConfirmed: true }); receipts.push({ key, ...maximum });
     assert.equal(present(await view(key)).length, (await view(key)).memberLimit);
     check('confirmed additions, owner guard, exact birthday, minimum two, configured maximum and operation replay/conflict verified');
     const missing = await ctx.dshBots.create({ id: 'unavailable-fixture', name: 'Unavailable fixture', template: 'minimal' });
@@ -226,7 +228,7 @@ async function run(ctx, config, signal, disposers) {
     assert.deepEqual(await privateState(bots, originalPrivate), originalPrivate);
     assert.equal((await ctx.dshBots.list()).length, bots.length);
     for (const row of originalPrivate) assert.ok(!ctx.workspaceRegistry.archivedSessionIds.includes(row.sessionId));
-    check('original group native log prefix, all seven Bots, private main-session identities and private-memory payloads are preserved');
+    check('original group native log prefix, all 17 Bots, private main-session identities and private-memory payloads are preserved');
     phase = 'ui-preparation';
     const uiKey = await make('CUA member management fixture', bots.slice(0, 3));
     const uiView = await view(uiKey);

@@ -32,7 +32,7 @@ const wait = async (name, condition = value => value) => {
 };
 try {
   const version = execFileSync(resolve(root, 'scripts/dsh'), ['--version'], { cwd: root, env: process.env, encoding: 'utf8' }).trim();
-  assert.equal(version, '0.2.1-rc.2');
+  assert.ok(version === '0.2.1-rc.2' || (artifactPath && version === '0.4.0-rc.1'), `Unexpected Host ${version}`);
   const manifest = { version: JSON.parse(await readFile(resolve(root, 'packages/dsh-bot/package.json'), 'utf8')).version,
     hostVersion: version, clientSha256: createHash('sha256').update(await readFile(resolve(root, 'packages/dsh-bot/lib/client.js'))).digest('hex'),
     hostSha256: createHash('sha256').update(await readFile(resolve(root, 'packages/dsh-bot/lib/index.js'))).digest('hex'),
@@ -65,18 +65,26 @@ try {
     try {
       await installOverlayHandler(page, () => {}); await page.goto(host.url, { waitUntil: 'domcontentloaded' });
       await dismissFirstRunOverlays(page, () => {}, 'supergroup-browser');
-      await openSidebarSession(page, fixture.sessions[id]);
+      await openSidebarSession(page, fixture.sessions[id], `sgui-${id}`);
       const original = page.locator(`[data-conversation-content][data-conversation-session="${fixture.sessions[id]}"]:visible`); await original.waitFor();
       const composer = page.locator('[contenteditable="true"]:visible').first(); await composer.waitFor();
       await composer.fill(`SG_UI_CASE_${id}: compare this supplied proposal; identify migration risks.`); await composer.press('Enter');
       const card = original.locator('[data-supergroup-work]'); await card.waitFor();
-      await card.locator(':scope > p').filter({ hasText: t['supergroup.members'].replace('{count}', '2') }).first().waitFor();
+      await card.getByText(t['supergroup.members'].replace('{count}', '2'), { exact:true }).waitFor();
       const initial = await wait(`work-${id}`, value => value.group?.members.filter(row => row.enabled && !row.removedAt).length === 2);
       check('real original human input binds exact work', initial.work.originSessionId === fixture.sessions[id]);
       check('native input row and composer remain; group composer absent', await original.locator('[data-workspace-group-composer]').count() === 0);
-      const disclosure = card.locator('button[aria-expanded]').first();
+      const execution = card.locator('details').filter({ has:page.locator('[data-group-turn]') });
+      const disclosure = execution.locator('button[aria-expanded]').first();
+      check('execution details default collapsed', await execution.getAttribute('open') === null);
       check('work process defaults collapsed', await disclosure.getAttribute('aria-expanded') === 'false');
       await page.setViewportSize({ width: item.width, height: 1000 }); await shot('two-collapsed');
+      // The native session hover card can otherwise cover this disclosure
+      // while the pointer is still over the sidebar.
+      await page.mouse.move(1, 1);
+      const summary = execution.locator(':scope > summary');
+      await summary.scrollIntoViewIfNeeded();
+      await summary.press('Enter');
       await disclosure.click();
       await card.getByText(`SG_NATIVE_REASONING_${id}`, { exact: false }).first().waitFor();
       await card.getByText(t['execution.thinking'], { exact: true }).first().click();
@@ -84,11 +92,14 @@ try {
       await writeFile(resolve(dir, `release-expert-${id}.json`), '{}');
       const expanded = await wait(`work-${id}`, value => value.group?.members.filter(row => row.enabled && !row.removedAt).length === 3
         && value.group.deliveries.some(row => row.bot.botId === 'sgui-gamma' && row.state === 'running'));
-      await card.locator(':scope > p').filter({ hasText: t['supergroup.members'].replace('{count}', '3') }).first().waitFor();
-      await card.locator(':scope > p').first().scrollIntoViewIfNeeded(); await shot('three-summary');
+      const memberCount = card.getByText(t['supergroup.members'].replace('{count}', '3'), { exact:true });
+      await memberCount.waitFor();
+      await memberCount.scrollIntoViewIfNeeded(); await shot('three-summary');
       check('2 to 3 uses real existing expert and linked successor turn', expanded.work.turnIds.length === 2
         && expanded.group.deliveries.some(row => row.bot.botId === 'sgui-gamma' && row.childSessionId));
-      const nativeCalls = await read('calls');
+      // The third member can be running while the fixture is replacing calls.json.
+      const nativeCalls = await wait('calls', calls => expanded.group.deliveries.some(delivery =>
+        delivery.bot.botId === 'sgui-gamma' && calls.some(call => call.sessionId === delivery.childSessionId)));
       check('group root model requests remain zero', !nativeCalls.some(row => row.sessionId === expanded.group.group.rootSessionId));
       check('all three members execute their distinct existing Bot presets', ['sgui-alpha', 'sgui-beta', 'sgui-gamma'].every(botId =>
         expanded.group.deliveries.some(delivery => delivery.bot.botId === botId && nativeCalls.some(call =>
@@ -116,6 +127,9 @@ try {
       check('original main conversation stays visible after stop', await original.isVisible());
       check('no viewport overflow', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await shot('stopped'); results.push({ id, status: 'PASS', checks, screenshots }); await save('progress', results);
+    } catch (error) {
+      await writeFile(resolve(dir, `${id}-failure.txt`), await page.locator('body').ariaSnapshot());
+      throw error;
     } finally { await context.close(); }
   }
   assert.deepEqual(errors, []); await save('result', { status: 'PASS', results, errors, realModelRequests: 0, hostRequests: host.requests() });

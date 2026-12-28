@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { receipt as nativeReceipt } from './fixtures/proactive-receipt.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -15,7 +16,8 @@ const admitted=reply=>{assert.equal(reply.kind,'receipt');assert.equal(reply.rec
 export async function runResponsibilityFixture(ctx,service,bot,adapter,config,signal) {
   const other=await ctx.dshBots.create({id:'other-policy-bot',name:'Other policy Bot',template:'minimal'});
   const status=await service.status();
-  const draft=target=>({name:'CI bounded analysis',mode:'off',source:{id:sourceId,generation:1,repository:scope.repository,branch:scope.branch},target:{bot:owner(target),botUpdatedAt:target.updatedAt,...status.directRoute},action:'inspect-ci-result',conditions:{jobs:['auto-one','auto-two']},acceptance:{goal:'Explain the local CI failure',deliverables:['Native evidence'],checks:[{id:'verify',title:'Check source and evidence',kind:'both'}]},limits:{dailyRequests:8,dailyTokens:65536,taskTokens:8192,taskAttempts:2,taskWallTimeMs:120000,concurrency:1},expiresAt:new Date(Date.now()+3600000).toISOString()});
+  // Exercise the editable CI inspection budget shown on new, disabled rules.
+  const draft=target=>({name:'CI bounded analysis',mode:'off',source:{id:sourceId,generation:1,repository:scope.repository,branch:scope.branch},target:{bot:owner(target),botUpdatedAt:target.updatedAt,...status.directRoute},action:'inspect-ci-result',conditions:{jobs:['auto-one','auto-two']},acceptance:{goal:'Explain the local CI failure',deliverables:['Native evidence'],checks:[{id:'verify',title:'Check source and evidence',kind:'both'}]},limits:{dailyRequests:8,dailyTokens:65536,taskTokens:12288,taskAttempts:2,taskWallTimeMs:120000,concurrency:1},expiresAt:new Date(Date.now()+3600000).toISOString()});
   const mutate=async(mutation)=>{const result=await service.changeResponsibility({commandId:randomUUID(),mutation});assert.equal(result.kind,'applied',JSON.stringify(result));return result.responsibility;};
   let rule=await mutate({kind:'create',id:'host-role',owner:owner(bot),draft:draft(bot)});
   await mutate({kind:'create',id:'other-role',owner:owner(other),draft:draft(other)});
@@ -39,7 +41,7 @@ export async function runResponsibilityFixture(ctx,service,bot,adapter,config,si
   rule=await mutate({kind:'revoke',id:rule.id,owner:owner(bot),expectedRevision:rule.revision});
   const revoked=await service.read({kind:'dispatch-permitted',assignmentId:completed[0].assignmentId,noticeRevision:completed[0].revision});assert.equal(revoked.permitted,false);
   const usage=(await service.responsibilities(owner(bot)))[0].usage;assert.equal(usage.requestsUsed,2);
-  for(const work of completed){const session=await ctx.sessionController.inspect(work.sessionId);assert.ok(session.events.some(event=>event.type==='user/message'&&event.data.source.kind==='dsh-bot-proactive-ci'));}
+  for(const work of completed){const session=await nativeReceipt(ctx, work.sessionId);assert.ok(session.events.some(event=>event.type==='user/message'&&event.data.source.kind==='dsh-bot-proactive-ci'));}
   let control=(await service.status()).snapshot.executionControl;
   admitted(await service.pause(randomUUID(),{paused:true,expectedRevision:control.revision}));
   const pauseDraft=draft(bot);
@@ -86,7 +88,7 @@ export async function runObservationFixture(ctx,service,bot,adapter,config,signa
 export async function runGovernanceFixture(ctx,service,bot,adapter,config,signal) {
   const ordinary=await ctx.dshBots.create({id:'ordinary-preserved',name:'Ordinary preserved Bot',template:'minimal'});
   const conversation=await ctx.dshBots.openConversation(ordinary.id);
-  const ordinaryBefore=await ctx.sessionController.inspect(conversation.sessionId);
+  const ordinaryBefore=await nativeReceipt(ctx, conversation.sessionId);
   const status=await service.status(),offer=status.repairOffers.find(row=>row.executor==='native');assert.ok(offer);
   const suggestion=(await service.suggestions()).find(row=>row.title.includes('accept-case'));assert.ok(suggestion);
   admitted(await service.accept(randomUUID(),{decisionId:suggestion.id,expectedRevision:suggestion.revision,sourceId:suggestion.sourceId,policyVersion:suggestion.policyVersion,approved:true,target:{bot:owner(bot),botUpdatedAt:bot.updatedAt,...status.directRoute},repair:{fixtureId:offer.fixtureId,specDigest:offer.specDigest,executor:'native'}}));
@@ -105,8 +107,8 @@ export async function runGovernanceFixture(ctx,service,bot,adapter,config,signal
   assert.equal(await access(artifact).then(()=>true,()=>false),false);assert.equal((await service.workList()).find(row=>row.assignmentId===work.assignmentId).title,'[redacted]');
   const replay=await service.observeCi(randomUUID(),scope,{complete:true,before:'workflow-v1',after:'forbidden-replay',rows:[fact('accept-case',2)]});assert.equal(replay.kind,'rejected');
   const repeat=await service.governance.forget(commandId,request);assert.deepEqual(repeat,receipt);
-  assert.equal((await ctx.dshBots.get(ordinary.id)).createdAt,ordinary.createdAt);assert.deepEqual((await ctx.sessionController.inspect(conversation.sessionId)).events,ordinaryBefore.events);
-  assert.ok((await ctx.sessionController.inspect(work.sessionId)).events.length>0,'Native proactive session copy is explicitly preserved');
+  assert.equal((await ctx.dshBots.get(ordinary.id)).createdAt,ordinary.createdAt);assert.deepEqual((await nativeReceipt(ctx, conversation.sessionId)).events,ordinaryBefore.events);
+  assert.ok((await nativeReceipt(ctx, work.sessionId)).events.length>0,'Native proactive session copy is explicitly preserved');
   const unknownScope={repository:'fixture/unknown',branch:'main',generation:1};
   admitted(await service.observeCi(randomUUID(),unknownScope,{complete:true,before:null,after:'unknown-v1',rows:[fact('held-native',1,unknownScope)]}));
   const unknownSuggestion=(await service.suggestions()).find(row=>row.title.includes('held-native'));assert.ok(unknownSuggestion);adapter.hold=true;

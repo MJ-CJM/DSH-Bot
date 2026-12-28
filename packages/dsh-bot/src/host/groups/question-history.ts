@@ -1,4 +1,4 @@
-import { questionBeforeReplyFormat } from '../../shared/group-reply-format.js';
+import { questionBeforeReplyFormat, unquotedInstruction } from '../../shared/group-reply-format.js';
 import type { GroupMessage } from '../../shared/groups.js';
 
 // These cues select from an already authorised transcript. They do not
@@ -21,6 +21,27 @@ function normalizedInstruction(text: string) {
     .trim().replace(/[?!.。]+$/u, '').trimEnd();
 }
 
+// A change without a starting quantity refers to the preceding exchange.
+// Match the entire short question so an existing premise or another task
+// cannot pull in stale answers. Retain the actual messages, including units
+// and conflicting replies. Never infer an operation or compute a value here.
+function quantityFollowup(text: string) {
+  if (text.length > 256 || unquotedInstruction(text) !== text) return false;
+  const body = normalizedInstruction(questionBeforeReplyFormat(text) ?? text);
+  if (/^(?:(?:那|现在|那么)\s*)?(?:(?:还|尚)?剩(?:下|余)?|还有)(?:多少|几)\p{Script=Han}{0,4}(?:呢|了)?$/u.test(body) ||
+      /^how (?:much|many)(?: [a-z]+)? (?:(?:is|are) (?:left|remaining)|remains?)$/u.test(body)) return true;
+  const clauses = body.split(/[。,;!?]\s*|\.\s+/u);
+  const [change, ask] = clauses;
+  if (!change || clauses.length > 2) return false;
+  if (/^(?:那么?|如果|假如|然后|接下来|现在|请)?\s*(?:又|再|另|还要)\p{Script=Han}{1,5}\s*(?:\d+(?:\.\d+)?|[一二两三四五六七八九十百千万]+)\s*\p{Script=Han}{0,5}$/u.test(change))
+    return !ask || /^(?:那|现在|那么)?\p{Script=Han}{0,5}(?:多少|几)\p{Script=Han}{0,5}$/u.test(ask);
+  // Keep the particle in "give away", "hand out", "put back", etc.
+  // A fixed shape before the quantity excludes a separate starting premise.
+  const delta = /^(?:(?:then|what if|and|now|if) )?(?:(?:we|i|you|they) )?[a-z]+(?: (?:away|out|back|up|off|in|on|down))? (another )?(?:\d+(?:\.\d+)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)( more)?(?: [a-z]+){0,3}$/u.exec(change);
+  if (!delta?.[1] && !delta?.[2]) return false;
+  return !ask || /^how (?:much|many)\b[a-z ]{0,40}$/u.test(ask);
+}
+
 function reference(text: string, joint: boolean) {
   // A request to keep working without another user message is not a
   // reference to the preceding task. Preserve other references in the input.
@@ -35,6 +56,7 @@ function reference(text: string, joint: boolean) {
   const cues = list < 0 ? instruction : instruction.slice(0,list) + instruction.slice(list)
     .replace(/上述(?=\s*[一二两三四五六七八九十\d]+\s*(?:种|类|个|组)(?:空白|字符|数值|数字|字段|元素|类型|格式|输入|参数|区间|数据))/gu, '');
   if (previous.test(cues) || previousEn.test(instruction) || shortReply.test(instruction)) return 'previous';
+  if (quantityFollowup(text)) return 'quantity';
   // An exact answer format can follow a short question. Match the whole
   // remaining question, never just its opening words or a quoted example.
   const stem = questionBeforeReplyFormat(text);
@@ -42,23 +64,57 @@ function reference(text: string, joint: boolean) {
   if (followUp && shortReply.test(followUp) && !/[,:;?!.。\n]/u.test(followUp)) return 'previous';
   if (!/[:\n]/u.test(instruction) && (revision.test(instruction) || revisionEn.test(instruction) ||
       (joint && jointReference.test(instruction)))) return 'previous';
-  return 'fresh';
+  return 'unmarked';
 }
 
 /** Only for ordinary owner messages. The caller supplies readable, pre-admission
  * rows in session order. Follow the last user request, never a late worker
  * response from an unrelated turn. A quote takes precedence over proximity.
  */
-export function questionHistory(question: GroupMessage, history: GroupMessage[], joint: boolean): GroupMessage[] {
+export function questionHistory(question: GroupMessage, history: GroupMessage[], joint: boolean,
+  fallback: 'empty' | 'conversation' = 'empty'): GroupMessage[] {
   if (!history.length) return [];
   const scope = question.replyTo ? 'quote' : reference(question.text, joint);
+  // Unmarked rounds may be an ongoing conversation. An explicit reset or
+  // a request for the last answer must still take precedence in that mode.
+  if (scope === 'unmarked') return fallback === 'conversation' ? history : [];
   if (scope === 'fresh') return [];
   if (scope === 'transcript') return history;
   const target = scope === 'quote' ? history.find(row => row.id === question.replyTo)
     : history.findLast(row => row.authorKind === 'user');
   if (!target) return [];
   if (!target.turnId) return [target];
+  if (scope === 'quantity' && quantityFollowup(target.text)) {
+    const chain = quantityChain(history, target);
+    if (chain) return chain;
+  }
   // Selecting one answer must not bring in contrasting answers from its peers.
   return history.filter(row => row.turnId === target.turnId &&
     (target.authorKind === 'user' || row.authorKind === 'user' || row.id === target.id));
+}
+
+// "Two more boxes" may need a conversion factor from the original question.
+// Walk the authorised suffix once. Cross only adjacent, complete numeric
+// exchanges. A missing owner, a late delivery, a quote or a non-text source
+// breaks the chain. The usual context budget applies to this selection too.
+function quantityChain(history: GroupMessage[], target: GroupMessage) {
+  let end = history.length;
+  while (end > 0) {
+    let start = end - 1;
+    const turn = history[start]?.turnId;
+    while (start > 0 && history[start - 1]?.turnId === turn) start--;
+    const owner = history[start];
+    if (!turn || !owner || owner.authorKind !== 'user' || owner.replyTo || owner.hasNonText ||
+        owner.attachments?.length || end - start < 2 || (end === history.length && owner !== target)) return;
+    for (let i = start + 1; i < end; i++) {
+      const reply = history[i];
+      if (reply?.authorKind !== 'bot' || reply.replyTo !== owner.id || reply.stopReason !== 'completed' ||
+          reply.guestReply || reply.relayReply || reply.failure ||
+          reply.hasNonText || reply.attachments?.length || !/^[+−-]?\d+(?:[.,]\d+)?$/u.test(reply.text.trim())) return;
+    }
+    if (!quantityFollowup(owner.text)) {
+      return /\d|[一二两三四五六七八九十百千万]/u.test(unquotedInstruction(owner.text)) ? history.slice(start) : undefined;
+    }
+    end = start;
+  }
 }

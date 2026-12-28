@@ -1,3 +1,4 @@
+import { sessionReceipt } from './session-receipt.js';
 import { proactiveMemberModel } from '../groups/model-selection.js';
 import type { Context } from "@deepseek-ai/cordis";
 import { SessionId } from "@deepseek-ai/dsh-session";
@@ -55,7 +56,7 @@ export async function measureGroupBudget(
 		if (!memberIds.includes(delivery.memberId) || delivery.state !== "completed" ||
 			!delivery.childSessionId || !delivery.childMessageId || !delivery.outputMessageId)
 			throw new Error("Group delivery is incomplete");
-		const session = await ctx.sessionController.inspect(SessionId(delivery.childSessionId));
+		const session = await sessionReceipt(ctx, SessionId(delivery.childSessionId));
 		const inputIndex = session.events.findIndex(event => event.type === "user/message" && event.data.id === delivery.childMessageId);
 		const source = session.events[inputIndex];
 		if (source?.type !== "user/message" || source.data.source.kind !== "dsh-bot-group-proactive" ||

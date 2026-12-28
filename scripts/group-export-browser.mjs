@@ -9,7 +9,7 @@ import { openBotsPanel } from './deepening/sidebar-session.mjs';
 export async function verifyGroupExportBrowser(host, dir, report, { botMode = false } = {}) {
   const require = createRequire(resolve('packages/dsh-bot/package.json')), { chromium } = require('playwright-core');
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-  const executablePath = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+  const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH || (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
     .flatMap(n => ['arm64', 'x64'].map(a => resolve(cache, n, `chrome-headless-shell-mac-${a}`, 'chrome-headless-shell'))).find(existsSync);
   assert.ok(executablePath);
   const browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true, env: host.env });
@@ -47,16 +47,22 @@ export async function verifyGroupExportBrowser(host, dir, report, { botMode = fa
         await sidebar.getByRole('navigation').getByRole('button', { name: 'Export review browser', exact: true }).click();
       }
       const queue = page.locator(`[data-group-export-queue="${report.ui.key.groupId}"]:visible`);
-      await queue.locator('button[aria-expanded="false"]').first().click();
+      // The most recent preview opens automatically. This fixture also
+      // contains an older receipt outside that preview.
+      await queue.locator('[data-export-queue-toggle][aria-expanded="true"]').waitFor();
+      if (index === 0) await queue.locator('[data-other-replies]').click();
       const review = page.locator(`[data-group-export-review="${report.ui.deliveries[index]}"]:visible`);
-      await review.getByRole('button', { name: t['groups.export.review'], exact: true }).click();
+      const preview = review.locator('pre');
+      const open = review.getByRole('button', { name: t['groups.export.review'], exact: true });
+      await open.or(preview).first().waitFor();
+      if (!(await preview.isVisible())) await open.click();
       await review.locator('pre').waitFor();
       assert.ok((await review.locator('pre').textContent()).includes('PRIVATE_REVIEW_REPLY'));
       assert.equal(await review.locator('img').count(), 0);
       assert.ok((await review.textContent()).includes('export-alpha'));
       assert.ok((await review.textContent()).includes('export-beta'));
       await page.screenshot({ path: resolve(dir, `export-${theme}-${language}.png`), fullPage: true });
-      assert.equal(await review.getByRole('button', { name: t['groups.export.always'], exact: true }).count(), 0);
+      assert.equal(await review.getByRole('button', { name: t['groups.export.always'], exact: true }).count(), 1);
       if (index === 0) {
         assert.equal(await queue.locator('[data-export-receipt]').count(), 0, 'Enabling future policy must leave existing pending replies unpublished');
         checks.push({ settingsEnable: 'PASS', existingPendingUnchanged: true });
@@ -66,7 +72,7 @@ export async function verifyGroupExportBrowser(host, dir, report, { botMode = fa
       await queue.locator(`[data-export-receipt="${report.ui.deliveries[index]}"]`).waitFor();
       if (botMode && index === 1) {
         const composer = page.locator(`[data-workspace-group-composer="${report.ui.sessionId}"]:visible`);
-        await composer.getByRole('textbox', { name: t['groups.message'], exact: true }).fill('Continue after the approved reply');
+        await composer.locator('textarea:visible').fill('Continue after the approved reply');
         await composer.getByRole('button', { name: t['groups.send'], exact: true }).click();
         await page.waitForFunction(() => Array.from(document.querySelectorAll('[data-workspace-group-composer] textarea'))
           .some(input => input.getClientRects().length > 0 && input.value === ''));

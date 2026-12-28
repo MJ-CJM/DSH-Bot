@@ -11,8 +11,8 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
 const version = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
-const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5' }[version];
-assert.ok(cli, 'Use the verified isolated rc.2 or rc.5 CLI');
+const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.4.0-rc.1': 'desktop040' }[version];
+assert.ok(cli, `Unexpected Host ${version}`);
 const baseline = process.argv.includes('--baseline');
 const pkg = resolve('packages/dsh-bot');
 const locale = process.env.DISPATCH_TEST_LANG ?? (cli === 'rc2' ? 'en' : 'zh');
@@ -104,9 +104,13 @@ try {
     if (groupId) {
       const second = await open();
       await openBotsPanel(second, 'Bots');
+      await second.getByRole('button', { name:dict['navigation.inbox'], exact:true }).click();
       const global = second.locator('[data-bot-work-list="global"]:visible');
       const group = global.locator('[data-directory-pending-group="' + groupId + '"]');
-      await count(global, 3);
+      // The current inbox counts pending Bot tasks and group posts separately.
+      await count(global, 2);
+      assert.equal((await global.locator('[data-work-pending-count]').innerText()).trim(),
+        dict['workReview.summaryCounts'].replace('{count}','2').replace('{groups}','1').replace('{reports}','2'));
       assert.equal(await global.locator('[data-bot-work-row]').count(), 2);
       assert.equal(await global.locator('[data-directory-pending-group]').count(), 1);
       assert.ok((await group.innerText()).includes(dict['groups.export.queueCount'].replace('{count}', '2')));
@@ -130,7 +134,7 @@ try {
     await assertMetadata(detail(unknown));
     await page.keyboard.press('Escape');
     await item(overview, unknown).and(page.locator(':focus')).waitFor();
-    console.log(groupId ? 'PASS global 3 / Researcher 2, two private group replies, no approval or summary disclosure' : 'PASS Researcher 2, no group');
+    console.log(groupId ? 'PASS two tasks and two private replies in one group, no approval or summary disclosure' : 'PASS Researcher 2, no group');
   }
   await page.reload();
   await openSidebarSession(page, sessionId);
@@ -301,10 +305,22 @@ try {
     await scope(false);
     await save('revoke');
     Object.assign(result, await wait('revoked.json'));
-    await scope(true);
+    // Task executor access is independent of the main chat. A revoked
+    // task loses its body in both windows, while chat receipts remain.
+    for (const [tab, list] of [[page, tasks], [other, otherTasks]]) {
+      await list.locator('[data-work-source="dispatch"]').first().waitFor({ state: 'detached', timeout: 30000 });
+      await item(list, stopped).waitFor();
+      assert.equal(await item(list, stopped).getAttribute('data-work-source'), 'chat');
+      await assertMetadata(list);
+      const message = tab.locator('[data-dispatch-message="' + messageId + '"]');
+      await message.getByText(/DISPATCH_RECEIPT/).first().waitFor({ state: 'detached', timeout: 30000 });
+      assert.equal(await item(list, id).count(), 0);
+      await tab.locator('[data-bot-main-chat-reply]').filter({ hasText: 'TURN_RECEIPT' }).first().waitFor();
+    }
     await save('restore');
     await wait('restored.json');
     await scope(false);
+    await card.getByText(/DISPATCH_RECEIPT/).first().waitFor();
     await save('forget');
     Object.assign(result, await wait('forget-result.json'));
     const blocked = result.forget.committed && !result.forget.strong;
@@ -321,7 +337,7 @@ try {
     assert.equal(await other.locator('[data-bot-main-chat-turn]:visible').count(), 0);
     Object.assign(result, { compositionEnterIgnored: true, ordinaryComposer: true });
     await other.close();
-    console.log('PASS expired, replaced and revoked previews refused, both windows cleared on revoke', result.forget);
+    console.log('PASS refused stale previews, both windows hid task results but retained independent chat, verified cleanup state', result.forget);
   }
   await save('result.json', JSON.stringify({ version, baseline, locale, ...result }, null, 2));
   console.log('PASS', result);

@@ -19,10 +19,21 @@ export const DISMISSED = 'A proposal the user dismisses.';
 const WORK_RULE = '交付调研报告时，在结论后列出复核依据。';
 const RETAINED_RULE = '日结时单独列出仍待核实的事项。';
 
-// The last system message is effective even on a route that preserves older system headers in history.
+// 0.4 emits independent section deltas. Renaming the Bot changes the
+// identity section but must not discard an earlier, still active role.
 function effectiveSystem(request) {
   const { messages, system } = JSON.parse(request);
-  return JSON.stringify(messages.findLast(message => message.role === 'system')?.content ?? system ?? '');
+  const active = new Map();
+  for (const { role, source, content } of messages) {
+    if (role !== 'system') continue;
+    if (!source?.sections) { active.clear(); active.set('system', content); continue; }
+    if (source.reset) active.clear();
+    for (const section of source.sections) {
+      if (section.state === 'retired') active.delete(section.name);
+      else active.set(section.name, content[section.contentIndex]);
+    }
+  }
+  return JSON.stringify(active.size ? [...active.values()] : system ?? '');
 }
 
 /** Answers every turn with one short line and keeps each request for inspection. */
@@ -76,8 +87,19 @@ export function apply(ctx, config) {
         if ('error' in restored) throw restored.error;
         restored.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Resume this chat' }] }));
         await restored.agent.whenIdle();
+        await save('cold-model', adapter.requests.map(request => {
+          const { sessionId, messages, system } = JSON.parse(request);
+          const effective = effectiveSystem(request);
+          return { sameSession: sessionId === main.sessionId, input: request.includes('Resume this chat'),
+            hasSystem: !!system, roles: messages.map(row => row.role), effectiveChars: effective.length,
+            prefix: effective.includes(PROPOSED), edit: effective.includes(ADDED), work: effective.includes(RETAINED_RULE),
+            name: effective.includes('REA renamed'), legacy: effective.includes('Legacy role'),
+            cleared: !request.includes('FileMemoryFixture9973') };
+        }));
         assert.equal(adapter.requests.length, 1);
-        assert.ok(adapter.requests[0].includes(ADDED));
+        assert.equal(JSON.parse(adapter.requests[0]).sessionId, main.sessionId);
+        assert.ok(adapter.requests[0].includes('Resume this chat'));
+        assert.ok(effectiveSystem(adapter.requests[0]).includes(ADDED));
         assert.ok(effectiveSystem(adapter.requests[0]).includes(RETAINED_RULE));
         assert.ok(!effectiveSystem(adapter.requests[0]).includes(WORK_RULE));
         assert.ok(!adapter.requests[0].includes('FileMemoryFixture9973'));

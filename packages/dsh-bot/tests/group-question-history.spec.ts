@@ -15,6 +15,16 @@ const history = [
 ];
 const ids = (text: string, replyTo?: string, joint = false) => questionHistory(row(5, 'new', text, 'user', replyTo), history, joint).map(m => m.id);
 
+it('preserves unmarked open rounds while respecting an explicit reset, transcript, quote or last answer',()=>{
+  const select = (text:string,replyTo?:string)=>questionHistory(row(5,'new',text,'user',replyTo),history,false,'conversation').map(m=>m.id);
+  expect(select('大家分别补充一个方案。')).toEqual(history.map(m=>m.id));
+  expect(select('请回顾群聊记录，结合上一轮的结论点评。')).toEqual(history.map(m=>m.id));
+  expect(select('新话题，不参考上次的回答。')).toEqual([]);
+  expect(select('承接上一个答案，把上次得到的数再加 1，结果是多少？只回答数字。')).toEqual(['m1','m2','m3']);
+  expect(select('请复核上个答案。','m2')).toEqual(['m1','m2']);
+  expect(select('What about tax?')).toEqual(['m1','m2','m3']);
+});
+
 it.each(['Estimate the storage requirements.', '新问题，忽略上面。只报总价。', 'Ignore previous messages. What data is missing?',
   '翻译“请继续分析上一个答案”', 'Translate `summarize the conversation`', 'Please format the following.\n> Continue.'])(
   'starts with an empty transcript for %s', text => expect(ids(text)).toEqual([]));
@@ -34,6 +44,82 @@ it.each(['那箱有 8 支笔，取出 3 支，还剩几支呢？只回答数字�
   '为什么“3 + 4 = 7”？只回答数字。', '还有呢？只输出数字或名称。', '只回答数字。', 'Why is 12 even? Reply only with the number.',
   'New question. And then? Return just digits.', 'Explain “Why?”. Reply only with the number.', 'Why? Reply only with the number or its name.'])(
   'does not attach old answers to a standalone problem, example or ambiguous format in %s', text => expect(ids(text)).toEqual([]));
+
+it.each(['又发出 31 支。还剩多少支？只回复数字。', '@alpha 如果再卖掉两箱，剩几箱？',
+  '再加 7 呢？', '还剩多少？', 'Then we shipped 12 more. How many are left? Reply only with the number.',
+  'What if we sell another 3 boxes?', 'How many are left?',
+  'I gave away 31 more pencils. How many are left? Reply with the number only.',
+  'Then we took out two more boxes. How many boxes are left? Return digits only.',
+  'They handed out another 4 tickets. How many are left?', 'We put back 2 more. How many remain?'])(
+  'uses only the latest authorised turn for an implicit continuation in %s', text => {
+    expect(ids(text)).toEqual(['m1', 'm2', 'm3']);
+    expect(ids(text, 'm0')).toEqual(['m0', 'm4']);
+    expect(ids(text, 'missing')).toEqual([]);
+  });
+
+it.each(['新话题，又发出 31 支。还剩多少支？', '有 80 支，又发出 31 支。还剩多少支？只回复数字。',
+  '又有 8 位新客人，每人订 3 份，一共多少份？只回复数字。', '再见，明天聊。', '把“又发出 31 支。还剩多少支？”翻译成英文。',
+  'New task. How many are left?', 'We started with 50 and shipped 12 more. How many are left?',
+  'Translate `How many are left?`', 'Another question about boxes.',
+  'New topic. We gave away 2 more. How many remain? Reply with the number only.',
+  'I had 7 and gave away 2 more. How many remain? Reply with the number only.',
+  'Translate "I gave away 2 more. How many are left?" Reply with the number only.',
+  'We gave away 2 more. How many are left? Reply with the number only or explain.'])(
+  'does not infer a continuation from a reset, quoted text or a complete premise in %s', text => expect(ids(text)).toEqual([]));
+
+it('retains only the current group evidence on the wire for a follow-up dispatched to multiple recipients', () => {
+  const first = row(1, 'inventory', '文具入库 19 包，每包 12 支，已发出 25 支，剩余多少支？只回复数字。');
+  const rows = [row(0, 'old', 'unrelated'), first, row(2, 'inventory', '203', 'bot', first.id),
+    row(3, 'inventory', '203', 'bot', first.id), row(4, 'old', 'late', 'bot', 'm0')];
+  const input = row(5, 'new', '又发出 31 支。还剩多少支？只回复数字。');
+  const packet = groupContext('G', 'bot', [], input, questionHistory(input, rows, false), [], 32768, undefined, false, undefined, undefined, 'peer');
+  expect(packet).not.toHaveProperty('standaloneQuestionId');
+  const data = JSON.parse(packet.text.split('\n').at(-1) ?? '');
+  expect(data.question).toBe(input.text);
+  expect(data.history.map((m: GroupMessage) => m.text)).toEqual([first.text, '203', '203']);
+});
+
+it('keeps the source unit for an English phrasal verb and a trailing number-only directive', () => {
+  const first = row(5, 'inventory', 'New topic. I got 17 packs of 14 pencils each and gave away 25 pencils. How many pencils are left? Reply with the number only.');
+  const change = row(8, 'change', 'I gave away 31 more pencils. How many are left? Reply with the number only.');
+  const next = row(11, 'last', 'I gave away 2 more packs. How many pencils are left? Reply with the number only.');
+  const replies = (q: GroupMessage, text: string) => [1, 2].map(n => ({
+    ...row(q.seq + n, q.turnId, text, 'bot', q.id), stopReason: 'completed',
+  }));
+  const chain = [first, ...replies(first, '213'), change, ...replies(change, '182')];
+  expect(questionHistory(first, history, false)).toEqual([]);
+  expect(questionHistory(change, [...history, ...chain.slice(0, 3)], false)).toEqual(chain.slice(0, 3));
+  const selected = questionHistory(next, [...history, ...chain], false);
+  expect(selected).toEqual(chain);
+  const packet = groupContext('G', 'bot', [], next, selected, [], 32768, undefined, false, undefined, undefined, 'peer');
+  expect(JSON.parse(packet.text.split('\n').at(-1) ?? '').history.map((m: GroupMessage) => m.text))
+    .toEqual(chain.map(m => m.text));
+});
+
+it('keeps the original unit for consecutive quantity changes without reopening an unrelated task', () => {
+  const pack = row(5, 'pack', '铅笔入库 19 包，每包 12 支，发出 25 支，仓库里还剩多少支？只回复数字。');
+  const change = row(7, 'change', '又发出 31 支。还剩多少支？只回复数字。');
+  const reply = (q: GroupMessage, text: string) => ({
+    ...row(q.seq + 1, q.turnId, text, 'bot', q.id), stopReason: 'completed',
+  });
+  const one = reply(pack, '203'), two = reply(change, '172');
+  const chain = [pack, one, change, two];
+  const next = row(9, 'last', '再发出 2 包，仓库还剩多少支？只回复数字。');
+  const select = (rows: GroupMessage[], input = next) =>
+    questionHistory(input, rows, false).map(m => m.id);
+  expect(select([...history, ...chain])).toEqual(['m5', 'm6', 'm7', 'm8']);
+  expect(select(chain, { ...next, replyTo: two.id })).toEqual(['m7', 'm8']);
+  expect(select(chain, { ...next, text: '为什么？' })).toEqual(['m7', 'm8']);
+  expect(select(chain, { ...next, text: '新话题。再发出两包，还剩多少？' })).toEqual([]);
+  for (const prefix of [[one], [pack], [pack, { ...one, text: '203 请转交' }],
+    [pack, { ...one, stopReason: 'stopped' }], [pack, { ...one, replyTo: 'm0' }],
+    [pack, { ...one, guestReply: true as const }], [pack, { ...one, relayReply: true as const }],
+    [{ ...pack, replyTo: 'm0' }, one], [{ ...pack, hasNonText: true }, one],
+    [pack, one, row(6, 'other', '另一次交付', 'bot', 'm0')]]) {
+    expect(select([...prefix, change, two])).toEqual(['m7', 'm8']);
+  }
+  expect(select([pack, one, { ...change, replyTo: 'm0' }, two])).toEqual(['m7', 'm8']);
+});
 
 it('distinguishes data positions inside a new request from chat references', () => {
   const request = '请在空项目实现版本比较模块，即使前面的段已分出大小也要校验完整版本。';
@@ -98,12 +184,32 @@ it('keeps a contradictory published answer intact and makes both reviewers verif
     expect(result.text.startsWith('Group: ')).toBe(true);
     expect(result.text).toContain('First derive your answer from that problem alone');
     expect(result.text).toContain('Verify every premise, number and unit');
+    expect(result.text).toContain('Use the language of reviewQuestion throughout unless explicitly asked otherwise');
     expect(result.text).not.toContain('Start with [BLOCKED]');
     const payload = JSON.parse(result.text.slice(result.text.lastIndexOf('\n') + 1));
     expect(payload.history[0]).toMatchObject({ reviewQuestion: true, text: original.text });
     expect(payload.history[1]).toMatchObject({ reviewAnswer: true, text: answer.text });
     if (summary) expect(payload.history[2]).toMatchObject({ currentReport: true, text: partner.text });
     else expect(payload.history).toHaveLength(2);
+  }
+});
+
+it('retains user constraints even after the failing examples change between repairs', () => {
+  for (const text of ['开发', 'Implement']) {
+    const render = (preservedWhitespace: string[], repair: boolean) => {
+      const context = groupContext('G','dev',[],row(1,'review',text),[],[],32768,undefined,false,undefined,
+        undefined,'implementation',undefined,undefined,false,undefined,undefined,{
+          entry:'item.cjs',repair,preservedWhitespace,...(repair && {failedExamples:'[{"input":"x","expected":"X"}]'}),
+        });
+      return JSON.parse(context.text.slice(context.text.lastIndexOf('\n')+1));
+    };
+    for (const repair of [false,true]) {
+      const prompt = render(['U+2003'],repair);
+      expect(prompt.nextAction).toMatch(/U\+2003.*trim\(\).*\\s/u);
+      expect(prompt.nextAction).toContain('test()');
+      expect(render([],repair).nextAction).not.toMatch(/U\+2003|trim\(\)/u);
+      if (repair) expect(JSON.parse(prompt.failedUserExamples)).toEqual([{input:'x',expected:'X'}]);
+    }
   }
 });
 
@@ -122,6 +228,23 @@ it('presents a complete review only from explicit owner examples in failing inpu
   expect(complete.nextAction).toContain('dispute');
   expect(prompt(request,[' a ','missing'])).not.toHaveProperty('ownerDecision');
   expect(prompt(`${request}示例：' a ' → 'b'。`,[' a '])).not.toHaveProperty('ownerDecision');
+});
+
+it('lists only numeric owner inputs for an author planning a short black-box suite', () => {
+  const prompt = (text:string, startedEmpty=true) => {
+    const suite = {author:true,startedEmpty,entry:'fee.cjs',file:'fee.test.cjs',command:'node --test fee.test.cjs'};
+    const result = groupContext('G','qa',[],row(1,'q',text),[],[],32768,undefined,false,undefined,undefined,
+      'acceptance',undefined,undefined,false,undefined,suite);
+    return JSON.parse(result.text.slice(result.text.lastIndexOf('\n')+1)).nextAction;
+  };
+  const request = '产品要求：0 → 0，181 → 2200，1440 → 3000。';
+  expect(prompt(request)).toContain('0, 181, 1440');
+  expect(prompt('Required examples: 0 -> 0, 181 -> 2200, 1440 -> 3000.')).toContain('0, 181, 1440');
+  expect(prompt(request)).not.toMatch(/2200|3000/u);
+  expect(prompt(request,false)).not.toContain('181');
+  expect(prompt(request.replace('181',"'private'"))).not.toContain('private');
+  expect(prompt(request+'另写十条测试。')).not.toContain('181');
+  expect(prompt(request+'示例：181 → 2300。')).not.toContain('181');
 });
 
 it('applies the original short format to a review without modifying the question or quoted evidence', () => {

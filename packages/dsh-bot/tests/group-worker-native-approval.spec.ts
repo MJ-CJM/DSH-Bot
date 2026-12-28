@@ -7,6 +7,7 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
 
 import { installWorkerApproval, workerApprovalMatches } from '../src/host/groups/worker-approval.js';
 import { developmentCheckPermits, protectWorkerCapabilities, restrictDevelopmentTools } from '../src/host/groups/worker-capabilities.js';
+import { ownsNativeTool } from '../src/host/data-flow/native-policy.js';
 import { protectDataFlow } from '../src/host/data-flow/tool-guard.js';
 import { flowFixture, alpha, beta } from './deepening/managed-flow-fixture.js';
 import { withIntegrations } from './integration-support.js';
@@ -61,7 +62,13 @@ it.each([
     protectWorkerCapabilities(child.agent, () => live ? mode : undefined, mode, () => workerApprovalMatches(child.agent),
       change === 'acceptance' ? (name, exec) => developmentCheckPermits(child.agent, name, exec) : undefined);
     if (change === 'acceptance') child.agent.ctx.effect(() => restrictDevelopmentTools(child.agent, false));
-    protectDataFlow(child.agent, alpha, f.registry);
+    protectDataFlow(child.agent, alpha, f.registry, change === 'acceptance');
+    if (change === 'acceptance') {
+      const unmask = child.agent.ctx.effect(() => child.agent.ctx.tools.restrict({deny:['bash']}));
+      expect(ownsNativeTool(child.agent,'bash')).toBe(false);
+      unmask();
+      expect(ownsNativeTool(child.agent,'bash')).toBe(true);
+    }
     const controller = new AbortController();
     const answerer = vi.fn(async () => {
       if (change === 'revoke') {

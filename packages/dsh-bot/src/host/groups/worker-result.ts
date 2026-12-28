@@ -1,5 +1,7 @@
+import { isSuiteReminder } from './suite-reminder.js';
 import { runtimeFailures } from './expectation-review.js';
-import { suiteCommand, suiteEditDenial, suiteReadDenial, maxSuiteWriteErrors, suiteWriteCheck, type AcceptanceSuite } from './acceptance-suite.js';
+import { suiteCommand, suiteDirectoryDenial, suiteEditDenial, suiteReadDenial, suiteNotWrittenDenial, maxSuiteWriteErrors, suiteWriteCheck, suiteHash, type AcceptanceSuite } from './acceptance-suite.js';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session';
 import type { UserMessage } from '@deepseek-ai/dsh-llm';
@@ -97,6 +99,51 @@ export function nativeApprovalDenied(events: readonly SessionEvent[], inputId?: 
     if (!event || event.type === 'turn/start' || event.type === 'turn/end') break;
     if (event.type === 'approval/asked') pending.add(event.data.id);
     if (event.type === 'approval/decided' && pending.delete(event.data.id) && event.data.outcome !== 'allowed-once') return true;
+  }
+  return false;
+}
+
+// A read, a failed write or an earlier delivery on a reused session cannot
+// substantiate a claim that this request created a file.
+export function writeReceipt(events: readonly SessionEvent[], inputId?: string,
+  target?: { cwd:string; entry:string; version:string }) {
+  if (!inputId) return false;
+  const from = events.findLastIndex(e => e.type === 'user/message' && e.data.id === inputId);
+  if (from < 0) return false;
+  const pending = new Set<string>();
+  for (const e of events.slice(from + 1)) {
+    if (e.type === 'turn/start' || e.type === 'turn/end') break;
+    if (e.type === 'tool/call' && ['write', 'edit', 'apply_patch'].includes(e.data.name)) {
+      // A named implementation receipt needs a complete write of these
+      // exact bytes. A patch alone cannot attest to the resulting file.
+      if (target) {
+        if (e.data.name !== 'write') continue;
+        try {
+          const args: unknown = JSON.parse(e.data.arguments);
+          if (!args || typeof args !== 'object' || !('content' in args) || typeof args.content !== 'string' ||
+              !('file_path' in args) || typeof args.file_path !== 'string' ||
+              ![target.entry,`./${target.entry}`,join(target.cwd,target.entry)].includes(args.file_path) ||
+              suiteHash(args.content) !== target.version) continue;
+        } catch { continue; }
+      }
+      pending.add(e.data.callId);
+    }
+    if (e.type === 'tool/result' && pending.delete(e.data.message.toolCallId) && !e.data.message.isError) return true;
+  }
+  return false;
+}
+
+// This is a display distinction only. A file receipt without a command is
+// never a test verdict. Do not imply that an attempted command is safe to repeat.
+export function wroteTestsWithoutRun(events: readonly SessionEvent[], inputId: string | undefined, suite: AcceptanceSuite) {
+  if (!suite.author || !suite.startedEmpty || !suite.version || !inputId ||
+      !writeReceipt(events,inputId,{cwd:suite.cwd,entry:suite.file,version:suite.version})) return false;
+  const from = events.findLastIndex(e => e.type === 'user/message' && e.data.id === inputId);
+  for (const e of events.slice(from+1)) {
+    if (e.type === 'turn/end') return e.data.reason.kind === 'completed';
+    if (e.type === 'turn/start' || e.type.startsWith('approval/')) return false;
+    if (e.type === 'tool/call' && e.data.name !== 'write') return false;
+    if (e.type === 'assistant/message' && e.data.message.content.some(c=>c.type==='tool-call' && c.name !== 'write')) return false;
   }
   return false;
 }
@@ -260,11 +307,12 @@ function nodeTotals(output: string, failed: boolean, suite: AcceptanceSuite) {
   if ((fail>0) !== failed) return;
   // A crash at the same entry point is evidence of a failed run, never
   // authorization by itself. Each counterexample still requires review.
-  if (assertions === fail || !assertions && runtimeFailures(output,fail,suite)) return fail;
+  if (assertions === fail || !assertions && runtimeFailures(output,fail,suite)) return {fail,pass};
 }
 
 export function verificationEvidence(events: readonly SessionEvent[], inputId: string | undefined, suite?: AcceptanceSuite,
-  onFailure?: (diagnostic:{text:string;count:number})=>void) {
+  onFailure?: (diagnostic:{text:string;count:number})=>void,
+  onTotals?: (counts:{pass:number;fail:number})=>void) {
   if (!inputId) return;
   const from = events.findLastIndex(e => e.type === 'user/message' && e.data.id === inputId);
   if (from < 0) return;
@@ -282,7 +330,14 @@ export function verificationEvidence(events: readonly SessionEvent[], inputId: s
   const pending = new Map<string, { command: string; priorFailure: string | undefined; invalidCheck?: string }>();
   const failures = new Map<string, string>();
   const observed = new Set<string>();
+  let totals: {pass:number;fail:number} | undefined;
+  let reminded = false;
   for (const e of events.slice(from + 1)) {
+    if (e.type === 'user/message' && isSuiteReminder(suite,e.data)) {
+      if (reminded || pending.size || approvals.size || observed.size || write || denialCall) return;
+      reminded = true;
+      continue;
+    }
     if (e.type === 'turn/start' || e.type === 'turn/end') break;
     if (e.type === 'user/message' && (!e.data.source || !isNativeAmbientMessage(e.data))) break;
     if (suite && e.type === 'approval/asked') {
@@ -312,10 +367,12 @@ export function verificationEvidence(events: readonly SessionEvent[], inputId: s
             } catch { return; }
             continue;
           }
-          if (block.name === 'edit') {
-            if (deniedAction || !suiteVersion || approvals.size || observed.size || pending.size) return;
+          if (block.name === 'edit' || block.name === 'bash' && (!suiteVersion || !verificationCommand(block.arguments,suite))) {
+            if (deniedAction || write || approvals.size || observed.size || pending.size) return;
+            if (!suiteVersion && (block.name !== 'bash' || !writeErrors)) return;
             try {
-              const denial = suiteEditDenial(suite,JSON.parse(block.arguments));
+              const check = !suiteVersion ? suiteNotWrittenDenial : block.name === 'edit' ? suiteEditDenial : suiteDirectoryDenial;
+              const denial = check(suite,JSON.parse(block.arguments));
               if (!denial) return;
               denialCall = { name:block.name, id:block.id, args:block.arguments, denial, called:false };
             } catch { return; }
@@ -382,9 +439,9 @@ export function verificationEvidence(events: readonly SessionEvent[], inputId: s
       if (call.invalidCheck === invalidCheck) invalidCheck = undefined;
       const failed = verificationFailed(output);
       if (suite) {
-        const count = nodeTotals(output,failed,suite);
-        if (count === undefined) return;
-        if (failed && onFailure) diagnostic = {text:raw,count};
+        totals = nodeTotals(output,failed,suite);
+        if (!totals) return;
+        if (failed && onFailure) diagnostic = {text:raw,count:totals.fail};
       }
       // Existing projects can use their own runner. A direct Node invocation
       // that explicitly reports zero passes cannot verify an implementation.
@@ -401,6 +458,7 @@ export function verificationEvidence(events: readonly SessionEvent[], inputId: s
   if (!observed.size || pending.size || approvals.size || (invalidCheck && !failures.size)) return;
   // Keep raw output transient and out of persisted receipts and group messages.
   if (diagnostic) onFailure?.(diagnostic);
+  if (totals) onTotals?.(totals);
   return { verdict: failures.size ? 'fail' as const : 'pass' as const, observed, ...(suiteVersion && { suiteVersion }) };
 }
 

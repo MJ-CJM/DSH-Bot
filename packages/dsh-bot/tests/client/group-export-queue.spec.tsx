@@ -193,7 +193,9 @@ it.each(['en', 'zh'] as const)('%s removes stale reviews and their private previ
       return { ok: true, value: { closed: 3 } };
     });
     const closeButton = button(f.element, f.t('groups.export.closeExpired'));
+    closeButton.focus();
     await act(async () => { closeButton.click(); closeButton.click(); });
+    expect(document.activeElement).toBe(f.element.querySelector('[data-stale-exports-result]'));
     await f.render();
     expect(f.closeStaleExports).toHaveBeenCalledExactlyOnceWith({ groupId: f.data.group.id, groupCreatedAt: f.data.group.createdAt }, 2);
     expect(f.element.querySelector('[data-group-expired-exports]')).toBeNull();
@@ -206,6 +208,42 @@ it.each(['en', 'zh'] as const)('%s removes stale reviews and their private previ
     await click(button(f.element, f.t('groups.export.sendSelection', { count: 1, group: f.data.group.name, readers: 2 })));
     expect(f.decideExport.mock.calls.map(call => call[1])).toEqual(['delivery:3']);
   } finally { await f.close(); }
+});
+
+it('moves focus when each preview commits even if the browser has not delivered another frame', async () => {
+  const f = await mount();
+  const frames: FrameRequestCallback[] = [];
+  const frame = vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn));
+  try {
+    for (const i of [0, 3]) {
+      button(f.row(i), f.t('groups.export.review')).focus();
+      await f.preview(i);
+      expect(document.activeElement).toBe(f.row(i).querySelector('pre'));
+    }
+    const next = f.row(3).querySelector('input') as HTMLInputElement;
+    next.focus();
+    for (const fn of frames) fn(0);
+    expect(document.activeElement).toBe(next);
+  } finally { frame.mockRestore(); await f.close(); }
+});
+
+it('does not take focus from a new draft when a bulk-close receipt arrives', async () => {
+  const f = await mount(), input = document.createElement('textarea');
+  document.body.append(input);
+  let settle: (value: Awaited<ReturnType<GroupMethods['closeStaleExports']>>) => void = () => {};
+  f.closeStaleExports.mockReturnValueOnce(new Promise(resolve => { settle = resolve; }));
+  try {
+    f.data.group = { ...f.data.group, membershipRevision: 2 };
+    await f.render();
+    const trigger = button(f.element, f.t('groups.export.closeExpired'));
+    trigger.focus();
+    await click(trigger);
+    input.value = 'draft'; input.focus();
+    await act(async () => settle({ ok: true, value: { closed: 6 } }));
+    expect(f.element.querySelector('[data-stale-exports-result]')?.getAttribute('data-closed-count')).toBe('6');
+    expect(document.activeElement).toBe(input);
+    expect(input.value).toBe('draft');
+  } finally { input.remove(); await f.close(); }
 });
 
 it('offers bulk close when every reply expired and keeps the list after a conflicting close', async () => {

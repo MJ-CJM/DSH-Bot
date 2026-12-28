@@ -68,8 +68,11 @@ export class Connectors {
   ownsTool(agent: Agent, assignmentId: string, name: string): boolean {
     const live = [...this.live].find(value => value.agent === agent && !value.stopped);
     const entry = live?.entries.get(assignmentId), definition = entry?.tools?.get(name);
-    return !this.stopping && entry?.status.state === 'ready' && definition !== undefined &&
-      registeredTool(agent, name) === definition;
+    if (this.stopping || !live || !entry || entry.status.state !== 'ready' ||
+        entry.status.sessionId !== agent.session.id || !definition) return false;
+    const assignment = this.stores.connectors.table('assignments').get(assignmentId);
+    return !!assignment?.enabled && sameBot(assignment.bot,live.bot) &&
+      entry.status.appliedRevision === this.generation(assignment) && registeredTool(agent, name) === definition;
   }
   async assertBot(bot: BotKey) {
     const row = await this.registry.get(bot.botId);

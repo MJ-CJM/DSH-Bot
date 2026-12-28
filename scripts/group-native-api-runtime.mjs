@@ -14,7 +14,7 @@ try {
   cliVersion = (await run.command(['--version'], 'version')).trim();
   const profile = `group-native-api-${Date.now()}-${process.pid}`;
   phase = 'initialize'; await run.command(['--profile', profile, '--from-default-profile', 'web', '--dump-config'], phase);
-  phase = 'install'; await run.command(['plugin', '--profile', profile, 'add', resolve(root, 'packages/dsh-bot')], phase);
+  phase = 'install'; await run.command(['plugin', '--profile', profile, 'add', process.env.DSH_BOT_ARTIFACT ?? resolve(root, 'packages/dsh-bot')], phase);
   await writeFile(resolve(home, 'profiles', profile, 'cordis.patch.yml'), mockProfilePatch(dir,
     'packages/dsh-bot/tests/group-native-api-profile.mjs', { outputDir: dir }));
   phase = 'host'; await run.command(['--profile', profile, '--no-open', '--host', '127.0.0.1', '--port', '0'], phase, true);

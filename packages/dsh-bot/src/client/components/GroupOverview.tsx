@@ -1,9 +1,12 @@
+import { groupChoice } from './group-choice.js';
 import { executorNames } from '../../shared/external-dispatch.js';
 import { GroupCodingTask } from './GroupCodingTask.js';
 import { TeamRecipes } from './TeamRecipes.js';
 import { MemberRemovalDialog } from './MemberRemovalDialog.js';
 import { InlineRosterManagement, memberEditingReason, rosterMemberName } from './RosterManagement.js';
 import { GroupExportSettings } from './GroupExportSettings.js';
+import { turnExportStatus } from './GroupExportReview.js';
+import { deliveryPresentation } from '../group-turn-status.js';
 import { GroupDeleteDialog } from './GroupDeleteDialog.js';
 import { useContext, useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Menu, PathLabel, SegmentedTabs, StateDot } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -156,9 +159,10 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
       const modelText = route ? route.engineName ?? executorNames[route.engine ?? 'codex'] : model.selection ? `${model.selection.provider} / ${model.selection.model}` : bot ? t(model.source) : t('groups.unavailable');
       const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
-      const state = unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : delivery ? t(`groups.${delivery.state}`) : t('groups.ready');
+      const status = delivery && deliveryPresentation(view, delivery);
+      const state = unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : t(status?.label ?? 'groups.ready');
       const navigationLabel = `${name} · ${openBotLabel ?? t('chat.profile')}`;
-      return <article key={member.id} className={styles.compactMember} data-group-member={member.id} data-group-member-state={unavailable ? 'unavailable' : !member.enabled ? 'disabled' : delivery?.state ?? 'ready'}>
+      return <article key={member.id} className={styles.compactMember} data-group-member={member.id} data-group-member-state={unavailable ? 'unavailable' : !member.enabled ? 'disabled' : status?.state ?? 'ready'}>
         <BotAvatar size={32} bot={bot ?? { id: member.bot.botId, avatar: speaker?.avatar, avatarColor: speaker?.avatarColor, avatarVariant: speaker?.avatarVariant }} />
         <div className={styles.compactMemberBody}>
           <div className={styles.compactMemberHeading}>
@@ -468,11 +472,11 @@ export function GroupOverview({ summary, actions, bots, onOpenBot, onEdit, onDel
             <span>{t('groups.leaderLabel')}</span>
             <select className={`${styles.collaborationControl} ${styles.collaborationSelect}`} data-group-settings-leader=""
               disabled={busy || view.group.archived || view.group.state !== 'ready'} value={chosenLeader?.id ?? ''}
-              onChange={event => {
+              {...groupChoice(leaderId => {
                 setCollabSavedKey(undefined);
-                setCollabDraft({ base: collabBaselineKey, supervision: activeSupervision, mode: 'leader', leaderId: event.currentTarget.value,
+                setCollabDraft({ base: collabBaselineKey, supervision: activeSupervision, mode: 'leader', leaderId,
                   onDemand: activeOnDemand, playbook: activePlaybook, starterPrompt: activeStarter });
-              }}>
+              })}>
               <option value="" disabled>{t('groups.leaderChoose')}</option>
               {active.map(member => <option key={member.id} value={member.id} disabled={view.unavailableMemberIds.includes(member.id)}>
                 {view.unavailableMemberIds.includes(member.id) ? rosterMemberName(view, member.bot, bots) : replyName(targets, member.id, t)}
@@ -721,14 +725,14 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
       const baseName = rosterMemberName(view, member.bot, bots);
       const name = members.some(peer => peer.id !== member.id && rosterMemberName(view, peer.bot, bots) === baseName) ? `${baseName} · ${member.bot.botId}` : baseName;
       const unavailable = !bot || view.unavailableMemberIds.includes(member.id);
-      const delivery = latestMemberDelivery(view, member.id);
+      const delivery = latestMemberDelivery(view, member.id, row => sameBot(row.bot, member.bot));
+      const status = delivery && deliveryPresentation(view, delivery);
       const model = groupMemberModel(view.group, member, bot);
       const route = view.engines?.find(r => r.memberId === member.id && r.inherited);
       const assignedRole = view.group.memberRoles?.find(row => sameBot(row.bot, member.bot))?.role.trim();
       const description = bot?.description.trim();
       const hasDescription = description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description);
-      const state = unavailable ? 'warning' : !member.enabled ? 'idle' : delivery?.state === 'failed' ? 'error'
-        : delivery && ['pending', 'starting', 'running'].includes(delivery.state) ? 'ongoing' : 'idle';
+      const state = unavailable ? 'warning' : !member.enabled ? 'idle' : status?.state === 'pending' ? 'ongoing' : status?.dot ?? 'idle';
       const items = [
         ...(bot && onOpenBot ? [{ id: 'profile', label: t('chat.profile') }] : []),
         ...(delivery?.childSessionId && executionBridge ? [{ id: 'execution', label: t('execution.viewDetails') }] : []),
@@ -740,7 +744,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
         <div className={styles.memberOverviewIdentity}>
           <div className={styles.memberOverviewHeadline}>
             <strong className={styles.memberOverviewName}>{name}</strong>
-            <span className={styles.memberOverviewState}><StateDot state={state} />{unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : delivery ? t(`groups.${delivery.state}`) : t('groups.idle')}</span>
+            <span className={styles.memberOverviewState}><StateDot state={state} />{unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : t(status?.label ?? 'groups.idle')}</span>
           </div>
           {assignedRole && <p className={styles.memberAssignedRole} data-group-member-role={member.id}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {hasDescription && <p className={styles.memberOverviewDescription}>{description}</p>}
@@ -797,12 +801,13 @@ export function GroupActivityView({ view, bots, actions, onOpenRun, executionBri
     {turns.length === 0 && <p>{t('groups.noActivity')}</p>}
     {turns.map(turn => {
       const participants = groupTurnParticipants(view, turn, bots);
+      const review = turnExportStatus(view.group, turn, view.deliveries.filter(row => row.turnId === turn.id));
       const failure = groupTurnFailure(view, turn);
       return <article key={turn.id} className={styles.activityOverviewRow} data-group-activity={turn.id} data-focused={focus?.turnId === turn.id || undefined}>
         <div className={styles.activityOverviewMain}>
           <strong>{groupTurnQuestion(view, turn) ?? t(view.messages.some(message => message.id === turn.inputMessageId && message.attachments?.length) ? 'groups.attachments' : 'statistics.historical')}</strong>
           <p className={styles.activityOverviewMeta}>
-            {guestQuestionStatus(view, turn, t) ?? t(`groups.${turn.state}`)} · {new Intl.DateTimeFormat(t('activity.locale'), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(turn.createdAt))}
+            {guestQuestionStatus(view, turn, t) ?? t(review ?? `groups.${turn.state}`)} · {new Intl.DateTimeFormat(t('activity.locale'), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(turn.createdAt))}
           </p>
           {turn.routing && <p className={styles.activityOverviewMeta} data-group-routing={turn.id}>{t('teams.routing', { reason: t(`teams.reason.${turn.routing.reason}`), selected: turn.routing.selectedMemberIds.length, candidates: turn.routing.candidateMemberIds.length, calls: view.deliveries.filter(row => row.turnId === turn.id && row.startedAt !== undefined).length, decider: turn.routing.deciderCalls, requests: turn.routing.modelRequests ?? 0 })}</p>}
           {participants.length > 0 && <p className={styles.activityOverviewMeta}>{t('groups.participants', { names: new Intl.ListFormat(t('activity.locale'), { type: 'conjunction' }).format(participants) })}</p>}

@@ -665,6 +665,10 @@
 .directory :global(.group-avatar-single) { grid-column: 1 / -1; }
 
 .managementPanel {
+  /* Keep controls inside the reading column, clear of the host's resize handles. */
+  box-sizing: border-box;
+  width: min(100%, 760px);
+  margin-inline: auto;
   display: grid;
   gap: 16px;
   padding-inline: 24px;
@@ -782,12 +786,12 @@
 .memberOverviewState {
   display: inline-flex;
   align-items: center;
-  flex: none;
+  max-width: 100%;
   gap: 5px;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
   line-height: 18px;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 .memberOverviewIdentity p,
 .activityOverviewMain p { margin: 4px 0 0; }
@@ -1706,6 +1710,8 @@
 .compactMemberArrow { flex: none; font-size: 11px; color: var(--dsw-alias-label-tertiary); }
 .compactMembers .compactMemberLink:hover { color: var(--dsw-alias-state-business-primary); }
 .compactMemberState { flex: none; max-width: 44%; overflow: hidden; color: var(--dsw-alias-label-secondary); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.compactMember[data-group-member-state="review"] .compactMemberHeading { flex-wrap: wrap; }
+.compactMember[data-group-member-state="review"] .compactMemberState { flex-basis: 100%; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .compactMember[data-group-member-state="running"] .compactMemberState,
 .compactMember[data-group-member-state="starting"] .compactMemberState { color: var(--dsw-alias-state-business-primary); }
 .compactMember[data-group-member-state="failed"] .compactMemberState { color: var(--dsw-alias-state-error-primary); }

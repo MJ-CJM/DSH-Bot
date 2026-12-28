@@ -339,7 +339,7 @@ function HistoryPanel({ view: recent, actions, surface, t, name }: Props & { sur
           <span className={styles.taskText}>{label(task) || t('groups.attachments')}</span>
           <time dateTime={new Date(task.at).toISOString()}>{stamp.format(task.at)}
             {byTurn.has(task.turnId) && <> · {byTurn.get(task.turnId)?.kind==='new'
-              ? planLabel(plans.get(task.turnId)??[],t)??taskState(groups.get(task.turnId)??[],deliveries.get(task.turnId)??[],t)
+              ? planLabel(plans.get(task.turnId)??[],t)??taskState(view.group,groups.get(task.turnId)??[],deliveries.get(task.turnId)??[],t)
               : byTurn.get(task.turnId)?.kind==='chat'?t('groups.tasks.chat'):t('groups.tasks.pending')} · {groups.get(task.turnId)?.length} {t('groups.tasks.rounds')}</>}
           </time>
         </button>)}

@@ -26,14 +26,14 @@ await writeFile(fixture, [
   `export { inject } from ${JSON.stringify(resolve('scripts/bot-mode-approval-profile.mjs'))};`,
   `export function apply(ctx, config) { return mount(ctx, { ...config, installedRoot: ${JSON.stringify(root)} }); }`,
 ].join('\n'));
-const patch = ['- id: dsh-bot', '  config:', '    supergroup:', '      enabled: false'];
+const patch = ['- id: cua-runtime', '  disabled: true', '- id: dsh-bot', '  config:', '    supergroup:', '      enabled: false'];
 const boot = preserveProfile => webHost(dir, 'native-bots-workspace', artifact, fixture, patch,
   { artifactAudit: audit, preserveProfile, mockModel: false });
 const read = name => readFile(resolve(dir, name + '.json'), 'utf8').then(JSON.parse);
 const configFile = resolve(dir, 'home/profiles/b4-browser/cordis.patch.yml');
 const { chromium } = createRequire(resolve('packages/dsh-bot/package.json'))('playwright-core');
 const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-const executablePath = (await readdir(cache)).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
+const executablePath = process.env.DSH_BOT_CHROMIUM ?? (existsSync(cache) ? await readdir(cache) : []).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
   .flatMap(name => ['arm64','x64'].map(arch => resolve(cache, name, 'chrome-headless-shell-mac-' + arch, 'chrome-headless-shell'))).find(existsSync);
 assert.ok(executablePath);
 const checks = [], errors = [], screenshots = [], appearance = [];
@@ -75,14 +75,16 @@ async function status(t, enabled, expanded) {
   const { panel, button, toggle, settings } = inline(t);
   const state = t[enabled ? 'supergroup.stateOn' : 'supergroup.stateOff'];
   assert.ok(state);
-  await button.filter({ hasText: state }).waitFor();
+  await button.filter({ hasText: state }).and(page.locator(`[aria-expanded="${expanded}"]`)).waitFor();
   assert.ok((await button.innerText()).includes(t['supergroup.settingsTitle']));
   assert.equal(await button.getAttribute('aria-expanded'), String(expanded));
   assert.ok(await panel.locator('[data-bots-list="bots"]').isVisible());
   if (expanded) {
-    await toggle.waitFor();
-    assert.equal(await toggle.getAttribute('aria-checked'), String(enabled));
+    // Opening the panel refreshes the snapshot. A disabled loading switch
+    // cannot yet represent the persisted setting.
+    await toggle.click({ trial: true });
     assert.ok(await toggle.isEnabled());
+    assert.equal(await toggle.getAttribute('aria-checked'), String(enabled));
     const controlledId = await button.getAttribute('aria-controls');
     assert.ok(await settings.evaluate((el, id) => id && document.getElementById(id)?.contains(el), controlledId));
   } else {
@@ -116,20 +118,32 @@ try {
   browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true, env: host.env });
   let labels = await startScreen('zh', 'light', 1280);
   let t = labels.ui;
-  const before = await readFile(configFile);
+  // DSH also saves its own welcome acknowledgement asynchronously.
+  // Compare the complete plugin entries, independent of Host formatting.
+  const { load } = createRequire(resolve('packages/dsh-bot/package.json'))('js-yaml');
+  const pluginConfig = async () => {
+    const entries = load(await readFile(configFile, 'utf8')).filter(entry => entry.id === 'dsh-bot');
+    assert.ok(entries.length);
+    return entries;
+  };
+  const before = await pluginConfig();
   await status(t, false, false);
   await capture('zh-light-off');
-  await inline(t).button.press('Enter');
+  const disclosure = inline(t).button;
+  await disclosure.click({ trial: true });
+  await disclosure.focus();
+  await disclosure.and(page.locator(':focus')).waitFor();
+  await page.keyboard.press('Enter');
   await status(t, false, true);
   await inline(t).button.click();
   await status(t, false, false);
-  assert.deepEqual(await readFile(configFile), before);
+  assert.deepEqual(await pluginConfig(), before);
   record('Initial off state, expand and collapse in Bots via keyboard and pointer, same persisted configuration');
   await inline(t).button.click();
   await status(t, false, true);
   await inline(t).toggle.press('Space');
   await status(t, true, true);
-  assert.notDeepEqual(await readFile(configFile), before);
+  assert.notDeepEqual(await pluginConfig(), before);
   await capture('zh-light-on-expanded');
   record('Enabling writes host configuration and updates both switch and Bots label');
   await page.getByRole('navigation').getByRole('button', { name: '插件', exact: true }).click();

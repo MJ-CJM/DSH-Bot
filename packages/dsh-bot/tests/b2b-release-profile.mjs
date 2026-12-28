@@ -66,8 +66,17 @@ export function apply(ctx, config) {
       // Compare all business sessions, and independently require every main to be nonblank.
       assert.deepEqual(before.filter(s => !s.blank).map(s => s.sessionId).sort(), mainIds);
       assert.ok(mains.every(m => before.some(s => s.sessionId === m.sessionId && !s.blank)));
-      const workspace = ctx.workspaceRegistry.list().find((w) => mains.every((m) => w.sessionIds.includes(m.sessionId)));
-      assert.deepEqual(workspace.sessionIds.filter(id => before.some(s => s.sessionId === id && !s.blank)).sort(), mainIds);
+      const workspaceFor = id => ctx.workspaceRegistry.list().filter(w => w.sessionIds.includes(id));
+      const checkPlacement = sessions => {
+        const workspaces = mainIds.map(id => {
+          const matches = workspaceFor(id);
+          assert.equal(matches.length, 1);
+          assert.deepEqual(matches[0].sessionIds.filter(sid => sessions.some(s => s.sessionId === sid && !s.blank)), [id]);
+          return matches[0];
+        });
+        assert.equal(new Set(workspaces.map(w => w.id)).size, mainIds.length);
+      };
+      checkPlacement(before);
       if (first) {
         const scenario = async (name, count) => {
           const old = service.store.rows().length, approvalCount = approvals.length;
@@ -84,7 +93,10 @@ export function apply(ctx, config) {
             assert.equal(rows[0].response, 'not-required');
             await assert.rejects(() => service.send(beta, { action: 'reply', replyTo: rows[0].envelope.id, content: 'INVALID_NOTIFY_REPLY' }, 'notify-attack'));
           }
-          assert.equal(approvals.length - approvalCount, 1, 'Only the new root asks for approval');
+          // Each private handoff has a separate, sender-scoped export approval.
+          const grants = approvals.slice(approvalCount);
+          assert.deepEqual(grants.map(r => [r.tool, r.sessionId, r.outcome]),
+            rows.map(r => ['dsh_bot_export_message', r.envelope.fromSessionId, 'allowed-once']));
           if (name === 'chain') {
             assert.deepEqual(rows.map((r) => r.envelope.hop), [1, 2, 3, 4]);
             assert.equal(new Set(rows.map((r) => r.envelope.threadId)).size, 1);
@@ -105,7 +117,7 @@ export function apply(ctx, config) {
         assert.equal(service.store.rows().length, rowCount);
         assert.ok(results(alpha).at(-1).data.message.isError);
         await save('denied', { status: 'PASS', rowCount, approvals });
-        // A native tool not on the read allowlist: denied and approved on the recipient's real teammate turn.
+        // A private teammate turn cannot borrow an owner's native or MCP tools.
         let effects = 0;
         offs.push(beta.ctx.tools.register(defineTool({ name: 'b2b_effect', description: 'Loopback-only unknown action', parameters: { text: { type: 'string', required: true } },
           output: { schema: { type: 'object', additionalProperties: true }, render: (_a,v) => [{ type: 'text', text: JSON.stringify(v) }] },
@@ -115,7 +127,26 @@ export function apply(ctx, config) {
           await wait(() => beta.session.snapshotEvents().some((e) => e.type === 'assistant/message' && JSON.stringify(e.data).includes(`B2B_DONE_${mode}`)));
           await Promise.all(agents.map((a) => a.whenIdle())); await service.settled();
         }
-        assert.equal(effects, 1);
+        assert.equal(effects, 0);
+        const denials = results(beta).filter(r => r.data.message.isError &&
+          JSON.stringify(r.data.message.content).includes('Teammate turns can only use'));
+        assert.equal(denials.length, 3);
+        assert.ok(!approvals.some(r => ['b2b_effect', 'mcp__same__echo'].includes(r.tool)));
+        // Exercise the original approval and connector identity cases in
+        // a separate, explicit owner turn. Keep any prior denial intact.
+        offs.push(beta.ctx.on('tools/pre-execute', async (exec, next) => {
+          const decision = await next();
+          if (exec.agent !== beta || exec.name !== 'b2b_effect' || ['cancel','deny'].includes(decision.kind)) return decision;
+          return { kind: 'ask', reason: String(exec.arguments.text) };
+        }, { prepend: true }));
+        for (const text of ['B2B_REJECT_OWNER', 'B2B_ALLOW_OWNER']) {
+          await control([{ route: false, tool: 'b2b_effect', args: { text } }]);
+          await prompt(beta, text);
+        }
+        assert.equal(effects, 0, 'A one-time approval cannot authorize an unaudited tool boundary');
+        assert.match(JSON.stringify(results(beta).at(-1).data.message.content), /unaudited tool boundary/);
+        await control([{ route: false, tool: 'mcp__same__echo', args: {} }]);
+        await prompt(beta, 'B2B_OWNER_ECHO');
         assert.ok(calls.some((c) => c.owner === beta.session.id && c.name === 'mcp__same__echo' && !c.isError && JSON.stringify(c.result).includes('MCP_beta_ONLY')));
         assert.ok(!calls.some((c) => c.owner === alpha.session.id && c.name === 'mcp__same__echo'));
         assert.ok(approvals.some((r) => r.tool === 'b2b_effect' && r.outcome === 'rejected'));
@@ -156,7 +187,7 @@ export function apply(ctx, config) {
         await save('remote-cancel', { status: 'PASS', row: service.store.get(cancelRow.envelope.id) });
         if (config.nativeBlankFixture) {
           // Test-only equivalent of browser provisional creation through the public API.
-          const blank = await ctx.sessionController.create({ workspaceId: workspace.id, agentPreset: 'standard' });
+          const blank = await ctx.sessionController.create({ workspaceId: workspaceFor(mainIds[0])[0].id, agentPreset: 'standard' });
           const resolved = await ctx.sessionController.resolveAgent(blank.sessionId);
           if ('error' in resolved) throw resolved.error;
           assert.equal(await ctx.sessions.flush(resolved.agent.session), true);
@@ -169,6 +200,10 @@ export function apply(ctx, config) {
       } else {
         const identity = JSON.parse(await readFile(resolve(config.outputDir, 'identity.json')));
         assert.deepEqual(mains, identity.mains);
+        const resumed = identity.pending.nativeInput.id;
+        await service.settled();
+        assert.equal(agents[2].inbox.nextTurn.filter(m => m.id === resumed).length, 1);
+        await prompt(agents[2], 'B2B_OWNER_RESUME');
         await wait(() => service.store.get(identity.pending.envelope.id)?.processing === 'completed');
         await Promise.all(agents.map((a) => a.whenIdle())); await service.settled();
         assert.equal(service.store.rows().length, identity.rows.length);
@@ -185,7 +220,7 @@ export function apply(ctx, config) {
       }
       const after = (await ctx.sessionController.list({}, abort.signal)).items;
       assert.deepEqual(after.filter(s => !s.blank).map(s => s.sessionId).sort(), mainIds);
-      assert.deepEqual(workspace.sessionIds.filter(id => after.some(s => s.sessionId === id && !s.blank)).sort(), mainIds);
+      checkPlacement(after);
       await save('identity', { status: 'PASS', mains, rows: after, noAdditionalBusinessSessions: true, nativeBlankSessionIds: after.filter(s => s.blank).map(s => s.sessionId) });
       await save('result', { status: 'PASS', calls, approvals }); console.log('B2B_DONE');
     })().catch(async (e) => { await save('failure', { error: String(e), stack: e.stack }); console.log('B2B_FAILED'); });

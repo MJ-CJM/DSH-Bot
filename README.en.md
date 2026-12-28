@@ -10,6 +10,14 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](CHANGELOG.md)
 
+## 0.9.1 · Verified retest results
+
+Choose **Leader coordinates** in the group header and enable supervised delivery. For an empty project, give the leader the requirements, runtime, interface, examples and permission to create companion files in one message. The leader chooses who does each task.
+
+For supported single-file Node projects, the tester writes independent tests from the original request. After a failure, the leader checks the expected results before sending a confirmed defect back to the developer. The same tester reruns the unchanged suite. Open execution details to check the command and pass count. A text-only plan can trigger one reminder in the same turn. Denied approvals, missing execution records and disputed expectations pause delivery.
+
+Open the members tab in group management to edit the roster and roles. Activity links each request to its run. Saved roles and working instructions remain in effect after memory cleanup.
+
 ## 0.9.0 · From group setup to delivery
 
 Use **New Bot** or **Create group** at the top of **Bots**. In an ordinary group, **Collaboration** sets the standing rule. **Send to** picks recipients for one message. For development and independent checks, select **Leader coordinates → Supervise delivery** and send the leader [one development request](#create-a-group-and-set-default-replies).
@@ -45,9 +53,9 @@ See the [0.8.0 release notes in Chinese](docs/releases/v0.8.0.md) for changes si
 
 > Host a 3-round debate on whether stores should let AI approve refunds automatically. Blue proposes a plan and Red challenges it. End with a verdict to accept, accept with conditions or reject the plan.
 
-After the opening, members speak in group order. Each receives the previous speaker’s actual reply. **Two speakers over three rounds give six speeches.** Progress counts only replies published in order. The opening and verdict are separate. You can see who is speaking, who is next and choose **Stop entire discussion**.
+State the new motion explicitly to keep earlier debates out of the opening. Members speak in group order. Each receives the previous speaker’s actual reply. **Two speakers over three rounds give six speeches.** Progress counts only replies published in order. The opening and verdict are separate. When you request the three choices in the example, the decision includes excerpts from both final speeches. A missing decision or argument leaves the review incomplete. You can see who is speaking, who is next and choose **Stop entire discussion**.
 
-**For an open-ended review**, try the message below instead. The leader can ask for evidence, request revisions or deliver a verdict. Progress shows how many members have replied, with no estimated completion percentage.
+**For an open-ended review**, try the message below instead. The leader can ask the same two speakers for more evidence. The verdict includes excerpts from their latest arguments. If someone only acknowledges the assignment, check the collaboration details for a follow-up or an incomplete review. Progress shows how many members have replied, with no estimated completion percentage.
 
 > Review a proposal to let AI approve refunds. Blue should explain the benefits and pilot scope. Red should test the risks with concrete examples. Ask both sides for more evidence on unresolved issues, then give a verdict with reasons.
 
@@ -70,7 +78,7 @@ Select **Collaboration** at the top of a group chat to change the rule. Click th
 | Track development, testing and delivery | Enable **Supervise delivery** in the leader settings and use a native DSH model for the leader. The leader can use a task plan, replies and files to decide what happens next. |
 | Ask everyone for an initial response | Use `@everyone` once or select **All Bots** under **Send to**. The default limits for ordinary groups are 16 members, 16 initial recipients per message and four running concurrently. Lower host limits still apply. |
 
-**Collaboration** also offers **Round robin**, **Everyone in order** and **Require a recipient**. The last option requires a recipient before you can send. Saved default replies take precedence over the base rule. If prompted, choose **Follow collaboration mode** under **Default replies** and save it to apply the new rule.
+**Collaboration** also offers **Round robin**, **Everyone replies** and **Require a recipient**. In Round robin, **Send** asks the next member. **Start a round (all)** asks each member in turn about the same message. Everyone replies lets members work in parallel and shows each reply as it arrives. The last option requires a recipient before you can send. Saved default replies take precedence over the base rule. If prompted, choose **Follow collaboration mode** under **Default replies** and save it to apply the new rule.
 
 **Send to applies to one message. Everyone in the group can still read it.** Below the composer, select a member, **Choose several…** or **All Bots**. You can also use an @mention. Choose **Group default** to clear a temporary selection. Picking recipients grants no new file access.
 
@@ -78,7 +86,7 @@ Select **Collaboration** at the top of a group chat to change the rule. Click th
 
 1. In an ordinary group, choose **Reply** on a completed Bot answer. If you type the request yourself, reply to the original message first.
 2. Open **Send to → Choose several…** and select two members. Choose **2 separate replies** for independent responses. For a joint review, check the **Reviewing** preview and select who should summarize.
-3. Picking a reviewer only fills a draft. Check the quoted answer and assignments, then press **Send**. Check group replies, approvals and execution details for progress and results.
+3. Picking a reviewer only fills a draft. Check the quoted answer and assignments, then press **Send**. If you edit the request and the two roles no longer match, sending pauses. Restore the original request, or choose **Keep draft and clear review selection** and check who will receive your message.
 
 **Local matching only decides who goes first.** DSH members with the group messaging tool can ask the same peer for input and review repeatedly.
 
@@ -140,6 +148,8 @@ Check existing actions before continuing if the outcome is unknown. Opening a ca
 
 Under **Team**, open **Overview → Tasks & messages** for a Bot or **Members → Activity** for a group, then choose **Turn on follow-up**. Viewing and refreshing locally makes no model requests and requires no GitHub account or external credentials. Following and executing work are separately authorized.
 
+Local reminders apply to the selected Bot or group. A shared CI source requires a host configured for global suggestions. New CI inspection rules start off with an editable limit of 12,288 tokens per task. Host instructions and the reply reservation count toward it. Existing grants and daily limits stay unchanged.
+
 Supported task cards offer **Follow this task**, prefilling the name, available condition and an editable deadline. Observe completion of a native subtask or the next GitHub CI result from an already configured source, or register an item with a manual completion condition. **Edit or cancel before saving. Opening the form creates no watch.** A matching result becomes a review card without automatically starting a model or repeating the task.
 
 Registration through a personal Bot chat uses native tool approval. A group-chat proposal takes effect only after explicit confirmation. Stop an item or pause observation for its Bot/group. Follow-up needs a running local DSH Host. Ordinary schedules continue to use native DSH facilities.
@@ -187,7 +197,7 @@ Choose Claude Code, OpenCode, Codex or Antigravity for individual Bots. You can 
 
 ### Built-in connections for coding agents
 
-Direct local integration requires an **Apple silicon Mac** with DSH subagent `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4` or `0.3.0-rc.5`. Availability depends on program, account, model and permission checks. Program detection makes no model requests. External services may charge for use.
+Direct local integration requires an **Apple silicon Mac** with DSH subagent `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` or `0.4.0-rc.1`. Availability depends on program, account, model and permission checks. Program detection makes no model requests. External services may charge for use.
 
 | Engine | Availability |
 | --- | --- |
@@ -290,7 +300,7 @@ Chat requires an available model and may incur charges. Follow-up and automatic 
 
 ## Installation and compatibility
 
-The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup). The plugin ID and data directory remain `dsh-bot`. Use the official web-app with a single copy of the plugin. The development baseline is DSH `0.2.1-rc.2`. The manifest declares `>=0.2.1-rc.2 <0.3.0`. Prereleases are subject to host installer checks. Support for stable `0.3.0` or later has not been declared.
+The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup). The plugin ID and data directory remain `dsh-bot`. Use the official web-app with a single copy of the plugin. The development baseline is DSH `0.2.1-rc.2`. The manifest declares `>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1`. Prereleases are subject to host installer checks. The added version is exactly `0.4.0-rc.1`. It does not cover other 0.4 releases or stable 0.3.
 
 ### Install or upgrade
 

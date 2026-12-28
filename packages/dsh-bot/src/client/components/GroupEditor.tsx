@@ -1,3 +1,4 @@
+import { groupChoice } from './group-choice.js';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button, Menu, PathLabel, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
@@ -275,7 +276,7 @@ export function GroupEditor({
         <GroupBehavior mode={mode} onDemand={onDemand} disabled={busy || creationSaved}
           onChange={(next, automatic) => { setMode(next); setOnDemand(automatic); }} t={t} />
         {mode === 'leader' && <label>{t('groups.leaderLabel')}
-          <select data-group-create-leader="" disabled={busy || creationSaved} value={leader ? leaderKey : ''} onChange={event => setLeaderKey(event.target.value)}>
+          <select data-group-create-leader="" disabled={busy || creationSaved} value={leader ? leaderKey : ''} {...groupChoice(setLeaderKey)}>
             <option value="" disabled>{t('groups.leaderChoose')}</option>
             {members.map(member => <option key={memberKeyString(member)} value={memberKeyString(member)}>{memberDisplayName(member)}</option>)}
           </select>

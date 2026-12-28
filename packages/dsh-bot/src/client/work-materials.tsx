@@ -3,7 +3,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupKey } from '../shared/groups.js';
 import type { BotKey } from '../shared/identity.js';
 import type { BotRecord } from '../shared/schema.js';
-import type { SupergroupWorkView } from '../shared/supergroup.js';
+import { isDirectPeerWork, type SupergroupWorkView } from '../shared/supergroup.js';
 import type { IntegrationActions } from './integrations-state.js';
 import { TaskSupportPanel, type TaskSupportActions } from './task-support.js';
 
@@ -42,7 +42,7 @@ export function WorkMaterials({ scope, sessionId, actions, bots, t }: Props) {
         setView({ rows: rows.filter(({ work, group }) => 'group' in target
           ? work.group?.groupId === target.group.groupId && work.group.groupCreatedAt === target.group.groupCreatedAt &&
             group?.group.id === target.group.groupId && group.group.createdAt === target.group.groupCreatedAt && group.group.rootSessionId === sessionId
-          : work.owner.botId === botId && work.owner.botCreatedAt === botCreatedAt && work.originSessionId === sessionId) });
+          : !isDirectPeerWork(work) && work.owner.botId === botId && work.owner.botCreatedAt === botCreatedAt && work.originSessionId === sessionId) });
       }, () => { if (alive && request === generation) setView({ failed: true }); });
     };
     const release = actions.tasks.subscribe?.(read);
@@ -54,7 +54,7 @@ export function WorkMaterials({ scope, sessionId, actions, bots, t }: Props) {
   const item = rows.find(row => row.work.id === selected) ?? rows[0];
   if (view.failed) return <p role="alert">{t('supergroup.unavailable')} <button type="button" onClick={() => { setView({}); refresh.current?.(); }}>{t('bots.refresh')}</button></p>;
   if (!view.rows) return <p role="status">{t('groups.loading')}</p>;
-  if (!item) return <p>{t('botPanel.taskEmpty')}</p>;
+  if (!item) return <p data-work-materials-empty="">{t('botPanel.taskEmpty')}</p>;
   const { work } = item;
   const owner = bots.find(bot => bot.id === work.owner.botId && bot.createdAt === work.owner.botCreatedAt);
   return <section data-work-materials="">

@@ -8,7 +8,13 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { LlmAdapter, createUserMessage } from '@deepseek-ai/dsh-llm';
 import { Peer } from '@deepseek-ai/dsh-client-connection';
 import { defineTool } from '@deepseek-ai/dsh-tools';
-import { DispatchProviders } from '../lib/host/external-dispatch/providers.js';
+import { pathToFileURL } from 'node:url';
+
+// Use this isolated profile's plugin copy. The checkout is a different module
+// when webHost installs the release archive.
+assert.ok(process.env.DSH_HOME?.includes('/.dsh-dev/dispatch-2a/'));
+const { DispatchProviders } = await import(pathToFileURL(join(process.env.DSH_HOME,
+  'profiles/b4-browser/node_modules/dsh-botgroup/lib/host/external-dispatch/providers.js')).href);
 
 export const name = 'external-dispatch-profile';
 export const inject = ['loader', 'subagents', 'sessions', 'tools', 'typertGateway', 'llm', 'dshBots', 'sessionController'];

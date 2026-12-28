@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
 import { webHost } from './deepening/b4-web-host.mjs';
+import { selectFixtureCli } from './deepening/desktop-runtime.mjs';
 import { scratch } from './proactive/worker.mjs';
 import { sha256 } from './p34-artifact.mjs';
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
-const [runtime, artifact] = process.argv.slice(2); assert.ok(['rc2', 'rc3'].includes(runtime) && artifact);
-process.env.DSH_BOT_DSH_BIN = runtime === 'rc2' ? resolve('.dsh-dev/proactive-bot/host-runtime/node_modules/.bin/dsh')
-  : '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
+const [runtime, artifact] = process.argv.slice(2); assert.ok(['rc2', 'rc3', 'desktop040'].includes(runtime) && artifact);
+selectFixtureCli(runtime);
 const dir = await scratch(`continuous-chain-${runtime}`), profile = resolve('packages/dsh-bot/tests/continuous-agent-chain-profile.mjs');
 const config = ['- id: agent-default-model', '  config:', '    provider: dp-b6b', '    model: fixture', '- id: dsh-bot', '  config:', '    supergroup:', '      enabled: true', '      maxRequests: 36',
   '      timeoutMs: 90000', '      allowedBotIds: [sg-alpha, sg-beta, sg-gamma]'];

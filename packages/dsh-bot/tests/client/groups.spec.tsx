@@ -158,11 +158,25 @@ describe('workspace group composer and management', () => {
       expect(f.element.querySelector('[data-group-joint-preview]')?.textContent).toBe(f.t('groups.replyPicker.joint', { first: 'Researcher', last: 'Reviewer' }));
       expect(f.send).not.toHaveBeenCalled();
       expect(f.actions.draft('group-root-one').replyTo?.id).toBe('historic-beta');
+      const original = draft.value;
+      await fill(draft, `${original} Additional text`);
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      expect(f.element.querySelector('[data-group-review-changed]')).toBeTruthy();
+      expect(f.send).not.toHaveBeenCalled();
+      await fill(draft, original);
+      expect(f.element.querySelector('[data-group-joint-preview]')).toBeTruthy();
+      expect(f.element.querySelector('[data-group-review-changed]')).toBeNull();
       await click(button(f.element, f.t('groups.clearReply')));
       expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
       expect(f.element.textContent).toContain(f.t('groups.replyPicker.reviewChanged'));
       await fill(draft, 'Keep this draft');
-      expect((await choose()).textContent).not.toContain(f.t('groups.replyPicker.synthesize'));
+      expect(button(f.element, f.t('groups.send')).disabled).toBe(true);
+      await click(button(f.element, f.t('groups.replyPicker.releaseReview')));
+      expect(f.actions.draft('group-root-one').jointDraft).toBeUndefined();
+      expect(f.send).not.toHaveBeenCalled();
+      const current = await choose();
+      expect(current.textContent).not.toContain(f.t('groups.replyPicker.synthesize'));
+      expect(current.querySelector('[data-review-guidance]')?.textContent).toBe(f.t('groups.replyPicker.reviewGuide'));
       expect(draft.value).toBe('Keep this draft');
     } finally { await f.close(); }
   });

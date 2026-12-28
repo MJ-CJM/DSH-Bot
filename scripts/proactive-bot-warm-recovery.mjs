@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { proactiveRuntime } from './deepening/desktop-runtime.mjs';
 import { randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -10,7 +11,7 @@ import { frozenArtifactAudit } from './proactive/artifact-audit.mjs';
 import { awaitSubmissionBarrier } from './proactive/fault-points.mjs';
 
 assert.equal(process.argv.length, 3, 'Pass the selected plugin tarball');
-assert.equal(execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim(), '0.2.1-rc.2');
+proactiveRuntime();
 const dir = await scratch('warm-recovery'), artifact = resolve(process.argv[2]);
 const artifactAudit = process.env.DSH_BOT_ARTIFACT_AUDIT
   ? await frozenArtifactAudit(artifact, process.env.DSH_BOT_ARTIFACT_AUDIT, dir) : undefined;

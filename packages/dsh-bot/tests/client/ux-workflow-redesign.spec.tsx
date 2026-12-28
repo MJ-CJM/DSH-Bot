@@ -107,6 +107,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     const hasFieldLabel = (label: string) =>
       [...app.container.querySelectorAll('label')].some((item) => !item.closest('[hidden]') && item.textContent?.trim() === label);
     await click(field(app.container, t('manage.modelOverride')));
+    expect(app.container.textContent).not.toContain(t('capabilities.modelUnknown'));
     const customToggle = app.container.querySelector<HTMLInputElement>('[data-bot-custom-model-toggle]');
     expect(customToggle?.checked).toBe(false);
     expect(hasFieldLabel(t('manage.provider'))).toBe(false);
@@ -130,6 +131,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
     );
     const customToggleExisting = app.container.querySelector<HTMLInputElement>('[data-bot-custom-model-toggle]');
     expect(customToggleExisting?.checked).toBe(true);
+    expect(app.container.textContent).toContain(t('capabilities.modelUnknown'));
     expect((field(app.container, t('manage.provider')) as HTMLInputElement).value).toBe('legacy');
     expect((field(app.container, t('manage.modelId')) as HTMLInputElement).value).toBe('private-v1');
 
@@ -137,6 +139,7 @@ describe('BotEditor hierarchy, custom model toggle, and BotsTab direct profile e
       [...select.options].some((opt) => opt.textContent === 'Small Model'),
     ));
     await fill(modelSelect, JSON.stringify(['mock', 'small']));
+    expect(app.container.textContent).toContain(t('capabilities.modelLoaded'));
     expect(app.container.querySelector<HTMLInputElement>('[data-bot-custom-model-toggle]')?.checked).toBe(false);
     expect(hasFieldLabel(t('manage.provider'))).toBe(false);
     expect(hasFieldLabel(t('manage.modelId'))).toBe(false);

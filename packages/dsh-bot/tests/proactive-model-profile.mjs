@@ -4,8 +4,9 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { LoopbackAdapter } from './deepening/loopback-adapter.mjs';
+import { receipt } from './fixtures/proactive-receipt.mjs';
 export const name = 'proactive-model-regression';
-export const inject = ['loader', 'llm', 'dshBots', 'sessionController'];
+export const inject = ['loader', 'llm', 'dshBots', 'sessionController', 'sessions', 'sessionPersistence'];
 class Models extends LoopbackAdapter {
   async listModels(provider) { return ['fixture','group','member','bot'].map(id => ({provider,id,name:id})); }
 }
@@ -36,7 +37,7 @@ export function apply(ctx, config) {
         const rows = view.deliveries.filter(row=>row.turnId===turn.id && row.reasonCode!=='message-published');
         assert.equal(rows.length,3); assert.ok(rows.every(row=>row.state==='completed'));
         for (const row of rows) {
-          const session = await ctx.sessionController.inspect(row.childSessionId);
+          const session = await receipt(ctx, row.childSessionId);
           const answer = session.events.findLast(event=>event.type==='assistant/message');
           assert.equal(answer.data.message.source.provider,'dp-loopback');
           assert.equal(answer.data.message.source.model,expected[row.bot.botId]);
@@ -51,7 +52,7 @@ export function apply(ctx, config) {
       }
       await round('member-bot-default',{'route-a':'bot','route-b':'member','route-c':'fixture'});
       assert.equal((await ctx.dshBots.get('route-a')).model.model,'bot');
-      const root = await ctx.sessionController.inspect(group.rootSessionId);
+      const root = await receipt(ctx, group.rootSessionId);
       assert.equal(root.events.filter(event=>event.type==='request/header').length,0);
       await writeFile(join(config.outputDir, cold?'cold-routing.json':'routing.json'),JSON.stringify({status:'PASS',cold,receipts,calls:adapter.count,realModelRequests:0},null,2));
       console.log('B4_WEB_READY');

@@ -3,6 +3,8 @@ import { hasOperationCode } from '../shared/operation-errors.js';
 import type { BotRecord } from '../shared/schema.js';
 import type { DispatchPage, DispatchRow } from '../shared/external-dispatch.js';
 
+export class PreservedPersonaDraft extends Error {}
+
 export function codexSetupError(reason: unknown) {
   if (hasOperationCode(reason, 'codex-not-installed')) return 'engine.codexNotInstalled';
   if (hasOperationCode(reason, 'codex-ambiguous')) return 'engine.codexAmbiguous';

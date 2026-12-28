@@ -12,10 +12,10 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
 const root = process.cwd(); assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
 const require = createRequire(resolve(root, 'packages/dsh-bot/package.json')), { chromium } = require('playwright-core');
-const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'rc5';
+const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'local-runtime';
 const out = resolve(root, `output/playwright/group-statistics-menu/${version}`); await mkdir(out, { recursive: true });
 const cache = join(homedir(), 'Library/Caches/ms-playwright');
-const candidates = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+const candidates = (await readdir(cache).catch(() => [])).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
   .flatMap(n => ['arm64', 'x64'].map(a => join(cache, n, `chrome-headless-shell-mac-${a}`, 'chrome-headless-shell')));
 const checks = [], errors = [], check = (name, condition) => { assert.ok(condition, name); checks.push(name); };
 const questions = { en: ['Research assistant, summarize the findings.', 'How should we compare two technical approaches? Please discuss together.'],
@@ -24,7 +24,7 @@ let browser, page, host, stopped = true;
 try {
   for (const [language, theme, width] of [['en', 'light', 1440], ['zh', 'dark', 390]]) {
     const dir = resolve(root, `.dsh-dev/group-statistics-menu/${version}-${language}-${Date.now()}`);
-    host = await webHost(dir, `statistics-${language}`, undefined, resolve(root, 'packages/dsh-bot/tests/group-statistics-profile.mjs'), ['- id: ui-chat', '  config:', '    performanceUsage: detailed']);
+    host = await webHost(dir, `statistics-${language}`, process.env.DSH_BOT_ARTIFACT, resolve(root, 'packages/dsh-bot/tests/group-statistics-profile.mjs'), ['- id: ui-chat', '  config:', '    performanceUsage: detailed']);
     stopped = false;
     const fixture = JSON.parse(await readFile(resolve(dir, 'showcase.json'), 'utf8'));
     const oldTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
@@ -43,7 +43,9 @@ try {
     if (width >= 768) await bar.locator('[data-group-token-total]').waitFor();
     const trigger = bar.locator('button[aria-haspopup="menu"]');
     const noOverflow = () => page.evaluate(w => document.scrollingElement.scrollWidth <= w + 1, width);
-    const settle = () => page.evaluate(() => Promise.all(document.getAnimations().map(a => a.finished.catch(() => {}))));
+    const settle = () => page.evaluate(() => Promise.all(document.getAnimations()
+      .filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime))
+      .map(a => a.finished.catch(() => {}))));
     const flat = locator => locator.evaluate(el => { const s = getComputedStyle(el); return s.borderTopWidth === '0px' && s.borderLeftWidth === '0px' && s.backgroundColor === 'rgba(0, 0, 0, 0)'; });
     const shown = fill('statistics.latestQuestion', { title: latest });
 

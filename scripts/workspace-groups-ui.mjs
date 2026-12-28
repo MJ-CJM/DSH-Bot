@@ -69,7 +69,8 @@ try {
     };
     // Native sidebar navigation is exercised at desktop width, then actual composition is checked at the requested matrix width.
     const openNative = async sessionId => {
-      await page.setViewportSize({ width: 1360, height: 1000 }); await openSidebarSession(page, sessionId);
+      await page.setViewportSize({ width: 1360, height: 1000 });
+      await openSidebarSession(page, sessionId, sessionId === fixture.sessions[id] ? id : `Workspace ${id}`);
       await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]:visible`).waitFor();
       await page.setViewportSize({ width, height: 1000 });
     };
@@ -89,11 +90,11 @@ try {
       const form = bots.getByRole('form', { name: t['groups.create'], exact: true });
       const groupName = `Workspace ${id}`;
       await form.getByRole('textbox', { name: t['groups.name'], exact: true }).fill(groupName);
-      check('new group defaults to natural', await form.locator('select').inputValue() === 'natural');
+      check('new group defaults to natural', await form.locator('[data-group-settings-mode]').inputValue() === 'natural');
       const teammate = id === 'en-light-1360' ? 'zh-dark-390' : 'en-light-1360';
       await form.getByRole('checkbox', { name: new RegExp(id) }).check(); await form.getByRole('checkbox', { name: new RegExp(teammate) }).check();
-      await form.getByRole('checkbox', { name: t['groups.historyConsent'], exact: true }).check();
-      await form.getByRole('button', { name: t['integrations.save'], exact: true }).click();
+      check('fresh group has no history to share', await form.locator('[data-group-history-consent]').count() === 0);
+      await form.getByRole('button', { name: t['groups.createSubmit'], exact: true }).click();
       const groupComposer = page.locator('[data-workspace-group-composer]:visible'); await groupComposer.waitFor();
       const groupRoot = await groupComposer.getAttribute('data-workspace-group-composer'); check('creation opens native workspace root directly', /^group-root-/.test(groupRoot ?? ''));
       const native = page.locator(`[data-conversation-content][data-conversation-session="${groupRoot}"]:visible`); await native.waitFor();
@@ -102,11 +103,11 @@ try {
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
       check('empty group keeps its name and reopens from the native sidebar before any user message');
       await page.setViewportSize({ width, height: 1000 });
-      let composer = groupComposer.getByRole('textbox', { name: t['groups.message'], exact: true });
+      let composer = groupComposer.getByRole('combobox', { name: t['groups.message'], exact: true });
       const question = `Workspace question ${id}`; await composer.fill(`**${question}**`);
       check('plain natural message is sendable', await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).isEnabled());
       await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
-      const botCards = native.locator('[data-workspace-group-message] [data-group-message]');
+      const botCards = native.locator('[data-workspace-group-message] [data-group-message]').filter({ hasText: 'DP_LOOPBACK_OK' });
       await botCards.filter({ hasText: 'DP_LOOPBACK_OK' }).first().waitFor();
       // Assert the existing native row after admission; never navigate or issue a new query to repair its title.
       await page.setViewportSize({ width: 1360, height: 1000 });
@@ -155,23 +156,23 @@ try {
       await openNative(fixture.sessions[id]);
       check('switching to ordinary Bot releases custom group composer', await page.locator('[data-workspace-group-composer]:visible').count() === 0);
       await openNative(groupRoot);
-      composer = page.locator(`[data-workspace-group-composer="${groupRoot}"]:visible`).getByRole('textbox', { name: t['groups.message'], exact: true });
+      composer = page.locator(`[data-workspace-group-composer="${groupRoot}"]:visible`).getByRole('combobox', { name: t['groups.message'], exact: true });
       check('draft survives native session switching', await composer.inputValue() === draft);
       check('reply target survives native session switching', await groupComposer.getByRole('button', { name: t['groups.clearReply'], exact: true }).isVisible());
       await shot('retained-draft');
       await groupComposer.getByRole('button', { name: t['groups.clearReply'], exact: true }).click();
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
-      composer = groupComposer.getByRole('textbox', { name: t['groups.message'], exact: true });
+      composer = groupComposer.getByRole('combobox', { name: t['groups.message'], exact: true });
       check('explicitly cleared reply does not reappear after session switching', await groupComposer.getByRole('button', { name: t['groups.clearReply'], exact: true }).count() === 0);
       await composer.fill(`@${teammate} A directed follow-up ${id}`);
       check('confirmed group @ is accepted by composer', await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).isEnabled());
       const beforeMention = await botCards.count(); await groupComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
-      await page.waitForFunction(({ root, before }) => document.querySelectorAll(`[data-conversation-content][data-conversation-session="${root}"] [data-workspace-group-message] [data-group-message]`).length > before, { root: groupRoot, before: beforeMention });
+      await botCards.nth(beforeMention).waitFor();
       await composer.fill('');
       await groupComposer.locator('input[type="file"]').setInputFiles({ name: `workspace-${id}.txt`, mimeType: 'text/plain', buffer: Buffer.from(`Synthetic workspace attachment ${id}`) });
       await groupComposer.getByText(t['groups.uploaded'], { exact: false }).waitFor();
       await openNative(fixture.sessions[id]); await openNative(groupRoot);
-      composer = groupComposer.getByRole('textbox', { name: t['groups.message'], exact: true });
+      composer = groupComposer.getByRole('combobox', { name: t['groups.message'], exact: true });
       await groupComposer.getByRole('list', { name: t['groups.attachments'], exact: true }).locator('li > span')
         .filter({ hasText: `workspace-${id}.txt` }).waitFor();
       await groupComposer.getByText(t['groups.uploaded'], { exact: false }).waitFor();
@@ -218,9 +219,17 @@ try {
       };
       await page.setViewportSize({ width, height: 1000 }); await deleteBot();
       const dialog = page.getByRole('dialog', { name: t['delete.title'], exact: true });
-      check('default deletion includes memory and retains private home', await dialog.getByRole('checkbox', { name: t['delete.memories'], exact: true }).isChecked() && !await dialog.getByRole('checkbox', { name: t['delete.home'], exact: true }).isChecked());
+      const session = dialog.getByRole('checkbox', { name: t['delete.session'], exact: true });
+      const memories = dialog.getByRole('checkbox', { name: t['delete.memories'], exact: true });
+      const home = dialog.getByRole('checkbox', { name: t['delete.home'], exact: true });
+      check('deletion keeps the native session, memories and private folder by default',
+        !await session.isChecked() && !await memories.isChecked() && !await home.isChecked());
+      await memories.check();
+      check('memory selection is independent', !await session.isChecked() && await memories.isChecked() && !await home.isChecked());
       await dialog.getByRole('button', { name: t['actions.cancel'], exact: true }).click(); check('cancelled Bot remains', await botRow.isVisible());
-      await deleteBot(); await shot('delete-confirmation');
+      await deleteBot(); await dialog.waitFor();
+      check('cancelled deletion choices are reset', !await memories.isChecked());
+      await shot('delete-confirmation');
       await dialog.getByRole('button', { name: t['actions.delete'], exact: true }).click(); await dialog.waitFor({ state: 'hidden' });
       await botRow.waitFor({ state: 'detached' }); check('confirmed synthetic Bot removed');
       results.push({ ...item, status: 'PASS', durationMs: Date.now() - caseStartedAt, checks, screenshots }); await writeFile(resolve(dir, 'progress.json'), JSON.stringify(results, null, 2));

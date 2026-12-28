@@ -37,7 +37,7 @@ const SOON_MS = 3000;
 const check = (name, value) => { assert.ok(value, name); checks.push(name); };
 let host, browser, page, phase = 'host';
 try {
-  host = await webHost(dir, 'group-concurrency-settings', undefined, resolve(root, 'packages/dsh-bot/tests/group-concurrency-settings-profile.mjs'));
+  host = await webHost(dir, 'group-concurrency-settings', process.env.DSH_BOT_ARTIFACT, resolve(root, 'packages/dsh-bot/tests/group-concurrency-settings-profile.mjs'));
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
   const candidates = (await readdir(cache).catch(() => [])).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
     .flatMap(name => ['arm64', 'x64'].map(arch => resolve(cache, name, `chrome-headless-shell-mac-${arch}`, 'chrome-headless-shell')));

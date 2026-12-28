@@ -25,6 +25,7 @@ export type RefreshReason = 'poll' | 'push' | 'supersede';
 interface Source {
   refresh(reason: RefreshReason): Promise<boolean | undefined>;
   polling: boolean;
+  activeWhileHidden?(): boolean;
 }
 interface Scheduler {
   register(source: Source): () => void;
@@ -60,9 +61,10 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
   let focused = page?.hasFocus?.() ?? true;
   const visible = () => page?.visibilityState !== 'hidden';
   const foreground = () => visible() && focused;
-  // A visible window without focus (side by side with another app) keeps following Host
-  // pushes and only falls back to the slowest poll; a hidden page stops entirely.
-  const polling = () => visible() && [...sources].some((source) => source.polling);
+  // Electron can report an occluded desktop window as hidden for a whole
+  // delivery. Follow only subscribed, running conversations at the slow cadence.
+  const eligible = (source: Source) => source.polling && (visible() || source.activeWhileHidden?.());
+  const polling = () => [...sources].some(eligible);
   const sharedStream = sharedChangeStream(ctx);
   const stream = sharedStream.lease(() => {
     interact();
@@ -74,13 +76,13 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     nextFireAt = undefined;
   };
   const arm = (waitMs: number) => {
-    if (!polling()) {
-      clear();
+    const needed = polling();
+    if (!needed || !visible()) {
       streamAllowed = false;
       void stream.stop();
-      return;
     }
-    if (!streamAllowed) {
+    if (!needed) return clear();
+    if (visible() && !streamAllowed) {
       streamAllowed = true;
       stream.start();
     }
@@ -96,7 +98,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     timer = setTimeout(() => {
       timer = undefined;
       nextFireAt = undefined;
-      stream.start();
+      if (streamAllowed && visible()) stream.start();
       void refresh('poll');
     }, clamped);
   };
@@ -108,7 +110,7 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     const current = ++revision;
     refreshing = true;
     interactedDuringRefresh = false;
-    const selected = [...sources].filter((source) => reason !== 'poll' || source.polling);
+    const selected = [...sources].filter((source) => reason !== 'poll' || eligible(source));
     const settled = await Promise.allSettled(
       selected.map((source) => Promise.resolve().then(() => source.refresh(reason))),
     );
@@ -159,13 +161,24 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     clear();
     reset();
   };
+  let lastWake = -Infinity;
+  const onInput = () => {
+    // Native accessibility actions may produce a click without a focus or
+    // visibility event. Recover on interaction even if timers were suspended.
+    if ((!visible() || (nextFireAt !== undefined && Date.now() - nextFireAt >= base)) &&
+        Date.now() - lastWake >= base) {
+      lastWake = Date.now();
+      void refresh('supersede');
+    } else interact();
+  };
   const start = () => {
     focused = page?.hasFocus?.() ?? true;
     page?.addEventListener('visibilitychange', onVisibility);
     view?.addEventListener('focus', onFocus);
     view?.addEventListener('blur', onBlur);
-    page?.addEventListener('pointerdown', interact);
-    page?.addEventListener('keydown', interact);
+    page?.addEventListener('pointerdown', onInput, true);
+    page?.addEventListener('click', onInput, true);
+    page?.addEventListener('keydown', onInput, true);
     // Reconnection is an explicit invalidation, including for passive stores.
     unsubscribeReset = ctx.on('connection/reset', () => {
       void sharedStream.restart();
@@ -185,8 +198,9 @@ export function sharedPollingScheduler(ctx: Context, options: PollingOptions): S
     page?.removeEventListener('visibilitychange', onVisibility);
     view?.removeEventListener('focus', onFocus);
     view?.removeEventListener('blur', onBlur);
-    page?.removeEventListener('pointerdown', interact);
-    page?.removeEventListener('keydown', interact);
+    page?.removeEventListener('pointerdown', onInput, true);
+    page?.removeEventListener('click', onInput, true);
+    page?.removeEventListener('keydown', onInput, true);
   };
   const scheduler: Scheduler = {
     register(source) {

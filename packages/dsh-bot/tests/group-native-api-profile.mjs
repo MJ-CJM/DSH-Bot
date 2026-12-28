@@ -72,10 +72,13 @@ export function apply(ctx, config) {
       childIds = [randomUUID(), randomUUID()];
       releases.push(ctx.on('subagent/start', info => { if (childIds.includes(info.id)) starts.push({ ...info, at: Date.now() }); }));
       releases.push(ctx.on('subagent/end', info => { if (childIds.includes(info.id)) ends.push({ ...info, at: Date.now() }); }));
-      const start = (index) => ctx.subagents.startActivation({ provider: 'spawn', delivery: 'caller', childId: childIds[index],
-        label: bots[index].name, signal: lifetime.signal, request: { parent: root,
-          agentPreset: 'native-api-child',
-          agentOptions: { provider: 'dp-b6b', model: 'fixture' }, prompt: blocks(`INITIAL_${index}`), maxDepth: 1 } });
+      const start = index => {
+        // Activation takes flat fields on recent Hosts and request on rc.2.
+        const request = { parent: root, agentPreset: 'native-api-child',
+          agentOptions: { provider: 'dp-b6b', model: 'fixture' }, prompt: blocks(`INITIAL_${index}`), maxDepth: 1 };
+        return ctx.subagents.startActivation({ ...request, request, provider: 'spawn', delivery: 'caller',
+          childId: childIds[index], label: bots[index].name, signal: lifetime.signal });
+      };
       mark('concurrent');
       const handles = await Promise.all([start(0), start(1)]);
       await wait(() => adapter.active.size === 2 && adapter.calls.every(c => c.release));
@@ -83,14 +86,22 @@ export function apply(ctx, config) {
       const a = ctx.agents.get(childIds[0]), b = ctx.agents.get(childIds[1]);
       assert.ok(a && b);
       ok('delegated approval remains never', [a, b].every(agent => agent.session.snapshotEvents().findLast(e => e.type === 'approval/policy')?.data.policy === 'never'));
-      await assert.rejects(ctx.subagents.sendMessage(a, b.id, blocks('INVALID_SIBLING'), { signal: lifetime.signal }));
-      ok('direct sibling delivery rejected', true);
+      // Probe the Host separately from plugin routing. Earlier Hosts
+      // reject sibling input. Newer Hosts can accept it with provenance.
+      const sibling = await ctx.subagents.sendMessage(a, b.id, blocks('SIBLING_PROBE'), { signal: lifetime.signal })
+        .then(id => ({ id }), error => ({ error }));
+      if ('error' in sibling) ok('direct sibling delivery rejected', sibling.error instanceof Error);
       mark('active-parent-bridge');
       const bridge = await ctx.subagents.sendMessage(root, b.id, blocks('BRIDGE_FROM_ALPHA task=native-api author=api-alpha CHECK_BETA'), { signal: lifetime.signal });
       ok('active child inbox accepts attributed parent bridge', Boolean(bridge));
       adapter.calls[0].release(); adapter.calls[1].release();
       await wait(() => adapter.calls.length === 3 && adapter.calls[2].release);
       ok('busy child processes bridged message at later step', adapter.calls[2].sessionId === b.id && adapter.calls[2].input.includes('CHECK_BETA'));
+      if ('id' in sibling) {
+        const received = b.session.snapshotEvents().find(e => e.type === 'user/message' && e.data.id === sibling.id);
+        ok('sibling message names the actual sender', received?.data.source.kind === 'agent-message' &&
+          received.data.source.senderSessionId === a.id && adapter.calls[2].input.includes('SIBLING_PROBE'));
+      }
       const attributed = b.session.snapshotEvents().find(e => e.type === 'user/message' && e.data.id === bridge);
       ok('native attribution is the parent Agent, not an impersonated user', attributed?.data.source.kind === 'agent-message' && attributed.data.source.senderSessionId === root.id);
       adapter.calls[2].release();
@@ -114,9 +125,19 @@ export function apply(ctx, config) {
       ok('interrupt one member preserves sibling execution', [...adapter.active].some(c => c.sessionId === b.id));
       for (const call of adapter.active) call.release();
       await wait(() => ends.length === 5);
-      await ctx.subagents.drainChildren(root, childIds);
-      ok('drain releases selected children', childIds.every(id => !ctx.agents.get(id)));
-      const catalog = await ctx.subagents.listChildren(root.id, lifetime.signal);
+      if (typeof ctx.subagents.drainChildren === 'function') {
+        await ctx.subagents.drainChildren(root, childIds);
+        ok('drain releases selected children', childIds.every(id => !ctx.agents.get(id)));
+      } else {
+        // Current hosts own the lifetime of idle agents. Verify settlement
+        // through the public activation events and the actual adapter.
+        ok('all selected child activations ended without residual execution', !adapter.active.size &&
+          childIds.every(id => ends.some(e => e.id === id) &&
+            ends.filter(e => e.id === id).length === starts.filter(e => e.id === id).length));
+      }
+      const catalog = typeof ctx.subagents.listChildren === 'function'
+        ? await ctx.subagents.listChildren(root.id, lifetime.signal)
+        : root.session.snapshotEvents().filter(e => e.type === 'subagent/catalog').map(e => ({ id: e.data.childId }));
       ok('discovery retains both durable children without waking', childIds.every(id => catalog.some(row => row.id === id)));
       const count = adapter.calls.length; await delay(150);
       ok('inspection and cleanup do not make extra model requests', adapter.calls.length === count);
@@ -150,6 +171,6 @@ export function apply(ctx, config) {
     })().catch(async error => { await save('result', { status: 'FAIL', phase, assertions, error: String(error), stack: error.stack,
       starts, ends, calls: adapter.calls.map(({ release, ...c }) => c) }); console.log(['group-api', 'ui-completion'].includes(config.suite) ? 'B4_WEB_FAILED' : 'GROUP_API_FAILED'); });
     return async () => { clearTimeout(timer); lifetime.abort(); for (const call of adapter.active) call.release?.();
-      if (root) await ctx.subagents.drainChildren(root, childIds).catch(() => {}); await run; for (const off of releases.reverse()) off(); };
+      if (root && typeof ctx.subagents.drainChildren === 'function') await ctx.subagents.drainChildren(root, childIds).catch(() => {}); await run; for (const off of releases.reverse()) off(); };
   });
 }

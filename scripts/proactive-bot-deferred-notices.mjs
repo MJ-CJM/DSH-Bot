@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { proactiveRuntime } from './deepening/desktop-runtime.mjs';
 import { mkdir,mkdtemp,readFile,writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -7,7 +7,7 @@ import { webHost } from './deepening/b4-web-host.mjs';
 import { frozenArtifactAudit } from './proactive/artifact-audit.mjs';
 
 const root=process.cwd();assert.equal(process.env.DSH_HOME,resolve(root,'.dsh-dev'));
-assert.equal(execFileSync(resolve(root,'scripts/dsh'),['--version'],{encoding:'utf8'}).trim(),'0.2.1-rc.2');
+proactiveRuntime();
 assert.equal(process.argv.length,3,'Pass the built tarball');
 const base=resolve(root,'.dsh-dev/proactive-bot/deferred-notices');await mkdir(base,{recursive:true});
 const dir=await mkdtemp(resolve(base,'host-'));

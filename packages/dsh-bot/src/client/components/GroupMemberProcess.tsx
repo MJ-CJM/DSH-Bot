@@ -1,11 +1,13 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { SessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { ChatNode, ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client';
 import { DisclosureRow, IconThinkOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale, PropsRenderFactories } from '@deepseek-ai/dsh-client-ui-slots';
 import type { ExecutionBridge } from '../group-execution.js';
-import { hasPermissionDenial } from '../group-permission-denial.js';
+import { memberConversation } from '../group-statistics.js';
+import { hasPermissionDenial, hasPermissionEvent } from '../group-permission-denial.js';
 import styles from '../styles/groups.module.css';
 
 type Source = { subscribe(listener: () => void): () => void; getSnapshot(): ChatSnapshot | undefined };
@@ -27,7 +29,7 @@ export function memberReasoning(snapshot: ChatSnapshot | undefined) {
  * never starts or resumes an Agent. Shares the statistics reference when present.
  */
 export function useMemberChat(bridge: ExecutionBridge, parentId: string, childId: string, readyToRead: boolean) {
-  const [source, setSource] = useState<{ parentId: string; childId: string; value: Source }>();
+  const [source, setSource] = useState<{ parentId: string; childId: string; value: Source; events?: SessionEventSource }>();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setSource(undefined); setFailed(false);
@@ -50,7 +52,7 @@ export function useMemberChat(bridge: ExecutionBridge, parentId: string, childId
               const conversation = bridge.ctx.get('uiConversation');
               if (!conversation) throw new Error('Conversation service unavailable');
               const value = conversation.binding(current.binding).target('chat');
-              setSource(previous => previous?.value === value ? previous : { parentId, childId, value });
+              setSource(previous => previous?.value === value && previous.events === current.binding?.eventSource ? previous : { parentId, childId, value, events:current.binding?.eventSource });
               setFailed(false);
             } catch { setSource(undefined); setFailed(true); }
           };
@@ -60,14 +62,14 @@ export function useMemberChat(bridge: ExecutionBridge, parentId: string, childId
         const sessions = bridge.ctx.get('sessions') as unknown as ISessions;
         // Fresh workers need not be in the global Session catalog yet. The public
         // parent/child address opens their native history directly, without waking them.
-        const reference = sessions.retain({ parentSessionId: parentId as SessionId, childSessionId: childId as SessionId, mode: 'unknown' }, { source: 'dshBotGroupExecution' });
+        const reference = sessions.retain({ parentSessionId: parentId as SessionId, childSessionId: childId as SessionId, mode: 'unknown' }, memberConversation('dshBotGroupExecution'));
         void reference.ready.then(() => {
           if (!alive) return;
           if (reference.binding.session.getSnapshot().openState === 'error') throw new Error('Child history unavailable');
           const conversation = bridge.ctx.get('uiConversation');
           if (!conversation) throw new Error('Conversation service unavailable');
           const value = conversation.binding(reference.binding).target('chat');
-          setSource({ parentId, childId, value });
+          setSource({ parentId, childId, value, events:reference.binding.eventSource });
         }).catch(() => { if (alive) setFailed(true); });
         return () => { alive = false; reference.release(); };
       } catch { if (alive) setFailed(true); return () => { alive = false; }; }
@@ -76,15 +78,21 @@ export function useMemberChat(bridge: ExecutionBridge, parentId: string, childId
   }, [bridge, parentId, childId, readyToRead]);
   const current = readyToRead && source?.parentId === parentId && source.childId === childId ? source.value : empty;
   const snapshot = useSyncExternalStore(current.subscribe, current.getSnapshot);
-  return { snapshot, failed };
+  return { snapshot, failed, events: current === empty ? undefined : source?.events };
 }
 
 /** Report structured access/approval denials without inferring who rejected them; renders nothing. */
-export function GroupPermissionDenialProbe({ parentId, childId, bridge, onChange }: {
-  parentId: string; childId: string; bridge: ExecutionBridge; onChange(childId: string, denied: boolean): void;
+export function GroupPermissionDenialProbe({ parentId, childId, inputId, bridge, onChange }: {
+  parentId: string; childId: string; inputId?: string; bridge: ExecutionBridge; onChange(childId: string, denied: boolean): void;
 }) {
-  const { snapshot } = useMemberChat(bridge, parentId, childId, true);
-  const denied = hasPermissionDenial(snapshot);
+  const { snapshot, events } = useMemberChat(bridge, parentId, childId, true);
+  const subscribe = useCallback((notify: () => void) =>
+    events ? events.subscribe(notify) : empty.subscribe(notify), [events]);
+  const eventDenied = useSyncExternalStore(subscribe, () => {
+    const rows = events?.getSnapshot().entries;
+    return rows ? hasPermissionEvent(rows, inputId) : false;
+  });
+  const denied = eventDenied || hasPermissionDenial(snapshot);
   useEffect(() => { onChange(childId, denied); }, [childId, denied, onChange]);
   useEffect(() => () => onChange(childId, false), [childId, onChange]);
   return null;

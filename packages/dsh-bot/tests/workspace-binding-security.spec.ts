@@ -46,7 +46,7 @@ import {
 } from '../src/host/home.js';
 import { MainSessions, mainSessionDomain } from '../src/host/main-session.js';
 import type { DshBotRegistry } from '../src/host/registry.js';
-import { capturePrivateWorkspace, cleanupDeletedPrivateWorkspace, finalizePrivateHomeRemoval } from '../src/host/registry/private-workspace.js';
+import { workspaceDirectory, capturePrivateWorkspace, cleanupDeletedPrivateWorkspace, finalizePrivateHomeRemoval } from '../src/host/registry/private-workspace.js';
 import { Config as RegistryConfig } from '../src/host/registry-config.js';
 import { openBotStores } from '../src/host/store.js';
 import { Supergroup, supergroupDomain } from '../src/host/supergroup/service.js';
@@ -1953,4 +1953,20 @@ describe('Workspace binding security, canonicalization, resilience, and lifecycl
         await ctx.fiber.dispose();
       }
     }));
+});
+
+it('uses the public default environment directory and rejects stale or mismatched paths', async () => {
+  const row = {id:'a',defaultEnvironmentId:'primary',sessionIds:[]};
+  const remove = vi.fn();
+  const registry = {list:()=>[row],get:()=>row,delete:remove,
+    environments:{mainDirectory:(id:string)=>id==='primary'?'/root/home':'/other'}} as unknown as Context['workspaceRegistry'];
+  expect(workspaceDirectory(registry,{path:'/legacy'})).toBe('/legacy');
+  expect(workspaceDirectory(registry,row)).toBe('/root/home');
+  expect(workspaceDirectory(registry,{...row,path:'/stale'})).toBeUndefined();
+  expect(workspaceDirectory({} as Context['workspaceRegistry'],row)).toBeUndefined();
+  const capture = await capturePrivateWorkspace(registry,'/root/home');
+  expect(capture).toEqual({id:'a',path:'/root/home'});
+  row.defaultEnvironmentId='changed';
+  expect(await cleanupDeletedPrivateWorkspace(registry,'/root/home',capture)).toBe(false);
+  expect(remove).not.toHaveBeenCalled();
 });

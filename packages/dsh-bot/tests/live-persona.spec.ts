@@ -47,6 +47,25 @@ describe('live Bot persona through public native prompt scopes', () => {
       expect(await text(agent)).toContain('ORDINARY_GUIDANCE');
       expect(await text(agent)).not.toContain('FIRST_ROLE');
       expect(await text(agent)).toContain(workInstructions);
+      const head = { type: 'system/message', data: { message: { source: { kind: 'system-prompt', sections: [] } } } };
+      const notice = { type: 'user/message', data: { source: { kind: 'dsh-bot-memory-forget' } }, time: 10,
+        surfaceOp: { op: 'replace' } };
+      Object.assign(agent, { session: { surface: { nodes: [0, 8, 9] }, eventAt(seq: number) {
+        if (seq === 0) return head;
+        if (seq === 8) return notice;
+        throw new Error('Only retained reset metadata is needed');
+      } } });
+      const after = await text(agent);
+      expect(after).toContain('History cleared at');
+      expect(after).toContain(workInstructions);
+      expect(after).toContain('NEXT_ROLE');
+      expect(after).toContain('NEXT_SUFFIX');
+      expect(await text(agent)).toBe(after);
+      expect(await text(child)).not.toContain('History cleared at');
+      notice.time++;
+      expect(await text(agent)).not.toBe(after);
+      notice.surfaceOp.op = 'append';
+      expect(await text(agent)).not.toContain('History cleared at');
       workInstructions = '';
       expect(await text(agent)).not.toContain('Bot work instructions');
       release(); release();

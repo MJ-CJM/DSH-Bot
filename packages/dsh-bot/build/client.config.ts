@@ -74,6 +74,7 @@ const external = [
   '@deepseek-ai/dsh-client-ui-slots',
   '@deepseek-ai/dsh-client-ui-primitives',
   '@deepseek-ai/dsh-client-ui-input-trigger/client',
+  '@deepseek-ai/dsh-client-input-trigger/client',
 ];
 
 const result = await build({

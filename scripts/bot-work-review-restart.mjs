@@ -1,4 +1,5 @@
-// Run with the same scripts/dsh version as the originating UI test:
+// Without a prior package, verify cold + hot reload. For a 0.4 round trip,
+// supply a 0.2.1-rc.2 snapshot and its DSH_BOT_BASELINE_DSH_BIN.
 // node scripts/bot-work-review-restart.mjs .dsh-dev/work-review-rcX-... .dsh-dev/.../unpacked/package
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -16,7 +17,14 @@ assert.equal(process.env.DSH_HOME, home);
 const pkg = resolve('packages/dsh-bot');
 const version = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
 const [source, prior] = await Promise.all(process.argv.slice(2).map(file => realpath(file)));
-assert.ok(source?.startsWith(join(home, 'work-review-rc' + version.at(-1) + '-')) && prior?.startsWith(home + sep));
+const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.4.0-rc.1': 'desktop040' }[version];
+// With no prior package, only verify cold/hot reload. For a cross-Host
+// round trip restore the original snapshot: 0.4 workspace storage is v3
+// and cannot be opened by a Host expecting v2.
+const migrating = cli === 'desktop040' && !!prior;
+const origin = migrating ? 'rc2' : cli;
+assert.ok(cli && source?.startsWith(join(home, 'work-review-' + origin + '-')));
+assert.ok(!prior || prior.startsWith(home + sep));
 const checkpoint = await access(join(source, 'checkpoint')).then(() => join(source, 'checkpoint'), () => source);
 const ready = JSON.parse(await readFile(join(source, 'ready.json')));
 assert.equal(JSON.parse(await readFile(join(source, 'verified.json'))).repliesStillHeld, 2);
@@ -24,8 +32,10 @@ const root = await mkdtemp(join(home, 'work-restart-'));
 console.log(version, root);
 const hash = async path => createHash('sha256').update(await readFile(path)).digest('hex');
 const old = join(root, 'prior');
-await cp(prior, old, { recursive: true, verbatimSymlinks: true });
-await symlink(join(pkg, 'node_modules'), join(old, 'node_modules'));
+if (prior) {
+  await cp(prior, old, { recursive: true, verbatimSymlinks: true });
+  await symlink(join(pkg, 'node_modules'), join(old, 'node_modules'));
+}
 // A fixture inside packages/dsh-bot resolves the current package's browser
 // bundle as an additional copy even while the Host loads the prior artifact.
 const fixture = join(root, 'fixture/pkg/tests/bot-work-review-restart-profile.mjs');
@@ -35,7 +45,14 @@ await symlink(join(pkg, 'tests/deepening'), join(root, 'fixture/pkg/tests/deepen
 await cp(join(pkg, 'tests/bot-work-review-restart-profile.mjs'), fixture);
 const { chromium } = createRequire(join(pkg, 'package.json'))('playwright-core');
 let input = checkpoint, original;
-for (const suite of ['reload', 'rollback', 'restore']) {
+const currentCli = process.env.DSH_BOT_DSH_BIN;
+const baselineCli = process.env.DSH_BOT_BASELINE_DSH_BIN;
+if (migrating) assert.ok(currentCli && baselineCli, 'Provide both the current and snapshot CLIs');
+for (const suite of prior ? ['reload', 'rollback', 'restore'] : ['reload']) {
+  const rollback = migrating && suite === 'rollback';
+  if (migrating) process.env.DSH_BOT_DSH_BIN = rollback ? baselineCli : currentCli;
+  const hostVersion = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
+  assert.equal(hostVersion, rollback ? '0.2.1-rc.2' : version);
   const dir = join(root, suite);
   const path = file => join(dir, file);
   const read = async file => JSON.parse(await readFile(path(file), 'utf8'));
@@ -57,7 +74,7 @@ for (const suite of ['reload', 'rollback', 'restore']) {
   await writeFile(path('seed/package.json'), JSON.stringify(manifest));
   await writeFile(path('ready.json'), JSON.stringify(ready));
   for (const key of ['sessions', 'storage', 'home/dsh-bot']) {
-    await cp(join(input, key), path(key), { recursive: true, verbatimSymlinks: true });
+    await cp(join(rollback ? checkpoint : input, key), path(key), { recursive: true, verbatimSymlinks: true });
   }
   const host = await webHost(dir, suite, undefined, fixture,
     ['- id: dsh-bot', '  config:', '    externalDispatch:', '      enabled: true'], { seedProfile: path('seed') });
@@ -71,12 +88,9 @@ for (const suite of ['reload', 'rollback', 'restore']) {
     await installOverlayHandler(page, () => {});
     await page.goto(host.url);
     await dismissFirstRunOverlays(page, () => {}, 'work-restart');
-    // DSH selects the fresh, empty workspace when the isolated profile lives
-    // in another directory. The original workspace is the oldest Bots row.
-    const previous = page.getByRole('treeitem').filter({ hasText: 'Bots' }).last();
-    await previous.waitFor();
-    if (await previous.getAttribute('aria-expanded') !== 'true') await previous.click();
-    await openSidebarSession(page, ready.sessionId);
+    // The restored Bot owns its own workspace. Select the persisted session
+    // by identity even when the host opens an empty workspace on first use.
+    await openSidebarSession(page, ready.sessionId, 'Researcher');
     const history = async label => {
       const card = page.locator('[data-dispatch-message="' + ready.messageId + '"]:visible');
       await card.getByText(/DISPATCH_RECEIPT/).first().waitFor();
@@ -89,7 +103,8 @@ for (const suite of ['reload', 'rollback', 'restore']) {
       const dict = JSON.parse(await readFile(join(bundle, 'locale/en.json'))).ui;
       if (!await panel.isVisible()) await page.getByRole('button', { name: dict['badge.open'].replace('{name}', 'Researcher'), exact: true }).click();
       await panel.getByRole('tab', { name: dict['botPanel.tasks'], exact: true }).click();
-      if (suite === 'rollback') {
+      // Versions that predate the Tasks list only show the dispatch history.
+      if (suite === 'rollback' && !dict['workReview.work']) {
         await panel.locator('summary').filter({ hasText: dict['engine.newTask'] }).click();
         const history = panel.locator('details').filter({ has: page.locator('summary').filter({ hasText: 'DISPATCH_RECEIPT' }) });
         const result = panel.locator('summary').filter({ hasText: 'DISPATCH_RECEIPT' });
@@ -110,7 +125,10 @@ for (const suite of ['reload', 'rollback', 'restore']) {
       await wait('reloaded.json');
       await history('hot');
     }
-    await page.getByRole('treeitem').filter({ hasText: 'Reviewers' }).first().click();
+    const workspace = page.locator('[role="treeitem"][data-row-key^="workspace:"]').filter({ hasText: 'Reviewers' });
+    await workspace.waitFor();
+    if (await workspace.getAttribute('aria-expanded') !== 'true') await workspace.click();
+    await page.locator('[role="treeitem"][data-row-key^="session:group-root-"]').filter({ hasText: 'Reviewers' }).click();
     const queue = page.locator('[data-group-export-queue="' + ready.groupId + '"]:visible');
     await queue.waitFor();
     assert.match(await queue.locator('[data-export-queue-toggle]').innerText(), /2/);
@@ -120,10 +138,10 @@ for (const suite of ['reload', 'rollback', 'restore']) {
     if (original) assert.deepEqual(receipt, original);
     original = receipt;
     assert.equal(host.requests(), 0);
-    await writeFile(path('result.json'), JSON.stringify({ version, suite, ...receipt,
+    await writeFile(path('result.json'), JSON.stringify({ version: hostVersion, suite, ...receipt,
       client: await hash(join(bundle, 'lib/client.js')), host: await hash(join(bundle, 'lib/index.js')) }, null, 2));
     console.log('PASS', suite, receipt.receipts.length, 'receipts, two pending approvals, no model calls');
-    input = dir;
+    if (!rollback) input = dir;
   } catch (error) {
     if (page && !page.isClosed()) {
       await writeFile(path('ui.txt'), await page.locator('body').innerText());

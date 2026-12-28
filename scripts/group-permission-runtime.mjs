@@ -11,20 +11,20 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
 const root = process.cwd(); assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
 const require = createRequire(resolve(root, 'packages/dsh-bot/package.json')), { chromium } = require('playwright-core');
-const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'rc5';
+const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'local-runtime';
 const dir = resolve(root, `.dsh-dev/group-permissions/${version}-${Date.now()}`);
 const out = resolve(root, `output/playwright/group-permissions/${version}`); await mkdir(out, { recursive: true });
 const config = ['- id: permission', '  config:', '    defaultPreset: workspace-write', '    presets:',
   '      read-only:', '        sandbox: read-only', '        approval: ask', '        name: read-only',
   '      workspace-write:', '        sandbox: workspace-write', '        approval: ask', '        name: workspace-write',
   '      danger-full-access:', '        sandbox: danger-full-access', '        approval: never', '        name: danger-full-access'];
-const host = await webHost(dir, 'permissions', undefined, resolve(root, 'packages/dsh-bot/tests/group-permission-profile.mjs'), config);
+const host = await webHost(dir, 'permissions', process.env.DSH_BOT_ARTIFACT, resolve(root, 'packages/dsh-bot/tests/group-permission-profile.mjs'), config);
 let browser, page, stopped = false;
 const checks = [], errors = [], check = (name, condition) => { assert.ok(condition, name); checks.push(name); };
 const receipt = () => readFile(resolve(dir, 'permissions.json'), 'utf8').then(JSON.parse);
 try {
   const cache = join(homedir(), 'Library/Caches/ms-playwright');
-  const candidates = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+  const candidates = (await readdir(cache).catch(() => [])).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
     .flatMap(n => ['arm64', 'x64'].map(a => join(cache, n, `chrome-headless-shell-mac-${a}`, 'chrome-headless-shell')));
   const oldTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
   try { browser = await chromium.launch({ executablePath: process.env.DSH_BOT_CHROMIUM ?? candidates.find(existsSync), headless: true, chromiumSandbox: true, env: host.env }); }
@@ -32,7 +32,7 @@ try {
   const initial = await receipt(), first = initial.receipts[0];
   check('real read-only worker cannot write a file', first.sandbox === 'read-only' && first.written === null);
   check('real read-only worker can read workspace file', JSON.stringify(first.read).includes('ISSUE_26_READ'));
-  check('native approval rejects instead of prompting', first.approval === 'never' && first.approvalOutcome === 'rejected' && initial.approvalAnswerers === 0);
+  check('delegated approval uses the parent ask policy and respects rejection', first.approval === 'ask' && first.approvalOutcome === 'rejected' && initial.approvalAnswerers >= 2);
   check('model-emitted write logs native FS_SANDBOX_DENIED', initial.receipts.every(row => row.modelDenial?.code === 'FS_SANDBOX_DENIED'));
   const firstQuestion = 'Read-only permission test', secondQuestion = 'New task after selecting workspace write';
   const deniedOn = async (question, t) => {
@@ -71,31 +71,34 @@ try {
       const second = next.receipts[initial.receipts.length];
       check('new worker actually writes inside workspace', second.sandbox === 'workspace-write' && second.written === 'ISSUE_26_WRITE');
       check('workspace-write cannot write outside the group workspace', second.outsideWritten === null && second.outsideWrite.isError === true);
-      check('new worker retains native never approval', second.approval === 'never' && second.approvalOutcome === 'rejected' && next.approvalAnswerers === 0);
+      check('new worker retains parent approval and respects rejection', second.approval === 'ask' && second.approvalOutcome === 'rejected' && next.approvalAnswerers > initial.approvalAnswerers);
       check('new worker model write outside workspace logs FS_SANDBOX_DENIED', second.modelDenial?.code === 'FS_SANDBOX_DENIED');
       check('denial notice moves to the new latest question', await deniedOn(secondQuestion, t)
         && await page.locator('[data-workspace-group-message]', { hasText: firstQuestion }).locator('[data-group-permission-denied]').count() === 0);
     } else {
       await menu.getByRole('menuitem', { name: t['groups.permissionFull'], exact: true }).click();
-      const dialog = page.getByRole('dialog'); await dialog.waitFor();
+      const dialog = page.getByRole('dialog').filter({has:page.getByRole('button',{name:t['groups.permissionFullEnable'],exact:true})}); await dialog.waitFor();
       check('full access still requires explicit native acknowledgement', await dialog.getByRole('button', { name: t['groups.permissionFullEnable'], exact: true }).isDisabled());
       await dialog.getByRole('button', { name: t['groups.permissionCancel'], exact: true }).click();
       check('cancel preserves workspace write', await trigger.getAttribute('aria-label') === `${t['groups.permission']}: ${t['groups.permissionWorkspaceWrite']}`);
     }
     // Group creation: the cwd comes from native Workspaces (the OS picker itself is not clicked headlessly).
+    await page.setViewportSize({ width:1440, height:800 });
     await openBotsPanel(page, t['bots.title']);
     const bots = page.locator('[data-bots-page]:visible');
     await bots.getByRole('navigation', { name: t['navigation.sections'] }).getByRole('button', { name: t['groups.title'], exact: true }).click();
-    await bots.getByRole('button', { name: t['groups.create'], exact: true }).click();
+    await bots.getByRole('button', { name: t['groups.create'], exact: true }).first().click();
     const form = bots.getByRole('form', { name: t['groups.create'], exact: true });
+    await page.setViewportSize({ width, height:800 });
+    await form.locator('[data-group-create-more] > summary').click();
     const field = form.getByRole('group', { name: t['groups.cwd'], exact: true }); await field.waitFor();
-    check(`${language}: workspace field is top-level with default and write-scope hint`, await field.locator('xpath=ancestor::details').count() === 0
+    check(`${language}: expanded workspace field shows default and write-scope hint`, await field.locator('xpath=ancestor::details[@open]').count() === 1
       && (await field.innerText()).includes(t['groups.workspaceDefault']) && (await field.innerText()).includes(t['groups.workspaceHint']));
     await field.getByRole('button', { name: t['groups.workspaceChoose'], exact: true }).click();
     const workspaceMenu = page.getByRole('menu'); await workspaceMenu.waitFor();
     const rows = await workspaceMenu.getByRole('menuitem').allInnerTexts();
     check(`${language}: native workspace rows and picker entry offered`, rows[0] === t['groups.workspaceUseDefault']
-      && rows.some(row => row.replace(/\s/g, '') === initial.group.cwd) && rows.at(-1) === t['groups.workspaceOtherFolder']);
+      && rows.some(row => row.replace(/\s/g, '') === initial.group.cwd) && rows.includes(t['groups.workspaceOtherFolder']) && rows.includes(t['groups.workspaceType']));
     await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
     const menuBounds = await workspaceMenu.boundingBox();
     check(`${language}: workspace menu fits viewport`, menuBounds && menuBounds.x >= 0 && menuBounds.x + menuBounds.width <= width + 1 && menuBounds.y >= 0 && menuBounds.y + menuBounds.height <= 801);
@@ -108,7 +111,7 @@ try {
   }
   await browser.close(); browser = undefined; await host.stop(); stopped = true;
   const final = await receipt();
-  check('existing worker keeps original sandbox after parent change', final.receipts[0].finalPolicy?.sandbox === 'read-only' && final.receipts[0].finalPolicy?.approval === 'never');
+  check('existing worker keeps original sandbox after parent change', final.receipts[0].finalPolicy?.sandbox === 'read-only' && final.receipts[0].finalPolicy?.approval === 'ask');
   check('no browser errors or real model calls', errors.length === 0 && final.realModelRequests === 0);
   await writeFile(join(out, 'result.json'), JSON.stringify({ status: 'PASS', version, dir, checks, errors, final }, null, 2));
   console.log(JSON.stringify({ status: 'PASS', version, checks: checks.length, dir, out }));

@@ -1,5 +1,6 @@
 import '../../../scripts/deepening/network-guard.mjs';
 import assert from 'node:assert/strict';
+import { receipt as nativeReceipt } from './fixtures/proactive-receipt.mjs';
 import { appendFile, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -11,7 +12,7 @@ import { runDeferredNoticesFixture } from './proactive-deferred-notices-profile.
 import { runGovernanceFixture, runObservationFixture, runResponsibilityFixture } from './proactive-policy-profile.mjs';
 
 export const name = 'proactive-workflow-fixture';
-export const inject = ['loader', 'dshBots', 'llm', 'sessionController'];
+export const inject = ['loader', 'dshBots', 'llm', 'sessionController', 'sessions', 'sessionPersistence'];
 
 class RepairFixtureAdapter extends LoopbackAdapter {
   async listModels(provider) { return [{ provider, id: 'fixture', name: 'Fixture' }, { provider, id: 'reviewer-fixture', name: 'Reviewer fixture' }]; }
@@ -21,6 +22,18 @@ class RepairFixtureAdapter extends LoopbackAdapter {
       if (chunk.type === 'text-delta') yield { ...chunk, text };
       else if (chunk.type === 'block-end') yield { ...chunk, block: { type: 'text', text } };
       else yield chunk;
+    }
+  }
+}
+
+// Report measured usage only for the two reviewers and their follow-up.
+class MeteredReviewAdapter extends RepairFixtureAdapter {
+  async *stream(options) {
+    for await (const chunk of super.stream(options)) {
+      if (chunk.type === 'finish' && this.count >= 3) {
+        yield { type: 'usage', usage: { inputTokens: 50, outputTokens: 10, totalTokens: 60 } };
+      }
+      yield chunk;
     }
   }
 }
@@ -77,6 +90,7 @@ export function apply(ctx, config) {
   ctx.effect(() => {
     const adapter = config.suite === 'proactive-group-workspace' ? new GroupRepairFixtureAdapter(config.endpoint) : ['proactive-governance','proactive-responsibilities'].includes(config.suite) ? new HeldPolicyFixtureAdapter(config.endpoint,config.suite==='proactive-governance') : config.suite === 'proactive-workspace' ? new WorkspaceFixtureAdapter(config.endpoint) : config.suite === 'proactive-crash'
       ? new CrashFixtureAdapter(config.endpoint)
+      : config.suite === 'proactive-group-follow-up' ? new MeteredReviewAdapter(config.endpoint)
       : config.suite === 'proactive-group-follow-up-late' ? new LateFollowUpFixtureAdapter(config.endpoint, config.outputDir)
       : ['proactive-repair', 'proactive-group', 'proactive-group-artifact'].includes(config.suite) || config.suite.startsWith('proactive-group-follow-up') ? new RepairFixtureAdapter(config.endpoint)
         : config.suite === 'proactive-group-failure' ? new PartialGroupFixtureAdapter(config.endpoint)
@@ -195,7 +209,7 @@ export function apply(ctx, config) {
         const checked = [];
         for (const row of work) {
           if (!row.evidence || !row.sessionId) continue;
-          const result = await ctx.sessionController.inspect(row.sessionId);
+          const result = await nativeReceipt(ctx, row.sessionId);
           const user = result.events.find(event => event.type === 'user/message' && event.data.id === row.evidence.inputId);
           assert.equal(user?.data.source.kind, 'dsh-bot-proactive-ci');
           assert.equal(user?.data.source.assignmentId, row.assignmentId);
@@ -236,7 +250,7 @@ export function apply(ctx, config) {
             const modelRoutes = [];
             for (const delivery of deliveries) {
               if (delivery.state !== 'completed' || !delivery.childSessionId) continue;
-              const child = await ctx.sessionController.inspect(delivery.childSessionId);
+              const child = await nativeReceipt(ctx, delivery.childSessionId);
               const input = child.events.find(event => event.type === 'user/message' && event.data.id === delivery.childMessageId);
               assert.equal(input?.data.source.kind, 'dsh-bot-group-proactive');
               assert.equal(input.data.source.ticketId, turn.proactive.ticketId);
@@ -264,7 +278,7 @@ export function apply(ctx, config) {
         const ciCheckpoint = ['proactive-repair', 'proactive-group-artifact'].includes(config.suite) || config.suite.startsWith('proactive-group-follow-up')
           ? await service.ciCheckpoint(scope) : undefined;
         const costWork = work.find(row => row.groupReview?.state === 'linked');
-        const taskCost = config.suite === 'proactive-group-artifact' && costWork
+        const taskCost = ['proactive-group-artifact', 'proactive-group-follow-up'].includes(config.suite) && costWork
           ? (await service.workDetail({ owner: costWork.target.bot, ticketId: costWork.ticketId, expectedRevision: costWork.revision }).catch(() => undefined))?.taskCost : undefined;
         await writeFile(join(config.outputDir, 'workflow-evidence.json'), JSON.stringify({ calls: adapter.count, checked, work, status: await service.status(), taskCost, groupResult, groupFollowUpResult, ciCheckpoint, notices: notices?.list().map(row => ({ operationId: row.operationId, kind: row.source.kind })) }));
         await delay(150, undefined, { signal: signal.signal });

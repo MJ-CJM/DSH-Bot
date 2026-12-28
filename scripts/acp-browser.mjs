@@ -65,7 +65,7 @@ try {
   if (await claudeDetails.count()) await claudeDetails.click();
   else await manager.getByRole('button', { name: /^Claude Code .*详情$/ }).click();
   await manager.getByRole('heading', { name: 'Claude Code', exact: true }).waitFor();
-  await pick('重新核对').waitFor();
+  await pick('重新检测').waitFor();
   await pick('返回').click();
   await pick('查看 Codex 详情').press('Enter');
   await manager.getByRole('heading', { name: 'Codex', exact: true }).waitFor();

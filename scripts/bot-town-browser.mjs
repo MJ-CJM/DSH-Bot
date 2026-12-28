@@ -10,6 +10,16 @@ import { webHost } from './deepening/b4-web-host.mjs';
 import { openBotsPanel } from './deepening/sidebar-session.mjs';
 import { scratch } from './proactive/worker.mjs';
 
+// Indeterminate Host indicators may animate forever. Wait only for
+// finite transitions, keeping Playwright's timeout on the wait.
+async function settleTransitions(page) {
+  await page.evaluate(async () => {
+    const transitions = document.getAnimations().filter((animation) =>
+      animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    await Promise.all(transitions.map(animation => animation.finished.catch(() => {})));
+  });
+}
+
 const [archive] = process.argv.slice(2);
 assert.ok(archive, 'Supply the candidate .tgz archive path');
 
@@ -34,7 +44,7 @@ let host = await webHost(
   'bot-town-browser',
   resolve(archive),
   resolve('packages/dsh-bot/tests/bot-town-profile.mjs'),
-  ['- id: dsh-bot', '  config:', '    seedExamples: true'],
+  ['- id: cua-runtime', '  disabled: true', '- id: dsh-bot', '  config:', '    seedExamples: true'],
 );
 
 const checks = [];
@@ -100,7 +110,7 @@ try {
         await search.fill('L02');
         await page.locator('[data-town-action="L02"]').click();
         await page.locator('[data-town-install-modal="L02"]').waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-install-modal.png`) });
         // Review 2026-12-02 B2: fields read as meanings, examples are only hints, and empty fields
         // never leak `{{…}}` or example facts (such as an allergy) into the persona.
@@ -124,7 +134,7 @@ try {
         await page.locator('[data-town-search]').fill('T05');
         await page.locator('[data-town-action="T05"]').click();
         await page.locator('[data-town-group-modal="T05"] [data-town-slot="role-1"]').waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-group-modal.png`) });
         await page.locator('[data-town-group-submit]').click();
 
@@ -198,7 +208,7 @@ try {
         await overview.locator('[data-roster-save]').click();
         await overview.locator('[data-roster-inline]').waitFor({ state: 'hidden' });
         await overview.locator('[data-group-member-role]').filter({ hasText: '首席统筹' }).waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-group-detail-members.png`) });
 
         await overview.getByRole('tab', { name: ui['groups.view.settings'], exact: true }).click();
@@ -209,14 +219,14 @@ try {
         await overview.locator('[data-group-settings-playbook]').fill('先由首席统筹拆题，再交叉核验。');
         await overview.locator('[data-group-collaboration-save]').click();
         await overview.locator('[data-group-collaboration-saved]').waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-group-detail-rules.png`) });
 
         await overview.getByRole('tab', { name: ui['groups.view.settings'], exact: true }).click();
         await overview.locator('[data-group-settings-info]').waitFor();
         await overview.locator('[data-group-settings-team]').waitFor();
         await overview.locator('[data-group-settings-danger]').waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-group-detail-settings.png`) });
 
         await page.getByRole('navigation', { name: ui['navigation.sections'], exact: true }).getByRole('button', { name: ui['navigation.myBots'], exact: true }).click();
@@ -228,7 +238,7 @@ try {
         assert.ok((await botGroups.innerText()).includes('手工分工测试群'));
         assert.equal((await botGroups.locator(`[data-bot-group-role="${customGroupId}"]`).innerText()).trim(), '首席统筹');
         await botGroups.scrollIntoViewIfNeeded();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-bot-detail-groups.png`) });
         await botGroups.locator(`[data-bot-group="${customGroupId}"]`).click();
         await page.locator(`[data-group-overview="${customGroupId}"]`).waitFor();
@@ -270,14 +280,14 @@ try {
         await overview.locator('[data-group-settings-playbook]').fill('Updated dark-mode group playbook.');
         await overview.locator('[data-group-collaboration-save]').click();
         await overview.locator('[data-group-collaboration-saved]').waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-group-rules.png`) });
 
         await overview.getByRole('tab', { name: ui['groups.view.settings'], exact: true }).click();
         await overview.locator('[data-group-settings-info]').waitFor();
         await overview.locator('[data-group-settings-team]').waitFor();
         await overview.locator('[data-group-settings-danger]').waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-group-settings.png`) });
 
         await page.getByRole('navigation', { name: ui['navigation.sections'], exact: true }).getByRole('button', { name: ui['navigation.myBots'], exact: true }).click();
@@ -289,7 +299,7 @@ try {
         assert.ok((await botGroups.innerText()).includes('手工分工测试群'));
         assert.equal((await botGroups.locator(`[data-bot-group-role="${customGroupId}"]`).innerText()).trim(), '首席统筹');
         await botGroups.scrollIntoViewIfNeeded();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-bot-detail-groups.png`) });
       }
 
@@ -312,7 +322,7 @@ try {
     'bot-town-export-ui',
     resolve(archive),
     resolve('packages/dsh-bot/tests/bot-town-profile.mjs'),
-    ['- id: dsh-bot', '  config:', '    seedExamples: true'],
+    ['- id: cua-runtime', '  disabled: true', '- id: dsh-bot', '  config:', '    seedExamples: true'],
   );
   try {
     const exportUi = JSON.parse(await readFile(join(exportUiDir, 'export-ui.json'), 'utf8'));
@@ -327,6 +337,7 @@ try {
         await page.route('**/*', (route) => (new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort()));
         await installOverlayHandler(page, () => {});
         await page.goto(exportUiHost.url, { waitUntil: 'domcontentloaded' });
+        await page.getByRole('treeitem', { name:'Queue Layout Check', exact:true }).waitFor();
         await dismissFirstRunOverlays(page, () => {}, 'bot-town');
 
         const ui = JSON.parse(await readFile(resolve('packages/dsh-bot/locale', `${locale.slice(0, 2)}.json`), 'utf8')).ui;
@@ -345,7 +356,7 @@ try {
         await queue.locator('[data-send-selection="2"]').waitFor({ state: 'visible' });
         await queue.locator('[data-send-selection-always="2"]').waitFor({ state: 'visible' });
         await queue.locator('[data-reject-selection="2"]').waitFor({ state: 'visible' });
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-export-queue-expanded.png`) });
 
         const toggle = queue.locator('[data-export-queue-toggle]');
@@ -359,15 +370,19 @@ try {
         const header = queue.locator('[data-export-queue-header]');
         const roundPill = queue.locator('[data-review-round]');
         await roundPill.waitFor({ state: 'visible' });
-        assert.equal(await header.evaluate((el) => el.children.length), 2);
-        const [headerBox, toggleBox, pillBox] = await Promise.all([header.boundingBox(), toggle.boundingBox(), roundPill.boundingBox()]);
-        assert.ok(headerBox && toggleBox && pillBox);
+        const clear = header.locator('[data-clear-pending]');
+        await clear.waitFor();
+        assert.equal(await header.evaluate((el) => el.children.length), 3);
+        const [headerBox, toggleBox, pillBox, clearBox] = await Promise.all([header.boundingBox(), toggle.boundingBox(), roundPill.boundingBox(), clear.boundingBox()]);
+        assert.ok(headerBox && toggleBox && pillBox && clearBox);
+        assert.ok(pillBox.x >= toggleBox.x + toggleBox.width - 1 && clearBox.x >= pillBox.x + pillBox.width - 1,
+          'Preview and clear buttons must not overlap the queue toggle');
         assert.ok(toggleBox.x - headerBox.x < 16, `Expected toggle flush-left, got ${toggleBox.x - headerBox.x}`);
         assert.ok(
-          headerBox.x + headerBox.width - (pillBox.x + pillBox.width) < 16,
-          `Expected round pill flush-right, got ${headerBox.x + headerBox.width - (pillBox.x + pillBox.width)}`,
+          headerBox.x + headerBox.width - (clearBox.x + clearBox.width) < 16,
+          `Expected clear action flush-right, got ${headerBox.x + headerBox.width - (clearBox.x + clearBox.width)}`,
         );
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         await page.screenshot({ path: join(dir, `${locale}-export-queue-collapsed.png`) });
 
         await toggle.click();
@@ -384,7 +399,7 @@ try {
           ui['groups.view.settings'],
         ]);
         await details.locator('[data-group-export-settings]').waitFor();
-        await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => {}))));
+        await settleTransitions(page);
         const tabsBox = await details.locator('[role="tablist"]').boundingBox();
         assert.ok(tabsBox && tabsBox.height >= 34, `Expected visible right-pane tablist, got ${JSON.stringify(tabsBox)}`);
         await page.screenshot({ path: join(dir, `${locale}-group-details-top.png`) });

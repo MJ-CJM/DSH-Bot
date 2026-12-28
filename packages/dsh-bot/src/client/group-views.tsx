@@ -74,7 +74,7 @@ type ViewProps = PropsRuntime<'conversation.view'> & PropsLocale<'dsh-bot'> & {
 };
 
 export function GroupWorkspaceView({ summary, actions, bots, executionBridge, managementViews = defaultGroupManagementViews, onOpenBot, onAskBot,
-  viewRequest, openView, completeViewRequest, t }: ViewProps) {
+  viewRequest, completeViewRequest, t }: ViewProps) {
   useLayoutEffect(() => managementViews.acquire(summary.group.rootSessionId), [managementViews, summary.group.rootSessionId]);
   useStyleSheet('groups', css);
   const botState = useSyncExternalStore(bots.subscribe, bots.getSnapshot);
@@ -103,7 +103,7 @@ export function GroupWorkspaceView({ summary, actions, bots, executionBridge, ma
   return <SettingsDrafts.Provider value={navigation.registry}><section className={`${styles.panel} ${styles.managementPanel}`} data-group-view={GROUP_MANAGEMENT_VIEW}>
     <GroupOverview summary={summary} actions={actions}
       bots={botState.entries.map(row => row.bot)} onOpenBot={onOpenBot} onAskBot={onAskBot}
-      onOpenRun={(_view, turnId) => openView(GROUP_MANAGEMENT_VIEW, turnId)}
+      onOpenRun={(_view, turnId) => focusRun(turnId)}
       executionBridge={executionBridge}
       section={section} onSectionChange={setSection} showHeader={false}
       focusRequest={focus.request} t={t} />

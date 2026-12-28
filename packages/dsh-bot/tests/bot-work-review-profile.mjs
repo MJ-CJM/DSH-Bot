@@ -96,11 +96,12 @@ export function apply(ctx, { outputDir, endpoint, suite }) {
     };
     const original = DispatchProviders.prototype.lookup;
     const originalChat = DispatchProviders.prototype.codexChat;
-    const fixture = { entry: path('fixture.cjs'), generation: randomUUID(), provider };
+    const fixture = { entry: path('fixture.cjs'), generation: randomUUID(), provider,
+      source: 'bundled', version: '0.153.4', location: path('node_modules/@openai/codex') };
     DispatchProviders.prototype.lookup = function (id) {
       return id === 'codex' ? { status: 'verified', ...fixture } : original.call(this, id);
     };
-    DispatchProviders.prototype.codexChat = () => fixture;
+    DispatchProviders.prototype.codexChat = source => source === 'local' ? undefined : fixture;
     const wait = async file => {
       while (!await access(path(file)).then(() => true, () => false)) await delay(80, undefined, { signal: stop.signal });
     };

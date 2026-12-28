@@ -9,7 +9,8 @@ import type { ExecutionBridge } from '../group-execution.js';
 import { type GroupActivityFocus, guestQuestionStatus } from '../group-management.js';
 import { deliveryEngine, formatUsagePercent, statisticsByEngine, codexStatistics, aggregateStatistics, cachePercent, contextPercent, defaultStatisticsTurn, groupStatisticsWorkers, loadingStatistics, readStatisticsOnce, statisticsDeliveries, tokenTotal, type ChildStatistics } from '../group-statistics.js';
 import { formatDateTime, formatNumber } from '../format.js';
-import { turnExportStatus } from './GroupExportReview.js';
+import { turnExportStatus, turnReviewsById } from './GroupExportReview.js';
+import { deliveryPresentation } from '../group-turn-status.js';
 import styles from '../styles/groups.module.css';
 
 type Localized = PropsLocale<'dsh-bot'>;
@@ -97,6 +98,10 @@ export function compactTokens(value: number, t: Localized['t']) {
 export const TURN_DOT: Record<GroupTurn['state'], StateDotState> = {
   accepted: 'ongoing', running: 'ongoing', idle: 'idle', paused: 'warning', completed: 'done', partial: 'error', cancelled: 'idle', recovery_needed: 'warning',
 };
+function questionDot(turn: GroupTurn, review: ReturnType<typeof turnExportStatus>): StateDotState {
+  if (!review) return TURN_DOT[turn.state];
+  return review === 'groups.export.expiredClosed' || review === 'groups.export.closed' || review === 'groups.export.rejected' ? 'idle' : 'warning';
+}
 /** First non-empty line with runs of whitespace folded, so a pasted log does not fill a menu row. */
 export const questionLine = (text: string) => text.split('\n').map(line => line.replace(/\s+/g, ' ').trim()).find(Boolean) ?? '';
 const clock = (at: number, locale: string) => {
@@ -127,7 +132,7 @@ function UsageDetails({ value, aggregate = false, t }: { value: UsageView; aggre
     {!aggregate && <><dt>{t('statistics.context')}</dt><dd>{context === undefined ? t('statistics.noEstimate') : t('statistics.contextEstimate', { percent: formatUsagePercent(context, locale) })}</dd></>}
   </dl>;
 }
-export function GroupMemberStatistics({ bridge, parentId, workers, t }: { bridge: ExecutionBridge; parentId: string; workers: Worker[] } & Localized) {
+export function GroupMemberStatistics({ bridge, parentId, workers, view, t }: { bridge: ExecutionBridge; parentId: string; workers: Worker[]; view: GroupView } & Localized) {
   const locale = t('activity.locale');
   const values = useStatistics(bridge, parentId, workers);
   const sum = aggregateStatistics(values), single = workers.length === 1;
@@ -156,7 +161,7 @@ export function GroupMemberStatistics({ bridge, parentId, workers, t }: { bridge
         className={styles.statisticsDialog} contentClassName={styles.statisticsContent} onClose={() => setOpen(false)}
         footer={<Button size="sm" onClick={() => setOpen(false)}>{t('actions.close')}</Button>}>
         {workers.map((worker, i) => <section className={styles.statisticsSection} key={worker.delivery.childSessionId ?? worker.delivery.id}>
-          <h3>{deliveryEngine(worker.delivery)}{!single && <> · {t('statistics.execution', { count: i + 1 })} · {t(`groups.${worker.delivery.state}`)}</>}</h3>
+          <h3>{deliveryEngine(worker.delivery)}{!single && <> · {t('statistics.execution', { count: i + 1 })} · {t(deliveryPresentation(view, worker.delivery).label)}</>}</h3>
           {statuses[i] ? <p>{t(`statistics.${statuses[i]}`)}</p> : <UsageDetails value={values[i] ?? loadingStatistics} t={t} />}
         </section>)}
       </Modal>}
@@ -240,6 +245,7 @@ export function GroupStatisticsBar({ view: recentView, actions, bridge, sent, fo
   // Rows are built only while the list shows; each carries the native state dot plus time, status and members.
   const questions = (): MenuEntry[] => {
     const names = new Map<string, string[]>();
+    const reviews = turnReviewsById(view.group, recent, view.deliveries);
     for (const delivery of view.deliveries) {
       const name = label(delivery), list = names.get(delivery.turnId) ?? [];
       if (!list.includes(name)) names.set(delivery.turnId, [...list, name]);
@@ -250,11 +256,14 @@ export function GroupStatisticsBar({ view: recentView, actions, bridge, sent, fo
         <span className={styles.questionMeta}>{t('statistics.wholeGroupHint', { count: turns.length })}</span>
       </span> },
       { type: 'separator', id: 'questions' },
-      ...recent.map(row => ({ id: row.id, icon: <StateDot state={TURN_DOT[row.state]} />,
-        label: <span className={styles.questionOption} data-statistics-question={row.id}>
-          <span className={styles.questionTitle} title={title(row)}>{title(row)}</span>
-          <span className={styles.questionMeta}>{[clock(row.createdAt, locale), guestQuestionStatus(view, row, t) ?? t(`statistics.status.${row.state}`), (names.get(row.id) ?? []).join(', ')].filter(Boolean).join(' · ')}</span>
-        </span> }))];
+      ...recent.map(row => {
+        const review = reviews.get(row.id);
+        return { id: row.id, icon: <StateDot state={questionDot(row, review)} />,
+          label: <span className={styles.questionOption} data-statistics-question={row.id}>
+            <span className={styles.questionTitle} title={title(row)}>{title(row)}</span>
+            <span className={styles.questionMeta}>{[clock(row.createdAt, locale), guestQuestionStatus(view, row, t) ?? t(review ?? `statistics.status.${row.state}`), (names.get(row.id) ?? []).join(', ')].filter(Boolean).join(' · ')}</span>
+          </span> };
+      })];
   };
   const current = whole ? t('statistics.wholeGroup') : turn ? title(turn) : '';
   const shown = !current ? t('statistics.select') : pinned || whole ? current : t('statistics.latestQuestion', { title: current });
@@ -288,7 +297,7 @@ export function GroupStatisticsBar({ view: recentView, actions, bridge, sent, fo
       ? <button type="button" disabled={directory.loading} onClick={directory.retry}>{t(directory.failed ? 'groups.tasks.retry' : 'groups.loading')}</button>
       : turn || whole || awaitingTurn ? <>
       {whole ? <span className={styles.statisticsStatus} data-statistics-status="group"><span className={styles.statLabel}>{t('statistics.questionCount', { count: turns.length })}</span></span>
-        : turn && <span className={styles.statisticsStatus} data-statistics-status={turn.state}><StateDot state={exportState === 'groups.export.pending' || exportState === 'groups.export.expiredStatus' ? 'warning' : TURN_DOT[turn.state]} /><span className={styles.statLabel}>{guestQuestionStatus(view, turn, t) ?? t(exportState ?? `statistics.status.${turn.state}`)}</span></span>}
+        : turn && <span className={styles.statisticsStatus} data-statistics-status={turn.state}><StateDot state={questionDot(turn, exportState)} /><span className={styles.statLabel}>{guestQuestionStatus(view, turn, t) ?? t(exportState ?? `statistics.status.${turn.state}`)}</span></span>}
       {mode === 'detailed' && sum.activity && <span className={`${styles.statItem} ${styles.statisticsWide}`} title={scope}><IconGaugeOutlineRegular /><span className={styles.statLabel}>{t('statistics.counts', sum.activity)}</span></span>}
       {!compactSummary && (tokenCount !== undefined || cache !== undefined) && <span className={`${styles.statItem} ${tokenCount === undefined ? styles.statisticsWide : ''}`} data-group-usage="" title={scope}>
         <IconDatabaseOutlineRegular />
@@ -322,7 +331,7 @@ export function GroupStatisticsBar({ view: recentView, actions, bridge, sent, fo
           </section>
         </> : turn && <>
           <p className={styles.statisticsQuestion}>{text(turn)}</p><p className={styles.statisticsCoverage}>{coverage}</p>
-          {workers.map((worker, i) => <section className={styles.statisticsSection} key={worker.delivery.childSessionId ?? worker.delivery.id}><h3>{label(worker.delivery)} · {deliveryEngine(worker.delivery)} · {t(`groups.${worker.delivery.state}`)}</h3>
+          {workers.map((worker, i) => <section className={styles.statisticsSection} key={worker.delivery.childSessionId ?? worker.delivery.id}><h3>{label(worker.delivery)} · {deliveryEngine(worker.delivery)} · {t(deliveryPresentation(view, worker.delivery).label)}</h3>
             {statuses[i] ? <p>{t(`statistics.${statuses[i]}`)}</p> : <UsageDetails value={values[i] ?? loadingStatistics} t={t} />}
           </section>)}
         </>}

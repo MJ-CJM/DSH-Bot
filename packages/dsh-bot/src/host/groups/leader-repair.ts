@@ -101,6 +101,41 @@ export function ownerOutputs(review?: Pick<NonNullable<PairedRepair['review']>,'
   } catch { /* Invalid or partial records cannot authorize confirmation. */ }
 }
 
+// Only the initial delivery records whether the project started empty. Keep
+// the same one-write presentation through a second repair only while every
+// intervening submission is still attributable to that developer and file.
+export function sameFreshEntry(previous: StepRecord, history: readonly StepRecord[],
+  lookup: (id:string) => GroupDelivery | undefined) {
+  if (previous.key !== 'build' || !previous.file?.endsWith('.cjs')) return false;
+  const chain = history.filter(s=>s.turnId===previous.turnId && s.key==='build' && s.attempt<=previous.attempt);
+  if (chain.length !== previous.attempt || chain.at(-1)?.delivery !== previous.delivery) return false;
+  for (let i=chain.length-1; i>=0; i--) {
+    const step = chain[i];
+    if (!step || step.attempt !== i+1 || step.to !== previous.to || step.file !== previous.file ||
+        step.state !== 'submitted' || !step.output || !step.version || step.automatic || step.independent || step.after.length) return false;
+    const row = lookup(step.delivery);
+    if (!row || row.id !== step.delivery || row.memberId !== step.to || row.turnId !== step.turnId ||
+        row.state !== 'completed' || row.reasonCode || row.triggerMessageId !== step.request ||
+        row.outputMessageId !== step.output || row.requestDigest !== digest([step.hash,step.attempt,step.inputs])) return false;
+    // An initial missed delivery can be followed by a fresh submission.
+    if (row.startedEmpty) return true;
+  }
+  return false;
+}
+
+// Quote only a complete set of user examples matching this reviewed failure.
+export function repairExamples(question: string, report: string, proof: {inputsDigest: string; expectedDigest: string}) {
+  const inputs = /\n\x60([^\n\x60]+)\x60$/u.exec(report)?.[1];
+  if (!inputs || digest(inputs) !== proof.inputsDigest) return;
+  const values = ownerOutputs({inputs, question});
+  if (!values || digest(values) !== proof.expectedDigest) return;
+  const args: unknown[] = JSON.parse(inputs);
+  const examples = values.map((value,i) => ({input:args[i], expected:value}));
+  const json = JSON.stringify(examples).replace(/[\s\p{Cf}]/gu,
+    c => c.split('').map(unit => `\\u${unit.charCodeAt(0).toString(16).padStart(4,'0')}`).join(''));
+  if (json.length <= 2048) return json;
+}
+
 // The native tool transports JSON inside a string. Some models quote the
 // owner's Unicode notation a second time. Only a literal owner example
 // for this exact argument can establish that interpretation. Never unescape

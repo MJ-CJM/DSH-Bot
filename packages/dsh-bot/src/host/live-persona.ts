@@ -6,6 +6,26 @@ import { DshBotError } from './errors.js';
 type Persona = BotRecord['persona'];
 const workVariable = 'dsh_bot_work_instructions';
 
+// DSH 0.4 admits section changes as separate messages. A history reset
+// removes those deltas, but the Host still remembers the last admission.
+// Date the new contribution with the durable reset, never the current step.
+// Only the retained head and notice are consulted, never erased content.
+function afterReset(agent: Agent, text: string, section: string) {
+  const session = agent.session;
+  const [first, next] = session?.surface?.nodes ?? [];
+  if (first === undefined || next === undefined) return text;
+  const notice = session.eventAt(next);
+  if (notice?.type !== 'user/message' || notice.data.source?.kind !== 'dsh-bot-memory-forget' ||
+      !notice.surfaceOp || notice.surfaceOp === 'append' || notice.surfaceOp.op !== 'replace') return text;
+  const head = session.eventAt(first);
+  if (head?.type !== 'system/message') return text;
+  const source = head.data.message.source;
+  if (source.kind !== 'system-prompt' || !('sections' in source) || !Array.isArray(source.sections)) return text;
+  if (!text && !source.sections.some(item => item?.name === section && item.contentIndex !== undefined)) return text;
+  const reset = new Date(notice.time).toISOString();
+  return `History cleared at ${reset}.\n${text}`;
+}
+
 /** Shadow the preset's public persona slots in the narrower Agent scope.
  * Only committed persona prose is refreshed; models, tools and permissions stay
  * with their original generation. A step already sent to a provider is immutable.
@@ -31,14 +51,20 @@ export function installLivePersona(agent: Agent, read: () => Persona | undefined
         order: agent.ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
         text: ({ scope }) => {
           if (updateError) throw updateError;
-          return scope === agent && readMainInstructions?.() ? `{{${workVariable}}}${persona.prefix}` : persona.prefix;
+          if (scope !== agent) return persona.prefix;
+          const text = readMainInstructions?.() ? `{{${workVariable}}}${persona.prefix}` : persona.prefix;
+          return afterReset(agent, text, PERSONA_PREFIX_SECTION);
         },
         ...(persona.complete ? { complete: true } : {}),
       }));
       releases.push(agent.ctx.systemPrompt.section({
         name: PERSONA_SUFFIX_SECTION,
         order: agent.ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_SUFFIX'),
-        text: () => { if (updateError) throw updateError; return persona.suffix ?? ''; },
+        text: ({ scope }) => {
+          if (updateError) throw updateError;
+          const text = persona.suffix ?? '';
+          return scope === agent ? afterReset(agent, text, PERSONA_SUFFIX_SECTION) : text;
+        },
       }));
     } catch (error) { clear(); throw error; }
   };

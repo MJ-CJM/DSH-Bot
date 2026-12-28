@@ -68,6 +68,11 @@ describe('group-turn-status pure helpers', () => {
     expect(deliveryDotState({ state: 'starting' })).toBe('ongoing');
     expect(deliveryDotState({ state: 'running' })).toBe('ongoing');
     expect(deliveryDotState({ state: 'completed' })).toBe('done');
+    const held = { state:'completed', reasonCode:'plan-rejected' } as const;
+    expect(deliveryDotState(held)).toBe('warning');
+    expect(deliveryStatusKey(held)).toBe('execution.coordinationIncomplete');
+    expect(deliveryStatusKey(held, 'groups.export.pending')).toBe('groups.export.pending');
+    expect(deliveryReasonKey(held)).toBeUndefined();
     expect(deliveryDotState({ state: 'completed', reasonCode: 'member-reported-blocker' })).toBe('warning');
     expect(deliveryDotState({ state: 'completed', reviewVerdict: 'fail' })).toBe('warning');
     expect(deliveryDotState({ state: 'failed' })).toBe('error');
@@ -97,6 +102,9 @@ describe('group-turn-status pure helpers', () => {
   it('produces truthful status and secondary reason keys for blocker, review fail, and export review states', () => {
     expect(deliveryStatusKey({ state: 'completed' })).toBe('groups.completed');
     expect(deliveryStatusKey({ state: 'completed', reasonCode: 'member-reported-blocker' })).toBe('execution.reportedBlocker');
+    const expectationReview = {inputsDigest:'1'.repeat(64),expectedDigest:'2'.repeat(64),artifact:'3'.repeat(64)};
+    expect(deliveryStatusKey({state:'completed',reasonCode:'member-reported-blocker',expectationReview})).toBe('execution.testsFailed');
+    expect(deliveryStatusKey({state:'failed',reasonCode:'native-approval-denied',expectationReview})).toBe('execution.nativeDenied');
     expect(deliveryStatusKey({ state: 'completed', reviewVerdict: 'fail' })).toBe('execution.reviewNotPassed');
     expect(deliveryStatusKey({ state: 'failed' }, 'groups.export.pending')).toBe('groups.export.pending');
     expect(deliveryStatusKey({ state: 'failed' }, 'groups.export.closed')).toBe('groups.export.closed');
@@ -528,7 +536,7 @@ describe('GroupTurnExecution per-member real status & reply correlation', () => 
       expect(f.element.querySelector('[data-group-reply-progress]')?.textContent).toBe(f.t('execution.replyProgress', { replied: 1, total: 2 }));
       expect(f.element.querySelector('[data-group-summary-version]')).toBeNull();
       // Stage 1: Leader reported 1/2, Beta done (hidden behind coordination fold), Gamma still running
-      expect(f.element.querySelector('[data-group-member-status="group-review:half"]')?.textContent).toContain('Leader');
+      expect(f.element.querySelector('[data-group-member-status="group-review:half"]')?.textContent).toContain(f.t('execution.leaderTag'));
       expect(f.element.querySelector('[data-group-member-status="work:beta"]')?.getAttribute('data-group-delivery-state')).toBe('completed');
       expect(f.element.querySelector('[data-group-member-status="work:gamma"]')?.getAttribute('data-group-delivery-state')).toBe('running');
       expect(f.element.querySelector('[data-workspace-group-message="msg-beta"]')).toBeNull();

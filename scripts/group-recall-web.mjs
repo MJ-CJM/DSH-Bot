@@ -4,8 +4,8 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
-import { webHost } from './deepening/b4-web-host.mjs';
-import { openBotsPanel, openSidebarSession, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
+import { closeWebFixture, webHost } from './deepening/b4-web-host.mjs';
+import { openBotsPanel, openSidebarSession, reviewDshDraft, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
 import { auditArtifact, command } from './p34-artifact.mjs';
 import { scratch } from './proactive/worker.mjs';
 
@@ -48,7 +48,7 @@ try {
   const version = await command(resolve('scripts/dsh'), ['--version'], { env: host.env });
   assert.equal(version.code, 0);
   hostVersion = version.output.trim();
-  assert.ok(['0.2.1-rc.2', '0.2.2-rc.1'].includes(hostVersion), `Unexpected Host ${hostVersion}`);
+  assert.ok(['0.2.1-rc.2', '0.2.2-rc.1', '0.4.0-rc.1'].includes(hostVersion), `Unexpected Host ${hostVersion}`);
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = host.env.TMPDIR;
   try {
@@ -94,15 +94,18 @@ try {
       const bots = page.locator('[data-bots-page]:visible');
       const detail = bots.locator(`[data-bot-detail="${alpha.botId}"]:visible`);
       if (!await detail.isVisible()) await selectBotDirectoryAction(bots, alpha.botId, t['chat.profile']);
-      await detail.getByRole('tab', { name: t['detail.memory'], exact: true }).click();
+      await detail.getByRole('tab', { name: t['detail.overview'], exact: true }).click();
+      await detail.getByRole('button', { name: t['detail.memory'], exact: true }).click();
       const section = detail.getByRole('region', { name: t['groupRecall.title'], exact: true });
       await section.waitFor();
       return section;
     };
     const draftInMain = async expectedIdentity => {
       await page.locator(native(mainSessionId)).waitFor();
-      const composer = page.locator('[contenteditable="true"]:visible').first();
-      await composer.waitFor();
+      const composer = await reviewDshDraft(page, t, 'bot_group_recall', text => {
+        assert.ok(text.includes(JSON.stringify(expectedIdentity)), 'Unverified draft identity');
+        assert.ok(!text.includes(question.text) && !text.includes(answer.text), 'Draft copied source transcript');
+      });
       await until(async () => (await composer.innerText()).includes(JSON.stringify(expectedIdentity)), 'native draft identity');
       const text = await composer.innerText();
       assert.match(text, /bot_group_recall/);
@@ -200,7 +203,5 @@ try {
   await assert.rejects(readFile(join(dir, 'network-denials.jsonl')), { code: 'ENOENT' });
   await probe('final', 'no-send');
   await writeEvidence();
-  console.log(`PASS ${artifactAudit.sha256}: 8 browser layouts, exact source and native drafts; unchanged native input, memory and model counts`);
-} finally {
-  try { await browser?.close(); } finally { await host?.stop(); }
-}
+} finally { await closeWebFixture(browser, host); }
+console.log(`PASS ${artifactAudit.sha256}: 8 browser layouts, exact source and native drafts; unchanged native input, memory and model counts`);

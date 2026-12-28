@@ -120,6 +120,7 @@ export function createPollingCatalog<Payload>(
   initial: Payload,
   load: (signal: AbortSignal) => Promise<Payload>,
   options: BotCatalogOptions = {},
+  activeWhileHidden?: (value: Payload) => boolean,
 ): PollingCatalog<Payload> {
   let pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   validatePollInterval(pollIntervalMs);
@@ -196,6 +197,7 @@ export function createPollingCatalog<Payload>(
   };
   const source = {
     polling: false,
+    activeWhileHidden: () => activeWhileHidden?.(snapshot) ?? false,
     refresh: (reason: RefreshReason): Promise<boolean | undefined> => {
       if (!controller || reason === 'supersede') return read(false);
       // Slow requests finish instead of being starved by periodic invalidation. A running

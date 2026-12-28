@@ -38,7 +38,7 @@ try {
   const { rootSession } = JSON.parse(await readFile(resolve(dir, 'fixture.json')));
   const { chromium } = createRequire(resolve('packages/dsh-bot/package.json'))('playwright-core');
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-  const binary = (await readdir(cache)).filter(n=>/^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+  const binary = process.env.DSH_BOT_CHROMIUM ?? (await readdir(cache)).filter(n=>/^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
     .flatMap(n=>['arm64','x64'].map(arch=>resolve(cache,n,'chrome-headless-shell-mac-'+arch,'chrome-headless-shell'))).find(existsSync);
   browser = await chromium.launch({ executablePath: binary, env: host.env, chromiumSandbox: true });
   const context = await browser.newContext({ locale:'zh-CN', viewport:{ width:1280, height:760 }, colorScheme:'light', reducedMotion:'reduce' });
@@ -53,7 +53,8 @@ try {
   await page.getByRole('navigation').getByRole('button', {name:t['bots.title'],exact:true}).waitFor();
   await openSidebarSession(page,rootSession);
   const composer = page.locator('[data-workspace-group-composer="'+rootSession+'"]:visible');
-  const input = composer.getByRole('textbox',{name:t['groups.message'],exact:true});
+  const input = composer.getByRole('combobox',{name:t['groups.message'],exact:true})
+    .or(composer.getByRole('textbox',{name:t['groups.message'],exact:true}));
   const native = page.locator('[data-conversation-content][data-conversation-session="'+rootSession+'"]:visible');
   const replies = native.locator('[data-group-author=bot]');
   const byBot = (id, n = 0) => replies.filter({has:page.locator('[data-bot-id="'+id+'"]')}).nth(n);

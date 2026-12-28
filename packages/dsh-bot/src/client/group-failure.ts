@@ -21,6 +21,7 @@ export function groupFailureText(failure: GroupFailure, t: Translate): string {
     case 'DSH_BOT_MEMORY_ADMISSION': return t('groups.failure.memoryAdmission');
     case 'DSH_BOT_MEMORY_TOOL_BLOCKED': return t('groups.failure.memoryToolBlocked');
     case 'DSH_BOT_MODEL_UNAVAILABLE': return t('groups.failure.modelUnavailable');
+    case 'EMPTY_RESPONSE': return t('groups.failure.emptyResponse');
     case 'QUOTA':
     case 'ACCOUNT_QUOTA': return t('groups.failure.quota');
     case 'RATE_LIMIT': return t('groups.failure.rateLimit');

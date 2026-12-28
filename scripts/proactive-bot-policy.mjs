@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { proactiveRuntime } from './deepening/desktop-runtime.mjs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir,mkdtemp,readFile,writeFile } from 'node:fs/promises';
@@ -7,11 +7,11 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { webHost } from './deepening/b4-web-host.mjs';
 import { frozenArtifactAudit } from './proactive/artifact-audit.mjs';
-import { openBotsPanel, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
+import { openBotsPanel, openBotWork, openAdvancedWork, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 
 const root=process.cwd();assert.equal(process.env.DSH_HOME,resolve(root,'.dsh-dev'));
-assert.equal(execFileSync(resolve(root,'scripts/dsh'),['--version'],{encoding:'utf8'}).trim(),'0.2.1-rc.2');
+proactiveRuntime();
 assert.equal(process.argv.length,4,'Pass the built tarball and --governance, --responsibilities or --observation');
 const mode=process.argv[3].slice(2);assert.ok(['governance','responsibilities','observation'].includes(mode));
 const base=resolve(root,`.dsh-dev/proactive-bot/${mode}`);await mkdir(base,{recursive:true});const dir=await mkdtemp(resolve(base,'host-'));
@@ -47,9 +47,9 @@ async function verifyObservationUi(){
   const bots=page.locator('[data-bots-page]:visible');
   await selectBotDirectoryAction(bots, 'fixture-ci', t['chat.profile']);
   const detail=page.locator('[data-bot-detail="fixture-ci"]');
-  await detail.getByRole('tab',{name:t['detail.work'],exact:true}).click();
+  await openBotWork(detail, t);
   // Responsibilities, governance and feedback sit in the folded advanced section.
-  await detail.locator('[data-proactive-advanced]').evaluateAll(nodes=>nodes.forEach(node=>{node.open=true;}));
+  await openAdvancedWork(detail);
   await page.setViewportSize({width,height:950});
   return { context,page,t,detail };
  }
@@ -74,45 +74,39 @@ async function verifyObservationUi(){
  async function openSidebar(surface,overviewCapture){
   const {page,t,detail}=surface;
   await detail.getByRole('button',{name:t['chat.openChat'],exact:true}).click();
-  const existingSidebar=page.locator('[data-bot-panel="fixture-ci"]:visible');
-  if(!overviewCapture){
-   const restored=await existingSidebar.waitFor({state:'visible',timeout:2000}).then(()=>true,()=>false);
-   if(restored)return existingSidebar;
-  }
+  const panel=page.locator('[data-bot-panel="fixture-ci"]:visible');
   const badge=page.getByRole('button',{name:t['badge.open'].replace('{name}','Fixture CI'),exact:true});
-  try { await badge.click({timeout:3000}); }
-  catch(error){if(!overviewCapture && await existingSidebar.isVisible())return existingSidebar;throw error;}
-  const preview=page.getByRole('dialog',{name:t['botPanel.title'],exact:true});
-  const panel=preview.locator('[data-bot-panel="fixture-ci"]');
-  await panel.waitFor();
+  // Returning from detail may restore the native sidebar over the mobile chat.
+  const restored=await panel.waitFor({timeout:2000}).then(()=>true,()=>false);
+  if(!restored)await badge.click();
+  await panel.locator('[data-bot-panel-current]').waitFor();
+  if(!overviewCapture)return panel;
+  await panel.getByRole('tab',{name:t['botPanel.overview'],exact:true}).click();
   const overview=panel.locator('[data-bot-panel-overview]');
-  await overview.getByText(t['botPanel.taskGroup.decide'],{exact:true}).waitFor();
-  if(overviewCapture){
-   await page.screenshot({path:overviewCapture});
-   // The role description is always visible, with its edit entry beside it.
-   const role=overview.locator('[data-bot-role]');
-   await role.getByRole('heading',{name:t['botPanel.role'],exact:true}).waitFor();
-   assert.equal(await role.locator('xpath=ancestor::details').count(),0);
-   assert.ok(await role.getByRole('button',{name:t['botPanel.roleEdit'],exact:true}).isVisible());
-   for(const key of ['botPanel.moreInfo']){
-    const disclosure=overview.locator('details').filter({has:page.getByText(t[key],{exact:true})});
-    assert.equal(await disclosure.getAttribute('open'),null);
-    await disclosure.locator('summary').click();
-    assert.ok(await disclosure.evaluate(element=>element.open));
-    await disclosure.locator('summary').click();
-   }
+  await overview.locator('[data-work-section="pending"]').getByRole('button',{name:/live-observation/}).waitFor();
+  await page.screenshot({path:overviewCapture});
+  // The role description is always visible, with its edit entry beside it.
+  const role=overview.locator('[data-bot-role]');
+  await role.getByRole('heading',{name:t['botPanel.role'],exact:true}).waitFor();
+  assert.equal(await role.locator('xpath=ancestor::details').count(),0);
+  assert.ok(await role.getByRole('button',{name:t['botPanel.roleEdit'],exact:true}).isVisible());
+  for(const key of ['botPanel.moreInfo']){
+   const disclosure=overview.locator('details').filter({has:page.getByText(t[key],{exact:true})});
+   assert.equal(await disclosure.getAttribute('open'),null);
+   await disclosure.locator('summary').click();
+   assert.ok(await disclosure.evaluate(element=>element.open));
+   await disclosure.locator('summary').click();
   }
-  await panel.getByRole('button',{name:t['botPanel.viewTasks'],exact:true}).click();
-  await panel.getByRole('button',{name:t['botPanel.openSidebar'],exact:true}).click();
-  await preview.waitFor({state:'hidden'});
-  return page.locator('[data-bot-panel="fixture-ci"]:visible');
+  await overview.getByRole('button',{name:t['workReview.focus'],exact:false}).click();
+  await panel.locator('[data-bot-work-list="tasks"]').waitFor();
+  return panel;
  }
  async function sidebarCheck(surface,lang,theme,width){
   const {context,page,t,detail}=surface;
   const sidebar=await openSidebar(surface,resolve(dir,`observation-${lang}-${theme}-${width}-overview.png`));
   const task=sidebar.getByRole('button',{name:/live-observation/});
   await task.waitFor();
-  assert.ok(await sidebar.getByRole('heading',{name:t['botPanel.taskGroup.decide'],exact:true}).isVisible());
+  assert.ok(await sidebar.locator('[data-work-section="pending"]').getByText(t['workReview.pending'],{exact:false}).isVisible());
   assert.ok(await sidebar.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
   assert.equal(await sidebar.locator('[data-routine-panel]').count(),0);
   await page.screenshot({path:resolve(dir,`observation-${lang}-${theme}-${width}.png`)});
@@ -139,6 +133,7 @@ async function verifyObservationUi(){
   const ordinaryWork=context===primary.context;
   if(ordinaryWork){
    const reopened=await openSidebar(surface);
+   await reopened.getByRole('tab',{name:t['botPanel.tasks'],exact:true}).click();
    await reopened.getByRole('button',{name:t['botPanel.otherWork'],exact:true}).click();
    const legacy=detail.locator('[data-bot-other-work]');
    await legacy.locator('[data-routine-panel="fixture-ci"]').waitFor();
@@ -151,6 +146,7 @@ async function verifyObservationUi(){
   }
   const memorySidebar=await openSidebar(surface);
   await memorySidebar.getByRole('tab',{name:t['botPanel.overview'],exact:true}).click();
+  await memorySidebar.getByText(t['workReview.help'],{exact:true}).click();
   await memorySidebar.getByRole('heading',{name:t['botPanel.duties'],exact:true}).waitFor();
   await memorySidebar.getByRole('button',{name:t['botPanel.personalContext'],exact:true}).click();
   await detail.getByText(t['shared.contextTiming'],{exact:true}).waitFor();
@@ -164,7 +160,7 @@ async function verifyObservationUi(){
  await sidebarCheck(await open('en','dark',390),'en','dark',390);
  await sidebarCheck(await open('zh','light',1360),'zh','light',1360);
  await page.bringToFront();
- await detail.getByRole('tab',{name:t['detail.work'],exact:true}).click();
+ await openBotWork(detail, t);
  const revokeStarted=Date.now();
  await writeFile(resolve(dir,'observation-revoke'),'revoke\n');
  await detail.locator('[data-proactive-ci-feed]').getByText(t['proactive.feed.revoked'],{exact:false}).waitFor();
@@ -186,7 +182,7 @@ async function verifyResponsibilityUi(){
  await installOverlayHandler(page,()=>{});await page.goto(host.url,{waitUntil:'domcontentloaded'});await dismissFirstRunOverlays(page,()=>{},'responsibility-policy');
  await openBotsPanel(page,translations['bots.title']);const bots=page.locator('[data-bots-page]:visible');
  await selectBotDirectoryAction(bots, 'fixture-ci', translations['chat.profile']);
- const detail=page.locator('[data-bot-detail="fixture-ci"]');await detail.getByRole('tab',{name:translations['detail.work'],exact:true}).click();await detail.locator('[data-proactive-advanced]').evaluateAll(nodes=>nodes.forEach(node=>{node.open=true;}));
+ const detail=page.locator('[data-bot-detail="fixture-ci"]');await openBotWork(detail, translations);await openAdvancedWork(detail);
  const panel=detail.getByRole('region',{name:translations['responsibility.title']});const rule=panel.locator('[data-responsibility-id="host-role"]');await rule.waitFor();
  await panel.getByRole('button',{name:translations['responsibility.create'],exact:true}).and(panel.locator(':enabled')).waitFor();
  const modes=[];

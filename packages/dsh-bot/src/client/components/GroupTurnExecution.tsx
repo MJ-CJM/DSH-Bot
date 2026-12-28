@@ -320,7 +320,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
     {replyUnavailable && <p role="status" className={styles.executionMeta} data-group-reply-unavailable="">{t('execution.replyUnavailable')}</p>}
     {latest && !turn.guestQuestion && executionBridge && readable.map(delivery => delivery.childSessionId && !['pending', 'starting'].includes(delivery.state) &&
       <GroupPermissionDenialProbe key={delivery.childSessionId} parentId={view.group.rootSessionId} childId={delivery.childSessionId}
-        bridge={executionBridge} onChange={reportDenial} />)}
+        inputId={delivery.childMessageId} bridge={executionBridge} onChange={reportDenial} />)}
     {latest && deniedNames.length > 0 && <p role="status" className={styles.permissionDenied} data-group-permission-denied="">
       {t('groups.permissionDenied', { names: new Intl.ListFormat(t('activity.locale'), { type: 'conjunction' }).format(deniedNames) })}</p>}
     {/* A failed member without a reply message would otherwise show its cause only inside the collapsed details. */}
@@ -423,7 +423,7 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
             {elapsed && <span className={styles.memberDuration}>{elapsed}</span>}
           </div>;
         })}
-        {expanded && !turn.guestQuestion?.via && executionBridge?.statistics && workers.find(row => row.delivery.memberId === delivery.memberId)?.delivery === delivery && <GroupMemberStatistics bridge={executionBridge} parentId={view.group.rootSessionId} workers={workers.filter(row => row.delivery.memberId === delivery.memberId)} t={t} />}
+        {expanded && !turn.guestQuestion?.via && executionBridge?.statistics && workers.find(row => row.delivery.memberId === delivery.memberId)?.delivery === delivery && <GroupMemberStatistics bridge={executionBridge} view={view} parentId={view.group.rootSessionId} workers={workers.filter(row => row.delivery.memberId === delivery.memberId)} t={t} />}
         {expanded && !conflict && !turn.guestQuestion && !turn.memoryStatusOnly && delivery.childSessionId && executionBridge && renderFactorySlot && <GroupMemberProcess
           key={delivery.childSessionId} parentId={view.group.rootSessionId} childId={delivery.childSessionId}
           readyToRead={!['pending', 'starting'].includes(delivery.state)} bridge={executionBridge} renderFactorySlot={renderFactorySlot} t={t} />}

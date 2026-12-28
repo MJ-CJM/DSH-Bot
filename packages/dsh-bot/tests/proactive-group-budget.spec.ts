@@ -1,5 +1,8 @@
 import type { Context } from "@deepseek-ai/cordis";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import { sessionReceipt } from "../src/host/proactive/session-receipt.js";
+import { SessionId } from "@deepseek-ai/dsh-session";
+import { taskCost } from "../src/host/proactive/task-cost.js";
 import { GroupBudgetAccounting, measureGroupBudget, type GroupBudgetSettlement } from "../src/host/proactive/group-budget.js";
 import type { ProactiveWork } from "../src/shared/proactive/work.js";
 
@@ -25,6 +28,59 @@ function fixture() {
 	const ctx = { get: () => groups, sessionController: { inspect: async (id: string) => session(id) } };
 	return { ctx: ctx as unknown as Context, raw: ctx, work, view, groups };
 }
+
+async function desktopFixture() {
+	const f = fixture();
+	const read = vi.fn(async () => f.raw.sessionController.inspect("b"));
+	const close = vi.fn(async () => {});
+	const header = { id: "b", createdAt: 2 };
+	const open = vi.fn(async () => ({ id: "b", header, read, close }));
+	const events = (await f.raw.sessionController.inspect("a")).events;
+	const ctx = {
+		get: f.raw.get, sessionController: {}, sessionPersistence: { open },
+		sessions: { get: (id: string) => id === "a" ? {
+			header: { id, createdAt: 1 }, snapshotEvents: () => events,
+		} : undefined },
+	};
+	return { ctx: ctx as unknown as Context, work: f.work, read, close, open, header };
+}
+
+test("desktop measures attached and persisted members without activating another agent", async () => {
+	const { ctx, work, open, close } = await desktopFixture();
+	expect(await measureGroupBudget(ctx, work, "turn", ["a", "b"], "review")).toBe(120);
+	expect(await taskCost(ctx, [work])).toMatchObject({ knownNativeTokens: 120, unknownMeasurements: 1 });
+	expect(open.mock.calls).toEqual([["b", "read"], ["b", "read"]]);
+	expect(close).toHaveBeenCalledTimes(2);
+});
+
+test("desktop never credits a different session or a failed receipt read", async () => {
+	const { ctx, work, header, close, read } = await desktopFixture();
+	header.id = "replacement";
+	await expect(measureGroupBudget(ctx, work, "turn", ["a", "b"], "review")).rejects.toThrow(/identity/);
+	expect(read).not.toHaveBeenCalled();
+	header.id = "b";
+	read.mockRejectedValueOnce(new Error("offline"));
+	expect(await taskCost(ctx, [work])).toMatchObject({ knownNativeTokens: 60, unknownMeasurements: 2 });
+	expect(close).toHaveBeenCalledTimes(2);
+});
+
+test("a refused native inspection never falls back to a second reader", async () => {
+	const { ctx, open } = await desktopFixture();
+	const denied = new Error("inspection unavailable");
+	Object.assign(ctx.sessionController, { inspect: async () => { throw denied; } });
+	await expect(sessionReceipt(ctx, SessionId("b"))).rejects.toBe(denied);
+	expect(open).not.toHaveBeenCalled();
+});
+
+test("a replaced session cannot contribute usage during a cold read", async () => {
+	const { ctx, read, close } = await desktopFixture();
+	read.mockImplementationOnce(async () => {
+		Object.assign(ctx.sessions, { get: () => ({ header: { id: "b", createdAt: 3 }, snapshotEvents: () => [] }) });
+		return { events: [] };
+	});
+	await expect(sessionReceipt(ctx, SessionId("b"))).rejects.toThrow(/identity/);
+	expect(close).toHaveBeenCalledOnce();
+});
 
 test("posthoc group accounting sums exact native usage, including cache, after all members complete", async () => {
 	const f = fixture();

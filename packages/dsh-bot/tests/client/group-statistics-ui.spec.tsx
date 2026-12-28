@@ -51,7 +51,7 @@ async function fixture() {
     act(async () => root.render(<GroupStatisticsBar view={data} bridge={bridge} actions={actions} sent={sent} t={t} />));
   await render();
   return { data, element,
-    async renderMember(state: GroupDelivery['state'] = 'cancelled') { await act(async () => root.render(<GroupMemberStatistics bridge={bridge} parentId="p" workers={data.deliveries.slice(0, 2).map(delivery => ({ delivery: { ...delivery, memberId: 'legacy', state }, conflict: false }))} t={t} />)); },
+    async renderMember(state: GroupDelivery['state'] = 'cancelled') { await act(async () => root.render(<GroupMemberStatistics bridge={bridge} view={data} parentId="p" workers={data.deliveries.slice(0, 2).map(delivery => ({ delivery: { ...delivery, memberId: 'legacy', state }, conflict: false }))} t={t} />)); },
     retain, releases, form, listeners, render, lease,
     /** Let the native-ready microtasks of queued reads settle inside act. */
     async settle() { await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); }); },
@@ -213,6 +213,29 @@ it('follows accepted native preference changes without displaying stale tokens',
     const details = f.element.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]'); assert.ok(details);
     await click(details);
     expect(f.element.querySelector('[data-statistics-engines]')?.textContent).toContain('Cache hit 28.6%');
+  } finally { await f.close(); }
+});
+
+it('uses the same pending review in the statistics bar, question picker and per-worker details', async () => {
+  const f = await fixture();
+  try {
+    const turn = f.data.turns.at(-1), delivery = f.data.deliveries.at(-1);
+    assert.ok(turn && delivery);
+    turn.state = 'partial';
+    Object.assign(delivery, { state: 'failed', reasonCode: 'export-approval-required', exportFlowId: '3776dd87-b30b-462b-8c3d-bd300da5202f' });
+    await f.render();
+    const pending = en.ui['groups.export.pending'];
+    expect(f.element.querySelector('[data-statistics-status]')?.textContent).toBe(pending);
+    await click(f.trigger());
+    const row = f.rows().find(item => item.querySelector('[data-statistics-question="t99"]'));
+    assert.ok(row);
+    expect(row.textContent).toContain(pending);
+    expect(row.querySelector('[data-state-dot]')?.getAttribute('data-state-dot')).toBe('warning');
+    await click(row);
+    const details = f.element.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"]');
+    assert.ok(details);
+    await click(details);
+    expect([...f.element.querySelectorAll('dialog h3')].some(header => header.textContent?.includes(pending))).toBe(true);
   } finally { await f.close(); }
 });
 

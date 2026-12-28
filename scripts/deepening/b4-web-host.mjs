@@ -7,6 +7,23 @@ import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { auditArtifact, auditInstalled, sha256 } from '../p34-artifact.mjs';
 
+// A browser can exit before its platform helpers release inherited pipes.
+// Bound shutdown, always release the local listener and fail the run on timeout.
+export async function closeWebFixture(browser, host, timeoutMs = 30_000) {
+  let timer;
+  try {
+    if (browser) await Promise.race([
+      browser.close(),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Timed out closing the fixture browser')), timeoutMs);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+    await host?.stop();
+  }
+}
+
 /** Real DSH Web profile and shipped Client; all data and credentials paths are isolated under .dsh-dev. */
 export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig = [], { offline = true, mockRoute, localModelFixture = false, mockModel = true, artifactAudit, preserveProfile = false, compatArtifact, additionalBundles = [], seedProfile, nativeAccountHomes, hostTimeoutMs = 300000 } = {}) {
   const root = process.cwd(), commands = [], children = new Set(), profile = 'b4-browser';
@@ -98,17 +115,21 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
       if (artifactAudit) assert.equal(sha256(await readFile(artifact)), artifactAudit.sha256, 'The frozen package changed');
       await auditInstalled(env.DSH_HOME, profile, artifactAudit ?? await auditArtifact(root, artifact, dir));
     }
+    const fixtureEntries = typeof fixtureConfig === 'function' ? fixtureConfig(new URL(endpoint).origin) : fixtureConfig;
     const patch = [
       '- id: storage-json', '  config:', `    root: ${JSON.stringify(resolve(dir, 'storage'))}`,
-      // The deletion fixture must use the native home boundary. Other suites
+      // Deletion fixtures must use the native home boundary. Other suites
       // keep their existing, separately inspected sessions directory.
-      '- id: session-persistence-jsonl', '  config:', `    root: ${JSON.stringify(resolve(suite === 'group-delete' ? env.DSH_HOME : dir, 'sessions'))}`,
+      '- id: session-persistence-jsonl', '  config:', `    root: ${JSON.stringify(resolve(['group-delete','native-bots-workspace','role-description','group-api'].includes(suite) ? env.DSH_HOME : dir, 'sessions'))}`,
       '- id: credentials-local', '  config:', `    path: ${JSON.stringify(resolve(dir, 'synthetic-credentials.yml'))}`, '    watch: false',
       '- id: dsh-bot', '  config:', '    seedExamples: false', `    dataDir: ${JSON.stringify(resolve(dir, 'bots'))}`,
       ...(mockModel ? ['- id: agent-default-model', '  config:', '    provider: dp-loopback', '    model: fixture'] : []),
       ...['llm-deepseek', 'llm-deepseek-account', 'llm-pi-ai', 'session-title-llm', 'llm-retry',
         'session-log-deepseek', 'session-telemetry-otel', 'desktop-product-telemetry'].flatMap(id => [`- id: ${id}`, '  disabled: true']),
-      ...(typeof fixtureConfig === "function" ? fixtureConfig(new URL(endpoint).origin) : fixtureConfig),
+      // Synthetic browser suites do not run desktop automation. Without
+      // its native runtime, the web Host can complete its welcome step.
+      ...(!nativeAccountHomes && !fixtureEntries.includes('- id: cua-runtime') ? ['- id: cua-runtime', '  disabled: true'] : []),
+      ...fixtureEntries,
       '- insert:', '    - id: b4-web-fixture',
       `      name: ${JSON.stringify(fixturePath ?? resolve(root, 'packages/dsh-bot/tests/deepening/b4-web-profile.mjs'))}`,
       '      config:', `        outputDir: ${JSON.stringify(dir)}`, `        endpoint: ${JSON.stringify(endpoint)}`, `        suite: ${suite}`,

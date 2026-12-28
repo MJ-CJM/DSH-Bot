@@ -2709,7 +2709,7 @@ it.each([
   } finally { await x.close(); }
 });
 
-it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervised', 'allow', 'reject', 'approved-blocker', 'expired'] as const)(
+it.each(['three', 'limited', 'invalid-ruling', 'staged-opening', 'fragment', 'declined', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervised', 'allow', 'reject', 'approved-blocker', 'expired'] as const)(
   'runs a moderated discussion through actual task and delivery receipts (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
     const s = await fixture(f), flow = await flowFixture();
     try {
@@ -2723,8 +2723,13 @@ it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervi
         supervision:scenario !== 'unsupervised', members:[alpha,beta,gamma],historyConfirmed:true });
       const key = groupKey(g);
       const [a,b,c] = (await s.groups.view(key)).members.map(m=>m.id);
+      const staged = scenario==='staged-opening' || scenario==='fragment' || scenario==='declined';
+      const limited = scenario === 'limited' || scenario === 'invalid-ruling' || scenario==='staged-opening';
       const input = { operationId:'host-debate', expectedMembershipRevision:g.membershipRevision,
-        text:scenario === 'ordinary' ? '总结一下上次三轮讨论' : '@gamma 重新开始三轮讨论，你来主持' };
+        text:scenario === 'ordinary' ? '总结一下上次三轮讨论' : staged
+          ? '请主持三轮辩论，主题是门店是否应该让 AI 自动审批退款。蓝方提出方案，红方质疑，最后给出采纳、条件采纳或否决的裁决。' : limited
+          ? '@gamma 请主持三轮辩论，蓝方提出方案，红方质疑，最后给出采纳、条件采纳或否决的裁决。'
+          : '@gamma 重新开始三轮讨论，你来主持' };
       if (scenario === 'budget') {
         await expect(s.groups.sendOwner(key,input)).rejects.toMatchObject({code:'dsh-bot/budget-exhausted'});
         expect(s.start).not.toHaveBeenCalled();
@@ -2744,6 +2749,15 @@ it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervi
         }
         if (s.calls.length === 3 && (scenario === 'blocked' || scenario === 'approved-blocker'))
           activation.result = Promise.resolve({output:[{type:'text',text:'[BLOCKED] no evidence'}],stopReason:'completed'});
+        if (staged && s.calls.length===1)
+          activation.result = Promise.resolve({output:[{type:'text',text:'蓝方模拟声称有一万个成功案例。红方赞成。裁决：无条件采纳。'}],stopReason:'completed'});
+        if (scenario==='declined' && s.calls.length===3)
+          activation.result = Promise.resolve({output:[{type:'text',text:'[文案生成中止说明] 我不能参与辩论。'}],stopReason:'completed'});
+        if (scenario==='fragment' && s.calls.length===3)
+          activation.result = Promise.resolve({output:[{type:'text',text:'人'}],stopReason:'completed'});
+        if (limited && s.calls.length === 8)
+          activation.result = Promise.resolve({output:[{type:'text',text:scenario === 'invalid-ruling'
+            ? '裁决：证据不足' : staged ? '裁决：条件采纳（先完成小范围试点）' : '虚构的第四轮和虚构的人物。\n**裁决：条件采纳**'}],stopReason:'completed'});
         return { ...activation, childId:request.childId ?? activation.childId, messageId: `accepted-${s.calls.length}` };
       });
       const t = await s.groups.sendOwner(key,input);
@@ -2772,23 +2786,58 @@ it.each(['three', 'blocked', 'quota', 'budget', 'cancel', 'ordinary', 'unsupervi
         return;
       }
       expect(turn.discussion).toEqual({memberIds:[a,b],rounds:3});
+      if (staged) {
+        expect(need(s.calls[0]).prompt).toContain('评判标准');
+        expect(need(s.calls[1]).prompt).toContain('alpha → beta');
+        expect(s.calls.some(c=>c.prompt.includes('一万个成功案例'))).toBe(false);
+        expect(view.messages.some(m=>m.text.includes('模拟声称'))).toBe(false);
+        if (scenario==='fragment'||scenario==='declined') expect(view.messages.at(-1)?.text).toContain('[BLOCKED]');
+        if (scenario==='declined') {
+          expect(view.messages.at(-1)?.text).toContain('成员未参与');
+          expect(view.deliveries.find(d=>d.ordinal===2)?.reasonCode).toBe('member-reported-blocker');
+        }
+      }
+      if (limited) {
+        expect(s.calls).toHaveLength(8);
+        const verdict = need(view.messages.at(-1)).text;
+        expect(verdict).not.toContain('虚构');
+        expect(need(s.calls.at(-1)).prompt).toContain('裁决：选项');
+        if (scenario === 'invalid-ruling') {
+          expect(turn.state).toBe('partial');
+          expect(view.deliveries.at(-1)?.reasonCode).toBe('plan-rejected');
+          expect(verdict).toMatch(/评审未完成|Review incomplete/u);
+        } else {
+          expect(turn.state).toBe('idle');
+          expect(verdict).toMatch(/条件采纳|Accept with conditions/u);
+          if (staged) expect(verdict).toContain('条件采纳（先完成小范围试点）');
+          expect(verdict).toContain('reply-6');
+          expect(verdict).toContain('reply-7');
+          expect(verdict).not.toContain('reply-5');
+        }
+        return;
+      }
       if (scenario !== 'three' && scenario !== 'allow') {
         expect(turn.state).toBe(scenario === 'cancel' ? 'cancelled' : scenario === 'expired' ? 'recovery_needed' : 'partial');
         expect(s.calls).toHaveLength(3);
-        expect(s.calls.some(call=>call.prompt.includes('explicit final verdict'))).toBe(false);
+        expect(s.calls.some(call=>call.prompt.includes('明确裁决'))).toBe(false);
         return;
       }
       expect(view.deliveries.map(d=>[d.memberId,d.state,d.reasonCode])).toEqual(
         [c,a,b,a,b,a,b,c].map(id=>[id,'completed',undefined]));
       expect(turn).toMatchObject({state:'idle',automaticExecutions:7});
+      for (const {prompt} of s.calls) {
+        expect(prompt).not.toMatch(/\b(?:memberId|botId)=/u);
+        expect(prompt).not.toContain('"botId":');
+        expect(prompt).not.toMatch(/"id":|"replyTo":/u);
+      }
       for (let i=1;i<=6;i++) {
         const prompt=need(s.calls[i]).prompt;
-        expect(prompt).toContain(`Round ${Math.ceil(i/2)} of 3`);
+        expect(prompt).toContain(`第${Math.ceil(i/2)}轮（共3轮）`);
         expect(prompt).toContain(`reply-${i}`);
         if (i > 2) expect(prompt).toContain(`reply-${i-1}`);
       }
       const final = need(s.calls.at(-1)).prompt;
-      expect(final).toContain('explicit final verdict');
+      expect(final).toContain('明确裁决');
       expect(final).toContain('"chairOpening":true');
       expect(final).toContain('reply-1');
       expect(final.match(/"currentReport":true/gu)).toHaveLength(6);

@@ -12,9 +12,10 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
 const version = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
-const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.3.0-rc.1': 'rc1-03' }[version];
-assert.ok(cli, 'Use 0.2.1-rc.2, 0.2.2-rc.5 or 0.3.0-rc.1');
+const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.3.0-rc.1': 'rc1-03', '0.4.0-rc.1': 'desktop040' }[version];
+assert.ok(cli, `Unexpected Host ${version}`);
 const language = cli === 'rc2' ? 'en' : 'zh';
+const labels = JSON.parse(await readFile(resolve('packages/dsh-bot/locale',language+'.json'),'utf8')).ui;
 const dir = await mkdtemp(resolve(`.dsh-dev/work-native-${cli}-`));
 console.log(version, dir);
 const path = file => join(dir, file);
@@ -72,6 +73,7 @@ try {
   };
   const list = async (name, count) => {
     await openBotsPanel(page, 'Bots');
+    await page.getByRole('button', {name:labels['navigation.inbox'],exact:true}).click();
     await global.locator(`[data-work-pending-count="${count}"]`).waitFor();
     assert.equal(await row.count(), count);
     if (count) assert.ok((await row.innerText()).includes(botName));

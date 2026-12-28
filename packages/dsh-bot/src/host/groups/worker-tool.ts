@@ -1,5 +1,7 @@
+import { isSpeechReminder, isDispatchReminder, isImplementationReminder, isSuiteReminder } from './suite-reminder.js';
 import { isolateSuiteExecution, type AcceptanceSuite } from './acceptance-suite.js';
 import { developmentSteps, type Development } from './development.js';
+import { reviewChoices, reviewSteps, type ReviewStage } from './open-review.js';
 import { ownerOutputs, reviewMatches, repairSteps, type PairedRepair } from './leader-repair.js';
 import { planInput } from '../../shared/task-plan.js';
 import { refreshPlan, scopedProgress } from './task-plan.js';
@@ -27,15 +29,23 @@ export interface WorkerBinding {
   /** A reply was requested and actually queued by this specific delivery. */
   waitingForReplyFromDelivery?: string;
   standaloneQuestionId?: string;
+  numericFollowupId?: string;
+  textOnly?: boolean;
+  assignment?: { id:string; ownerId:string; target:string; role?:string };
   coordination?: 'dispatch' | 'review' | 'summary';
   development?: Development;
+  structuredReview?: ReviewStage;
+  reviewChoice?: typeof reviewChoices[number];
   firstBuildEntry?: string;
+  directFunction?: boolean;
   repairEntry?: string;
+  repairProof?: import('./worker-capabilities.js').RepairProof;
   buildDirectory?: string;
   verifyDevelopment?: boolean;
   suite?: AcceptanceSuite;
   planAccepted?: boolean;
   repair?: PairedRepair;
+  reviewMismatch?: true;
   recipientAliases?: ReadonlyMap<string,string>;
   replyFormat?: import('../../shared/group-reply-format.js').ReplyFormat;
   planRejected?:boolean; turnId: string; deliveryId: string; childId: string; rootId: string; presetId: string; resumeAllowed?: boolean; approvedInputs?: { digest: string; id?: string }[]; followupInputs?: Map<string, { digest: string; id?: string }>; restrictedInputId?: string; modelSelection?: GroupModelSelection; guestQuestion?: true; ownWork?: true; recentActivity?: string; guestIdentity?: { bot: BotKey; revision: number }; audience: BotKey[]; automaticSupergroup?: boolean; isActive?: () => boolean; agent?: Agent }
@@ -96,15 +106,20 @@ export function protectGroupWorker(agent: Agent) {
     return !registry?.memoryKernel?.snapshot.forgotten.size || registry.memoryAdmission?.offersToolDuringCleanup(agent, name) === true;
   }, (name, exec) => {
     const binding = getGroupWorkerBinding(agent);
+    if (binding?.textOnly) return false;
     if (binding?.repair?.review) return name === 'group_message' && !binding.planAccepted && !binding.planRejected &&
       binding.coordination === 'review' && !binding.followupInputs?.size && !binding.restrictedInputId;
     if (binding?.deliveryId.startsWith('verify:'))
       return ['read','read_image','glob','grep','bot_knowledge_check','bot_task_status'].includes(name);
     const entry = binding?.firstBuildEntry ?? binding?.repairEntry;
     if (binding && entry && !binding.verifyDevelopment)
-      return !!binding.buildDirectory && firstBuildPermits(agent,entry,name,exec,binding.buildDirectory);
+      return !!binding.buildDirectory && firstBuildPermits(agent,entry,name,exec,binding.buildDirectory,
+        !!binding.firstBuildEntry || !!binding.repairProof?.wholeFile,binding.directFunction);
     return !binding?.verifyDevelopment || developmentCheckPermits(agent, name, exec, binding.suite);
-  }, () => getGroupWorkerBinding(agent)?.suite);
+  }, () => getGroupWorkerBinding(agent)?.suite, () => {
+    const binding = getGroupWorkerBinding(agent);
+    return binding?.firstBuildEntry ? binding : binding?.repairProof;
+  });
 }
 function activateWorkerMode(agent: Agent, binding: WorkerBinding, mode: GroupWorkerMode, state: GroupState) {
   // The fresh acceptance child inherits the root's policy before agent/created.
@@ -130,6 +145,13 @@ export function isAdmittedGroupInput(agent: Agent, message: import('@deepseek-ai
   if (binding.restrictedInputId)
     return message.id === binding.restrictedInputId && message.source.kind === 'dsh-bot-group-owner-followup' &&
       message.source.turnId === binding.turnId;
+  if (message.source.kind === 'dsh-bot-speech-reminder') return isSpeechReminder(binding,message);
+  if (message.source.kind === 'dsh-bot-dispatch-reminder') return isDispatchReminder(binding,message);
+  if (message.source.kind === 'dsh-bot-repair-reminder' || message.source.kind === 'dsh-bot-build-reminder')
+    return isImplementationReminder(binding,message);
+  if (message.source.kind === 'dsh-bot-suite-reminder')
+    return !!binding.verifyDevelopment && binding.deliveryId === message.source.deliveryId &&
+      isSuiteReminder(binding.suite,message);
   // Native steer keeps the user's attribution. It is not an agent relay.
   // Only a dispatched group supplement may extend the current worker's proof.
   if (message.source.kind === 'user') {
@@ -234,7 +256,7 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
       const bot = await state.bot(delivery.bot);
       const mode = groupWorkerMode(agent, binding);
       if (!mode) return;
-      if (turn.guestQuestion || turn.memoryStatusOnly) { activateWorkerMode(agent, binding, mode, state); return; }
+      if (turn.guestQuestion || turn.memoryStatusOnly || binding.textOnly) { activateWorkerMode(agent, binding, mode, state); return; }
       if (bot.builtinRole === 'tally' && mode === 'member' && !turn.proactive && !turn.ownerFollowUp)
         registerGroupUsage(state, agent, binding, group, turn, bot);
       if (group?.supergroup) agent.ctx.effect(() => agent.ctx.on('agent/request', async ({ agent: requesting }, next) => {
@@ -248,7 +270,7 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
         return;
       }
       const planning=supervised(state,turn) && recordsEnabled(state,group);
-      if (planning && !binding.repair?.review && !bot.tools.deny.includes('bot_task_status')) {
+      if (planning && !binding.structuredReview && !binding.repair?.review && !bot.tools.deny.includes('bot_task_status')) {
         agent.ctx.effect(()=>registerWorkerCapability(agent,defineTool({
           name:'bot_task_status', description:'Read current task phases, prerequisite versions and blockers in your scope. Read only. Never poll.',
           parameters:{},
@@ -278,15 +300,32 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
       bindings.set(agent, binding);
       const live = () => binding.agent === agent && !state.stopped && state.workers.get(agent.session.id) === binding &&
         !state.cancelledTurns.has(binding.turnId) && Boolean(binding.isActive?.());
-      const recorder = Boolean(delivery.ordinal === 0 && turn.leaderMemberId && recordsEnabled(state,group) && !turn.replyTo &&
+      const onePass = Boolean(binding.recipientAliases && binding.coordination==='dispatch' && !planning);
+      const recorder = Boolean(!onePass && !binding.structuredReview && delivery.ordinal === 0 && turn.leaderMemberId && recordsEnabled(state,group) && !turn.replyTo &&
         !turn.proactive && !turn.ownerFollowUp && live());
       const explicit = ownerOutputs(binding.repair?.review);
+      const topic = binding.structuredReview?.action;
+      const canDecide = topic?.kind === 'followup' && !!binding.structuredReview?.ruling?.evidence;
       const tool = defineTool({
         name: 'group_message',
-        description: explicit ? en.tools['group_message.confirmExamples'] : binding.repair?.review ? en.tools['group_message.review'] : binding.development ? en.tools['group_message.development'] : binding.repair ? en.tools['group_message.repair'] : turn.leaderMemberId ? (supervised(state, turn)
+        description: topic ? en.tools[topic.kind === 'start' ? 'group_message.debate' : 'group_message.followup'] :
+          explicit ? en.tools['group_message.confirmExamples'] : binding.repair?.review ? en.tools['group_message.review'] : binding.development ? en.tools['group_message.development'] : binding.repair ? en.tools['group_message.repair'] : turn.leaderMemberId ? (supervised(state, turn)
           ? en.tools['group_message.plan']
           : en.tools['group_message.leader']) + (recorder ? en.tools['group_message.record'] : '') : `${en.tools['group_message.description']}${group?.supergroup ? `\n${en.tools['group_message.expertGuidance']}` : ''}`,
-        parameters: binding.development ? {
+        parameters: topic?.kind === 'start' ? {
+          action: { type:'string', required:true, enum:['plan'] },
+          blue: { type:'string', required:true, enum:[...topic.members.keys()] },
+          red: { type:'string', required:true, enum:[...topic.members.keys()] },
+        } : topic ? {
+          action: { type:'string', required:true, enum:canDecide ? [...reviewChoices,'followup'] : ['followup'] },
+          text: { type:'string', ...(canDecide ? {} : {required:true as const}), description:'Only for followup: one unresolved question for both speakers.' },
+        } : onePass ? {
+          action: { type:'string', required:true, enum:['send'] },
+          kind: { type:'string', required:true, enum:['request'] },
+          to: { type:'string', description:'Exact memberId of the assigned specialist. Use one call per distinct task.' },
+          targets: { type:'array', items:{type:'string'}, description:'Instead of to, only for identical work by multiple specialists.' },
+          text: { type:'string', required:true, description:'Only the task for this recipient. Include all required inputs.' },
+        } : binding.development ? {
           action: { type:'string', required:true, enum:['plan'] },
           developer: { type:'string', required:true, enum:[...binding.development.members.keys()] },
           tester: { type:'string', required:true, enum:[...binding.development.members.keys()] },
@@ -306,6 +345,30 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
         async execute(_args, exec) {
           exec.signal.throwIfAborted();
           if (exec.agent !== agent || exec.parent !== undefined || !live() || !isOwnedGroupTool(agent, exec.name)) throw new OperationError('approval-denied');
+          if (topic) {
+            if (!planning || binding.planAccepted || binding.reviewChoice || binding.restrictedInputId || binding.followupInputs?.size ||
+                binding.structuredReview?.action !== topic || binding.coordination !== (topic.kind === 'start' ? 'dispatch' : 'review'))
+              throw new OperationError('approval-denied');
+            binding.planRejected = true;
+            // A decision is local to this delivery. It never creates a task or
+            // publishes the model's prose. The normal output checks still run.
+            if (canDecide && binding.structuredReview.ruling?.evidence) {
+              const vote = z.strictObject({action:z.enum(reviewChoices),text:z.literal('').optional()}).safeParse(exec.arguments);
+              if (vote.success) {
+                binding.reviewChoice = vote.data.action;
+                binding.planRejected = false;
+                return { status:'decided' };
+              }
+            }
+            const args = topic.kind === 'start'
+              ? z.strictObject({action:z.literal('plan'),blue:z.string(),red:z.string()}).parse(exec.arguments)
+              : z.strictObject({action:z.literal('followup'),text:z.string().trim().min(1).max(512)}).parse(exec.arguments);
+            const specs = planInput.parse(reviewSteps(topic,binding.structuredReview.chinese,args));
+            const result = await runner.submitPlan(agent,binding,specs,exec.callId,exec.signal);
+            binding.planRejected = false;
+            binding.planAccepted = true;
+            return { status:result.status };
+          }
           if (binding.development) {
             if (!planning || binding.planAccepted || binding.followupInputs?.size) throw new OperationError('approval-denied');
             binding.planRejected = true;
@@ -333,7 +396,13 @@ export function installWorkerTools(state: GroupState, runner: GroupTurnRunner) {
                 return value;
               });
             } catch { /* unresolved */ }
-            if (!reviewMatches(binding.repair.review,outputs)) return {status:'held'};
+            if (!reviewMatches(binding.repair.review,outputs)) {
+              // Distinguish an independent disagreement from a missing
+              // decision. Never retain the predicted or the tested values.
+              if (Array.isArray(outputs) && outputs.length === JSON.parse(binding.repair.review.inputs).length)
+                binding.reviewMismatch = true;
+              return {status:'held'};
+            }
             const specs = planInput.parse(repairSteps(binding.repair,binding.repair.build.criteria));
             const result = await runner.submitPlan(agent,binding,specs,exec.callId,exec.signal);
             binding.planAccepted = true;

@@ -21,7 +21,8 @@ const matrix = ['zh-light-1360', 'zh-dark-1360', 'en-light-1360', 'en-dark-1360'
 const results = [], pageErrors = []; let host, browser, phase = 'host';
 const redact = value => String(value).replace(/([?&]token=)[^\s&"'<>]+/g, '$1[redacted]');
 try {
-  host = await webHost(dir, 'group-tabs-browser', artifactPath, resolve(root, 'packages/dsh-bot/tests/deepening/b4-web-profile.mjs'));
+  host = await webHost(dir, 'group-tabs-browser', artifactPath, resolve(root, 'packages/dsh-bot/tests/deepening/b4-web-profile.mjs'),
+    ['- id: cua-runtime', '  disabled: true']);
   phase = 'browser';
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright'), releases = await readdir(cache).catch(() => []);
   const candidates = releases.filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
@@ -43,11 +44,21 @@ try {
     const check = (name, value = true) => { assert.ok(value, `${id}: ${name}`); checks.push(name); };
     const shot = async state => { const file = `${id}-${state}.png`; await page.screenshot({ path: resolve(dir, file) }); screenshots.push(file); };
     // All tabs inside the list's own box, nothing scrolled out of sight.
-    const tabsFit = scope => scope.locator('[role="tablist"]').first().evaluate(list => {
+    const tabsFit = async scope => {
+      const list = scope.getByRole('tablist').first();
+      const expected = ['groups.view.members', 'botMode.materials', 'groups.view.settings'].map(key => t[key]);
+      for (const name of expected) {
+        const tab = list.getByRole('tab', { name, exact: true });
+        await tab.waitFor({ state: 'visible' });
+        assert.equal(await tab.count(), 1, name);
+        assert.ok(await tab.isVisible(), name);
+      }
+      return list.evaluate(list => {
       const box = list.getBoundingClientRect(), tabs = [...list.querySelectorAll('[role="tab"]')];
       return { count: tabs.length, overflow: list.scrollWidth - list.clientWidth, width: Math.round(box.width),
         inside: tabs.every(tab => { const r = tab.getBoundingClientRect(); return r.width > 0 && r.left >= box.left - 1 && r.right <= box.right + 1; }) };
-    });
+      });
+    };
     try {
       await installOverlayHandler(page, () => {}); await page.goto(host.url, { waitUntil: 'domcontentloaded' });
       await dismissFirstRunOverlays(page, () => {}, 'group-tabs-browser');
@@ -69,7 +80,7 @@ try {
       await page.getByRole('tab', { name: t['groups.manage'], exact: true }).click();
       const management = page.locator('[data-group-view="dsh-bot-group-management"]:visible'); await management.waitFor();
       const managed = await tabsFit(management);
-      check(`management shows all five tabs inside the view ${JSON.stringify(managed)}`, managed.count === 5 && managed.inside && managed.overflow <= 1);
+      check(`management shows all three tabs inside the view ${JSON.stringify(managed)}`, managed.count === 3 && managed.inside && managed.overflow <= 1);
       await management.getByRole('tab', { name: t['botMode.materials'], exact: true }).click();
       await management.locator('[data-group-materials]').waitFor();
       check('management Materials opens the materials list');
@@ -80,7 +91,7 @@ try {
       const details = page.locator('[data-group-details]:visible'); await details.waitFor();
       const panel = await tabsFit(details);
       let narrow;
-      check(`details panel shows all five tabs inside the panel ${JSON.stringify(panel)}`, panel.count === 5 && panel.inside && panel.overflow <= 1);
+      check(`details panel shows all three tabs inside the panel ${JSON.stringify(panel)}`, panel.count === 3 && panel.inside && panel.overflow <= 1);
       await details.getByRole('tab', { name: t['botMode.materials'], exact: true }).click();
       await details.locator('[data-group-materials]').waitFor();
       check('details Materials opens the materials list');
@@ -88,7 +99,7 @@ try {
       // The desktop panel was far narrower; pin the panel to 300px and measure again.
       await details.evaluate(element => { element.style.width = '300px'; element.style.maxWidth = '300px'; });
       narrow = await tabsFit(details);
-      check(`a 300px details panel still shows all five tabs ${JSON.stringify(narrow)}`, narrow.count === 5 && narrow.inside && narrow.overflow <= 1);
+      check(`a 300px details panel still shows all three tabs ${JSON.stringify(narrow)}`, narrow.count === 3 && narrow.inside && narrow.overflow <= 1);
       await details.screenshot({ path: resolve(dir, `${id}-details-300px.png`) }); screenshots.push(`${id}-details-300px.png`);
       // The group's own header label follows the language of a built-in team; this fixture has none, so it may follow the Host locale.
       check('no page overflow', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

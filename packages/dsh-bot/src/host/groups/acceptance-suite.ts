@@ -7,7 +7,7 @@ import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy';
 import type { ToolExecution } from '@deepseek-ai/dsh-tools';
 import { OperationError } from '../common/operations.js';
 import { directoryAccess } from '../common/workspace-write-root.js';
-import { ambiguousEscapes, assertionInputs, exampleVerdict, requiredCases } from './expectation-input.js';
+import { ambiguousEscapes, assertionInputs, compactExampleCount, exampleVerdict, requiredCases } from './expectation-input.js';
 import { artifactVersion } from './task-plan.js';
 
 export interface AcceptanceSuite {
@@ -57,45 +57,134 @@ export const suiteHash = (content: string | Buffer) => createHash('sha256').upda
 
 // A schema rejection is not a write. Let the tester correct only the
 // format before the native tool is ever called. Other errors stay terminal.
-export const suiteFormatError = "No file created. Both file_path and complete content are required. Include every required example exactly once, with its original input and result. Use the actual character for U+ notation, not the label. Check for double escaping. In the JavaScript source, use ONE backslash per control or Unicode escape. A doubled backslash makes literal text. Preserve the original input, output, type and spaces. Check syntax, especially the closing }) of every test. Use CommonJS require('node:test'), require('node:assert/strict') and require('./<entry>'). Use top-level test('name', () => ...) calls. Every equality assertion needs two arguments: assert.strictEqual(fn(input), expected). Call the imported function with parentheses, even for an array: fn(input). Do not index it as fn[[...]]. No import, test.group or helpers.";
+export const suiteFormatError = "No file created. Use three CommonJS const declarations for node:test, node:assert/strict and the module. One test('case', () => assert.deepStrictEqual(fn(input), expected)) per line. Resubmit the complete file with write before bash.";
 
 export function testSource(suite: AcceptanceSuite, args: Record<string,unknown>) {
   const source = args.content;
   if (typeof source !== 'string' || typeof args.file_path !== 'string' ||
       ![suite.file,`./${suite.file}`,join(suite.cwd,suite.file)].includes(args.file_path) ||
       Object.keys(args).some(k=>k!=='file_path' && k!=='content')) return;
+  if (!testSourceProblem(suite,source)) return source;
+}
+
+// A reversed pair passed directly to a list API tests a different contract.
+// Flag only literal singleton calls in explicit interval-list tasks. A shape
+// error requested by the owner is a legitimate separate case. This check
+// can refuse a draft but never supplies an expectation or authorizes repair.
+function missingOuterLists(request: string, shape: string, bindings: ReadonlySet<string | undefined>) {
+  if (!/(?:输入(?:为|是|参数为)[^。；\n]{0,40}区间(?:列表|数组)|\b(?:list|array) of (?:[\w-]+ ){0,4}intervals\b)/iu.test(request) ||
+      !/(?:起止|端点|相同|倒置|逆序|反向|相等|reversed|inverted|equal endpoints|start\s*>=\s*end)[^。；\n.]{0,48}\bRangeError\b/iu.test(request) ||
+      /(?:格式|形状|结构|嵌套|非数组|一维|非列表|扁平|类型|非法输入|无效输入|其他输入|malformed|shape|nested|flat|invalid inputs?|non-array|wrong type)/iu.test(request)) return [];
+  const lines:number[] = [];
+  const tests = shape.split(/\r\n?|\n/u);
+  for (const [index,line] of tests.entries()) {
+    const m = /^\s*test\s*\(\s*''\s*,\s*\(\s*\)\s*=>\s*\{?\s*assert\.throws\s*\(\s*\(\s*\)\s*=>\s*([\w$]+)\s*\(\s*\[\s*(-?\d+)\s*,\s*(-?\d+)\s*\]\s*\)\s*,\s*RangeError\s*\)/u.exec(line);
+    if (m?.[1] && bindings.has(m[1]) && Number.isSafeInteger(Number(m[2])) && Number.isSafeInteger(Number(m[3])) && Number(m[2]) >= Number(m[3]))
+      lines.push(index+1);
+  }
+  return lines;
+}
+
+function testSourceProblem(suite: AcceptanceSuite, source: string) {
+  const zh = /\p{Script=Han}/u.test(suite.request ?? '');
+  const stop = (en: string, cn: string) => zh
+    ? `No file created. ${cn}用 write 重新提交完整测试，写入成功前不要调用 bash。`
+    : `No file created. ${en} Resubmit the full file with write before bash.`;
   if (/^\s*(?:import\s|export\s)|\btest\.group\s*\(/mu.test(source) ||
-      !/\btest\s*\(\s*['"\x60]/u.test(source)) return;
+      !/\btest\s*\(\s*['"\x60]/u.test(source)) return suiteFormatError;
   const imports = [...source.matchAll(/\brequire\(\s*['"]([^'"]+)['"]\s*\)/gu)].map(m=>m[1]);
   const entry = `./${basename(suite.entry)}`;
   // A nested array directly after the required binding is JS property
   // access. It cannot exercise a callable API, even if assertions fail.
   const bindings = new Set([...source.matchAll(/([\w$]+)\s*=\s*require\(\s*['"]([^'"]+)['"]\s*\)/gu)]
     .filter(m=>m[2]===entry).map(m=>m[1]));
-  if ([...source.matchAll(/([\w$]+)\s*\[\s*\[/gu)].some(m=>bindings.has(m[1]))) return;
+  if ([...source.matchAll(/([\w$]+)\s*\[\s*\[/gu)].some(m=>bindings.has(m[1]))) return stop('Call fn(input), never fn[[...]].','用 fn(输入) 调用函数，不要写成 fn[[...]]。');
   if (!imports.includes(entry) || !imports.includes('node:test') ||
       !imports.some(i=>i && /^(?:node:)?assert(?:\/strict)?$/u.test(i)) ||
-      !/\.(?:deepStrictEqual|deepEqual|strictEqual|equal|throws|ok)\s*\(/u.test(source)) return;
+      !/\.(?:deepStrictEqual|deepEqual|strictEqual|equal|throws|ok)\s*\(/u.test(source)) return suiteFormatError;
   // Catch a direct one-argument equality check (ERR_MISSING_ARGS).
   // Ignore punctuation inside string literals. Leave complex expressions
   // to Node, and never infer or fill in the author's expected value.
   const shape = source.replace(/'(?:\\.|[^'\\\r\n])*'|"(?:\\.|[^"\\\r\n])*"/gu,"''");
-  if (/\.(?:deepStrictEqual|deepEqual|strictEqual|equal)\s*\(\s*[\w$]+\s*\(\s*(?:''|[\w$.-]+)?\s*\)\s*,?\s*\)/u.test(shape)) return;
+  const missing = /\.(?:deepStrictEqual|deepEqual|strictEqual|equal)\s*\(\s*[\w$]+\s*\(\s*(?:''|[\w$.-]+)?\s*\)\s*,?\s*\)/u.exec(shape);
+  if (missing) {
+    const line = shape.slice(0,missing.index).split(/\r\n?|\n/u).length;
+    return stop(`Line ${line} lacks an expected value. Use assert.strictEqual(fn(input), expected). Remove speculative extras.`,
+      `第 ${line} 行缺少预期值。用 assert.strictEqual(fn(输入), 预期)。删去没有把握的额外用例。`);
+  }
   // Compile only. No entry is resolved or executed on the Host. The tester
   // can correct a syntax error before spending its single native write.
   try { void new Script(source); }
-  catch { return; }
+  catch { return syntaxHint(source); }
   // Catch an exact counterexample before consuming the one write. Do not
   // guess the intended answer for an unseen input or evaluate the script.
   const request = suite.request;
+  const unwrapped = request && suite.startedEmpty ? missingOuterLists(request,shape,bindings) : [];
+  if (unwrapped.length) {
+    const lines = unwrapped.slice(0,8).join(', ');
+    return stop(`Lines ${lines} pass endpoints instead of a list. Keep the outer list even for one invalid interval. Recheck all input shapes.`,
+      `第 ${lines} 行把区间本身当成区间列表。即使只有一个非法区间，也要保留列表外层。核对所有输入层级。`);
+  }
   const rows = request ? assertionInputs(source,suite.entry) : undefined;
   const required = request && suite.startedEmpty ? requiredCases(request) : undefined;
-  if (required && [...required].some(([input,expected]) =>
-    !rows?.some(row => row.input === input && row.expected === expected))) return;
-  if (request && rows?.some(row =>
-    ambiguousEscapes(request,row.input,row.expected) ||
-    exampleVerdict(request,row.input,row.expected) === 'conflicts')) return;
-  return source;
+  // A repeated input cannot be matched to one unambiguous failing
+  // assertion on review. Ask the author to correct it before the write.
+  if (required && !rows && compactExampleCount(request ?? '',required)) {
+    const count = [...source.matchAll(/^[ \t]*test\s*\(/gmu)].length;
+    if (count > required.size + 2) return stop(
+      `Invalid or conflicting assertions across ${count} cases. Start over with only the ${required.size} original examples and one explicit error or simple boundary. End at ${required.size + 1} tests.`,
+      `${count} 条中有冲突或格式错误。请从头只写原文 ${required.size} 个示例和 1 条明确的异常或简单边界，共 ${required.size + 1} 条即结束，不要复制其余扩展用例。`);
+  }
+  if (required && !rows) {
+    const index = shape.split(/\r\n?|\n/u).findIndex(line =>
+      [...line.matchAll(/\.(?:throws|deepStrictEqual|strictEqual)\s*\(/gu)].length > 1);
+    if (index !== -1) return stop(
+      `Line ${index + 1} combines multiple assertions. Keep one input per test. Put each assert.throws in its own test on a separate line.`,
+      `第 ${index + 1} 行合并了多个断言。一个 test 只检查一个输入。每个 assert.throws 各写一个 test，分别换行。`);
+  }
+  if (required && !rows) return stop(
+    'Use one simple test per line with literal values. Check for conflicting results for one input. Remove speculative extras.',
+    '每行一条简单测试，直接用字面量。检查同一输入是否给了不同预期，删去没有把握的额外用例。');
+  const seen = new Map<string,number>();
+  for (const row of rows ?? []) {
+    const prior = seen.get(row.input);
+    if (required && prior) return stop(
+      `Duplicate input on lines ${prior} and ${row.line}. Keep each product example once. Remove duplicate extras.`,
+      `第 ${prior} 和 ${row.line} 行输入重复。每个产品示例只保留一次，删除额外的重复用例。`);
+    seen.set(row.input,row.line);
+    if (request && ambiguousEscapes(request,row.input,row.expected)) return stop(
+      `Check double escaping on line ${row.line}. Use a single backslash per control or Unicode escape in JS.`,
+      `第 ${row.line} 行疑似重复转义。JS 源码中控制字符或 Unicode 转义只用一个反斜杠。`);
+    if (request && exampleVerdict(request,row.input,row.expected) === 'conflicts') return stop(
+      `Line ${row.line} conflicts with a product example. Recheck the original input and result, including types and spaces.`,
+      `第 ${row.line} 行与产品示例冲突。核对原始输入和返回值，包括类型和空格。`);
+  }
+  if (required) {
+    let index = 0;
+    for (const [input,expected] of required) {
+      index++;
+      if (rows?.some(row => row.input === input && row.expected === expected)) continue;
+      // Point at the owner's input without quoting arbitrary strings, test
+      // source, or the answer the tester must independently establish.
+      const value: unknown = JSON.parse(input);
+      if (typeof value === 'number') return stop(
+        `Missing or changed product example #${index}. Add a separate test for numeric input ${input}. Recheck the result in the request. Keep all originals before any extras.`,
+        `第 ${index} 个产品示例缺失或有改动。输入是数字 ${input}。为该输入单独写一条测试，预期回看原需求。先写全原例，再补充用例。`);
+      if (typeof value === 'string' && (value.startsWith(' ') || value.endsWith(' '))) {
+        const left = value.match(/^ +/u)?.[0].length ?? 0;
+        if (left === value.length) return stop(
+          `Missing or changed product example #${index}. The input consists of exactly ${left} ordinary spaces. Check the original result.`,
+          `第 ${index} 个产品示例缺失或有改动。输入仅含 ${left} 个普通空格。核对原始返回值。`);
+        const right = value.match(/ +$/u)?.[0].length ?? 0;
+        return stop(
+          `Missing or changed product example #${index}. The string has ${left} leading and ${right} trailing ordinary spaces. Check the original input and result.`,
+          `第 ${index} 个产品示例缺失或有改动。输入字符串首尾普通空格数分别为 ${left} 和 ${right}。逐字核对输入和返回值，保留空格和转义。`);
+      }
+      return stop(
+        `Missing or changed product example #${index}. Copy the exact input and result, preserving spaces and escapes.`,
+        `第 ${index} 个产品示例缺失或有改动。逐字核对输入和返回值，保留空格和转义。`);
+    }
+  }
 }
 
 function current(suite: AcceptanceSuite) {
@@ -163,13 +252,12 @@ const corrections = new WeakMap<AcceptanceSuite,{count:number;expected?:string}>
 
 // Reproduce the same bounded diagnostic during receipt validation. Never
 // reflect arbitrary source lines, exception messages or a suggested answer.
-function formatHint(source: string) {
-  try { void new Script(source); }
-  catch {
-    const short = /(?:^|[^\\])(?:\\\\)*(\\u[\da-f]{0,3})(?=['"])/iu.exec(source);
-    if (short) return `No file created. Syntax error: ${short[1]} is incomplete. Use exactly four hexadecimal digits after \\u, including leading zeros. Copy the original escape from the request and resubmit the complete test file.`;
-  }
-  return suiteFormatError;
+function syntaxHint(source: string) {
+  const short = /(?:^|[^\\])(?:\\\\)*(\\u[\da-f]{0,3})(?=['"])/iu.exec(source);
+  if (/\btest\s*\(\s*['"][^\r\n]*?['"]\s*=>/u.test(source))
+    return "No file created. JavaScript syntax error. Use one quoted name as the first argument of every test, e.g. test('case 1', () => assert.strictEqual(fn(input), expected)). Keep input and expected in the assertion only. Resubmit the complete file.";
+  if (short) return `No file created. Syntax error: ${short[1]} is incomplete. Use exactly four hexadecimal digits after \\u, including leading zeros. Copy the original escape from the request and resubmit the complete test file.`;
+  return 'No file created. Invalid JavaScript syntax. Check quotes and closing parentheses in each test, then resubmit with write before bash.';
 }
 
 // A guessed path is never opened or normalized. Bind the next submission
@@ -199,8 +287,9 @@ export function suiteWriteCheck(suite: AcceptanceSuite, value: unknown, expected
       reason:`No file created. Retry write with file_path './${suite.file}'. Change only file_path. Keep the original content exactly unchanged.`,
       info:{name:'SuiteWritePathDenied',code:'DSH_BOT_SUITE_WRITE_PATH_NOT_DISPATCHED'},
     }};
-  if (!testSource(suite,args)) return { kind:'format' as const, expected:undefined, denial:{
-    reason:formatHint(source), info:{name:'SuiteWriteFormatDenied',code:'DSH_BOT_SUITE_WRITE_FORMAT_NOT_DISPATCHED'},
+  const reason = testSourceProblem(suite,source);
+  if (reason) return { kind:'format' as const, expected:undefined, denial:{
+    reason, info:{name:'SuiteWriteFormatDenied',code:'DSH_BOT_SUITE_WRITE_FORMAT_NOT_DISPATCHED'},
   }};
   return { kind:'valid' as const, version };
 }
@@ -229,13 +318,44 @@ export function blockedSuiteWrite(agent: Agent, suite: AcceptanceSuite, exec: To
   } catch { /* A changed workspace keeps the ordinary denial. */ }
 }
 
-export function blockedSuiteEdit(agent: Agent, suite: AcceptanceSuite, exec: ToolExecution) {
-  if (exec.name !== 'edit' || exec.agent !== agent || exec.parent !== undefined ||
-      !suite.version || suite.finished || writing.has(suite) || running.has(suite)) return;
+// A quoted JSON directory is not the authorized directory. Decline it
+// before dispatch, never strip quotes or substitute another path.
+export function suiteDirectoryDenial(suite: AcceptanceSuite, value: unknown) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  const args = value as Record<string,unknown>;
+  if (args.command !== suite.command || typeof args.workdir !== 'string' ||
+      ![JSON.stringify(suite.cwd), `'${suite.cwd}'`].includes(args.workdir) ||
+      Object.keys(args).some(k=>!['command','description','workdir'].includes(k))) return;
+  return {kind:'deny' as const,reason:'No command ran. Invalid quoted workdir. Call bash without workdir: ' +
+    JSON.stringify({command:suite.command}),info:{name:'SuiteDirectoryDenied',code:'DSH_BOT_SUITE_DIRECTORY_NOT_DISPATCHED'}};
+}
+
+// A rejected write never created a file. Only an exact, unexecuted request
+// for the designated test command can be followed by a corrected write.
+export function suiteNotWrittenDenial(suite: AcceptanceSuite, args: unknown) {
+  if (!suite.author || !suite.startedEmpty || !args || typeof args !== 'object' || Array.isArray(args) ||
+      !('command' in args) || args.command !== suite.command || Object.keys(args).length !== 1) return;
+  return { kind:'deny' as const, reason:/\p{Script=Han}/u.test(suite.request ?? '')
+    ? '未执行命令。上一次 write 被拒绝，测试文件不存在。先按错误提示修正并用 write 提交完整文件，写入成功后再运行。'
+    : 'No command ran. The last write was rejected. Correct the error and use write to submit the complete test file before bash.',
+    info:{ name:'SuiteNotWritten', code:'DSH_BOT_SUITE_NOT_WRITTEN_NOT_DISPATCHED' } };
+}
+
+const warned = new WeakSet<AcceptanceSuite>();
+export function blockedSuiteAction(agent: Agent, suite: AcceptanceSuite, exec: ToolExecution) {
+  if (!['edit','bash'].includes(exec.name) || exec.agent !== agent || exec.parent !== undefined ||
+      suite.finished || writing.has(suite) || running.has(suite)) return;
   try {
-    if (agent.ctx.get('workingDirectory')?.get(agent.session) === suite.cwd &&
-        agent.ctx.get('sandboxPolicy')?.resolve({session:agent.session}).mode === 'read-only' && current(suite))
-      return suiteEditDenial(suite,exec.arguments);
+    if (agent.ctx.get('workingDirectory')?.get(agent.session) !== suite.cwd) return;
+    const mode = agent.ctx.get('sandboxPolicy')?.resolve({session:agent.session}).mode;
+    if (!suite.version && exec.name === 'bash' && mode === 'workspace-write' && corrections.has(suite) &&
+        !warned.has(suite) && mayAuthor(agent,suite,exec)) {
+      const denial = suiteNotWrittenDenial(suite,exec.arguments);
+      if (denial) warned.add(suite);
+      return denial;
+    }
+    if (suite.version && mode === 'read-only' && current(suite))
+      return exec.name === 'edit' ? suiteEditDenial(suite,exec.arguments) : suiteDirectoryDenial(suite,exec.arguments);
   } catch { /* A stale suite keeps the generic denial. */ }
 }
 
@@ -257,6 +377,29 @@ export function suitePermits(agent: Agent, suite: AcceptanceSuite, name: string,
     suiteWriteCheck(suite,args,corrections.get(suite)?.expected)?.kind === 'valid';
   return name === 'bash' && mode === 'read-only' && !writing.has(suite) &&
     suiteCommand(suite,args) === suite.command && current(suite);
+}
+
+// Leave the permanent worker mask in place. After a verified write, expose
+// only the inherited runner, never the old writer or the implementation reader.
+const authorMasks = new WeakMap<Agent,{suite:AcceptanceSuite; run:()=>void}>();
+export function restrictSuiteAuthor(agent: Agent, suite: AcceptanceSuite) {
+  if (!suite.author || !suite.startedEmpty || suite.version) return () => {};
+  const only = (name?: string) => agent.ctx.tools.restrict({allow:name && agent.ctx.tools.get(name,agent) ? [name] : []});
+  let dispose: (()=>void) | undefined = only('write');
+  const mask = {suite, run() {
+    if (authorMasks.get(agent) !== mask || !dispose) return;
+    authorMasks.delete(agent);
+    dispose();
+    dispose = undefined;
+    try { dispose = only(suite.version ? 'bash' : undefined); }
+    catch (error) { suite.finished = true; throw error; }
+  }};
+  authorMasks.set(agent,mask);
+  return () => {
+    if (authorMasks.get(agent) === mask) authorMasks.delete(agent);
+    dispose?.();
+    dispose = undefined;
+  };
 }
 
 // Keep the native write, approval and persistence chain. No shell can run in
@@ -281,6 +424,8 @@ export function isolateSuiteExecution(agent: Agent, suite: AcceptanceSuite) {
     } finally {
       setSandboxMode(agent.session,'read-only');
       writing.delete(suite);
+      const mask = authorMasks.get(agent);
+      if (mask?.suite === suite) mask.run();
     }
   },{prepend:true}), 'dsh-bot: isolate acceptance suite authoring');
 }

@@ -25,7 +25,30 @@ The tarball and installations are removed when the suite finishes. No `dist/` fi
 scripts/pnpm -F dsh-botgroup exec vitest run --config ../../vitest.config.ts tests/deepening/v041-cache.spec.ts tests/deepening/release-fixtures.spec.ts tests/deepening/catalog-validation.spec.ts
 ```
 
+## Background work and follow-up
+
+Run from the checkout root after building and packing. Export `DSH_HOME="$PWD/.dsh-dev"`, `DSH_BOT_DSH_BIN` for the isolated CLI and `DSH_BOT_CHROMIUM` for a local Chromium executable. Set `artifact` to the packed tgz. The suite defaults to the pinned development CLI. To verify Desktop 0.4.0-rc.1, select its CLI and export `DSH_BOT_PROACTIVE_RUNTIME=desktop040`. The wrapper checks the exact version. Run each version in a separate invocation.
+
+```sh
+node scripts/proactive-bot-suite.mjs "$artifact" packages/dsh-bot/lib/proactive-coordinator/main.mjs
+node scripts/proactive-bot-setup.mjs "$artifact"
+node scripts/proactive-bot-cd.mjs "$artifact" --ui
+```
+
+The fixtures use separate profiles, a loopback model and simulated CI responses. Verify local reminders separately from the administrator-enabled shared source. For a group review, check three 60-token receipts and two unmetered attempts before and after restart. The execution boundary test requires automatic workspace repair to remain closed. The historical positive workspace fixture predates that restriction.
+
 ## Cold upgrade and rollback
+
+For 0.9.1 on Apple silicon, place the [published npm 0.9.0 archive](https://registry.npmjs.org/dsh-botgroup/-/dsh-botgroup-0.9.0.tgz) and the frozen 0.9.1 candidate inside the checkout. Set `OLD` and `NEW` to their absolute paths. Use a C compiler, cached installer dependencies and two verified CLI executables. Set `DSH_BOT_BASELINE_DSH_BIN` to the DSH 0.3.0-rc.5 executable and `DSH_BOT_DSH_BIN` to the 0.4.0-rc.1 executable. Check the selection before running the shared command below.
+
+```sh
+export DSH_HOME="$PWD/.dsh-dev"
+export DSH_BOT_BASELINE_DSH_BIN DSH_BOT_DSH_BIN
+DSH_BOT_DSH_BIN="$DSH_BOT_BASELINE_DSH_BIN" scripts/dsh --version
+scripts/dsh --version
+```
+
+The older CLI seeds and restores the 0.9.0 profile. DSH 0.4.0-rc.1 rejects the original 0.9.0 manifest, so use that CLI only to install, open and reopen 0.9.1. Confirm the `seed`, `upgrade`, `reopen` and `restore` receipts and compare the final SHA-256 with the frozen candidate. For older single-host pairs, unset `DSH_BOT_BASELINE_DSH_BIN` and select the matching CLI with `DSH_BOT_DSH_BIN`.
 
 For 0.9.0 on Apple silicon with DSH 0.3.0-rc.5, a C compiler and cached installer dependencies, set `OLD` to the [published npm 0.8.2 package](https://registry.npmjs.org/dsh-botgroup/-/dsh-botgroup-0.8.2.tgz) and `NEW` to the packed 0.9.0 candidate, both inside the repository. The runner selects the matching target version by the baseline SHA-256. A local build of a prior tag cannot stand in for the published bytes.
 

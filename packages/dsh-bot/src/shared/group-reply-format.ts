@@ -10,7 +10,7 @@ function terminalFormat(text: string): { format: ReplyFormat; start: number } | 
   const instruction = text.trim().replace(/[。.!！]+$/u, '');
   // Recognize only a terminal directive. A limit ("up to"), an example,
   // an alternative, or a later qualification must not become an exact count.
-  const directive = /(?:^|[\s，,。；;？！?!：:])(?:请)?(?:只|仅)(?:需|要|用)?(?:回复|回答|答|返回|输出|给出|写|回|报)[ \t]*([^。！？?!；;\n]{1,48})$/u.exec(instruction);
+  const directive = /(?:^|[\s，,。；;？！?!：:])(?:请)?(?:每人|各自|每位成员)?(?:只|仅)(?:需|要|用)?(?:回复|回答|答|返回|输出|给出|写|回|报|发(?=\s*(?:一个)?数字))[ \t]*([^。！？?!；;\n]{1,48})$/u.exec(instruction);
   const target = directive?.[1]
     ?.replace(/[，,]\s*(?:不要|不加|不带|不含|无)(?:前缀或标点|标点|解释|单位|前缀)$/u, '').trim();
   if (directive && target) {
@@ -22,7 +22,7 @@ function terminalFormat(text: string): { format: ReplyFormat; start: number } | 
     if (/^(?:缺少的|缺失的|所缺的|该)?(?:字段名(?:称)?|名称|名字)$/u.test(target)) return { start, format: { kind: 'name' } };
     if (/^(?:一个)?数字$/u.test(target)) return { start, format: { kind: 'number' } };
   }
-  const english = /\b(?:answer|reply|respond|return|output) (?:with )?(?:only|just) (?:with )?(?:the |a )?(?:number|digits)$/iu.exec(instruction);
+  const english = /\b(?:answer|reply|respond|return|output) (?:with )?(?:(?:only|just) (?:with )?(?:the |a )?(?:number|digits)|(?:the |a )?(?:number|digits) only)$/iu.exec(instruction);
   if (english) return { start: english.index, format: { kind: 'number' } };
   return;
 }

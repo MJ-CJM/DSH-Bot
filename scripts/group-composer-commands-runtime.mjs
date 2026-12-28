@@ -12,10 +12,10 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
 const root = process.cwd(); assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
 const require = createRequire(resolve(root, 'packages/dsh-bot/package.json')), { chromium } = require('playwright-core');
-const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'rc5';
+const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'local-runtime';
 const dir = resolve(root, `.dsh-dev/group-composer/${version}-${Date.now()}`);
 const out = resolve(root, `output/playwright/group-composer/${version}`); await mkdir(out, { recursive: true });
-const host = await webHost(dir, 'composer', undefined, resolve(root, 'packages/dsh-bot/tests/group-composer-commands-profile.mjs'));
+const host = await webHost(dir, 'composer', process.env.DSH_BOT_ARTIFACT, resolve(root, 'packages/dsh-bot/tests/group-composer-commands-profile.mjs'));
 let browser, page, stopped = false;
 const checks = [], errors = [], check = (name, condition) => { assert.ok(condition, name); checks.push(name); };
 // Observe an event without leaving an unhandled rejection behind if a later step fails first.
@@ -30,11 +30,12 @@ const EXPECTED = ['file', 'memory', 'model', 'permission', 'export', 'feedback']
 try {
   const receipt = JSON.parse(await readFile(resolve(dir, 'composer.json'), 'utf8'));
   const native = receipt.rootCommands.map(row => row.name).sort();
-  check('the Host offers the group root exactly export, feedback and permission', JSON.stringify(native) === JSON.stringify(['export', 'feedback', 'permission']));
+  check('the Host registers only the internal chat command and three public actions',
+    JSON.stringify(native) === JSON.stringify(['dsh-bot-chat-turn', 'export', 'feedback', 'permission']));
   check('scripted model only', receipt.realModelRequests === 0);
 
   const cache = join(homedir(), 'Library/Caches/ms-playwright');
-  const candidates = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+  const candidates = (await readdir(cache).catch(() => [])).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
     .flatMap(n => ['arm64', 'x64'].map(a => join(cache, n, `chrome-headless-shell-mac-${a}`, 'chrome-headless-shell')));
   const oldTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
   try { browser = await chromium.launch({ executablePath: process.env.DSH_BOT_CHROMIUM ?? candidates.find(existsSync), headless: true, chromiumSandbox: true, env: host.env }); }

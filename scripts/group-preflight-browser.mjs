@@ -1,6 +1,7 @@
 // Two independent shipped web clients sharing an isolated local DSH Host.
 // Uses the offline group fixture. Never connect a user profile or a real model.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
@@ -8,7 +9,7 @@ import { webHost } from './deepening/b4-web-host.mjs';
 import { openBotsPanel, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
 import { auditArtifact } from './p34-artifact.mjs';
 import { scratch } from './proactive/worker.mjs';
-import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
+import { openGroupFromDirectory, prepareGroupPage } from './deepening/group-browser-ready.mjs';
 
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
 const [mode, archive, snapshot = '.'] = process.argv.slice(2);
@@ -51,6 +52,7 @@ try {
     { artifactAudit: audit, mockModel: false },
   );
   const { rootSession } = JSON.parse(await readFile(resolve(dir, 'fixture.json'), 'utf8'));
+  const runtime = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8', env: host.env }).trim();
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = host.env.TMPDIR;
   try {
@@ -76,17 +78,20 @@ try {
     await page.route('**/*', (route) =>
       new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort(),
     );
-    await installOverlayHandler(page, () => {});
     await page.goto(host.url, { waitUntil: 'domcontentloaded' });
-    await dismissFirstRunOverlays(page, () => {}, 'native-bots-workspace');
+    if (await prepareGroupPage(page, { runtime, firstEnglishClient: language === 'en', checkpoint: 'native-bots-workspace' })) {
+      console.log('GROUP_PREFLIGHT_ONBOARDING_COMPLETE');
+    }
     await page.getByRole('navigation').getByRole('button', { name: t['bots.title'], exact: true }).waitFor();
     await openBotsPanel(page, t['bots.title']);
     const bots = page.locator('[data-bots-page]:visible');
     await bots.getByRole('button', { name: t['groups.title'], exact: true }).click();
-    await bots.locator('[data-group-directory-chat]:visible').first().click();
+    const group = bots.locator('[data-directory-kind="group"]:visible').first();
+    const launch = group.locator('[data-group-directory-chat]:visible');
     const composer = page.locator(`[data-workspace-group-composer="${rootSession}"]:visible`);
     const input = composer.locator('textarea:visible');
-    await input.waitFor();
+    await openGroupFromDirectory(page, launch, null, input, opened =>
+      console.log('GROUP_PREFLIGHT_OPEN', language, JSON.stringify(opened)));
     pages.push({ page, composer, input });
     console.log('PASS', language, 'client connected');
   }

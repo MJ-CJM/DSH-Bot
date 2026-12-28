@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
+import { openGroupFromDirectory, prepareGroupPage } from './deepening/group-browser-ready.mjs';
 import { webHost } from './deepening/b4-web-host.mjs';
 import { openBotsPanel } from './deepening/sidebar-session.mjs';
 import { sha256 } from './p34-artifact.mjs';
@@ -21,9 +21,9 @@ process.env.DSH_BOT_DSH_BIN ??= '/Applications/DeepSeek Harness.app/Contents/Res
 const runtime = execFileSync(resolve('scripts/dsh'), ['--version'], {
   encoding: 'utf8', env: { PATH: process.env.PATH, DSH_HOME: resolve('.dsh-dev'), DSH_BOT_DSH_BIN: process.env.DSH_BOT_DSH_BIN },
 }).trim();
-assert.equal(runtime, '0.2.2-rc.5');
+assert.ok(['0.2.2-rc.5', '0.4.0-rc.1'].includes(runtime), 'Unsupported DSH runtime: ' + runtime);
 
-const dir = await scratch('group-expiry-rc5');
+const dir = await scratch('group-expiry-' + runtime);
 console.log(dir);
 const fixturePath = resolve(dir, 'fixture-entry.mjs');
 await writeFile(fixturePath, `export {inject,apply} from ${JSON.stringify(resolve('packages/dsh-bot/tests/group-expiry-profile.mjs'))};\n`);
@@ -76,13 +76,13 @@ try {
   const require = createRequire(resolve('packages/dsh-bot/package.json'));
   const { chromium } = require('playwright-core');
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-  const executablePath = (await readdir(cache)).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
+  const executablePath = process.env.CHROMIUM_EXECUTABLE_PATH || (await readdir(cache)).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
     .flatMap(name => ['arm64', 'x64'].map(arch => resolve(cache, name, `chrome-headless-shell-mac-${arch}`, 'chrome-headless-shell')))
     .find(existsSync);
   assert.ok(executablePath, 'Cached Chromium headless shell is required');
   browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true, env: host.env });
   let exactClientServed = false;
-  const open = async (locale, colorScheme, viewport) => {
+  const open = async (locale, colorScheme, viewport, firstRun = false) => {
     const labels = JSON.parse(await readFile(resolve(dirname(dirname(fixture.productPath)), `locale/${locale}.json`))).ui;
     const context = await browser.newContext({ locale: locale === 'en' ? 'en-US' : 'zh-CN', colorScheme, viewport, reducedMotion: 'reduce' });
     const screen = await context.newPage();
@@ -93,9 +93,10 @@ try {
       void response.text().then(body => { exactClientServed ||= body.includes(source); }).catch(() => {});
     });
     await screen.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
-    await installOverlayHandler(screen, () => {});
     await screen.goto(host.url, { waitUntil: 'domcontentloaded' });
-    await dismissFirstRunOverlays(screen, () => {}, 'group-expiry');
+    if (await prepareGroupPage(screen, { runtime, firstEnglishClient: firstRun, checkpoint: 'group-expiry' })) {
+      console.log('GROUP_EXPIRY_ONBOARDING_COMPLETE');
+    }
     await openBotsPanel(screen, labels['bots.title']);
     const navigation = screen.getByRole('navigation', { name: labels['navigation.sections'], exact: true });
     await navigation.getByRole('button', { name: labels['groups.title'], exact: true }).click();
@@ -103,15 +104,21 @@ try {
     await directoryRow.locator('[data-directory-open]').waitFor();
     const directoryText = await directoryRow.innerText();
     const pendingLocator = await screen.locator(`[data-directory-pending-group="${fixture.key.groupId}"]`).count();
-    await directoryRow.locator('[data-directory-open]').click();
+    const launch = directoryRow.locator('[data-directory-open]');
     const composer = screen.locator(`[data-workspace-group-composer="${fixture.sessionId}"]:visible`);
-    await composer.waitFor();
+    try {
+      await openGroupFromDirectory(screen, launch, fixture.name, composer, opened =>
+        console.log('GROUP_EXPIRY_OPEN', locale, JSON.stringify(opened)));
+    } catch (error) {
+      await shot(screen, 'composer-missing').catch(() => {});
+      throw error;
+    }
     const queue = screen.locator(`[data-group-export-queue="${fixture.key.groupId}"]`);
     await queue.waitFor();
     return { context, screen, labels, composer, queue, directoryText, pendingLocator };
   };
   const wide = { width: 1360, height: 1000 };
-  const ui = await open('en', 'light', wide);
+  const ui = await open('en', 'light', wide, true);
   page = ui.screen;
   const expired = queue => queue.locator('[data-group-expired-exports]');
   const close = queue => queue.locator('[data-close-stale-exports]');
@@ -149,26 +156,35 @@ try {
     await localized.context.close();
   }
 
-  await ui.composer.getByRole('textbox', { name: ui.labels['groups.message'], exact: true }).fill('STALE_FIXTURE_CURRENT');
+  await ui.composer.locator('textarea:visible').fill('STALE_FIXTURE_CURRENT');
   await ui.composer.getByRole('button', { name: ui.labels['groups.send'], exact: true }).click();
   const mixed = await live(report => report.freshHeld.length === 4);
   check('current four-person replies are pending while old entries remain separate', mixed.pending === 4 && mixed.staleOpen === 3
     && mixed.publishedOld === 0 && mixed.publishedFresh === 0);
   await ui.queue.getByRole('button', { name: ui.labels['groups.export.queueCount'].replace('{count}', '4'), exact: true }).waitFor();
   check('composer pending badge shows exactly four current replies', await expired(ui.queue).getAttribute('data-expired-count') === '3');
+  // The first replies may already be previewed while the fourth was
+  // pending. Reopen the full round before choosing a single reply.
+  const toggle = ui.queue.locator('[data-export-queue-toggle]');
+  await ui.queue.locator('[data-export-queue-toggle][aria-expanded="true"]').waitFor();
+  await toggle.click();
   await expand(ui.queue);
+  await ui.queue.locator('[data-send-selection="4"]').waitFor();
   const clearReceipts = ui.queue.getByRole('button', { name: ui.labels['groups.export.clearReceipts'], exact: true });
   check('clear-processed-receipts stays hidden until there are processed receipts', await clearReceipts.count() === 0);
   const chosen = mixed.freshHeld[0];
   const row = ui.queue.locator(`[data-group-export-review="${chosen.id}"]`);
-  await row.getByRole('button', { name: ui.labels['groups.export.review'], exact: true }).click();
   const body = row.locator('pre');
   await body.waitFor();
+  const audience = row.locator('..').getByText(/visible to:/i);
   check('current preview remains usable and includes the exact new audience',
     (await body.innerText()).includes(`PRIVATE_EXPIRY_FRESH:${chosen.botId}`)
-    && (await Promise.all(fixture.bots.map(bot => row.getByText(bot.botId).count()))).every(count => count >= 1));
+    && (await Promise.all(fixture.bots.map(bot => audience.filter({ hasText: bot.botId }).count()))).every(count => count === 1));
   const selection = row.getByRole('checkbox');
-  await selection.check();
+  for (const held of mixed.freshHeld.filter(other => other.id !== chosen.id)) {
+    await ui.queue.locator(`[data-group-export-review="${held.id}"]`).getByRole('checkbox').uncheck();
+  }
+  await ui.queue.locator('[data-send-selection="1"]').waitFor();
   await shot(page, '03-mixed-old-expired-and-live-review');
   await close(ui.queue).click();
   const closedReceipt = ui.queue.locator('[data-stale-exports-result][data-closed-count="3"]');

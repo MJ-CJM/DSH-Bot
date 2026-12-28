@@ -778,6 +778,72 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       if (blocked) expect(v.deliveries.at(-1)).toMatchObject({ state: 'failed', stopReason: 'refusal' });
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
+  it.each(['natural','round-robin'] as const)('honors an explicit no-tools request only on that delivery (%s)', mode => withIntegrations(async f=>{
+    const s = await fixture(f), flow = await flowFixture(), scopes:Array<{dispose():void}>=[], executed:number[]=[], results:boolean[]=[];
+    try {
+      flow.current.set('beta',beta.botCreatedAt);
+      Object.assign(f.registry,flow.registry(),{list:async()=>[...f.bots.values()],botSnapshot:(id:string)=>f.bots.get(id)});
+      const g = await s.groups.create({ operationId:'no-tools',name:'No tools',members:[alpha,beta],mode,historyConfirmed:true,autoAllowExport:true });
+      const id = need((await s.groups.view(groupKey(g))).members.find(m=>m.bot.botId===alpha.botId)).id;
+      f.ctx.tools.register(defineTool({ name:'read',description:'fixture',parameters:{},
+        output:{ schema:{type:'string'},render:(_args,text)=>[{type:'text',text}] },
+        execute:async()=>{executed.push(s.calls.length);return 'read';} }));
+      s.setOnStart(async(input,index)=>{
+        const agent = await s.activatePeer(input,scopes);
+        protectDataFlow(agent,alpha,f.registry);
+        const res = await agent.ctx.tools.execute({agent,name:'read',arguments:{},callId:ToolCallId('read-'+index),signal:input.signal});
+        results.push(res.isError);
+        return answer('ok');
+      });
+      for(const [i,text] of ['请设计一个验收清单。纯文本，约 450 字，不用工具，不创建文件。','读一下文件中的“不用工具”。'].entries()){
+        const args = {operationId:'no-tools-'+i,text,memberIds:[id],expectedMembershipRevision:g.membershipRevision};
+        if(mode==='natural') await s.groups.sendOwner(groupKey(g),args);
+        else await s.groups.send(groupKey(g),{...args,round:false});
+        await s.settle(g);
+      }
+      expect(results).toEqual([true,false]);
+      expect(executed).toEqual([2]);
+      expect(s.calls[0]?.prompt).not.toContain('group_message');
+      expect(s.calls[0]?.prompt).toContain('不用工具');
+    } finally {await s.close();for(const scope of scopes)scope.dispose();await flow.close();}
+  }));
+  it.each([true,false])('scopes independent rotation and full rounds but preserves shared work (onDemand=%s)', onDemand => withIntegrations(async f => {
+    const s = await fixture(f);
+    try {
+      const g = await s.groups.create({operationId:'rotate',name:'Group',members:[alpha,beta],
+        mode:'round-robin',onDemand,historyConfirmed:true});
+      const send = async (text:string, round=false) => {
+        const start = s.calls.length;
+        await s.groups.send(groupKey(g),{operationId:'rotate-'+start,text,round,memberIds:[],expectedMembershipRevision:1});
+        await s.settle(g);
+        return s.calls.slice(start).map(c=>JSON.parse(c.prompt.slice(c.prompt.lastIndexOf('\n')+1)));
+      };
+      await send('Older work: item 987');
+      const single = await send('12 + 13 等于多少？只回答数字。');
+      expect(single).toHaveLength(1);
+      expect(single[0].history).toEqual([]);
+      const text = '请依次各自回答 13 × 4 的结果，每人只输出数字。';
+      const independent = await send(text,true);
+      expect(independent).toHaveLength(2);
+      for (const packet of independent) expect(packet).toMatchObject({question:text,history:[]});
+      const shared = await send('基于上次回答，请逐个补充理由，并评价上一位的意见。',true);
+      expect(shared).toHaveLength(2);
+      expect(shared[0].history.map((row:{text:string})=>row.text)).toEqual([text,'reply-3','reply-4']);
+      expect(JSON.stringify(shared[0].history)).toContain('reply-4');
+      expect(JSON.stringify(shared[1].history)).toContain('reply-5');
+      expect(JSON.stringify(shared[1].history)).not.toContain('item 987');
+      const follow = await send('承接上一个答案，把上次得到的数再加 1，结果是多少？只回答数字。');
+      expect(follow[0].history.map((row:{text:string})=>row.text)).toEqual([shared[0].question,'reply-5','reply-6']);
+      const discussion = await send('请从不同角度讨论。',true);
+      expect(JSON.stringify(discussion[0].history)).toContain('item 987');
+      expect(JSON.stringify(discussion[1].history)).toContain('reply-8');
+      const transcript = await send('请汇总群聊记录，列出上次发言的变化。');
+      expect(JSON.stringify(transcript[0].history)).toContain('item 987');
+      const fresh = await send('新话题，请从不同角度讨论。',true);
+      expect(fresh[0].history).toEqual([]);
+      expect(fresh[1].history.map((row:{text:string})=>row.text)).toEqual(['reply-11']);
+    } finally { await s.close(); }
+  }));
   it('queued input sees predecessor output, while the predecessor cannot see future queued input', () => withIntegrations(async f => {
     const s = await fixture(f); let resolve!: (v: SubagentResult) => void;
     try {
@@ -1811,6 +1877,49 @@ describe('per-group flexible leader routing', () => {
     }),
   );
 
+  it.each(['written','none','failed','read','denied'] as const)('checks the addressed worker receipt without a leader step (%s)', scenario => withIntegrations(async f => {
+    const s = await fixture(f, 15_000), scopes: Array<{ dispose(): void }> = [];
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.groups.create({ operationId: 'direct-receipt', name: 'Team', members: [alpha, beta],
+        mode: 'natural', leader: alpha, supervision: true, historyConfirmed: true });
+      f.ctx.on('approval/request', async () => 'rejected');
+      s.setOnStart(async input => {
+        const agent = await s.activatePeer(input, scopes);
+        const request = (id: string) => agent.session.append('user/message', { ...createUserMessage({ source: { kind: 'user' },
+          content: [{ type: 'text', text: 'Create report' }] }), id: MessageId(id) }, { surfaceOp: 'append' });
+        const invoke = (name: string, id: string, isError: boolean) => {
+          const callId = ToolCallId(id);
+          const call = agent.session.append('tool/call', { turn: 0, step: 0, callId, name, arguments: '{}' });
+          const message = createToolResultMessage({ callId, content: [{ type: 'text', text: isError ? 'Failed' : 'Done' }], isError });
+          agent.session.append('tool/result', { turn: 0, step: 0, message }, { surfaceOp: 'append', sourceEventSeqs: [call.seq] });
+        };
+        request('previous');
+        invoke('write', 'earlier', false);
+        request(`accepted-${input.childId}`);
+        if (scenario === 'denied') {
+          expect(await agent.ctx.approval.request({ agent, toolName: 'write', signal: input.signal })).toBe('rejected');
+        } else if (scenario !== 'none') invoke(scenario === 'read' ? 'read' : 'write', 'current', scenario === 'failed');
+        return answer('CREATED REPORT');
+      });
+      const turn = await s.groups.sendOwner(groupKey(g), { operationId: 'run', expectedMembershipRevision: 1,
+        text: '@beta Please use the write tool to create report.txt with the text OK.' });
+      expect(turn.leaderMemberId).toBeUndefined();
+      const after = await s.settle(g);
+      expect(after.deliveries).toHaveLength(1);
+      const row = need(after.deliveries[0]);
+      const reply = need(after.messages.find(m => m.id === row.outputMessageId)).text;
+      if (scenario === 'written') {
+        expect(reply).toBe('CREATED REPORT');
+        expect(row.reasonCode).toBeUndefined();
+      } else {
+        expect(reply).not.toContain('CREATED REPORT');
+        expect(reply).toContain(scenario === 'denied' ? 'Tool approval was not granted' : 'No successful write');
+        expect(row.reasonCode).toBe(scenario === 'denied' ? 'native-approval-denied' : 'member-reported-blocker');
+      }
+    } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+
   it.each(['direct', 'approve'] as const)('keeps a denied native action failed after publication (%s)', scenario => withIntegrations(async f => {
     const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [], flow = await flowFixture();
     try {
@@ -2192,10 +2301,12 @@ describe('per-group flexible leader routing', () => {
       } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
     }));
 
-  it.each(['owner-confirm','owner-dispute','owner-extra','unseen-confirm','confirmed','probe','redelivery','late-entry','false-failure','mismatch','dispute','malformed','negative-zero','retry','legacy-repair','array-then-retry','changed-suite','changed-entry'] as const)(
+  it.each(['exhausted','regression','owner-no-change','owner-confirm','owner-dispute','owner-extra','unseen-confirm','confirmed','write-blocker','probe','redelivery','late-entry','false-failure','mismatch','dispute','malformed','negative-zero','retry','legacy-repair','array-then-retry','changed-suite','changed-entry'] as const)(
     'runs a tester-authored Node suite from an empty project with independent expectation review (%s)', { timeout: 15_000 }, scenario => withIntegrations(async f => {
     const missing = scenario === 'redelivery' || scenario === 'late-entry';
-    const probe = scenario === 'probe' || scenario === 'redelivery', confirmed = scenario === 'confirmed' || scenario === 'owner-confirm' || probe;
+    const exhausted = scenario === 'exhausted';
+    const regression = scenario === 'regression' || exhausted;
+    const probe = scenario === 'probe' || scenario === 'redelivery', confirmed = regression || scenario === 'confirmed' || scenario === 'owner-confirm' || probe;
     const explicit = scenario.startsWith('owner-');
     const flawedSuite = scenario === 'mismatch' || scenario === 'dispute' || scenario === 'retry' || scenario === 'legacy-repair' || scenario === 'array-then-retry';
     const correct = 'module.exports = xs => xs.length;';
@@ -2223,7 +2334,7 @@ describe('per-group flexible leader routing', () => {
         `  assert.deepStrictEqual(count([]), ${expected});`,
         '});',
       ].join('\n');
-      const failure = `[FAIL] ${command} 0/1, count([]) expected ${expected}, actual ${flawedSuite ? 0 : 1}`;
+      const failure = `[FAIL] ${command} 0/1`;
       const success = `[PASS] ${command} 1/1`;
       const delivered = 'Delivered desk.cjs with 1/1 passing';
       const changed = '\n// External change after test execution';
@@ -2247,8 +2358,37 @@ describe('per-group flexible leader routing', () => {
             return answer('Delivered desk.cjs');
           }
           if (!repairing && probe) await writeFile(join(g.cwd,'test_desk.cjs'),'console.log("PASS");');
-          if (repairing) expect(prompt).toContain(failure);
-          await writeFile(join(g.cwd, 'desk.cjs'), repairing ? correct : initial);
+          if (repairing) {
+            expect(prompt).toContain(failure);
+            expect(prompt).toContain('通过数/总数');
+            expect(prompt).toContain('不访问测试或其他文件');
+            expect(prompt).not.toMatch(/交付条件 · 第 \d+ 次返工/u);
+            expect(binding.repairProof?.version).toBeTruthy();
+            expect(binding.repairProof?.suiteVersion).toBeTruthy();
+            expect(binding.repairProof?.wholeFile).toBe(true);
+            expect(prompt).toContain('一次写入修正后的完整文件');
+            if (explicit) expect(prompt).toContain('"failedUserExamples":');
+          }
+          if (scenario === 'owner-no-change' && repairing) {
+            builds++;
+            await writeFile(join(g.cwd, 'desk.cjs'),initial);
+            return answer('Already repaired it');
+          }
+          const source = regression && builds===1 ? 'module.exports = xs => 0;' : repairing && !exhausted ? correct : initial;
+          if (scenario === 'confirmed' || scenario === 'write-blocker') {
+            agent.session.append('user/message', { ...createUserMessage({ source:{kind:'user'},
+              content:[{type:'text',text:prompt}] }),id:MessageId(`accepted-${input.childId}`) }, {surfaceOp:'append'});
+            const callId = ToolCallId(`build-${builds}`);
+            const call = agent.session.append('tool/call', {turn:0,step:0,callId,name:'write',
+              arguments:JSON.stringify({file_path:repairing ? join(g.cwd,'desk.cjs') : './desk.cjs',content:source})});
+            await writeFile(join(g.cwd,'desk.cjs'),source);
+            const message = createToolResultMessage({ callId,content:[{type:'text',text:'ok'}],isError:false });
+            agent.session.append('tool/result',{turn:0,step:0,message},{surfaceOp:'append',sourceEventSeqs:[call.seq]});
+            builds++;
+            return answer(scenario === 'write-blocker' ? '[BLOCKED] Missing data after writing desk.cjs'
+              : 'Created /wrong/project/desk.cjs (924 bytes). All checks passed.');
+          }
+          await writeFile(join(g.cwd, 'desk.cjs'),source);
           builds++;
           return answer(`desk.cjs revision ${builds}`);
         }
@@ -2259,7 +2399,9 @@ describe('per-group flexible leader routing', () => {
             expect(binding.suite?.startedEmpty).toBe(true);
             expect(prompt.split(text)).toHaveLength(2);
             expect(prompt).not.toContain('desk.cjs revision 1');
-            expect(prompt).toContain('独立黑盒验收。不要读取或修改实现');
+            expect(prompt).toContain('独立黑盒验收');
+            expect(prompt).toContain('第一步只能调用 write，参数只有 file_path 和 content');
+            expect(prompt).toContain('不要列目录、读取或修改实现');
             expect(prompt).not.toContain('先用 read 读取');
             expect(prompt).toContain('全部业务规则');
             expect(prompt).toContain('原例未覆盖');
@@ -2297,6 +2439,8 @@ describe('per-group flexible leader routing', () => {
           } else {
             expect(prompt).toContain(failure);
             expect(prompt).not.toContain('原例未覆盖');
+            expect(prompt).toContain('当前是只读复测');
+            expect(prompt).toContain('"verifiedBeforeRetest":{"entry":"desk.cjs","unchangedSuite":"desk.test.cjs"}');
             expect(await readFile(join(g.cwd, suite), 'utf8')).toBe(content);
           }
           const argument = probe && checks > 1 ? join(g.cwd,suite) : suite;
@@ -2313,8 +2457,11 @@ describe('per-group flexible leader routing', () => {
             expect(output).toContain('ℹ pass 1');
             return answer("[FAIL] Cannot find module './desk.cjs'");
           }
-          expect(output).toContain(checks === 1 ? 'ℹ fail 1' : 'ℹ pass 1');
-          return answer(checks === 1 ? failure : success);
+          const fails = exhausted || checks === 1 || (regression && checks === 2);
+          expect(output).toContain(fails ? 'ℹ fail 1' : 'ℹ pass 1');
+          // Both claims disagree with the native counts. Only the receipt
+          // may supply numbers to the developer, tester and final summary.
+          return answer(fails ? '[FAIL] 17/20' : '[PASS] 22/22');
         }
         if (index === 1) {
           expect(binding.development?.question).toBe(text);
@@ -2323,10 +2470,11 @@ describe('per-group flexible leader routing', () => {
           expect(result.isError, JSON.stringify(result)).toBe(false);
           return answer('ASSIGNED');
         }
-        if (scenario === 'false-failure') {
+        if (scenario === 'false-failure' || scenario === 'write-blocker') {
           expect(binding.repair).toBeUndefined();
           return answer('Unresolved');
         }
+        if (scenario === 'owner-no-change' && builds===2) return answer(delivered);
         if (scenario === 'late-entry' && !binding.repair) {
           expect(prompt).toContain('dsh-bot/group-data-blocked');
           return answer(delivered);
@@ -2341,14 +2489,15 @@ describe('per-group flexible leader routing', () => {
           expect(result.isError, JSON.stringify(result)).toBe(false);
           return answer('ASSIGNED');
         }
-        if (checks === 2) {
+        if (checks === (regression ? 3 : 2)) {
           expect(binding.coordination).toBe('summary');
+          if (exhausted) return answer(delivered);
           expect(prompt).toContain(success);
           expect(prompt).not.toContain(failure);
           return answer(delivered);
         }
-        expect(++reviews).toBe(1);
-        expect(binding.repair?.review?.inputs).toBe('[[]]');
+        expect(++reviews).toBe(checks);
+        expect(binding.repair?.review?.inputs).toBe(checks === 2 ? '[[2,3]]' : '[[]]');
         expect(prompt).not.toContain('"ownerExamples":');
         expect(prompt).toContain(text);
         expect(prompt).not.toContain(failure);
@@ -2367,7 +2516,7 @@ describe('per-group flexible leader routing', () => {
         }) : scenario === 'dispute' ? await decide('dispute','Incorrect test expectation','dispute')
           : scenario === 'array-then-retry' ? await decide('review',[0],'bad-type')
           : scenario === 'legacy-repair' ? await decide('repair','Fix empty arrays','bypass')
-          : await decide('review', scenario === 'malformed' ? '0' : scenario === 'negative-zero' ? '[-0]' : '[0]', 'review');
+          : await decide('review', scenario === 'malformed' ? '0' : scenario === 'negative-zero' ? '[-0]' : checks === 2 ? '[2]' : '[0]', 'review');
         if (confirmed) expect(result.isError, JSON.stringify(result)).toBe(false);
         // A second guess matching a bad test must not reopen a rejected decision.
         if (scenario === 'retry' || scenario === 'legacy-repair' || scenario === 'array-then-retry')
@@ -2377,6 +2526,26 @@ describe('per-group flexible leader routing', () => {
       await s.groups.sendOwner(key, { operationId: 'request', expectedMembershipRevision: 1, text });
       const view = await s.settle(g);
       const steps = (await s.groups.view(key, {}, true)).taskIndex?.rows.flatMap(r => r.plan ?? []) ?? [];
+      const mismatch = view.messages.some(m=>/总管独立推导的结果与测试预期不一致|independent results disagree/u.test(m.text));
+      if (scenario === 'write-blocker') {
+        expect(view.turns[0]?.state).toBe('partial');
+        expect([builds,checks,reviews]).toEqual([1,0,0]);
+        expect(view.messages.some(m=>m.text.includes('[BLOCKED] Missing data after writing desk.cjs'))).toBe(true);
+        return;
+      }
+      if (scenario === 'confirmed') {
+        expect(view.messages.filter(m=>/^(已写入实现文件|Wrote implementation file) · `desk\.cjs`$/u.test(m.text))).toHaveLength(2);
+        expect(view.messages.some(m=>/wrong\/project|924 bytes|All checks passed/u.test(m.text))).toBe(false);
+      }
+      expect(mismatch).toBe(scenario==='mismatch' || scenario==='retry');
+      if (scenario === 'owner-no-change') {
+        expect([builds,checks,reviews]).toEqual([2,1,1]);
+        expect(view.turns[0]?.state).toBe('partial');
+        expect(steps.find(s=>s.key==='build' && s.attempt===2)).toMatchObject({state:'blocked',reason:'member-reported-blocker'});
+        expect(view.messages.some(m=>/无法确认实现文件已更新|No updated implementation/u.test(m.text))).toBe(true);
+        expect(view.messages.some(m=>m.text.includes('Already repaired it') || m.text.includes(delivered))).toBe(false);
+        return;
+      }
       if (scenario === 'false-failure') {
         expect([builds,checks,reviews]).toEqual([1,1,0]);
         expect(view.turns[0]?.state).toBe('partial');
@@ -2392,7 +2561,15 @@ describe('per-group flexible leader routing', () => {
         expect(await readFile(join(g.cwd,'desk.cjs'),'utf8')).toBe(correct);
         return;
       }
-      expect([builds, checks, reviews]).toEqual(confirmed ? [2+Number(missing),2,1] : [1,1,1]);
+      if (exhausted) {
+        expect([builds, checks, reviews]).toEqual([3,3,2]);
+        expect(view.turns[0]?.state).toBe('partial');
+        expect(view.messages.at(-1)?.text).toContain('Tester · 验收未通过 · 0/1');
+        expect(view.messages.at(-1)?.text).not.toMatch(/17\/20|1\/1|报告阻塞|Delivered|\[\[\]\]/u);
+        expect(steps.at(-1)).toMatchObject({key:'qa',attempt:3,state:'blocked'});
+        return;
+      }
+      expect([builds, checks, reviews]).toEqual(regression ? [3,3,2] : confirmed ? [2+Number(missing),2,1] : [1,1,1]);
       const original = [
         { key: 'build', to: developer, attempt: 1, state: missing ? 'blocked' : 'submitted' },
         { key: 'qa', to: tester, attempt: 1, state: 'blocked', reason: 'member-reported-blocker' },
@@ -2403,14 +2580,15 @@ describe('per-group flexible leader routing', () => {
         { key: 'qa', to: tester, attempt: 1, state: 'stale', reason: 'input-changed' },
       ] : confirmed ? [...original,
         { key: 'build', to: developer, attempt: 2 + Number(missing), state: 'submitted' },
-        { key: 'qa', to: tester, attempt: 2, state: 'submitted' },
+        { key: 'qa', to: tester, attempt: 2, state: regression ? 'blocked' : 'submitted' },
+        ...regression ? [{key:'build',to:developer,attempt:3,state:'submitted'},{key:'qa',to:tester,attempt:3,state:'submitted'}] : [],
       ] : original);
       if (missing) {
         expect(steps[0]?.reason).toBe('artifact-unavailable');
         expect(steps[1]?.inputs).toEqual([{ key:'build', version:steps[2]?.version }]);
       }
       expect(s.calls.filter(c => c.preset === 'bot-gamma').map(c => c.prompt)).toEqual(confirmed ? [
-        expect.stringContaining(suite), expect.stringContaining(command),
+        expect.stringContaining(suite), expect.stringContaining(command), ...regression ? [expect.stringContaining(command)] : [],
       ] : [expect.stringContaining(suite)]);
       expect(s.domain.table('deliveries').get(need(steps[1]).delivery)).toMatchObject({
         verificationSuite: createHash('sha256').update(content).digest('hex'),
@@ -2419,9 +2597,108 @@ describe('per-group flexible leader routing', () => {
       expect(await readFile(join(g.cwd,suite),'utf8')).toBe(scenario === 'changed-suite' ? content + changed : content);
       expect(view.turns[0]?.state).toBe(confirmed ? 'idle' : 'partial');
       expect(view.messages.filter(m => m.authorKind === 'user').map(m => m.text)).toEqual([text]);
-      if (confirmed) expect(view.messages.at(-1)?.text).toBe(delivered);
+      expect(view.messages.some(m=>/17\/20|22\/22/u.test(m.text))).toBe(false);
+      if (confirmed) {
+        expect(view.messages.at(-1)?.text).toContain(success);
+        expect(view.messages.at(-1)?.text).toContain('desk.cjs');
+        expect(view.messages.at(-1)?.text).toContain('Tester');
+      }
       else expect(view.messages.some(m => m.text.includes(delivered))).toBe(false);
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
+  }));
+
+  it.each(['decide','typed','bad-vote','followup','invalid','promise','fragment','required','omitted','ungrounded'] as const)('keeps open reviews on the actual speakers and motion (%s)', scenario=>withIntegrations(async f=>{
+    const s=await fixture(f,30_000), scopes:Array<{dispose():void}>=[];
+    try {
+      Object.assign(f.registry,{list:async()=>[...f.bots.values()]});
+      f.bots.set('gamma',{...need(f.bots.get('beta')),id:'gamma',name:'Gamma'});
+      const group=await s.groups.create({operationId:'open-review',name:'Team',members:[alpha,beta,{...beta,botId:'gamma'}],
+        mode:'natural',leader:alpha,supervision:true,historyConfirmed:true});
+      const key=groupKey(group);
+      const mandatory=scenario==='required'||scenario==='omitted';
+      const extra=scenario==='followup'||scenario==='required';
+      const text=mandatory ? '请评审退款的方案。蓝方说明收益，红方检验风险。请双方就库存问题再补证一次后给出裁决。'
+        : '请评审退款的方案。蓝方说明收益，红方用案例检验风险。若有分歧，请双方补证后给出裁决。';
+      const seen:string[]=[];
+      s.setOnStart(async(input,index)=>{
+        const prompt=need(input.request.prompt[0]).text;
+        const worker = f.createAgent(input.childId); scopes.push(worker.scope);
+        worker.value.session = Session.create(input.childId, undefined, { version: 4, id: input.childId, createdAt: Date.now(), isSeeded: false,
+          parentSession: input.request.parent.session.id, agentPreset: input.request.agentPreset });
+        Object.assign(worker.value, { inject: vi.fn() });
+        await worker.scope.ctx.plugin({ inject: ['tools', 'systemPrompt', 'approval'], apply(ctx) { worker.value.ctx = ctx; } }).await();
+        await f.ctx.serial(scopeTarget(worker.agent, worker.agent), 'agent/created', { agent: worker.agent, source: 'startup' });
+        const binding=need(getGroupWorkerBinding(worker.agent));
+        seen.push(input.request.agentPreset);
+        expect(prompt).toContain(text);
+        expect(prompt).not.toMatch(/"botId":|"id":|"replyTo":/u);
+        expect(binding.structuredReview).toBeDefined();
+        expect(worker.agent.ctx.tools.get('bot_task_status',worker.agent)).toBeUndefined();
+        if (input.request.agentPreset!=='bot-alpha') {
+          expect(binding.coordination).toBe('summary');
+          expect(worker.agent.ctx.tools.get('group_message',worker.agent)).toBeUndefined();
+          if (scenario==='fragment' && index===2) return answer('人');
+          if (scenario==='fragment' && index===3) expect(prompt).toContain('人');
+          else if (index===5) expect(prompt).toContain(mandatory?'speech-3':'针对方案用具体案例');
+          else if (index>2) expect(prompt).toContain(`speech-${index-1}`);
+          if (index>4) expect(prompt).toContain('more evidence');
+          if (index === 3 && (scenario==='promise' || scenario==='followup')) return answer('收到。作为红方，我将针对方案用具体案例检验风险。');
+          return answer(`speech-${index}`);
+        }
+        if (index>1) {
+          if (index===4 && (scenario==='promise' || scenario==='followup' || scenario==='fragment')) expect(prompt).toContain('不能裁决');
+          else expect(prompt).toContain(`speech-${index-1}`);
+          if (mandatory && index===4) {
+            expect(prompt).toContain('向原双方再补证一次');
+            expect(binding.structuredReview?.ruling?.evidence).toBeUndefined();
+          }
+          if (scenario==='fragment') {
+            expect(binding.structuredReview?.ruling?.evidence).toBeUndefined();
+            expect(binding.structuredReview?.action?.kind).toBe('followup');
+            return answer('裁决：条件采纳');
+          }
+          expect(prompt).toContain(`speech-${index-2}`);
+          if (scenario==='typed' || scenario==='bad-vote') {
+            expect(prompt).toContain('conditional');
+            const vote = (args: Record<string,string>)=>worker.agent.ctx.tools.execute({agent:worker.agent,name:'group_message',
+              arguments:args,callId:ToolCallId('vote-'+args.action),signal:new AbortController().signal});
+            const result = await vote(scenario==='typed' ? {action:'conditional'} : {action:'accept',text:'not a question'});
+            expect(result.isError).toBe(scenario==='bad-vote');
+            if (scenario==='typed') {
+              expect(binding.reviewChoice).toBe('conditional');
+              expect((await vote({action:'reject'})).isError).toBe(true);
+              expect(binding.reviewChoice).toBe('conditional');
+            }
+            return answer('等待用户指示或虚构的一百家门店');
+          }
+          if (scenario==='ungrounded') return answer('双方均证实有一百家门店通过');
+          if (!extra || index>4) return answer('条件采纳\n假想证据与任意链接 file:///made-up');
+        }
+        const result=await worker.agent.ctx.tools.execute({agent:worker.agent,name:'group_message',
+          arguments:index===1 ? {action:'plan',blue:'m2',red:scenario==='invalid'?'m2':'m3'} :
+            {action:'followup',text:'more evidence'},callId:ToolCallId(`debate-${index}`),signal:new AbortController().signal});
+        expect(result.isError,JSON.stringify(result)).toBe(scenario==='invalid');
+        return answer('PRELIMINARY');
+      });
+      const request={operationId:'open',expectedMembershipRevision:1,text};
+      await s.groups.sendOwner(key,request);
+      const v=await s.settle(group);
+      const order=['alpha',...(scenario==='invalid'?[]:['beta','gamma','alpha']),...(extra?['beta','gamma','alpha']:[])];
+      expect(seen,JSON.stringify(v.deliveries.map(d=>[d.state,d.reasonCode]))).toEqual(order.map(n=>`bot-${n}`));
+      expect(v.turns[0]?.discussion).toBeUndefined();
+      const ok=scenario==='decide' || extra || scenario==='typed';
+      expect(v.turns[0]?.state).toBe(ok?'idle':'partial');
+      const rulingText=v.messages.at(-1)?.text ?? '';
+      expect(rulingText).not.toMatch(/假想证据|file:|一百家门店/u);
+      if (ok) {
+        expect(rulingText).toContain('裁决 · 条件采纳');
+        expect(rulingText).toContain(extra?'speech-5':'speech-2');
+        expect(rulingText).toContain(extra?'speech-6':'speech-3');
+        expect(rulingText).not.toContain('我将');
+      } else if (scenario!=='invalid' && scenario!=='bad-vote') expect(rulingText).toContain('评审未完成');
+      await s.groups.sendOwner(key,request);
+      expect(s.calls).toHaveLength(order.length);
+    } finally { await s.close(); for (const scope of scopes) await scope.dispose(); }
   }));
 
   it.each(['accept','repair','invalid'])('runs supervised work through an independent reviewer (%s)', scenario=>withIntegrations(async f=>{
@@ -2538,7 +2815,9 @@ describe('per-group flexible leader routing', () => {
         });
         const turn = await s.groups.sendOwner(key, { operationId: project, expectedMembershipRevision: 1, text: `New task: ${project}` });
         if (result === 'cancelled') {
-          await vi.waitFor(() => expect(stages).toEqual(['draft']));
+          // Cancellation must follow the draft's actual start, including
+          // when the test Host is starting several worker sessions at once.
+          await vi.waitFor(() => expect(stages).toEqual(['draft']), { timeout: 3000 });
           await s.groups.cancel(key, turn.id, need((await s.groups.view(key)).turns.find(t => t.id === turn.id)).revision);
         }
         const view = await s.settle(g);

@@ -185,7 +185,8 @@ export class ConcurrentGroups {
         for (const [i,s] of specs.entries()) {
           signal.throwIfAborted();
           const chinese=/\p{Script=Han}/u.test(s.text);
-          const body=[`[${s.key}] ${s.text}`,(chinese?'交付条件 · ':'Criteria · ')+s.criteria,
+          const body=[`[${s.key}] ${s.text}`,
+            ...(s.text.trim()===s.criteria.trim() ? [] : [(chinese?'交付条件 · ':'Criteria · ')+s.criteria]),
             ...(s.file?[(chinese?'交付文件 · ':'Output · ')+s.file]:[]),...(s.after.length?[(chinese?'前置任务 · ':'Prerequisites · ')+s.after.join(', ')]:[])].join('\n');
           const receipt=await publish(body,`group-message:${digest([id,i])}`);
           requests.push(receipt.messageId);
@@ -416,19 +417,28 @@ export class ConcurrentGroups {
       if (prepared.relayAnswer) bindRelayPrompt(binding, prepared.relayAnswer.id, prepared.context.text);
       Object.assign(binding, {
         planAccepted: undefined,
+        reviewChoice: undefined,
         development: 'development' in prepared.context ? prepared.context.development : undefined,
+        structuredReview: 'structuredReview' in prepared.context ? prepared.context.structuredReview : undefined,
         firstBuildEntry: 'firstBuildEntry' in prepared.context ? prepared.context.firstBuildEntry : undefined,
+        directFunction: 'directFunction' in prepared.context && prepared.context.directFunction,
         repairEntry: 'repairEntry' in prepared.context ? prepared.context.repairEntry : undefined,
+        repairProof: 'repairProof' in prepared.context ? prepared.context.repairProof : undefined,
         buildDirectory: 'firstBuildEntry' in prepared.context && (prepared.context.firstBuildEntry || prepared.context.repairEntry)
           ? g.cwd : undefined,
         suite: 'suite' in prepared.context ? prepared.context.suite : undefined,
         verifyDevelopment: 'verifyDevelopment' in prepared.context ? prepared.context.verifyDevelopment : undefined,
         repair: 'repair' in prepared.context ? prepared.context.repair : undefined,
+        reviewMismatch: undefined,
         recipientAliases: 'recipientAliases' in prepared.context ? prepared.context.recipientAliases : undefined,
+        assignment: 'assignment' in prepared.context ? prepared.context.assignment : undefined,
         coordination: 'coordination' in prepared.context ? prepared.context.coordination : undefined,
         replyFormat: 'replyFormat' in prepared.context ? prepared.context.replyFormat : undefined,
+        textOnly: 'textOnly' in prepared.context ? prepared.context.textOnly : undefined,
         standaloneQuestionId: !prior && !previous && 'standaloneQuestionId' in prepared.context
           ? prepared.context.standaloneQuestionId : undefined,
+        numericFollowupId: !prior && !previous && 'numericFollowupId' in prepared.context
+          ? prepared.context.numericFollowupId : undefined,
         deliveryId: d0.id, guestQuestion: t.guestQuestion ? true : undefined,
         ownWork: ownWork ? true : undefined, recentActivity,
         guestIdentity: t.guestQuestion ? { bot: d0.bot, revision: d0.botRevision } : undefined, modelSelection: prepared.modelSelection, audience: groupReaders(this.state, g),

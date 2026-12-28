@@ -1,3 +1,4 @@
+import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { ChatNode, ChatSnapshot, ToolCallBlock } from '@deepseek-ai/dsh-client-ui-chat/client';
 
 /**
@@ -22,4 +23,16 @@ const denied = (block: ToolCallBlock): boolean =>
 export function hasPermissionDenial(snapshot: ChatSnapshot | undefined): boolean {
   return (snapshot?.nodes.values() ?? []).some(node =>
     node.kind === 'tool-call' && denied((node as ChatNode<'tool-call'>).data.root));
+}
+
+/** Some hosts retain a child event window without mounting native Chat.
+ * Only consider structured receipts for this delivery, never streamed text. */
+export function hasPermissionEvent(entries: readonly SessionEventLikeEntry[], inputId?: string) {
+  let active = !inputId;
+  for (const { event } of entries) {
+    if (!active && event.type === 'user/message' && event.data.id === inputId) active = true;
+    if (active && event.type === 'tool/result' && event.data.message.isError &&
+        PERMISSION_DENIAL_CODES.has(event.data.error?.code ?? '')) return true;
+  }
+  return false;
 }
