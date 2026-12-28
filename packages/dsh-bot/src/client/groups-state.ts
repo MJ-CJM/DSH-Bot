@@ -27,6 +27,9 @@ import { createPollingCatalog, type PollingCatalog, type BotCatalogOptions } fro
 import { GroupReplyFolds } from './group-reply-folds.js';
 import { checkedGroupView, GroupRouteUnavailable, readConversation, readGroupPage, readHistory, supportsHistory, unwrapGroup } from './group-history.js';
 export { checkedGroupView, GroupRouteUnavailable, unwrapGroup } from './group-history.js';
+const delivering = ({ view }: { view?: GroupView }) =>
+  view?.turns.some(turn => turn.state === 'accepted' || turn.state === 'running') ?? false;
+
 export interface GroupDraft {
   preview?: DraftPreview;
   /** One outgoing message only. Selecting a recipient does not grant engine permissions. */
@@ -358,7 +361,7 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
             signal.throwIfAborted();
           }
           return { view: await readConversation(remote(), key, signal) };
-        }, options);
+        }, options, delivering);
         messageViews.set(id, view);
       }
       return view;
@@ -369,6 +372,7 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
         {} as { view?: GroupView },
         async signal => ({ view: await readConversation(remote(), key, signal) }),
         options,
+        delivering,
       );
       return {
         ...view,

@@ -10,6 +10,7 @@ assert.equal(process.env.DSH_HOME, home); assert.deepEqual(process.argv.slice(2)
 const dir = resolve(home, 'live-persona', `${Date.now()}-${process.pid}`);
 await mkdir(dir, { recursive: true });
 const run = await runner(dir, 0, 'LIVE_PERSONA'); run.env.DSH_HOME = home;
+if (process.env.DSH_BOT_DSH_BIN) run.env.DSH_BOT_DSH_BIN = process.env.DSH_BOT_DSH_BIN;
 const save = (name, value) => writeFile(resolve(dir, `${name}.json`), JSON.stringify(value, null, 2));
 let phase = 'version';
 try {

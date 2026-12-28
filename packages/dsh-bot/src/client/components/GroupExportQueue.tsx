@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupDelivery, GroupView } from '../../shared/groups.js';
 import { sameGroupReaders } from '../../shared/identity.js';
@@ -55,8 +55,31 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
   const [batchSending, setBatchSending] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [confirmClear, setConfirmClear] = useState<string[]>();
-  const [staleResult, setStaleResult] = useState<StaleResult>();
+  const [staleResult, setClosure] = useState<StaleResult>();
   const lock = useRef(false), alive = useRef(true), region = useRef<HTMLElement>(null), autoOpenedTurn = useRef<string>(), listId = useId();
+  const [focus, requestFocus] = useState<{ trigger: Element | null } & (
+    { kind: 'stale' | 'batch' } | { kind: 'preview' | 'receipt'; delivery: string }
+  )>();
+  useLayoutEffect(() => {
+    // A pending frame from an old preview could steal focus while the next
+    // button was disabled. Focus once on the matching commit, never on refresh.
+    const root = region.current;
+    if (!root || !focus) return;
+    const doc = root.ownerDocument;
+    if (doc.activeElement !== focus.trigger && doc.activeElement !== doc.body) return;
+    let target: HTMLElement | null | undefined;
+    if (focus.kind === 'preview') {
+      const row = [...root.querySelectorAll<HTMLElement>('[data-group-export-review]')]
+        .find(node => node.dataset.groupExportReview === focus.delivery);
+      target = row?.querySelector('pre');
+    } else if (focus.kind === 'receipt') {
+      target = [...root.querySelectorAll<HTMLElement>('[data-export-receipt]')]
+        .find(node => node.dataset.exportReceipt === focus.delivery);
+    } else {
+      target = root.querySelector(focus.kind === 'batch' ? '[data-export-batch-summary]' : '[data-stale-exports-result]');
+    }
+    target?.focus({ preventScroll: true });
+  }, [focus]);
   const currentView = useRef(view); currentView.current = view;
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   useEffect(() => {
@@ -119,10 +142,6 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
   const pending = pendingRows.filter(delivery => !finished(current(delivery).receipt));
   const pendingCount = pending.length;
   const laterCount = pendingRows.filter(delivery => current(delivery).later && !current(delivery).receipt).length;
-  const focusReceipt = (deliveryId: string) => {
-    const node = [...(region.current?.querySelectorAll<HTMLElement>('[data-export-receipt]') ?? [])].find(element => element.dataset.exportReceipt === deliveryId);
-    node?.focus({ preventScroll: true });
-  };
   const refresh = async () => { await Promise.allSettled([actions.messageView(key).refresh(), actions.catalog.refresh()]); };
   const loadPreview = async (delivery: GroupDelivery, batch: boolean, checking = false) => {
     const membership = view.group.membershipRevision;
@@ -155,11 +174,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
     try {
       await loadPreview(delivery, false, checking);
       await refresh();
-      requestAnimationFrame(() => {
-        if (document.activeElement !== trigger && document.activeElement !== document.body) return;
-        const item = [...(region.current?.querySelectorAll<HTMLElement>('[data-group-export-review]') ?? [])].find(node => node.dataset.groupExportReview === delivery.id);
-        item?.querySelector('pre')?.focus({ preventScroll: true });
-      });
+      if (alive.current) requestFocus({ kind: 'preview', delivery: delivery.id, trigger });
     } finally { lock.current = false; if (alive.current) setBusy(false); }
   };
   const reviewRound = async (candidates: GroupDelivery[], minCount = 2) => {
@@ -207,11 +222,8 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
     lock.current = false;
     if (alive.current) {
       setBusy(false); setBatchSending(false); setAnnouncement(t('groups.export.batchFinished', { count: completed }));
-      requestAnimationFrame(() => {
-        if (document.activeElement !== trigger && document.activeElement !== document.body) return;
-        if (decisions.length === 1) focusReceipt(decisions[0]?.delivery.id ?? '');
-        else region.current?.querySelector<HTMLElement>('[data-export-batch-summary]')?.focus({ preventScroll: true });
-      });
+      requestFocus(decisions.length === 1 && decisions[0]
+        ? { kind: 'receipt', delivery: decisions[0].delivery.id, trigger } : { kind: 'batch', trigger });
     }
   };
   const discard = async (delivery: GroupDelivery) => {
@@ -220,9 +232,10 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
     lock.current = true; setBusy(true); patch(delivery, { preview: undefined, selected: false, processing: 'decision' });
     try { unwrapGroup(await actions.remote().discardExport(key, delivery.id, delivery.revision)); patch(delivery, { receipt: 'rejected', processing: undefined }); }
     catch (error) { patch(delivery, { receipt: failure(error), processing: undefined }); }
-    finally { await refresh(); lock.current = false; if (alive.current) { setBusy(false); requestAnimationFrame(() => {
-      if (document.activeElement === trigger || document.activeElement === document.body) focusReceipt(delivery.id);
-    }); } }
+    finally {
+      await refresh(); lock.current = false;
+      if (alive.current) { setBusy(false); requestFocus({ kind: 'receipt', delivery: delivery.id, trigger }); }
+    }
   };
   // A confirmation covers exactly the visible group's original delivery revisions,
   // including deferred rounds. Never reuse a send token, or retry an uncertain send.
@@ -269,19 +282,14 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
   const closeStale = async () => {
     if (lock.current || view.group.archived || !staleCount) return;
     const trigger = document.activeElement;
-    lock.current = true; setBusy(true); setStaleResult(undefined);
+    lock.current = true; setBusy(true); setClosure(undefined);
     let result: StaleResult;
     try { result = unwrapGroup(await actions.remote().closeStaleExports(key, view.group.membershipRevision)); }
     catch (error) { result = hasOperationCode(error, 'conflict') ? 'conflict' : 'failed'; }
     await refresh();
     lock.current = false;
     if (!alive.current) return;
-    setBusy(false); setStaleResult(result);
-    requestAnimationFrame(() => {
-      if (document.activeElement === trigger || document.activeElement === document.body) {
-        region.current?.querySelector<HTMLElement>('[data-stale-exports-result]')?.focus({ preventScroll: true });
-      }
-    });
+    setBusy(false); setClosure(result); requestFocus({ kind: 'stale', trigger });
   };
   const orderedRows = [...rows].sort((a, b) => (turnsById.get(b.turnId)?.createdAt ?? 0) - (turnsById.get(a.turnId)?.createdAt ?? 0) || a.ordinal - b.ordinal);
   const openAll = () => setList({ ids: orderedRows.map(row => row.id), batch: false });
@@ -355,7 +363,7 @@ export function GroupExportQueue({ view, bots, actions, autoPreviewLatest = fals
     {staleResult && <div className={styles.exportQueueHeader}><p tabIndex={-1} role={typeof staleResult === 'string' ? 'alert' : 'status'} data-stale-exports-result=""
       data-closed-count={typeof staleResult === 'string' ? undefined : staleResult.closed}>
       {typeof staleResult === 'string' ? t(`groups.export.closeExpiredResult.${staleResult}`) : t('groups.export.closeExpiredResult.closed', { count: staleResult.closed })}
-    </p><button type="button" className={styles.exportSecondaryBtn} onClick={() => setStaleResult(undefined)}>{t('groups.close')}</button></div>}
+    </p><button type="button" className={styles.exportSecondaryBtn} onClick={() => setClosure(undefined)}>{t('groups.close')}</button></div>}
     {!confirmClear && list && listed.length > 0 && <div id={listId} className={styles.exportQueueList}>
       {showMemberHint && <p className={styles.exportQueueMeta}>{t('groups.export.batchHint')}</p>}
       {turns.map(turnId => {

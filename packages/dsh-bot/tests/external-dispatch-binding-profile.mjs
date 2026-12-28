@@ -14,7 +14,8 @@ export function apply(ctx, config) {
   const version = ctx.get('pluginPackages')?.resolution?.entries.find(
     entry => entry.scope === 'installation' && entry.name === '@deepseek-ai/dsh-subagent',
   )?.version;
-  assert.ok(['0.2.1-rc.2','0.2.2-rc.5','0.3.0-rc.1','0.3.0-rc.2'].includes(version));
+  assert.ok(['0.2.1-rc.2','0.2.2-rc.5','0.3.0-rc.1','0.3.0-rc.2'].includes(version) ||
+    (suite === 'binding-direct-ui' && version === '0.4.0-rc.1'));
   const ids = suite.startsWith('binding-direct-') ? [] : version.startsWith('0.3.0-rc.') ? ['codex'] : ['codex','claude-code'];
   assert.ok(outputDir.includes('/.dsh-dev/dispatch-2a/'));
   assert.ok(['binding-direct-opencode','binding-direct-ui','binding-direct-group','binding-bundled-probe','binding-direct-probe','binding-direct-chat','binding-direct-note','binding-races','binding-materials','binding-live-note','binding-live','binding-chat','binding-unified','binding-unified-blank','binding-unified-settings','binding-unified-restart'].includes(suite));

@@ -1,4 +1,4 @@
-import { createGroupStatsSource, type GroupStatsSource } from './group-statistics.js';
+import { createGroupStatsSource, memberConversation, type GroupStatsSource } from './group-statistics.js';
 import { useEffect, useState } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ISessions, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client';
@@ -34,7 +34,7 @@ export function GroupExecution({ childId, bridge, SessionProvider, renderSlot, t
     let alive = true;
     const release = bridge.ctx.effect(() => {
       const sessions = bridge.ctx.get('sessions') as unknown as ISessions;
-      const ref = sessions.retain(childId as SessionId, { source: 'dshBotGroupExecution' });
+      const ref = sessions.retain(childId as SessionId, memberConversation('dshBotGroupExecution'));
       const unbind = bridge.retainReadOnly(childId as SessionId, t('execution.readOnly'));
       void ref.ready.then(() => { if (alive) setReference(ref); }, () => { if (alive) setFailed(true); });
       return () => { alive = false; ref.release(); unbind(); };
@@ -78,7 +78,12 @@ export function registerGroupExecution(ctx: Context): ExecutionBridge {
       children: { 'dsh-bot.group.execution': { kind: 'single', scope: 'session' } },
     }, (props: PropsRuntime<'sidebar.right.pane.tab'> & ExecutionSlots & PropsLocale<'dsh-bot'>) => {
       const params = props.useTabInfo().tab.navigation.params;
-      return params && 'childId' in params ? <GroupExecution key={params.childId} {...props} childId={params.childId} bridge={bridge} /> : <p>{props.t('execution.unavailable')}</p>;
+      // The host can restore a tab without its transient navigation target.
+      // Do not guess a member or retain a stale session in that case.
+      const childId = params && typeof params === 'object' && 'childId' in params ? params.childId : undefined;
+      return typeof childId === 'string' && childId.trim()
+        ? <GroupExecution key={childId} {...props} childId={childId} bridge={bridge} />
+        : <p role="status">{props.t('execution.chooseMember')}</p>;
     });
       yield scope.slots.inject('dsh-bot.group.execution', () => scope.slots.register({ name: 'dsh-bot.group.execution' },
         ({ renderFactorySlot }: PropsRenderFactories) => renderFactorySlot('conversation.content', { variant: 'embedded', phase: 'active', hero: false }, { slots: { views: ExecutionViews } })));

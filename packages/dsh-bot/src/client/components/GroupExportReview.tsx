@@ -35,7 +35,19 @@ export const turnExportStatus = (group: GroupRecord, turn: GroupTurn, deliveries
   if (keys.includes('groups.export.pending')) return 'groups.export.pending' as const;
   if (keys.includes('groups.export.expiredStatus')) return 'groups.export.expiredStatus' as const;
   if (keys.includes('groups.export.expiredClosed')) return 'groups.export.expiredClosed' as const;
+  // A single declined reply is a review decision. Keep mixed outcomes distinct.
+  if (keys[0] && keys.every(key => key === keys[0])) return keys[0];
 };
+/** History and statistics can contain many turns. Join deliveries once per list. */
+export function turnReviewsById(group: GroupRecord, turns: readonly GroupTurn[], deliveries: readonly GroupViewDelivery[]) {
+  const byTurn = new Map<string, GroupViewDelivery[]>();
+  for (const delivery of deliveries) {
+    const bucket = byTurn.get(delivery.turnId) ?? [];
+    bucket.push(delivery);
+    byTurn.set(delivery.turnId, bucket);
+  }
+  return new Map(turns.map(turn => [turn.id, turnExportStatus(group, turn, byTurn.get(turn.id) ?? [])]));
+}
 export function GroupTurnAttention({ group, turn, deliveries, t }: {
   group: GroupRecord; turn: GroupTurn; deliveries: readonly GroupViewDelivery[];
 } & PropsLocale<'dsh-bot'>) {

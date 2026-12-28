@@ -41,7 +41,8 @@ const checks = [], errors = [], consoleErrors = [], screenshots = [], appearance
 const check = (name, value) => { assert.ok(value, name); checks.push(name); };
 let host, browser, page, phase = 'host';
 try {
-  host = await webHost(dir, 'role-description', undefined, resolve(root, 'packages/dsh-bot/tests/role-description-profile.mjs'));
+  const artifact = process.env.DSH_BOT_ARTIFACT && resolve(process.env.DSH_BOT_ARTIFACT);
+  host = await webHost(dir, 'role-description', artifact, resolve(root, 'packages/dsh-bot/tests/role-description-profile.mjs'));
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
   const candidates = (await readdir(cache).catch(() => [])).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
     .flatMap(name => ['arm64', 'x64'].map(arch => resolve(cache, name, `chrome-headless-shell-mac-${arch}`, 'chrome-headless-shell')));
@@ -165,12 +166,13 @@ try {
   phase = 'full-settings';
   await view.panel.getByRole('button', { name: t['botPanel.settings'], exact: true }).click();
   const detail = page.locator('[data-bot-detail="rea"]:visible');
+  await detail.getByRole('tab', { name:t['detail.overview'], exact:true }).click();
   const persona = detail.locator('[data-bot-persona="rea"]');
   await persona.waitFor();
   check('Full settings shows the same text under the same name',
     (await persona.locator('h2').innerText()).trim() === t['botPanel.role'] && (await persona.innerText()).includes(ADDED));
-  const detailProfile = detail.getByRole('tab', { name: t['detail.materials'], exact: true });
-  await detailProfile.click();
+  await detail.getByRole('tab', { name:t['detail.resources'], exact:true }).click();
+  await detail.getByRole('button', { name:t['detail.materials'], exact:true }).click();
   const detailsFiles = detail.locator('[data-bot-materials]');
   await detailsFiles.getByRole('treeitem', { name: 'SOUL.md', exact: true }).click();
   check('Bot details opens the same saved file', (await detailsFiles.getByRole('textbox', { name: 'SOUL.md' }).inputValue()).includes(ADDED));

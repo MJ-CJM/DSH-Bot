@@ -1,5 +1,45 @@
 # DSH API 核实记录
 
+## 2026-12-28 · 空项目首测的工具切换
+
+- 在 0.4.0-rc.1 桌面端，群模型选择器显示 DeepSeek-V4.1-Flash，本机该路由的原生 `request/context` 与 `assistant/message` 记录为 `deepseek-account/deepseek-flash`。界面名称和供应商标识要分别记录。其他安装以实际配置为准。
+- 排期验收复现了写入后只报告缺少命令工具的情况。第二步的原生工具表已列出 `bash`，没有命令调用或审批事件。工具可见性、真实调用、成功回执分别核对，不能从模型描述推断审批被拒。
+- 继续用既有的 `tools.restrict` 和 `setSandboxMode`。空项目首次验收的临时限制按写入、运行两步切换。插件在原生写入结束后将工作会话收紧到只读。只有文件摘要一致且上层原本提供 `bash` 时，才将临时限制从 `write` 换到 `bash`。其他继承工具保持隐藏。插件不运行测试命令，实际调用仍受固定命令、文件摘要、目录、沙箱与审批检查。缺少回执不能派发返工。
+
+## 2026-12-27 · Desktop 0.4.0-rc.1
+
+- 0.4.0-rc.1 公开的 `@deepseek-ai/dsh-api-session-controller` 已无 `inspect`。群评审用量核算在旧宿主优先使用原接口，失败时保留原异常。在新版宿主，已挂载会话使用 `ctx.sessions.get(id)` 的 `header` 和 `snapshotEvents()`。冷会话通过 `ctx.sessionPersistence.open(id, 'read')` 读取 `header` 与 `read().events`，在 `finally` 中关闭。若读取期间会话重新挂载，需核对 ID 和创建时间。不会经由 `resolveAgent` 激活代理。会话身份、消息来源或用量记录不完整时仍按未知处理。
+- 在隔离 Host 上通过 `scripts/proactive-bot-workflow.mjs` 的 `--group-follow-up` 向三个群评审调用分别提供 60 Token 合成用量，另外两次尝试不提供用量。适配前，0.2.1-rc.2 记录 180 和 2 次未知，0.4.0-rc.1 记录 0 和 5 次未知。验收要求再次核对冷恢复后的用量和未知次数。
+
+- 隔离宿主实测，0.4.0-rc.1 生成的 `workspace` 存储版本为 3，0.3.0-rc.5 读取它时拒绝启动工作区服务。跨版本回退要用原宿主和升级前的副本。用原 0.9.0 安装包在 0.4.0-rc.1 直接加载也会被拒绝。验收脚本不添加版本豁免。
+- 在此版本的原生 Bot 工作区中，`sessionController.fork` 可以创建有历史的分支。分支不具有 Bot 主会话身份，即使带有有效的群引用也不能代替主会话调用该 Bot。新旧两代分支、无引用的分支、成员撤销与重新入群使用隔离的合成消息分别验证。检查原生拒绝原因和模型请求计数。
+- 兼容性验收从仓库根用 `scripts/dsh` 调用 CLI，`DSH_HOME` 指向仓库的 `.dsh-dev`。多宿主脚本显式选择 `desktop040` 时，将 `DSH_BOT_DSH_BIN` 指向相应 CLI。旧基线和桌面版检查分别校验真实版本，桌面兼容性检查不改变开发依赖。
+
+- 0.4 的公开 `SessionRetainOptions.facets` 将事件连接与对话装配分开。群成员执行卡片与统计共用子会话引用，展开和右栏都使用 `facets: { conversation: true }`，继续只显示原生 Chat 可见节点。仅保留连接时，隔离浏览器中即使已有执行记录，Chat 快照仍可能为空。
+- 角色与记忆冷启动回归应安装打包后的插件。0.4 桌面宿主会为实际安装的插件提供公开的 `dsh-session-store` 和 `dsh-session-data`。本地工作区软链接加载时无法解析这两个模块，历史清理核验会以 `unavailable` 停止。
+- 使用已注册的 `agent/turn-stopping` 和 `agent.steer` 提醒仍在执行的原负责人。只接受当前派单、当前轮次和已核对的单条群请求，忽略外部同名来源。无工具调用时最多提醒一次。原生工具调用、成员校验与审批流程仍决定是否派单。群内文字不构成派单回执。
+- 独立文字评审发言复用 `agent/turn-stopping` 和 `agent.steer`。`dsh-bot-speech-reminder` 只用于本次发言，校验当前绑定、发言阶段、派送 ID 和整条消息。出现审批、工具尝试或其他输入后不再补问。主持、裁决和普通问答均不注册此提醒。
+- 对空项目首次实现、限定文件的返工和独立验收，沿用同一停轮事件和当前工作 Agent 的绑定。未调用工具的文字回复可在本次尝试中收到一次提醒。工具拒绝、取消和失败时不借此重试。验收以原生执行记录和文件摘要为准。
+- 0.4 会在既有主会话中追加更新过的 system 片段。检查角色更新时，应核对最新的角色贡献和当前系统提示词装配结果。历史 system 片段仍可能包含旧角色。已用隔离模型核对同轮更新和冷启动恢复。
+- 0.4 的 `ctx.tools.setRoot` 在组装目录时禁止递归读取同一个工具服务。连接器运行状态汇总会统计工具数量，不能在这个回调内调用。改用注册时保存的工具定义与当前 Agent 的注册视图比对，并检查连接器分配和生效版本。已复现并复测两个 Bot 分别绑定同名本地 MCP 服务的冷启动。
+- 启用记忆出口检查时，Bot 私聊的每次跨 Bot 传递单独核验授权。一次授权不会跨进程恢复。已持久化但尚未处理的原生收件箱输入等待用户继续，不因重启主动唤醒。私聊转交的工作轮不能借用接收方的任意本地工具或 MCP 连接。
+- 群删除验收必须将原生 JSONL 会话放在隔离 DSH_HOME 的 sessions 目录。把会话根指到外部目录时，删除会返回 recovery-needed。已核实同名群操作与原生会话一起按身份区分，未放宽路径检查。
+
+- 该宿主在插件详情中明确将原 `>=0.2.1-rc.2 <0.3.0` 声明判为不兼容。本次为 engines.dsh 和运行时 DSH peers 并列增加精确的 `0.4.0-rc.1`，不调整开发依赖或将范围扩大至其他 0.4 版本。
+- 公开的 @deepseek-ai/dsh-workspace 0.4.0-rc.1 将工作区主目录移到默认环境。通过 workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId) 解析。对旧记录保留 path 读取，无法解析或两个来源冲突时不绑定、不清理。
+- 核对公开 npm 包 `@deepseek-ai/dsh-client-ui-input-trigger@0.4.0-rc.1` 和 `@deepseek-ai/dsh-client-input-trigger@0.4.0-rc.1` 的 client 入口。前者保留类型和菜单，运行时构造函数由后者导出。只在旧入口缺少构造函数时，通过 DSH Client 平台模块表延迟加载后者，复用原生 InputTriggerService、InputTriggerController 和独立的群作用域。两种入口都不打入插件包。原 0.2.1-rc.2 开发类型不变。
+- 隔离 0.4.0-rc.1 浏览器复现旧调用导致 conversation.composer 崩溃。适配后验证中英客户端打开群、收件人变化保护草稿、确认后单次发送和回复。该检查只使用本地合成模型。
+
+- 对比公开 npm 包 @deepseek-ai/dsh-subprocess 在 0.3.0-rc.5 和 0.4.0-rc.1 的 src 目录，源码相同。按安装清单中的 dsh-subagent 版本识别本机直连，保持 executable 校验、试运行和授权检查。跨宿主指纹只用于请求新的确认。
+
+## 2026-12-27 · 原生停轮事件与验收提醒
+
+- 已核对锁定的 `@deepseek-ai/dsh-agent` 公开类型 `Agent`、`agent/turn-stopping`（`lib/types/runtime-types.d.ts`）和 `@deepseek-ai/dsh-llm` 的 `createUserMessage`。在工作 Agent 的 Context 注册监听并随绑定释放。事件只表示模型即将停轮，`agent.steer(message)` 可追加一条本轮输入，工具仍由模型选择和宿主执行。调用 steer 本身不产生验收证明。
+- 只对已验证的单条转交、已有固定测试套件、未尝试执行且没有审批事件或阻断的文本收尾提醒一次。首测还须已有写入。提醒通过 `MessageSourceMap` 声明来源，按当次套件对象、完整消息比对，不能当通用环境消息使用。进程重启不复用内存中的提醒。缺失原生执行回执仍按未核实处理。
+- 独立验收已失败且总管核准返工时，若开发成员在首次读文件前以纯文本收尾，可通过同一停轮事件提醒一次。独立来源 `dsh-bot-repair-reminder` 只在当次存活的开发绑定上按完整消息校验，有工具尝试、审批、用户补充或阻断即跳过。提醒不代调工具，不扩大写入范围。交回的实现还须与失败时记录的文件摘要不同，后续仍由原测试者执行。
+- 在桌面版 0.4.0-rc.1 上，已结束的工作会话可能在原生 Chat 快照中没有工具详情。成员执行详情复用公开的 `SessionBinding.eventSource`，只在可读子会话上订阅当前输入的结构化工具事件，以补充权限拒绝提示。切换成员或卸载时释放订阅。此显示不构成新的授权，也不将聊天正文视为拒绝凭据。
+- 桌面遮挡时页面可能仍报告 hidden。Client 对有订阅且处于 accepted / running 的会话保留低频查询，回到空闲或取消订阅即停止。原生点击没有带来可见性变化时，可触发一次限频刷新。未修改 DSH 窗口或系统休眠策略。
+
 ## 2026-12-26 · 持续监督的单次派单与实测回执
 
 - 沿用公开的 `system-prompt/assemble`、`llm/stream`、`Session.snapshotEvents()` 和原生工具注册、审批。锁定包没有强制指定本轮某个工具的通用选项。对已核验的单一群转交，复用既有请求投影，保留完整原文及其身份。首次派单和配对返工只展示已注册的 `group_message`。自主开发的独立验收在首个已授权请求中只展示已有的 `bash`，后续工具调用仍由 DSH 原生循环处理。没有相应工具或输入校验不符时不做此投影。纯观察及只汇总时不需要工具。授权、调用和是否已派出仍以原生执行记录为准。
@@ -2727,7 +2767,7 @@ Host 按操作区分权限。带 chatId 的 Codex 主聊仍核对当前 Bot、�
 
 ### 持续监督下独立编写用例
 
-沿用公开的 `workingDirectory.get(session)`、`sandboxPolicy.resolve`、`tools.restrict`、`tools.guard`、`tools/pre-execute`、`tools/execute` 和 `setSandboxMode`。开发完成后，若用户明确允许创建配套文件且目标满足限制，首测子会话只可用原生 `read` 读取指定入口，用原生 `write` 新增对应的测试文件。只沿用现有的工作区写权限，禁止提权。写入期间禁用 shell，写入结束后将这个子会话收紧为只读，并复核文件内容。已有项目验收和复测从启动时就只读。
+沿用公开的 `workingDirectory.get(session)`、`sandboxPolicy.resolve`、`tools.restrict`、`tools.guard`、`tools/pre-execute`、`tools/execute` 和 `setSandboxMode`。开发完成后，若用户明确允许创建配套文件且目标满足限制，首测子会话只可用原生 `read` 读取指定入口，用原生 `write` 新增对应的测试文件。只沿用现有的工作区写权限，禁止提权。空项目首次验收通过临时 tools.restrict 只展示原生 write。核对写入摘要并切换只读后才撤销这层限制，原有权限和命令检查始终生效。写入期间禁用 shell，写入结束后将这个子会话收紧为只读，并复核文件内容。已有项目验收和复测从启动时就只读。
 
 从本次子会话的 `assistant/message`、`tool/result` 配对核验写入者和命令结果。复测前后必须仍是同一份已失败的文件。Node 的 TAP 或 spec 报告可能把加载空文件记作通过一个测试文件，需同时检查具名用例、总数和退出结果。原生工具结果用于核验，群内仍只转交已授权发布的成员报告。
 

@@ -9,7 +9,7 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 
 assert.equal(process.env.DSH_HOME,resolve('.dsh-dev'));
 const dir=await mkdtemp(resolve('.dsh-dev/dispatch-2a/main-chat-history-'));
-const host=await webHost(dir,'main-chat-history',undefined,resolve('packages/dsh-bot/tests/main-chat-history-profile.mjs'),[],{
+const host=await webHost(dir,'main-chat-history',process.env.DSH_BOT_ARTIFACT,resolve('packages/dsh-bot/tests/main-chat-history-profile.mjs'),[],{
   seedProfile:process.env.DSH_BINDING_PROFILE_TEMPLATE,
 });
 const { chromium } = createRequire(resolve('packages/dsh-bot/package.json'))('playwright-core');
@@ -22,7 +22,7 @@ try {
   await installOverlayHandler(page,()=>{});await page.goto(host.url);await dismissFirstRunOverlays(page,()=>{},'unified');
   const open=async()=>{
     await openSidebarSession(page,sessionId);
-    await page.getByRole('button',{name:/Earlier Codex conversations|此前的 Codex 对话/}).click();
+    await page.getByRole('button',{name:/^Earlier external conversations$|^此前的外部引擎对话$/}).click();
     const dialog=page.getByRole('dialog');
     await dialog.getByText('Historical answer',{exact:true}).waitFor();
     assert.equal(await dialog.locator('[data-bot-main-legacy]').count(),1);

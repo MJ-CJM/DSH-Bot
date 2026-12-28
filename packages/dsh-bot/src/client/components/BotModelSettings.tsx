@@ -68,7 +68,9 @@ export function BotModelSettings({ uid, draft, models, error, showSummary, onCha
               {route.models.filter(model => model.provider !== provider || model.id !== modelId).map(model => <option key={model.id} value={JSON.stringify([route.id, model.id])}>{model.name}</option>)}
             </optgroup>)}
           </select>
-          <span className={styles.hint}>{cap(modelCatalog?.error || modelCatalog?.providers.some(route => route.id === provider && !route.available) ? 'capabilities.modelUnavailable' : catalogHasModel ? 'capabilities.modelLoaded' : 'capabilities.modelUnknown')}</span>
+          {(!!modelCatalog?.error || !!(modelCatalog && provider && modelId)) && (
+            <span className={styles.hint}>{cap(modelCatalog?.error || modelCatalog?.providers.some(route => route.id === provider && !route.available) ? 'capabilities.modelUnavailable' : catalogHasModel ? 'capabilities.modelLoaded' : 'capabilities.modelUnknown')}</span>
+          )}
         </label>}
         {models && (
           <label className={styles.checkboxField}>

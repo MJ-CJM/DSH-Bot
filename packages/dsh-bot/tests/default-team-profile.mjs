@@ -57,9 +57,13 @@ export function apply(ctx, config) {
           yield* say('Present.'); return;
         }
         const history = events(agent);
-        const input = history.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
+        const parent = agent.session.header.parentSession;
+        const relay = parent && history.findLast(event => event.type === 'user/message' &&
+          event.data.source.kind === 'agent-message' && event.data.source.senderSessionId === parent);
+        const input = relay || history.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user');
+        assert.ok(input, 'Missing owner or native parent input');
         let packet;
-        try { packet = JSON.parse(text(input?.data)); } catch {}
+        try { packet = JSON.parse(relay ? relay.data.content.at(-1)?.text : text(input.data)); } catch {}
         const stage = packet?.kind ?? (history.some(event => event.seq > input.seq && event.type === 'tool/result') ? 'summary' : 'analysis');
         calls.push({ stage, provider: options.provider, model: options.model });
         if (stage === 'dsh-bot-message-draft') {
@@ -115,7 +119,8 @@ export function apply(ctx, config) {
       // Desktop 2026-12-03: Sidekick's main was created while its model was unavailable and stayed
       // outside the Bots workspace ("ungrouped"). The provider is not registered yet here.
       const { workspaceId, path: botsPath } = await ctx.dshBots.ensureBotsWorkspace();
-      const listed = id => ctx.workspaceRegistry.get(workspaceId).sessionIds.includes(id);
+      const workspaceOf = id => ctx.workspaceRegistry.list().find(row => row.sessionIds.includes(id));
+      const listed = id => Boolean(workspaceOf(id));
       const sessionIds = async () => new Set([...ctx.sessions.list().map(session => session.id),
         ...(await ctx.sessionPersistence.list()).map(snapshot => snapshot.header.id)]);
       const byRole = role => roster.find(bot => bot.builtinRole === role);
@@ -137,7 +142,13 @@ export function apply(ctx, config) {
       }
       assert.equal(agents.tally.id, orphan.sessionId);
       // A bound main that is not listed is placed again when it is next opened.
-      await ctx.workspaceRegistry.get(workspaceId).detachSession(agents.chief.id);
+      assert.equal(workspaceOf(agents.tally.id)?.id, workspaceId);
+      for (const role of ['chief', 'sidekick']) {
+        const bot = byRole(role);
+        const own = await ctx.dshBots.ensureBotWorkspace(bot.id, bot.createdAt);
+        assert.equal(workspaceOf(agents[role].id)?.id, own.workspaceId);
+      }
+      await ctx.workspaceRegistry.get(workspaceOf(agents.chief.id).id).detachSession(agents.chief.id);
       assert.equal(listed(agents.chief.id), false);
       assert.equal((await ctx.dshBots.openConversation(byRole('chief').id)).sessionId, agents.chief.id);
       const placement = { refusal, adopted: orphan.sessionId,

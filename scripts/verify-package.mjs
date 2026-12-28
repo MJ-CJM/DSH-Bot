@@ -33,7 +33,7 @@ try {
   assert.deepEqual(manifest, current, 'Packed package metadata differs from source');
   assert.equal(manifest.name, 'dsh-botgroup');
   assert.equal(manifest.version, current.version);
-  assert.equal(manifest.engines.dsh, '>=0.2.1-rc.2 <0.3.0');
+  assert.equal(manifest.engines.dsh, '>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1');
   assert.deepEqual(manifest.exports, current.exports);
   assert.deepEqual(manifest.dsh, current.dsh);
   for (const required of ['lib/index.js', 'lib/index.d.ts', 'lib/client.js', 'lib/client.js.map',

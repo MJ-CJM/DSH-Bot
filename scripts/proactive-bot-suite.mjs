@@ -3,17 +3,19 @@ import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { proactiveRuntime } from './deepening/desktop-runtime.mjs';
 import { scratch } from './proactive/worker.mjs';
 
 const [packagePath, entryPath, previousPath] = process.argv.slice(2);
 assert.ok(packagePath && entryPath && process.argv.length <= 5,
   'Pass the built package, its extracted coordinator entry, and optionally the previous entry');
-assert.ok(process.env.DSH_BOT_DSH_BIN, 'Select the isolated rc.2 CLI with DSH_BOT_DSH_BIN');
+assert.ok(process.env.DSH_BOT_DSH_BIN, 'Select the isolated CLI with DSH_BOT_DSH_BIN');
 const artifact = resolve(packagePath);
 const entry = resolve(entryPath);
 const dir = await scratch('suite');
 const sha256 = async file => createHash('sha256').update(await readFile(file)).digest('hex');
 const result = {
+  nativeVersion: proactiveRuntime(),
   packageHash: await sha256(artifact), coordinatorHash: await sha256(entry),
   startedAt: new Date().toISOString(), checks: [],
 };

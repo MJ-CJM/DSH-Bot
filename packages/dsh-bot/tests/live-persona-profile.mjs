@@ -32,8 +32,11 @@ class Adapter extends LlmAdapter {
     // can also contain ROLE_AFTER and must not masquerade as a prompt update.
     const system = options.messages.filter(message => message.role === 'system')
       .flatMap(message => message.content.filter(block => block.type === 'text').map(block => block.text)).join('\n');
-    assert.ok(system.includes(this.expected), `Current system prompt omitted ${this.expected}`);
-    if (this.expected !== 'ROLE_BEFORE') assert.ok(!system.includes('ROLE_BEFORE'));
+    // DSH 0.4 appends system section changes to the original conversation.
+    // Check the newest persona contribution in the actual model request.
+    // A historical mention in a tool result or an earlier system block cannot win.
+    const roles = system.match(/\bROLE_(?:BEFORE|AFTER|COMPLETE|FINAL)\b/g) ?? [];
+    assert.equal(roles.at(-1), this.expected, 'The latest persona sent to the provider is stale');
     this.calls.push({ sessionId: options.sessionId, expected: this.expected, inputText, system,
       preset: agent.session.header.agentPreset, parentSession: agent.session.header.parentSession, origin: agent.session.header.origin });
     if (inputText?.startsWith('PERSONA_SET_ROLE\n')) {

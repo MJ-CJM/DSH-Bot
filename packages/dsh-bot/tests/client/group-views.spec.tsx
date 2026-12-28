@@ -206,10 +206,11 @@ it('registers group views only for the active group root and focuses runs throug
     activity.scrollIntoView = scroll;
     await runs.rerender({ ...owner, viewRequest: null });
     await click(button(runs.container, en.ui['groups.viewRun']));
-    expect(openView).toHaveBeenCalledWith(GROUP_MANAGEMENT_VIEW, 'turn:one');
-    expect(scroll).not.toHaveBeenCalled();
-    await runs.rerender({ ...owner, viewRequest: { view: GROUP_MANAGEMENT_VIEW, focus: 'turn:one' } });
+    // No request is emitted by the desktop Host for an already active tab.
+    expect(openView).not.toHaveBeenCalled();
     expect(scroll).toHaveBeenCalledTimes(1);
+    await runs.rerender({ ...owner, viewRequest: { view: GROUP_MANAGEMENT_VIEW, focus: 'turn:one' } });
+    expect(scroll).toHaveBeenCalledTimes(2);
     expect(completeViewRequest).toHaveBeenCalledTimes(2);
     await click(button(runs.container, en.ui['groups.backMembers']));
     const edit = button(runs.container, en.ui['groups.roster.editInline']);

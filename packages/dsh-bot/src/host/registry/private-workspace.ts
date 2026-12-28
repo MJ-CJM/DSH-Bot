@@ -2,6 +2,17 @@ import type { Context } from '@deepseek-ai/cordis';
 
 type WorkspaceRegistryLike = Context['workspaceRegistry'];
 
+// 0.4 moved the main directory to the workspace's default environment.
+// Never fall back to a legacy path when the environment cannot be verified.
+export function workspaceDirectory(registry: WorkspaceRegistryLike, row: {path?:string; defaultEnvironmentId?:string}) {
+  if (!('defaultEnvironmentId' in row)) return row.path;
+  const store = (registry as unknown as {environments?:{mainDirectory(id:string):string}}).environments;
+  if (!row.defaultEnvironmentId || !store?.mainDirectory) return;
+  const directory = store.mainDirectory(row.defaultEnvironmentId);
+  if (row.path !== undefined && row.path !== directory) return;
+  return directory;
+}
+
 export interface CapturedPrivateWorkspace {
   id: string;
   path: string;
@@ -23,10 +34,10 @@ export async function capturePrivateWorkspace(
       ? await wsRegistry.resolveByPath(privateHomePath).catch(() => undefined)
       : undefined;
     const ws = resolved ?? (typeof wsRegistry.list === 'function'
-      ? wsRegistry.list().find(entry => entry.path === privateHomePath)
+      ? wsRegistry.list().find(entry => workspaceDirectory(wsRegistry,entry) === privateHomePath)
       : undefined);
-    if (!ws || ws.path !== privateHomePath) return undefined;
-    return { id: ws.id, path: ws.path };
+    if (!ws || workspaceDirectory(wsRegistry,ws) !== privateHomePath) return undefined;
+    return { id: ws.id, path: privateHomePath };
   } catch {
     return undefined;
   }
@@ -49,10 +60,10 @@ export async function cleanupDeletedPrivateWorkspace(
       ? wsRegistry.get(captured.id as Parameters<typeof wsRegistry.get>[0])
       : undefined;
     const byList = typeof wsRegistry.list === 'function'
-      ? wsRegistry.list().find(entry => entry.path === privateHomePath)
+      ? wsRegistry.list().find(entry => workspaceDirectory(wsRegistry,entry) === privateHomePath)
       : undefined;
-    const ws = (byId?.path === privateHomePath ? byId : undefined) ?? byList;
-    if (!ws || ws.path !== privateHomePath) return false;
+    const ws = (byId && workspaceDirectory(wsRegistry,byId) === privateHomePath ? byId : undefined) ?? byList;
+    if (!ws || workspaceDirectory(wsRegistry,ws) !== privateHomePath) return false;
     const archived = new Set(wsRegistry.archivedSessionIds ?? []);
     const hasActiveSession = ws.sessionIds.some(sessionId => !archived.has(sessionId));
     if (hasActiveSession) return false;

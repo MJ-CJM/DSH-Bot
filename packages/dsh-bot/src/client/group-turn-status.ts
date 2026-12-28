@@ -18,7 +18,9 @@ export type DeliveryStatusKey =
   | NonNullable<ReturnType<typeof exportStatusKey>>
   | `groups.${GroupViewDelivery['state']}`
   | 'execution.nativeDenied'
+  | 'execution.coordinationIncomplete'
   | 'execution.handoffBlocked'
+  | 'execution.testsFailed'
   | 'execution.reportedBlocker'
   | 'execution.reviewNotPassed';
 
@@ -32,14 +34,18 @@ export type DeliveryReasonKey =
 
 /** Truthful conservative status label derived from Host delivery + export review state. */
 export function deliveryStatusKey(
-  delivery: Pick<GroupViewDelivery, 'state' | 'reasonCode' | 'reviewVerdict'>,
+  delivery: Pick<GroupViewDelivery, 'state' | 'reasonCode' | 'reviewVerdict' | 'expectationReview'>,
   exportStatus?: ReturnType<typeof exportStatusKey>,
 ): DeliveryStatusKey {
   if (exportStatus) return exportStatus;
   if (delivery.state === 'failed' && delivery.reasonCode === 'native-approval-denied') return 'execution.nativeDenied';
   if (delivery.state === 'completed') {
+    if (delivery.reasonCode === 'plan-rejected') return 'execution.coordinationIncomplete';
     if (delivery.reasonCode === 'handoff-blocked') return 'execution.handoffBlocked';
-    if (delivery.reasonCode === 'member-reported-blocker') return 'execution.reportedBlocker';
+    // The Host only creates an expectation review for a verified failed
+    // run. A report without that evidence is still an ordinary blocker.
+    if (delivery.reasonCode === 'member-reported-blocker')
+      return delivery.expectationReview ? 'execution.testsFailed' : 'execution.reportedBlocker';
     if (delivery.reviewVerdict === 'fail') return 'execution.reviewNotPassed';
   }
   return `groups.${delivery.state}`;
@@ -75,7 +81,7 @@ export function deliveryDotState(
     case 'running':
       return 'ongoing';
     case 'completed':
-      if (delivery.reasonCode === 'handoff-blocked' || delivery.reasonCode === 'member-reported-blocker' || delivery.reviewVerdict === 'fail') return 'warning';
+      if (delivery.reasonCode === 'plan-rejected' || delivery.reasonCode === 'handoff-blocked' || delivery.reasonCode === 'member-reported-blocker' || delivery.reviewVerdict === 'fail') return 'warning';
       return 'done';
     case 'failed':
       return 'error';
@@ -86,6 +92,17 @@ export function deliveryDotState(
     case 'skipped':
       return 'idle';
   }
+}
+
+/** Secondary views must resolve the same review receipt as the execution timeline. */
+export function deliveryPresentation(view: GroupView, delivery: GroupViewDelivery) {
+  const turn = view.turns.find(row => row.id === delivery.turnId);
+  const review = turn && exportStatusKey(view.group, turn, delivery);
+  return {
+    label: deliveryStatusKey(delivery, review),
+    dot: deliveryDotState(delivery, review),
+    state: review ? 'review' : delivery.state,
+  };
 }
 
 /** Authoritative Leader workflow phase derived purely from Host turn/delivery records, never reply text. */

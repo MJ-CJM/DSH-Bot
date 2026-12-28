@@ -1,4 +1,5 @@
 // Existing native group profiles, same frozen artifact, two supported Host versions.
+import { desktop040 } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -8,7 +9,7 @@ import { mockProfilePatch } from './deepening/mock-profile.mjs';
 import { auditArtifact, auditInstalled, sha256 } from './p34-artifact.mjs';
 
 const [mode, artifactArg, ...args] = process.argv.slice(2);
-assert.equal(mode, '--mock-only', 'usage: --mock-only frozen.tgz [--only rc2|desktop022] [--suite runtime|admission|input]');
+assert.equal(mode, '--mock-only', 'usage: --mock-only frozen.tgz [--only rc2|desktop022|desktop040] [--suite runtime|admission|input]');
 assert.ok(artifactArg && !artifactArg.startsWith('--'));
 const options = new Map();
 for (let index = 0; index < args.length; index += 2) {
@@ -22,6 +23,7 @@ await mkdir(out, { recursive: true }); console.log(out);
 const variants = [
   { id: 'rc2', version: '0.2.1-rc.2', cli: process.env.DSH_BOT_RC2_DSH_BIN ?? resolve(isolated, 'proactive-bot/host-runtime/node_modules/.bin/dsh') },
   { id: 'desktop022', version: '0.2.2-rc.2', cli: process.env.DSH_BOT_DESKTOP022_DSH_BIN ?? '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh' },
+  ...desktop040(options.get('--only')),
 ].filter(variant => !options.get('--only') || options.get('--only') === variant.id);
 const suites = [
   { id: 'runtime', marker: 'SG_RUNTIME', fixture: 'supergroup-runtime-profile.mjs', config: { phase: 'promotion' }, bots: ['sg-alpha', 'sg-beta', 'sg-gamma'] },

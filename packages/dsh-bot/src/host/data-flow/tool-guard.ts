@@ -41,12 +41,15 @@ export async function inheritOwnSchedule(agent: Agent, bot: BotKey, registry: Ds
   } catch { return false; }
 }
 /** Own lifetime is the Agent. Unload does not remove protection from surviving Agents. */
-export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegistry) {
+export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegistry, pinBeforeTemporaryMask = false) {
   const flow = outlets(registry); if (!flow) return;
   const native = nativePolicy(agent, bot, registry, flow);
   const legacy = !flow.kernel.domain.table('flow_sessions').get(agent.session.id) &&
     agent.session.snapshotEvents().some(e => ['user/message', 'assistant/message', 'tool/result'].includes(e.type));
   return agent.ctx.effect(() => {
+    // A blind author temporarily hides bash until the verified write. Pin
+    // the permanent catalog now. Dispatch still checks the live definition.
+    if (pinBeforeTemporaryMask) native.capture();
     const releaseWorkspace = native.registerWorkspaceTools();
     const releaseResults = observeWorkspaceChildResults(agent, flow.kernel);
     const releaseExternal = registerWorkerExternalCapabilities(agent, name => native.candidate(name) ? native.owns(name) : Boolean(connectorDestination(agent, name)));

@@ -128,7 +128,10 @@ export function resolveReplyPlan({
   const partner = ordinary && view && coordinator && !conflictingTarget && !supervisedTarget && !uploads.length && (!replyTo || view.jointReply) && !explicit
     ? jointPreview(view, bots, draft, coordinator) : undefined;
   const reviewMessage = reviewSubject(view, replyTo);
-  const pinned = sharedDraft.jointDraft?.text === draft ? sharedDraft.jointDraft : undefined;
+  // Editing the inserted wording must not silently downgrade two-person
+  // review to a single-recipient send. Re-parse the current text against
+  // the roster, retaining the chosen people and the message being checked.
+  const pinned = sharedDraft.jointDraft;
   const changedReview = !!pinned && (pinned.messageId !== replyTo?.id || pinned.reviewer !== coordinator ||
     pinned.partner !== partner || !view?.jointReply);
   const missingReview = !!(partner && view?.jointReply && (!replyTo || !reviewMessage));

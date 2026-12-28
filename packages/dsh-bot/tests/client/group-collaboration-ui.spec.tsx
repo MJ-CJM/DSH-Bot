@@ -602,3 +602,34 @@ describe('Manual group creation & settings collaboration UI', () => {
     await vi.waitFor(() => expect(app.container.querySelector('[data-group-overview="group:one"]')).not.toBeNull());
   });
 });
+
+it('moves a group draft with the keyboard, skips disabled choices and only saves on submit', async () => {
+  const t = makeT('zh');
+  const records = [bot({ id: 'lead', name: 'Coordinator' }), bot({ id: 'checker', name: 'Checker' })];
+  const onSave = vi.fn<Parameters<typeof GroupEditor>[0]['onSave']>(async () => {});
+  const { container } = await mountNode(<GroupEditor bots={records} onSave={onSave} onCancel={() => {}} t={t} />);
+  const select = container.querySelector<HTMLSelectElement>('[data-group-settings-mode]');
+  if (!select) throw new Error('Missing mode control');
+  const move = async (key: string, extra: KeyboardEventInit = {}) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...extra });
+    await act(async () => { select.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  expect(await move('ArrowDown', { altKey: true })).toBe(false);
+  expect(await move(' ')).toBe(false);
+  expect(select.value).toBe('natural');
+  expect(await move('ArrowDown')).toBe(true);
+  expect(select.value).toBe('leader');
+  await move('End');
+  expect(select.value).toBe('mention');
+  await move('ArrowUp');
+  expect(select.value).toBe('broadcast');
+  await move('Home');
+  expect(select.value).toBe('natural');
+  const disabled = select.querySelector<HTMLOptionElement>('[value="leader"]');
+  if (!disabled) throw new Error('Missing leader option');
+  disabled.disabled = true;
+  await move('ArrowDown');
+  expect(select.value).toBe('round-robin');
+  expect(onSave).not.toHaveBeenCalled();
+});

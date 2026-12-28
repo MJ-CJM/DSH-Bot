@@ -1,7 +1,8 @@
 import { restrictLocalPrograms } from './common/restricted-tools.js';
 import { ownerOutputs } from './groups/leader-repair.js';
 import { coordinationScope, coordinationTool, dispatchHint, reviewHint } from './groups/leader-dispatch.js';
-import { groupQuestionRequest, questionBoundary } from './groups/question-presentation.js';
+import { registerDispatchReminder, registerSpeechReminder, registerImplementationReminder, registerSuiteReminder } from './groups/suite-reminder.js';
+import { reviewBoundary, assignmentBoundary, groupQuestionRequest, questionBoundary } from './groups/question-presentation.js';
 import { workerFormatHint } from './groups/reply-format.js';
 import { workEvidencePolicy, workReceipts } from './work-evidence.js';
 import { asksAboutOwnWork } from './groups/guest-question.js';
@@ -22,6 +23,7 @@ import { outlets, protectDataFlow } from './data-flow/tool-guard.js';
 import { installWorkspaceCatalog, offersCatalogTool } from './data-flow/tool-catalog.js';
 import { MemoryLineage } from './data-flow/lineage.js';
 import { getGroupWorkerBinding, groupWorkerMode, hasGroupParent, isLiveGroupWorker, isSupergroupWorker, protectGroupWorker } from './groups/worker-tool.js';
+import { restrictSuiteAuthor } from './groups/acceptance-suite.js';
 import { executionWorkerMode, groupWorkerPermits, protectWorkerCapabilities, registerWorkerCapability, restrictDevelopmentTools } from './groups/worker-capabilities.js';
 import { getScopedCollaborationBinding, protectScopedCollaboration } from './supergroup/collaboration.js';
 import { BOT_GROUP_RECALL_TOOL_NAME, installLiveGroupRecall, protectGroupRecall } from './groups/recall-tool.js';
@@ -349,6 +351,12 @@ export function apply(ctx: Context, config: Config): void {
                 const scope = leaderScope();
                 if (scope === 'summary' && /^group-(?:watch|delay):/u.test(groupBinding.deliveryId))
                   return 'Monitor only. A slow response is not a failed task. No action is authorized. Do not retry a running worker.';
+                if (scope && groupBinding.reviewChoice) return 'Decision recorded. Stop here without other calls or claims.';
+                if (scope && scope !== 'dispatched' && groupBinding.structuredReview) {
+                  const stage = groupBinding.structuredReview;
+                  if (stage.speaking === 'counted') return reviewBoundary;
+                  return `${reviewBoundary} ${stage.instructions}`;
+                }
                 if (scope === 'summary') return 'Final answer only. No further assignments are authorized. If a check was blocked or awaits confirmation, clearly say so. Summarize actual current reports in time order. Treat the request to dispatch as already handled. Distinguish any initial failure from an actual retest. Never repeat the plan or invent results.';
                 if (scope === 'prediction') return en.tools[ownerOutputs(groupBinding.repair?.review) ? 'group_message.confirmExamples' : 'group_message.review'];
                 if (scope === 'dispatched' && groupBinding.repair?.review) return 'Review ended. Do not call any tools or submit another answer.';
@@ -357,7 +365,9 @@ export function apply(ctx: Context, config: Config): void {
                 if (scope && groupBinding.deliveryId.includes('-reminder:')) return `Your preceding response described a dispatch but made no call. Use group_message now if still authorized. If blocked, report why. Do not announce another plan. ${groupBinding.repair ? en.tools['group_message.repair'] : dispatchHint}`;
                 if (scope && groupBinding.repair) return en.tools['group_message.repair'];
                 if (scope) return scope === 'dispatch' ? dispatchHint : reviewHint;
-                return groupBinding.standaloneQuestionId ? questionBoundary : workerFormatHint(groupBinding.replyFormat);
+                if (groupBinding.assignment) return assignmentBoundary;
+                return groupBinding.standaloneQuestionId || groupBinding.numericFollowupId
+                  ? questionBoundary : workerFormatHint(groupBinding.replyFormat);
               },
             }));
           }
@@ -378,6 +388,22 @@ export function apply(ctx: Context, config: Config): void {
           const inheritedDeny = deny.filter(name => !name.startsWith('mcp__') && !externalTools.includes(name));
           if (acceptance || workerMode === 'member' && (groupBinding?.firstBuildEntry || groupBinding?.repairEntry))
             releases.push(restrictDevelopmentTools(agent,!acceptance,groupBinding.suite?.author));
+          if (acceptance && groupBinding.suite && !deny.includes('bash'))
+            releases.push(registerSuiteReminder(agent,groupBinding,() =>
+              getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent),!deny.includes('write')));
+          if (workerMode === 'member' && groupBinding && (
+            groupBinding.firstBuildEntry && !deny.includes('write') ||
+            groupBinding.repairEntry && !deny.includes('read') && (!deny.includes('edit') || !deny.includes('write'))
+          ))
+            releases.push(registerImplementationReminder(agent,groupBinding,() =>
+              getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent)));
+          if (workerMode === 'member' && groupBinding?.structuredReview?.speaking && groupBinding.coordination === 'summary')
+            releases.push(registerSpeechReminder(agent,groupBinding,() =>
+              getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent)));
+          if (workerMode === 'member' && groupBinding?.coordination === 'dispatch' && !deny.includes('group_message') &&
+              (groupBinding.recipientAliases || groupBinding.structuredReview?.action?.kind === 'start'))
+            releases.push(registerDispatchReminder(agent,groupBinding,() =>
+              getGroupWorkerBinding(agent) === groupBinding && isLiveGroupWorker(agent)));
           if (coordinator) releases.push(agent.ctx.tools.restrict({ allow: [] }));
           else if (inheritedDeny.length) releases.push(agent.ctx.tools.restrict({ deny: inheritedDeny }));
           // Native restrict only masks inherited definitions; MCP tools occupy a child layer.
@@ -488,8 +514,10 @@ export function apply(ctx: Context, config: Config): void {
           retainedGuards.push(protectDelegateContinuation(agent, binding, source));
           releases.push(protectScopedCollaboration(agent, binding, source) ?? (() => {}));
           retainedGuards.push(protectOnboarding(agent, binding, ctx.dshBots));
-          const releaseDataFlow = protectDataFlow(agent, binding, ctx.dshBots);
+          const suite = acceptance ? groupBinding.suite : undefined;
+          const releaseDataFlow = protectDataFlow(agent, binding, ctx.dshBots, !!(suite?.author && suite.startedEmpty));
           if (releaseDataFlow) retainedGuards.push(releaseDataFlow);
+          if (suite) releases.push(restrictSuiteAuthor(agent,suite));
           const safety = agent.ctx.get('dshBotMessagingSafety');
           if (safety) safety.protect(agent);
           if (safety && ctx.dshBots.config.messagingEnabled) {

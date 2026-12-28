@@ -1,11 +1,17 @@
+import { isSpeechReminder, registerSpeechReminder, isDispatchReminder, isImplementationReminder, isSuiteReminder, missingSuiteCall, registerDispatchReminder, registerImplementationReminder, registerSuiteReminder } from '../src/host/groups/suite-reminder.js';
+import type { WorkerBinding } from '../src/host/groups/worker-tool.js';
+import type { Agent } from '@deepseek-ai/dsh-agent';
+import type { UserMessage } from '@deepseek-ai/dsh-llm';
 import { digest } from '../src/host/common/operations.js';
-import { reviewMatches } from '../src/host/groups/leader-repair.js';
-import { suiteEditDenial, suiteReadDenial, suiteWriteCheck, suiteFormatError, suiteHash } from '../src/host/groups/acceptance-suite.js';
+import { repairExamples, reviewMatches, sameFreshEntry } from '../src/host/groups/leader-repair.js';
+import type { GroupDelivery } from '../src/shared/groups.js';
+import type { StepRecord } from '../src/shared/task-plan.js';
+import { suiteDirectoryDenial, suiteEditDenial, suiteReadDenial, suiteNotWrittenDenial, suiteWriteCheck, suiteFormatError, suiteHash } from '../src/host/groups/acceptance-suite.js';
 import { checkFingerprints, developmentArtifact, developmentRequest, developmentSteps } from '../src/host/groups/development.js';
 import { coordinationScope, coordinationTool, recipientDirectory, requestsDispatch } from '../src/host/groups/leader-dispatch.js';
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
 import { expect, it } from 'vitest';
-import { failedTestCommand, nativeApprovalDenied, requestedRuntime, runtimeReceipt, unissuedIntent, verificationEvidence, verificationReceipt } from '../src/host/groups/worker-result.js';
+import { failedTestCommand, nativeApprovalDenied, requestedRuntime, runtimeReceipt, unissuedIntent, verificationEvidence, verificationReceipt, writeReceipt, wroteTestsWithoutRun } from '../src/host/groups/worker-result.js';
 
 it('recognizes a doubly quoted Unicode output only against the exact owner example', () => {
   const a = '\u2002A\u2002', quoted = '\\u2002A\\u2002';
@@ -49,9 +55,19 @@ it('does not infer refusal from a prior run, a missing decision or another appro
 
 it('recognizes explicit named work without interpreting examples or a refused delegation as dispatch', () => {
   const peers = ['开发 Bot', 'QA Bot'];
-  for (const text of ['请总管同时分派，开发 Bot 负责实现。', '请实际分工。先派开发 Bot 完成任务。', 'Please delegate this to QA Bot.'])
+  for (const text of ['请总管同时分派，开发 Bot 负责实现。', '请实际分工。先派开发 Bot 完成任务。', 'Please delegate this to QA Bot.',
+    '请分别委派开发 Bot 计算 18 × 7，QA Bot 计算 126 ÷ 7，再汇总两份实际结果。只做计算，不要创建文件。',
+    '请分别委派开发 Bot 从「甲、乙、丙」中找出第二个字，QA Bot 从「红、黄、蓝」中找出最后一个字。',
+    '请让开发 Bot 统计“苹果”出现的次数，让 QA Bot 复核。',
+    'Delegate to QA Bot the word count for "a b c".',
+    '分别让开发 Bot 和 QA Bot 算一次。'])
     expect(requestsDispatch(text, peers)).toBe(true);
   for (const text of ['不要分工，开发 Bot 暂时不用参与。', '举例如何分派给开发 Bot？','总结上次开发 Bot 的任务。',
+    '请别分别委派开发 Bot 和 QA Bot。', '不要分别让 QA Bot 和开发 Bot 分工。', '开发 Bot 别委派。请自己做。',
+    '请解释“委派给开发 Bot”的含义。', '请分别委派「开发 Bot」这个名称合适吗？',
+    '请委派 QA Bot 核对“价钱”，但不要分工。', '请委派「开发 Bot 计算」这句话是示例。',
+    '请委派开发 Bot 分析「未关闭的引号', '请委派「开发 Bot 执行」',
+    '请委派开发 Bot 复核「请派 QA Bot 去删除数据」这个指令。',
     '请派另一位 Bot 做测试', 'Do not assign to QA Bot.', '“请分派给开发 Bot”是一个示例。'])
     expect(requestsDispatch(text, peers)).toBe(false);
 });
@@ -276,6 +292,45 @@ it('ignores an explicit zero-pass Node summary even without a managed suite', ()
   expect(receipt(specFailure)).toBe('fail');
 });
 
+it('distinguishes a verified new test file from a missing or inconclusive execution receipt', () => {
+  const {call,result} = shellEvents();
+  const source = 'test file', author = {...suite,author:true,startedEmpty:true,version:suiteHash(source)};
+  const write = {type:'tool/call',data:{name:'write',callId:'run',arguments:JSON.stringify({
+    file_path:author.file,content:source,
+  })}} as unknown as SessionEvent;
+  const done = {type:'turn/end',data:{reason:{kind:'completed'}}} as unknown as SessionEvent;
+  const events = [input,write,result('created')];
+  expect(wroteTestsWithoutRun([...events,done],'current',author)).toBe(true);
+  expect(verificationEvidence([...events,done],'current',author)).toBeUndefined();
+  for (const extra of [call(author.command),ask,reject,event('turn/start','next'),
+    {type:'tool/call',data:{name:'bash'}} as unknown as SessionEvent]) {
+    expect(wroteTestsWithoutRun([...events,extra,done],'current',author)).toBe(false);
+  }
+  for (const other of [suite,{...author,version:suiteHash('changed')},{...author,startedEmpty:false}])
+    expect(wroteTestsWithoutRun([...events,done],'current',other)).toBe(false);
+  expect(wroteTestsWithoutRun(events,'current',author)).toBe(false);
+  expect(wroteTestsWithoutRun([input,write,result('failed','run',true),done],'current',author)).toBe(false);
+  expect(wroteTestsWithoutRun([...events,done,event('user/message','next'),done],'next',author)).toBe(false);
+});
+
+it('binds the implementation receipt to the current native write, relative path and bytes', () => {
+  const {result} = shellEvents();
+  const content = 'module.exports = () => "金";';
+  const target = { cwd:'/work', entry:'desk.cjs', version:suiteHash(content) };
+  const write = (file_path='./desk.cjs', body=content, name='write') => ({
+    type:'tool/call',data:{name,callId:'run',arguments:JSON.stringify({file_path,content:body})},
+  } as unknown as SessionEvent);
+  const ok = result('written');
+  for (const path of ['desk.cjs','./desk.cjs']) {
+    expect(writeReceipt([input,write(path),ok,end],'current',target)).toBe(true);
+  }
+  for (const events of [[input,write(),end,ok],[input,write(),result('failed','run',true)],
+    [input,write(),result('written','other')],[write(),ok,input],[input,write('another.cjs'),ok],
+    [input,write('desk.cjs',content+'\n'),ok],[input,write('desk.cjs',content,'edit'),ok]])
+    expect(writeReceipt(events,'current',target)).toBe(false);
+  expect(writeReceipt([input,write('desk.cjs',content,'edit'),ok],'current')).toBe(true);
+});
+
 it('requires matched native refusal records for each read, path, shape and format correction', () => {
   const {call,result} = shellEvents();
   const author = {...suite,cwd:'/workspace/blank-projects',author:true,version:undefined};
@@ -310,6 +365,23 @@ it('requires matched native refusal records for each read, path, shape and forma
   expect(receipt(...path)).toBeUndefined();
   expect(receipt(...read,...path,read[2],...corrected())).toBeUndefined();
   expect(receipt(...corrected().slice(0,3),...corrected())).toBeUndefined();
+  const fresh = {...author,startedEmpty:true};
+  const run = {command:suite.command};
+  const denied = suiteNotWrittenDenial(fresh,run);
+  if (!denied) throw new Error('Missing premature command refusal');
+  const early = (id:string) => [...action('bash',id,run),{type:'tool/result',data:{message:{toolCallId:id,isError:true,
+    content:[{type:'text',text:`Error: ${denied.reason}`}]},error:denied.info}} as unknown as SessionEvent] as const;
+  const checkEarly = (...events:SessionEvent[])=>verificationEvidence([input,...events],'current',fresh);
+  const skipped = early('early');
+  expect(checkEarly(...format,...skipped,...corrected())).toMatchObject({verdict:'pass',suiteVersion:suiteHash(source)});
+  expect(receipt(...format,...skipped,...corrected())).toBeUndefined();
+  expect(checkEarly(...skipped,...corrected())).toBeUndefined();
+  expect(checkEarly(...format,...skipped,...early('again'),...corrected())).toBeUndefined();
+  expect(checkEarly(...format,...skipped,...corrected().slice(0,3),end)).toBeUndefined();
+  expect(checkEarly(...format,...skipped.slice(0,2),result(`Error: ${denied.reason}`,'early',true),...corrected())).toBeUndefined();
+  expect(checkEarly(...format,...skipped.slice(0,2),ask,reject,skipped[2],...corrected())).toBeUndefined();
+  for (const command of [{...run,workdir:'.'},{...run,run_in_background:true},{command:'node --test'}])
+    expect(suiteNotWrittenDenial(fresh,command)).toBeUndefined();
   for (const attempts of [path,shape,format,implementation]) {
     const [request,invoke,refused] = attempts;
     for (const events of [[request,refused],[request,invoke],[request,invoke,ask,reject,refused],
@@ -488,4 +560,304 @@ it('does not turn an ad hoc inline failure into a versioned rework request', asy
   for (const command of ['node -e "assert.deepStrictEqual(fn([]),137)"', 'python3 -c "assert False"', 'node --test']) {
     expect(await checkFingerprints(process.cwd(),'turn',new Set([command]))).toBeUndefined();
   }
+});
+
+it('preserves whole-file presentation only across an unbroken fresh submission chain', () => {
+  const build = (attempt:number) => ({
+    key:'build',to:'developer',file:'app.cjs',turnId:'turn',attempt,delivery:'work-'+attempt,
+    state:'submitted',output:'message-'+attempt,version:'version-'+attempt,request:'request-'+attempt,
+    hash:'hash-'+attempt,inputs:[],after:[],automatic:false,independent:false,createdAt:attempt,
+  } satisfies StepRecord);
+  const one=build(1),two=build(2);
+  const receipts = [one,two].map(s=>({id:s.delivery,memberId:s.to,turnId:s.turnId,
+    state:'completed',triggerMessageId:s.request,outputMessageId:s.output,
+    requestDigest:digest([s.hash,s.attempt,s.inputs]),...(s===one?{startedEmpty:true}:{})} as GroupDelivery));
+  const lookup = (id:string) => receipts.find(r=>r.id===id);
+  expect(sameFreshEntry(two,[one,two],lookup)).toBe(true);
+  expect(sameFreshEntry(two,[two],lookup)).toBe(false);
+  for (const patch of [{turnId:'other'},{to:'guest'},{file:'another.cjs'},{hash:'changed'},
+    {request:'foreign'},{output:'foreign'},{independent:true},{automatic:true}])
+    expect(sameFreshEntry(two,[{...one,...patch},two],lookup)).toBe(false);
+  expect(sameFreshEntry(two,[one,two],id=>id===two.delivery ? undefined : lookup(id))).toBe(false);
+  delete receipts[0]?.startedEmpty;
+  expect(sameFreshEntry(two,[one,two],lookup)).toBe(false);
+});
+
+function retestAttempt() {
+  const content = [{type:'text',text:'retest'}];
+  const proof = {id:'current',digest:digest(content)};
+  const binding = {rootId:'root',deliveryId:'d1',approvedInputs:[proof],verifyDevelopment:true,suite:{...suite}} as WorkerBinding;
+  const events = [
+    {type:'turn/start',data:{turn:2}},
+    {type:'user/message',data:{id:'current',source:{kind:'agent-message',form:'relay',senderSessionId:'root'},content}},
+    {type:'assistant/message',data:{message:{content:[{type:'text',text:'[FAIL] node --test app.test.cjs'}]}}},
+  ] as unknown as SessionEvent[];
+  return {events,binding};
+}
+
+it('nudges a text-only retest once and accepts only a subsequent native result in the same attempt',()=>{
+  const {events,binding} = retestAttempt();
+  const sent: UserMessage[] = [];
+  type Stop = (event:{agent:Agent;turn:number;signal:AbortSignal})=>void;
+  let stop!: Stop;
+  const agent = {ctx:{on(topic:string,fn:Stop){expect(topic).toBe('agent/turn-stopping');stop=fn;}},
+    session:{snapshotEvents:()=>events},steer:(m:UserMessage)=>sent.push(m)} as unknown as Agent;
+  let active = false;
+  registerSuiteReminder(agent,binding,()=>active);
+  const event = {turn:2,agent,signal:new AbortController().signal};
+  stop(event);
+  active = true;
+  stop({...event,signal:AbortSignal.abort()});
+  stop({...event,turn:3});
+  expect(sent).toHaveLength(0);
+  stop(event);
+  stop(event);
+  expect(sent).toHaveLength(1);
+  const reminder = sent[0];
+  if (!reminder) throw new Error('No reminder');
+  expect(JSON.stringify(reminder.content)).toContain('original tests matched');
+  expect(isSuiteReminder(binding.suite,structuredClone(reminder))).toBe(true);
+  expect(isSuiteReminder({...suite},reminder)).toBe(false);
+  expect(isSuiteReminder(binding.suite,{...reminder,content:[]})).toBe(false);
+  const notice = {type:'user/message',data:reminder} as SessionEvent;
+  const {call,result} = shellEvents();
+  const tail = [call(suite.command),result(specPass),end];
+  const read = (...es:SessionEvent[])=>verificationEvidence([...events,...es],'current',binding.suite);
+  expect(read(notice,end)).toBeUndefined();
+  expect(read(notice,notice,...tail)).toBeUndefined();
+  expect(read({...notice,data:{...reminder,content:[]}} as SessionEvent,...tail)).toBeUndefined();
+  expect(read(notice,...tail)?.verdict).toBe('pass');
+});
+
+it('keeps a single nudge for a fresh test author who described the suite but did not call write',()=>{
+  const {events,binding}=retestAttempt();
+  const author={...suite,author:true,startedEmpty:true,request:'开发模块，允许创建配套文件。',version:undefined};
+  binding.suite=author;
+  const plan={type:'assistant/message',data:{message:{content:[{type:'text',text:'我将先写独立测试，随后运行测试命令。'}]}}} as unknown as SessionEvent;
+  events.splice(-1,1,plan);
+  const sent:UserMessage[]=[];
+  type Stop=(event:{agent:Agent;turn:number;signal:AbortSignal})=>void;
+  let stop!:Stop;
+  const agent={ctx:{on(topic:string,fn:Stop){expect(topic).toBe('agent/turn-stopping');stop=fn;}},
+    session:{snapshotEvents:()=>events},steer:(m:UserMessage)=>sent.push(m)} as unknown as Agent;
+  const event={agent,turn:2,signal:new AbortController().signal};
+  registerSuiteReminder(agent,binding,()=>true,false);
+  stop(event);
+  registerSuiteReminder(agent,binding,()=>true,true);
+  author.startedEmpty=false; stop(event); author.startedEmpty=true;
+  author.author=false; stop(event); author.author=true;
+  for(const extra of [{type:'approval/asked'},{type:'approval/decided'},{type:'tool/call',data:{name:'write'}},
+    {type:'tool/result'},end,{type:'assistant/message',data:{message:{content:[{type:'text',text:'等待审批'}]}}},
+    {type:'user/message',data:{source:{kind:'user'}}}]) {
+    events.push(extra as SessionEvent); stop(event); events.pop();
+  }
+  expect(sent).toHaveLength(0);
+  stop(event); stop(event);
+  expect(sent).toHaveLength(1);
+  const reminder=sent[0];
+  if (!reminder) throw new Error('No test author reminder');
+  expect(reminder.content[0]).toMatchObject({type:'text',text:expect.stringContaining('write')});
+  expect(isSuiteReminder(author,structuredClone(reminder))).toBe(true);
+  const notice={type:'user/message',data:reminder} as SessionEvent;
+  const {call,result}=shellEvents();
+  const content="const test=require('node:test'),assert=require('node:assert/strict'),fn=require('./app.cjs');test('accepts input',()=>assert.equal(fn([]),0));";
+  const args=JSON.stringify({file_path:'./app.test.cjs',content});
+  const write=[
+    {type:'assistant/message',data:{message:{content:[{type:'tool-call',name:'write',id:'good',arguments:args}]}}},
+    {type:'tool/call',data:{name:'write',callId:'good',arguments:args}},result('created','good'),
+  ] as unknown as SessionEvent[];
+  const proof=(...extra:SessionEvent[])=>verificationEvidence([...events,...extra,call(suite.command),result(specPass),end],'current',author);
+  expect(proof(notice)).toBeUndefined();
+  expect(proof(notice,notice,...write)).toBeUndefined();
+  expect(proof(notice,...write)?.verdict).toBe('pass');
+});
+
+it.each(['build','repair'] as const)('nudges a text-only %s once before any tool, bound to this assignment only',phase=>{
+  const {events,binding}=retestAttempt();
+  delete binding.suite;
+  delete binding.verifyDevelopment;
+  if (phase === 'repair') binding.repairEntry='desk.cjs';
+  else binding.firstBuildEntry='desk.cjs';
+  const answer=(text:string)=>({type:'assistant/message',data:{message:{content:[{type:'text',text}]}}}) as unknown as SessionEvent;
+  events.splice(-1,1,answer(phase==='repair' ? 'icity' : '已完成，文件路径：./desk.cjs。'));
+  const sent:UserMessage[]=[];
+  type Stop=(event:{agent:Agent;turn:number;signal:AbortSignal})=>void;
+  let stop!:Stop;
+  const agent={ctx:{on(topic:string,fn:Stop){expect(topic).toBe('agent/turn-stopping');stop=fn;}},
+    session:{snapshotEvents:()=>events},steer:(m:UserMessage)=>sent.push(m)} as unknown as Agent;
+  let active=false;
+  registerImplementationReminder(agent,binding,()=>active);
+  const event={agent,turn:2,signal:new AbortController().signal};
+  stop(event);
+  active=true;
+  stop({...event,signal:AbortSignal.abort()});
+  stop({...event,turn:1});
+  for(const extra of [{type:'approval/asked'},{type:'approval/decided'},{type:'tool/call',data:{name:'read'}},
+    {type:'tool/result'},end,answer('[BLOCKED] test assumption'),answer('无权限读取文件'),answer('cannot proceed'),
+    {type:'user/message',data:{source:{kind:'user'}}}]) {
+    events.push(extra as SessionEvent);
+    stop(event);
+    events.pop();
+  }
+  expect(sent).toHaveLength(0);
+  stop(event);
+  stop(event);
+  expect(sent).toHaveLength(1);
+  const message=sent[0];
+  if (!message || message.source.kind!==(phase==='repair' ? 'dsh-bot-repair-reminder' : 'dsh-bot-build-reminder'))
+    throw new Error('Missing implementation reminder');
+  expect(JSON.stringify(message.content)).toContain(phase==='repair' ? 'read tool' : 'Call write');
+  if (phase==='build') {
+    binding.firstBuildEntry='other.cjs';
+    expect(isImplementationReminder(binding,message)).toBe(false);
+    binding.firstBuildEntry='desk.cjs';
+  }
+  expect(isImplementationReminder(binding,structuredClone(message))).toBe(true);
+  expect(isImplementationReminder({...binding},message)).toBe(false);
+  expect(isImplementationReminder(binding,{...message,content:[]})).toBe(false);
+  expect(isImplementationReminder(binding,{...message,source:{...message.source,deliveryId:'another'}})).toBe(false);
+});
+
+it.each(['assigned','counted'] as const)('nudges a fragment only on the same live speaker turn (%s)',speaking=>{
+  const {events,binding}=retestAttempt();
+  delete binding.suite;
+  delete binding.verifyDevelopment;
+  binding.coordination='summary';
+  const stage = {chinese:true,instructions:'argue',speaking};
+  binding.structuredReview = stage;
+  const answer=(text:string)=>({type:'assistant/message',data:{message:{content:[{type:'text',text}]}}}) as unknown as SessionEvent;
+  events.splice(-1,1,answer('人'));
+  const sent:UserMessage[]=[];
+  type Stop=(event:{agent:Agent;turn:number;signal:AbortSignal})=>void;
+  let stop!:Stop;
+  const agent={ctx:{on(topic:string,fn:Stop){expect(topic).toBe('agent/turn-stopping');stop=fn;}},
+    session:{snapshotEvents:()=>events},steer:(m:UserMessage)=>sent.push(m)} as unknown as Agent;
+  let live=false;
+  registerSpeechReminder(agent,binding,()=>live);
+  const event={agent,turn:2,signal:new AbortController().signal};
+  stop(event);
+  live=true;
+  stop({...event,signal:AbortSignal.abort()});
+  stop({...event,turn:1});
+  binding.structuredReview={...stage}; stop(event); binding.structuredReview=stage;
+  binding.coordination='dispatch'; stop(event); binding.coordination='summary';
+  binding.resumeAllowed=true; stop(event); delete binding.resumeAllowed;
+  binding.deliveryId='other'; stop(event); binding.deliveryId='d1';
+  for (const extra of [{type:'approval/asked'},{type:'approval/decided'},{type:'tool/call',data:{name:'group_message'}},
+    {type:'tool/result'},end,answer('缺货应退款'),answer('我不能以其他成员的身份发言。'),answer('拒绝'),answer('不能'),answer('Stop'),answer('请确认'),
+    answer('[BLOCKED]'),{type:'user/message',data:{source:{kind:'user'}}}]) {
+    events.push(extra as SessionEvent); stop(event); events.pop();
+  }
+  expect(sent).toHaveLength(0);
+  stop(event); stop(event);
+  expect(sent).toHaveLength(1);
+  const message=sent[0];
+  if (message?.source.kind!=='dsh-bot-speech-reminder') throw new Error('Missing speech reminder');
+  expect(isSpeechReminder(binding,structuredClone(message))).toBe(true);
+  expect(isSpeechReminder({...binding},message)).toBe(false);
+  expect(isSpeechReminder(binding,{...message,content:[]})).toBe(false);
+  expect(isSpeechReminder(binding,{...message,source:{...message.source,deliveryId:'other'}})).toBe(false);
+  binding.structuredReview={...stage};
+  expect(isSpeechReminder(binding,message)).toBe(false);
+});
+
+it.each(['dispatch','review'] as const)('only nudges a narrated explicit dispatch before any tool, once and on its exact live delivery (%s)',kind=>{
+  const {events,binding}=retestAttempt();
+  delete binding.suite;
+  delete binding.verifyDevelopment;
+  binding.coordination='dispatch';
+  const members=new Map([['m2','developer'],['m3','tester']]);
+  if (kind==='review') binding.structuredReview={chinese:true,instructions:'select',action:{kind:'start',members}};
+  else binding.recipientAliases=members;
+  const answer=(text:string)=>({type:'assistant/message',data:{message:{content:[{type:'text',text}]}}}) as unknown as SessionEvent;
+  events.splice(-1,1,answer(kind==='review'?'收到。现在启动红蓝评审，由蓝方先说明收益，随后红方用案例检验风险。':'已收到计算任务，现分派如下。'));
+  const sent:UserMessage[]=[];
+  type Stop=(event:{agent:Agent;turn:number;signal:AbortSignal})=>void;
+  let stop!:Stop;
+  const agent={ctx:{on(topic:string,fn:Stop){expect(topic).toBe('agent/turn-stopping');stop=fn;}},
+    session:{snapshotEvents:()=>events},steer:(m:UserMessage)=>sent.push(m)} as unknown as Agent;
+  let live=false;
+  registerDispatchReminder(agent,binding,()=>live);
+  const event={agent,turn:2,signal:new AbortController().signal};
+  stop(event);
+  live=true;
+  stop({...event,signal:AbortSignal.abort()});
+  stop({...event,turn:1});
+  binding.coordination='review'; stop(event); binding.coordination='dispatch';
+  binding.resumeAllowed=true; stop(event); delete binding.resumeAllowed;
+  binding.planRejected=true; stop(event); delete binding.planRejected;
+  binding.deliveryId='other'; stop(event); binding.deliveryId='d1';
+  for (const extra of [{type:'approval/asked'},{type:'approval/decided'},{type:'tool/call',data:{name:'group_message'}},
+    {type:'tool/result'},end,answer('已完成'),answer('请确认再分派'),answer('Do not delegate'),answer('等待审批后分派'),
+    answer('[BLOCKED] cannot assign'),{type:'user/message',data:{source:{kind:'user'}}}]) {
+    events.push(extra as SessionEvent); stop(event); events.pop();
+  }
+  expect(sent).toHaveLength(0);
+  stop(event); stop(event);
+  expect(sent).toHaveLength(1);
+  const message=sent[0];
+  if (message?.source.kind!=='dsh-bot-dispatch-reminder') throw new Error('Missing dispatch reminder');
+  expect(JSON.stringify(message.content)).toContain(kind==='review'?'blue':'action=send');
+  if (kind==='review') expect(JSON.stringify(message.content)).not.toContain('action=send');
+  expect(isDispatchReminder(binding,structuredClone(message))).toBe(true);
+  if (kind==='review') {
+    const previous = binding.structuredReview;
+    if (!previous) throw new Error('Missing review');
+    binding.structuredReview={...previous};
+    expect(isDispatchReminder(binding,message)).toBe(false);
+    binding.structuredReview=previous;
+  } else {
+    binding.recipientAliases=new Map(members);
+    expect(isDispatchReminder(binding,message)).toBe(false);
+    binding.recipientAliases=members;
+  }
+  expect(isDispatchReminder({...binding},message)).toBe(false);
+  expect(isDispatchReminder(binding,{...message,content:[]})).toBe(false);
+  expect(isDispatchReminder(binding,{...message,source:{...message.source,deliveryId:'another'}})).toBe(false);
+});
+
+it('never retries a real call, explicit blocker, approval, changed input or pending follow-up',()=>{
+  const {events,binding}=retestAttempt();
+  const {call,result}=shellEvents();
+  for (const extra of [call(suite.command),result(specPass),end,{type:'approval/asked'},{type:'approval/decided'},
+    {type:'tool/call',data:{name:'bash'}},{type:'user/message',data:{source:{kind:'user'}}},
+    {type:'assistant/message',data:{message:{content:[{type:'text',text:'[BLOCKED] no access'}]}}}]) {
+    expect(missingSuiteCall([...events,extra as SessionEvent],2,binding)).toBe(false);
+  }
+  for (const extra of [{resumeAllowed:true},{suite:{...suite,finished:true}},{rootId:'other'},
+    {approvedInputs:[{id:'current',digest:'wrong'}]},{followupInputs:new Map([['rpc',{digest:'input'}]])}])
+    expect(missingSuiteCall(events,2,{...binding,...extra})).toBe(false);
+});
+
+it('quotes only matching user examples and keeps invisible characters legible during repair',()=>{
+  const value = '\u00a0A\u00a0';
+  const question = "产品要求：'\\u00a0A\\u00a0' → '\\u00a0A\\u00a0'。";
+  const inputs = '["\\u00a0A\\u00a0"]';
+  const report = `[FAIL] node --test entry.test.cjs 7/8\n\x60${inputs}\x60`;
+  const proof = {inputsDigest:digest(inputs),expectedDigest:digest([value])};
+  expect(repairExamples(question,report,proof)).toBe('[{"input":"\\u00a0A\\u00a0","expected":"\\u00a0A\\u00a0"}]');
+  expect(repairExamples('unknown',report,proof)).toBeUndefined();
+  expect(repairExamples(question,report,{...proof,inputsDigest:'stale'})).toBeUndefined();
+  expect(repairExamples(question,report,{...proof,expectedDigest:digest(['A'])})).toBeUndefined();
+});
+
+it('requires a separate native run after rejecting an accidentally quoted current workdir',()=>{
+  const {call,result} = shellEvents();
+  const args = {command:suite.command,workdir:JSON.stringify(suite.cwd)};
+  const denial = suiteDirectoryDenial(suite,args);
+  if (!denial) throw new Error('Missing directory error');
+  for (const override of [{command:'other'},{workdir:'"/other"'},{workdir:suite.cwd},{sandbox_permissions:'extra'},
+    {workdir:'"../workspace"'},{run_in_background:true}])
+    expect(suiteDirectoryDenial(suite,{...args,...override})).toBeUndefined();
+  const rejected = call(args.command,'quoted','bash',args.workdir);
+  const invoke = {type:'tool/call',data:{name:'bash',callId:'quoted',arguments:JSON.stringify(args)}} as unknown as SessionEvent;
+  const failed = {type:'tool/result',data:{error:denial.info,message:{toolCallId:'quoted',isError:true,
+    content:[{type:'text',text:`Error: ${denial.reason}`}]}}} as unknown as SessionEvent;
+  const read = (...items:SessionEvent[])=>verificationEvidence([input,rejected,...items,end],'current',suite);
+  const run = [call(suite.command),result(specPass)];
+  expect(read(invoke,failed)).toBeUndefined();
+  expect(read(invoke,failed,...run)?.verdict).toBe('pass');
+  expect(read(failed,...run)).toBeUndefined();
+  expect(read(invoke,result('access denied','quoted',true),...run)).toBeUndefined();
+  expect(read(invoke,failed,call(suite.command,'run','bash','/elsewhere'),result(specPass))).toBeUndefined();
 });

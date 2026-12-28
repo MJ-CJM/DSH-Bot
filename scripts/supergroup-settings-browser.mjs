@@ -49,7 +49,7 @@ try {
   host = await start(false);
   const fixture = await read('browser-fixture'), initialCalls = (await read('calls')).length;
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-  const executablePath = (await readdir(cache)).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
+  const executablePath = process.env.DSH_BOT_CHROMIUM ?? (await readdir(cache)).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
     .flatMap(name => ['arm64', 'x64'].map(arch => resolve(cache, name, `chrome-headless-shell-mac-${arch}`, 'chrome-headless-shell'))).find(existsSync);
   assert.ok(executablePath, 'No cached Chromium; no install attempted');
   const previousTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
@@ -81,9 +81,7 @@ try {
   check('click disables and confirms saved false');
   check('disable starts zero model requests', (await read('calls')).length === 0);
   await shot(second.page, 'en-disabled-native-details');
-  const closedBots = second.page.locator('[data-row-key^="workspace:"][aria-expanded="false"]').filter({ hasText: 'Bots' });
-  if (await closedBots.count()) await closedBots.first().click();
-  await openSidebarSession(second.page, fixture.sessions['en-light-1360']);
+  await openSidebarSession(second.page, fixture.sessions['en-light-1360'], 'sgui-en-light-1360');
   await second.page.locator(`[data-conversation-content][data-conversation-session="${fixture.sessions['en-light-1360']}"]:visible`).waitFor();
   check('user returns to exact retained Bot main conversation');
   await second.context.close();

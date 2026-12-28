@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
-import { openBotsPanel, selectBotDirectoryAction } from '../deepening/sidebar-session.mjs';
+import { openBotsPanel, openBotWork, openAdvancedWork, selectBotDirectoryAction } from '../deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../../packages/dsh-bot/scripts/screenshot-support.ts';
 const require=createRequire(resolve('packages/dsh-bot/package.json'));
 const {chromium}=require('playwright-core');
@@ -26,7 +26,7 @@ export async function checkCdUI(host, dir) {
         const bots=page.locator('[data-bots-page]:visible');
         await selectBotDirectoryAction(bots, 'cd-bot', t['chat.profile']);
         const detail=page.locator('[data-bot-detail="cd-bot"]');
-        await detail.getByRole('tab',{name:t['detail.work'],exact:true}).click();
+        await openBotWork(detail, t);
         const panel=detail.locator('[data-proactive-suggestions]');
         await panel.locator('[data-document-task]').waitFor();
         assert.equal(await panel.locator('[data-document-task]').getAttribute('open'),null);
@@ -42,7 +42,7 @@ export async function checkCdUI(host, dir) {
         assert.equal(await panel.getByLabel(t['proactive.documentName'],{exact:true}).isVisible(),true);
         assert.equal(await panel.getByRole('button',{name:t['proactive.documentSubmit'],exact:true}).isEnabled(),false);
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
-        await detail.locator('[data-proactive-advanced]').evaluateAll(nodes=>nodes.forEach(node=>{node.open=true;}));
+        await openAdvancedWork(detail);
         const feedback=detail.locator('[data-feedback-workflow]');
         const candidate=feedback.locator('[data-feedback-candidate]').first();
         await candidate.getByText(t['proactive.methodEvaluation'],{exact:true}).click();

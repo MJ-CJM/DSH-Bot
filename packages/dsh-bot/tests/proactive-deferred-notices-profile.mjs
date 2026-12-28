@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { receipt as nativeReceipt } from './fixtures/proactive-receipt.mjs';
 import { randomUUID } from 'node:crypto';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -63,7 +64,7 @@ export async function runDeferredNoticesFixture(ctx, service, bot, adapter, conf
   assert.equal(adapter.count,3);
   const sessionProof=[];
   for(const work of [first,second,third]){
-    const session=await ctx.sessionController.inspect(work.sessionId);
+    const session=await nativeReceipt(ctx, work.sessionId);
     const input=session.events.find(event=>event.type==='user/message'&&event.data.id===work.evidence.inputId);
     assert.equal(input?.data.source.kind,'dsh-bot-proactive-ci');sessionProof.push({assignmentId:work.assignmentId,sessionId:work.sessionId,source:input.data.source.kind});
   }

@@ -70,3 +70,8 @@ export const supergroupSendGroupInputSchema = z.strictObject({
 export const supergroupSendGroupResultSchema = z.strictObject({ view: supergroupViewSchema, receipt: supergroupGroupInputReceiptSchema });
 export type SupergroupGroupInputReceipt = z.output<typeof supergroupGroupInputReceiptSchema>;
 export type SupergroupSendGroupInput = z.output<typeof supergroupSendGroupInputSchema>;
+
+/** A scoped Bot exchange has receipts in Messages, not a user-managed task. */
+export function isDirectPeerWork(work: Pick<SupergroupWork, 'id' | 'group'>) {
+  return !work.group && work.id.startsWith('peer:');
+}

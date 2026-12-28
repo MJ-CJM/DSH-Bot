@@ -5,6 +5,12 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import { engineName } from '../shared/external-dispatch.js';
 import type { GroupDelivery, GroupTurn, GroupView } from '../shared/groups.js';
 
+// On 0.4, keeping the connection alone does not assemble chat nodes.
+// Inline execution shares the statistics reference to the same child.
+export function memberConversation(source: 'dshBotGroupExecution' | 'dshBotGroupStatistics') {
+  return { source, facets: { conversation: true } } as const;
+}
+
 const count = z.number().finite().nonnegative();
 const activitySchema = z.object({ turns: count, steps: count, decodeTokens: count, decodeMs: count });
 const usageSchema = z.object({ uncachedInputTokens: count, cacheReadTokens: count, cacheWriteTokens: count, outputTokens: count });
@@ -171,7 +177,7 @@ export class GroupStatsSource {
       this.entries.set(key, source);
       const ticket = ++generation;
       try {
-        const ref = this.sessions().retain({ parentSessionId: parentId as SessionId, childSessionId: childId as SessionId, mode: 'unknown' }, { source: 'dshBotGroupStatistics' });
+        const ref = this.sessions().retain({ parentSessionId: parentId as SessionId, childSessionId: childId as SessionId, mode: 'unknown' }, memberConversation('dshBotGroupStatistics'));
         reference = ref;
         void ref.ready.then(() => {
           if (ticket !== generation || this.disposed) return;

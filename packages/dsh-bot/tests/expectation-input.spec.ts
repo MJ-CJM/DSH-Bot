@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { ambiguousEscapes, assertionInputs, exampleVerdict, requiredCases, reviewExamples } from '../src/host/groups/expectation-input.js';
+import { ambiguousEscapes, assertionInputs, exampleVerdict, preservedWhitespace, requiredCases, reviewExamples } from '../src/host/groups/expectation-input.js';
+
+it('keeps all explicitly preserved spaces in the implementation contract, without inferring them from prose', () => {
+  const request = "产品要求：'\\u2003A\\u2003' → '\\u2003A\\u2003'，' a ' → 'a'，'\\t' → '\\t'。";
+  expect(preservedWhitespace(request)).toEqual(['U+2003','U+0009']);
+  expect(preservedWhitespace(request.replace('产品要求','提示'))).toEqual([]);
+  expect(preservedWhitespace("产品要求：' x ' → ' x '，' x ' → 'x'。")).toEqual([]);
+  expect(preservedWhitespace("Required examples: 0 -> 0, ' a ' -> 'a', [' x '] -> [' x '].")).toEqual([]);
+});
 
 const declarations = [
   "const test = require('node:test');",

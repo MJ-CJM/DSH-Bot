@@ -95,10 +95,10 @@ export class ToolReplay {
       Object.freeze(messages);
       // Timeline identifies the original loop call by signal identity. Forward
       // cancellation without replacing that snapshot with a reordered prefix.
-      // Clear historical declarations only on an approved first-question
-      // projection. Native tool authorization and session history stay intact.
+      // A supplemental reminder leaves the original catalog in place. Clear
+      // historical declarations only when replacing that catalog.
       const request = Object.freeze({ ...options, messages,
-        ...(projection && { tools: projection.tools, toolHistory: undefined }),
+        ...(projection && projection.tools !== options.tools && { tools: projection.tools, toolHistory: undefined }),
         ...(options.signal ? { signal: AbortSignal.any([options.signal]) } : {}) });
       replay.copies.set(request, !projection ? admission.recheck : () => {
         if (changed) throw new Error('Model adapter changed during group dispatch');

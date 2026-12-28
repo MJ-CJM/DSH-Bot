@@ -43,6 +43,11 @@ function pendingFor(actions: ResponsibilityActions) {
 	return pending;
 }
 
+// A native CI request includes the host instructions and output reservation.
+// Suggest this budget only in the editable, initially disabled creation form.
+// Keep the schema fallback unchanged for stored rules and existing grants.
+const newCiInspectionLimits = { taskTokens: 12_288 } satisfies Partial<ResponsibilityLimits>;
+
 const limitNames = [
 	"dailyRequests",
 	"dailyTokens",
@@ -217,7 +222,7 @@ export function ResponsibilityPanel({
 				action,
 				actionScopeDigest,
 				conditions: {},
-				limits: {},
+				limits: action === "inspect-ci-result" ? newCiInspectionLimits : {},
 				expiresAt: new Date(Date.now() + 86400000).toISOString(),
 				acceptance: {
 					goal: t("responsibility.defaultGoal"),

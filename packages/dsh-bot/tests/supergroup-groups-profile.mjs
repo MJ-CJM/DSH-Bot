@@ -71,6 +71,10 @@ export function apply(ctx, config) {
       // This probe owns the Groups backend handler. The separate full runtime
       // exercises the real coordinator; no guard or source policy is removed.
       await (await wait(() => ctx.dshBots.supergroup)).close();
+      // Mirror Host disposal. Leaving a closed coordinator in the registry
+      // makes the next ordinary main turn consult an already closed domain.
+      ctx.dshBots.supergroup = undefined;
+      ctx.emit('dsh-bot/supergroup-changed');
       const flow = ctx.dshBots.memoryOutlets; assert.ok(flow);
       const pool = [];
       for (const id of ['alpha', 'beta', 'gamma']) {
@@ -87,10 +91,12 @@ export function apply(ctx, config) {
       mark('current-chat-export');
       const main = await ctx.dshBots.openConversation('alpha');
       const agent = (await ctx.sessionController.resolveAgent(main.sessionId)).agent;
-      await ctx.sessionController.prompt({ sessionId: agent.id, requestId: 'sg-human-request', mode: 'queue', content: [{ type: 'text', text: 'SG_EXACT_HUMAN_TASK: analyze this synthetic report with alpha, beta, gamma.' }] }, controller.signal);
+      const accepted = await ctx.sessionController.prompt({ sessionId: agent.id, requestId: 'sg-human-request', mode: 'queue', content: [{ type: 'text', text: 'SG_EXACT_HUMAN_TASK: analyze this synthetic report with alpha, beta, gamma.' }] }, controller.signal);
       await agent.whenIdle(); assert.equal(await ctx.sessions.flush(agent.session), true);
       const human = agent.session.snapshotEvents().find(event => event.type === 'user/message' && event.data.source.kind === 'user' && event.data.content.some(block => block.type === 'text' && block.text.startsWith('SG_EXACT_HUMAN_TASK')));
-      assert.ok(human); assert.deepEqual(flow.label(agent.id).readers, [pool[0]]);
+      assert.equal(accepted.accepted, true);
+      assert.ok(human, 'the main session must persist the exact original human request');
+      assert.deepEqual(flow.label(agent.id).readers, [pool[0]]);
       const group = await create('sg-running-membership'), key = keyOf(group);
       const target = { kind: 'group', ...key, members: pool.slice(0, 2) };
       const content = 'SG_EXACT_SHARED_PAYLOAD';
@@ -126,16 +132,28 @@ export function apply(ctx, config) {
       assert.notEqual(after.turns.find(row => row.id === held.id).state, 'completed');
       assert.ok(!after.messages.some(row => row.turnId === held.id && row.authorKind === 'bot'));
       const calls = adapter.calls.length;
-      await denied('new-round-cannot-widen-old-root', () => groups.send(key, { operationId: 'sg-new-revision', text: 'SG_NEW_ROUND', round: true, expectedMembershipRevision: 2 }));
-      assert.equal(adapter.calls.length, calls);
-      await save('membership', { group: edited, baseline: before, after, rootLabel: flow.label(group.rootSessionId), zeroNewRequestsAfterRefusal: true });
-      mark('initial-pool-is-narrowed-by-existing-helper');
+      // Ordinary groups use a new projection per membership revision. A new
+      // member may answer a new question, never receive the earlier audience's copy.
+      const added = after.members.find(member => member.bot.botId === 'gamma');
+      const fresh = await groups.send(key, { operationId: 'sg-new-revision', text: 'SG_NEW_ROUND', memberIds: [added.id], expectedMembershipRevision: 2 });
+      const freshView = await done(key, fresh);
+      const worker = freshView.deliveries.find(row => row.turnId === fresh.id && row.memberId === added.id);
+      assert.equal(worker.state, 'completed');
+      const input = adapter.calls.slice(calls).filter(row => row.sessionId === worker.childSessionId);
+      assert.ok(input.some(row => row.input.includes('SG_NEW_ROUND')));
+      assert.ok(input.every(row => !/SG_BASELINE|SG_HELD|SG_OLD_REVISION|SG_OLD_TURN/.test(row.input)));
+      receipts.push({ name: 'new-revision-excludes-former-audience', status: 'PASS' });
+      await save('membership', { group: edited, baseline: before, after, noPreviousAudienceInput: true });
+      mark('initial-pool-is-independent-of-active-roster');
       const seeded = await create('sg-initial-pool'), seededKey = keyOf(seeded);
       await flow.inherit(seeded.rootSessionId, label(pool));
       const seededTurn = await groups.send(seededKey, { operationId: 'sg-pool-turn', text: 'SG_INITIAL_POOL', round: true, expectedMembershipRevision: 1 });
-      await done(seededKey, seededTurn);
-      assert.deepEqual(flow.label(seeded.rootSessionId).readers, pool.slice(0, 2));
-      receipts.push({ name: 'current-helper-intersects-pool-to-active-roster', status: 'PASS', initialReaders: pool, actualReaders: flow.label(seeded.rootSessionId).readers });
+      const seededView = await done(seededKey, seededTurn);
+      assert.deepEqual(flow.label(seeded.rootSessionId).readers, pool);
+      const active = seededView.deliveries.filter(row => row.turnId === seededTurn.id && row.state === 'completed');
+      assert.equal(active.length, 2);
+      for (const row of active) assert.deepEqual(flow.label(row.childSessionId).readers, pool.slice(0, 2));
+      receipts.push({ name: 'projection-limits-readers-to-active-roster', status: 'PASS', initialReaders: pool, actualReaders: pool.slice(0, 2) });
       mark('proposed-admission-contract-only');
       // A contract experiment using existing data-flow primitives. This is NOT a
       // Groups implementation: current groupInput has no authorized-pool argument.
@@ -211,7 +229,7 @@ export function apply(ctx, config) {
       const continued = await groups.sendSupergroup(checkedKey, { operationId: 'sg-checked-continuation', text: 'SG_CONTINUE_SAME_WORK', memberIds: [gamma.id], expectedMembershipRevision: joined.membershipRevision }, refreshed);
       await groups.waitForTurn(continued.id);
       await flow.inherit(checkedGroup.rootSessionId, label([pool[0]]));
-      await denied('checked-adapter-does-not-reset-private-taint', () => groups.sendSupergroup(checkedKey, { operationId: 'sg-private-taint', text: 'SG_CONTINUE_SAME_WORK', memberIds: [gamma.id], expectedMembershipRevision: joined.membershipRevision }, refreshed));
+      await denied('checked-adapter-does-not-reset-private-taint', () => groups.sendSupergroup(checkedKey, { operationId: 'sg-private-taint', text: 'SG_CONTINUE_SAME_WORK', memberIds: [gamma.id], expectedMembershipRevision: joined.membershipRevision }, refreshed), /group-data-blocked/);
       assert.deepEqual(flow.label(checkedGroup.rootSessionId).readers, [pool[0]]);
       enabled = false;
       const beforeRevoke = adapter.calls.length;
@@ -239,7 +257,7 @@ export function apply(ctx, config) {
       assert.ok(adapter.calls.every(call => !rootIds.includes(call.sessionId)));
       assert.ok(adapter.calls.every(call => !call.input.includes('SG_SUMMARY_OF_PRIVATE_MATERIAL')));
       await save('receipts', receipts);
-      await save('result', { status: 'PASS', capability: 'CHECKED_GROUPS_DYNAMIC_AUDIENCE_PASS', legacyWideningDenied: true, proposedContract: 'PASS', productionBridge: 'CHECKED_ADAPTER_PASS', checks: receipts.length, syntheticModelRequests: adapter.calls.length, realModelRequests: 0, groupRootModelRequests: 0 });
+      await save('result', { status: 'PASS', capability: 'CHECKED_GROUPS_DYNAMIC_AUDIENCE_PASS', formerAudienceExcluded: true, proposedContract: 'PASS', productionBridge: 'CHECKED_ADAPTER_PASS', checks: receipts.length, syntheticModelRequests: adapter.calls.length, realModelRequests: 0, groupRootModelRequests: 0 });
       console.log('SG_GROUPS_DONE');
     })().catch(async error => {
       await save('receipts', receipts);

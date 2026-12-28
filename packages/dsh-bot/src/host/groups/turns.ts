@@ -1,7 +1,7 @@
 import { planSend, recheckSendPreview, sendPreview } from './send-plan.js';
 import { sendDigest } from './operation-receipt.js';
 import { promptGroupFollowup } from './worker-tool.js';
-import { discussionInstructions } from './discussion.js';
+import { discussionInstructions, discussionSpeakers } from './discussion.js';
 import { refreshPlan } from './task-plan.js';
 import { captureTask } from './task-records.js';
 import { relayPreference } from './relay-approval.js';
@@ -16,6 +16,7 @@ import { memoryOnlyIntent } from '../../shared/group-memory-intent.js';
 import { sameBot } from '../../shared/identity.js';
 import { guestPrompt } from './guest-question.js';
 import { developmentTeam } from './development.js';
+import { reviewTeam, startReview } from './open-review.js';
 import { supervised } from './supervision.js';
 import { groupContext, groupParticipantLabel, memberPhase } from './routing.js';
 
@@ -288,11 +289,14 @@ export class GroupTurns {
           const bot = await this.state.bot(m.bot);
           const team = m.id === leaderMemberId && !codex.has(m.id)
             ? developmentTeam(this.state,g,turn,preflightQuestion,roster,names) : undefined;
+          const debate = !team && m.id === leaderMemberId && !codex.has(m.id)
+            ? reviewTeam(this.state,g,turn,preflightQuestion,roster,names) : undefined;
           const targetRole = g.memberRoles?.find(row => sameBot(row.bot, m.bot))?.role;
+          const speakers = discussion && discussionSpeakers(discussion,roster,names);
           groupContext(
             g.name,
             bot.name,
-            team?.labels ?? participantNames,
+            speakers ?? debate?.labels ?? team?.labels ?? participantNames,
             preflightQuestion,
             [],
             replied ? [replied] : [],
@@ -303,7 +307,8 @@ export class GroupTurns {
             g.playbook,
             partner ? (m.id === partner.member.id ? 'joint' : { joint: true, reports: [] }) :
               memberPhase(this.state, turn, g, m.bot, codex.has(m.id), bot.tools.deny) ?? (team ? 'development' : supervised(this.state,turn) ? 'coordinate' : leaderMemberId ? 'lead' : undefined),
-            discussion && discussionInstructions(discussion, 0, false),
+            debate ? startReview(debate,/\p{Script=Han}/u.test(preflightQuestion.text)).instructions :
+              discussion && speakers ? discussionInstructions(discussion, 0, false, preflightQuestion.text, speakers) : undefined,
             undefined, false, review,
           );
         }

@@ -57,7 +57,7 @@ try {
   check('cold restart dispatches zero mock calls', (await read('calls')).length === 0 && host.requests() === 0);
   const { chromium } = createRequire(resolve('packages/dsh-bot/package.json'))('playwright-core');
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-  const executablePath = (await readdir(cache)).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
+  const executablePath = process.env.DSH_BOT_CHROMIUM ?? (await readdir(cache)).filter(name => /^chromium_headless_shell-\d+$/.test(name)).sort().reverse()
     .flatMap(name => ['arm64', 'x64'].map(arch => resolve(cache, name, `chrome-headless-shell-mac-${arch}`, 'chrome-headless-shell'))).find(existsSync);
   assert.ok(executablePath, 'No cached Chromium');
   browser = await chromium.launch({ executablePath, env: host.env, chromiumSandbox: true, headless: true });
@@ -73,7 +73,7 @@ try {
   await openBotsPanel(page, t['bots.title']);
   const panel = page.locator('[data-bots-page]:visible');
   const sections = panel.getByRole('navigation', { name: t['navigation.sections'] });
-  for (const [mode, title] of [['bots', t['navigation.myBots']], ['recent', t['chat.recent']]]) {
+  const checkDirectoryRow = async (mode, title) => {
     await sections.getByRole('button', { name: title, exact: true }).click();
     const row = panel.locator(`[data-bots-list="${mode}"] [data-directory-kind="bot"][data-directory-id="${botId}"]`);
     await row.waitFor();
@@ -105,7 +105,8 @@ try {
     await confirmation.getByRole('button', { name: t['actions.cancel'], exact: true }).click();
     await confirmation.waitFor({ state: 'hidden' });
     check(`${mode}: unpin and cancel deletion preserve the same Bot`, await row.isVisible());
-  }
+  };
+  await checkDirectoryRow('bots', t['navigation.myBots']);
   await sections.getByRole('button', { name: t['navigation.myBots'], exact: true }).click();
   await page.locator(`[data-directory-id="${botId}"][data-directory-kind="bot"] [data-directory-open]`).click();
   const main = page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]:visible`);
@@ -125,6 +126,8 @@ try {
   await editor.waitFor();
   await main.getByText('【本地演示】原生审批已结束：rejected。', { exact: false }).waitFor();
   await openBotsPanel(page, t['bots.title']);
+  // An untouched main session enters Recent only after actual activity.
+  await checkDirectoryRow('recent', t['chat.recent']);
   await openSidebarSession(page, sessionId);
   await main.getByText('【本地演示】原生审批已结束：rejected。', { exact: false }).waitFor();
   check('native history reopens the same main and prior response', await main.isVisible());
@@ -169,11 +172,16 @@ try {
     await botsPanel.getByRole('button', { name: t['groups.create'], exact: true }).click();
     const create = botsPanel.getByRole('form', { name: t['groups.create'], exact: true });
     await create.getByRole('textbox', { name: t['groups.name'], exact: true }).fill(name);
-    for (const member of members) await create.getByRole('checkbox', { name: new RegExp(`\\(${member}\\)$`) }).check();
-    await create.getByRole('checkbox', { name: t['groups.historyConsent'], exact: true }).check();
+    for (const member of members) {
+      const bot = fixture.createdBots.find(row => row.id === member);
+      assert.ok(bot?.name);
+      await create.locator('[data-group-member-options]').getByRole('checkbox', { name: bot.name, exact: true }).check();
+      await create.locator(`[data-editor-member="${member}"]`).waitFor({ state:'attached' });
+    }
+    assert.equal(await create.locator('[data-group-history-consent]').count(), 0);
     const [response] = await Promise.all([
       page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/dshBot.groups/create')),
-      create.getByRole('button', { name: t['integrations.save'], exact: true }).click(),
+      create.getByRole('button', { name: t['groups.createSubmit'], exact: true }).click(),
     ]);
     const result = (await response.json()).result;
     assert.ok(result?.ok, JSON.stringify(result));
@@ -227,15 +235,19 @@ try {
   await groupConversation.locator('[data-statistics-status="idle"], [data-statistics-status="completed"]').waitFor();
   await page.getByRole('tab', { name: t['groups.manage'], exact: true }).click();
   const management = page.locator('[data-group-view="dsh-bot-group-management"]:visible');
-  await management.getByRole('tab', { name: t['groups.view.settings'], exact: true }).click();
-  await management.getByRole('button', { name: t['groups.edit'], exact: true }).click();
-  const edit = management.getByRole('form', { name: t['groups.edit'], exact: true });
+  await management.getByRole('tab', { name: t['groups.view.members'], exact: true }).click();
+  await management.locator('[data-group-edit-members]').click();
+  const edit = management.locator('[data-roster-management]:visible');
   const requestsBeforeEdit = (await read('calls')).length;
-  await edit.getByRole('checkbox', { name: new RegExp(`\\(${members[0]}\\)$`) }).uncheck();
-  await edit.getByRole('checkbox', { name: t['groups.historyConsent'], exact: true }).check();
+  const removed = fixture.createdBots.find(row => row.id === members[0]);
+  assert.ok(removed?.name);
+  await edit.locator(`[data-roster-member="${members[0]}"]`).getByRole('button', {
+    name: `${t['groups.roster.remove']} ${removed.name}`, exact: true,
+  }).click();
+  assert.equal(await edit.locator('[data-group-history-consent]').count(),0);
   const [editResponse] = await Promise.all([
-    page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/dshBot.groups/edit')),
-    edit.getByRole('button', { name: t['integrations.save'], exact: true }).click(),
+    page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/dshBot.groups/editMembers')),
+    edit.locator('[data-roster-save]').click(),
   ]);
   const savedEdit = await editResponse.json();
   assert.equal(savedEdit.result?.ok, true, JSON.stringify(savedEdit));
@@ -265,6 +277,7 @@ try {
     assert.ok(result?.ok, JSON.stringify(result));
     await dialog.waitFor({ state: 'hidden' });
   };
+  await management.getByRole('tab', { name: t['groups.view.settings'], exact: true }).click();
   await management.getByRole('button', { name: deleteLabel, exact: true }).click();
   await dialog.getByRole('button', { name: t['actions.cancel'], exact: true }).click();
   await dialog.waitFor({ state: 'hidden' });
@@ -274,6 +287,12 @@ try {
   const duplicate = await createFixtureGroup(original.name);
   assert.equal(duplicate.name, original.name);
   assert.notEqual(duplicate.rootSessionId, original.rootSessionId);
+  // A conversation appears in Recent only after its first message.
+  await ordinaryComposer.locator('textarea').fill('Second same-name group conversation');
+  await ordinaryComposer.getByRole('button', { name: t['groups.send'], exact: true }).click();
+  const duplicateChat = page.locator(`[data-conversation-content][data-conversation-session="${duplicate.rootSessionId}"]:visible`);
+  await duplicateChat.getByText('Second same-name group conversation', { exact: true }).first().waitFor();
+  await duplicateChat.locator('[data-statistics-status="idle"], [data-statistics-status="completed"]').waitFor();
   const duplicateSidebar = page.locator(`[data-row-key="session:${duplicate.rootSessionId}"]`);
   await openSidebarSession(page, duplicate.rootSessionId);
   await duplicateSidebar.waitFor();

@@ -10,6 +10,17 @@ import { requestedReplyFormat, replyMismatch } from '../../src/shared/group-repl
 it.each(['翻译“只回复四个汉字”。', '只回答四个汉字以内。', '请检查以下例子\n> 只回答数字。', '只输出数字或名称。', '请总结。'])(
   'does not impose a constraint for %s', text => expect(requestedReplyFormat(text)).toBeUndefined());
 
+it('accepts a trailing only on a numeric directive without lifting examples or alternatives', () => {
+  for (const text of ['Reply with the number only.', 'Return digits only!', 'Answer with a number only.']) {
+    expect(requestedReplyFormat(text)).toEqual({ kind: 'number' });
+    expect(replyMismatch(text, '182')).toBeUndefined();
+    expect(replyMismatch(text, '182 pencils')).toEqual({ kind: 'number' });
+  }
+  for (const text of ['Translate "Reply with the number only."', 'Reply with the number only if known.',
+    'Answer with a number or a date.', 'Return only the number and explain.'])
+    expect(requestedReplyFormat(text)).toBeUndefined();
+});
+
 it('checks explicit names, counts and numbers without extracting or rewriting an answer', () => {
   expect(replyMismatch('只回答缺少的字段名。', '缺少的字段名：状态')).toEqual({ kind: 'name' });
   expect(replyMismatch('只回答缺少的字段名。', '缺：库存')).toEqual({ kind: 'name' });

@@ -1,18 +1,17 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { proactiveRuntime } from './deepening/desktop-runtime.mjs';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { mkdir, mkdtemp, readFile, rename, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { webHost } from './deepening/b4-web-host.mjs';
-import { openBotsPanel, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
+import { openBotsPanel, openBotWork, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 
 const root = process.cwd();
 assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
-const hostVersion = execFileSync(resolve(root, 'scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
-assert.equal(hostVersion, '0.2.1-rc.2', 'Select the isolated rc.2 CLI with DSH_BOT_DSH_BIN');
+proactiveRuntime();
 assert.ok(process.argv[2], 'Pass the built tarball');
 const artifact = resolve(process.argv[2]);
 const crash = process.argv[3] === '--crash';
@@ -121,7 +120,7 @@ async function open(item) {
   const bots = page.locator('[data-bots-page]:visible');
   await selectBotDirectoryAction(bots, 'fixture-ci', t['chat.profile']);
   const detail = page.locator('[data-bot-detail="fixture-ci"]');
-  await detail.getByRole('tab', { name: t['detail.work'], exact: true }).click();
+  await openBotWork(detail, t);
   await page.setViewportSize({ width, height: 950 });
   const panel = detail.locator('[data-proactive-suggestions]');
   await panel.getByRole('button', { name: t['proactive.refresh'], exact: true }).waitFor();
@@ -164,7 +163,11 @@ try {
       if (await where.getAttribute('open') === null) await summary.click();
     }
     const details = where.getByRole('button', { name: t['proactive.openDetails'], exact: true });
-    if (key !== 'proactive.refresh' && key !== 'proactive.openDetails' && await details.count() === 1 && await details.isEnabled()) await details.click();
+    // A ticket already open during refresh temporarily shows a disabled
+    // opener. Check existence and availability together. Once loading
+    // completes, only the requested action is left in the detail view.
+    const opener = details.and(where.locator(':enabled'));
+    if (key !== 'proactive.refresh' && key !== 'proactive.openDetails' && await opener.count() === 1) await opener.click();
     await where.getByRole('button', { name: t[key], exact: true }).click();
   };
   const requestRework = async ticket => {
@@ -223,6 +226,13 @@ try {
     const repeat = await publishFacts('workflow-new-fact', 'workflow-after-follow-up', [ciFact(2, 'success'), ciFact(3, 'failure')]);
     assert.equal(repeat.calls, expectedCalls);
     evidence.groupFollowUp = { ...follow, fact, calls: repeat.calls };
+    // The artifact adapter never reports usage. MeteredReviewAdapter starts counting
+    // again after a restart, so a deferred follow-up is its first, unmetered call.
+    const measuredReviews = groupArtifact ? 0 : groupFollowUpCold ? 2 : 3;
+    const { taskCost } = await awaitEvidence(value => value.taskCost && value.groupFollowUpResult?.turn.state === 'completed');
+    assert.equal(taskCost.knownNativeTokens, measuredReviews * 60, 'Only measured reviews contribute known tokens');
+    assert.equal(taskCost.unknownMeasurements, 5 - measuredReviews, 'Preserve every unmetered attempt and review');
+    evidence.reviewCost = taskCost;
   };
   if (repair) {
     await publish({ complete: true, before: 'missing-page', after: 'skip', rows: [] });
@@ -594,6 +604,7 @@ try {
         assert.equal(groupCold.work[0].groupReview.followUp.state, 'linked');
         assert.equal(groupCold.groupFollowUpResult?.turn.id, evidence.groupFollowUp.turn.id);
         evidence.groupFollowUpCold = groupCold.groupFollowUpResult.turn.id;
+        assert.deepEqual(groupCold.taskCost, evidence.reviewCost, 'Cold review cost must use the same native evidence');
       }
       await click(review, 'proactive.groupOpen');
       await coldPage.page.locator('[data-group-author="proactive"]').getByText(evidence.groupFollowUp.fact.text, { exact: true }).waitFor();
@@ -605,6 +616,7 @@ try {
       host = await start();
       const finalCold = await awaitEvidence(value => value.groupFollowUpResult?.turn.id === evidence.groupFollowUp.turn.id && value.calls === 0);
       assert.equal(finalCold.work[0].groupReview.followUp.state, 'linked');
+      assert.deepEqual(finalCold.taskCost, evidence.reviewCost, 'Deferred review cost must survive the next restart');
       assert.equal(host.requests(), 0);
       evidence.groupFollowUpCold = finalCold.groupFollowUpResult.turn.id;
     }

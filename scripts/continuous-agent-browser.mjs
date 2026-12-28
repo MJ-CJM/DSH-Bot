@@ -9,7 +9,7 @@ import { openBotsPanel, selectBotDirectoryAction } from './deepening/sidebar-ses
 export async function verifyContinuousBrowser(host, dir) {
   const root = process.cwd(), require = createRequire(resolve(root, 'packages/dsh-bot/package.json'));
   const { chromium } = require('playwright-core'), cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-  const executablePath = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+  const executablePath = process.env.DSH_BOT_CHROMIUM ?? (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
     .flatMap(n => ['arm64', 'x64'].map(a => resolve(cache, n, `chrome-headless-shell-mac-${a}`, 'chrome-headless-shell'))).find(existsSync);
   assert.ok(executablePath); const oldTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
   let browser; try { browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true, env: host.env }); }
@@ -29,7 +29,8 @@ export async function verifyContinuousBrowser(host, dir) {
       await bots.getByLabel(t['navigation.searchBots'], { exact: true }).fill('Continuous fixture');
       await selectBotDirectoryAction(bots, 'continuous-fixture', t['chat.profile']);
       const detail = page.locator('[data-bot-detail="continuous-fixture"]:visible');
-      await detail.getByRole('tab', { name: t['detail.memory'], exact: true }).click();
+      await detail.getByRole('tab', { name: t['detail.resources'], exact: true }).click();
+      await detail.locator('[data-detail-section]').getByRole('button', { name: t['detail.memory'], exact: true }).click();
       const panel = detail.locator('[data-memory-consolidation]'); await panel.locator(':scope > summary').click();
       await panel.getByRole('button', { name: t['memory.consolidation.generate'], exact: true }).waitFor();
       if (theme === 'light') {

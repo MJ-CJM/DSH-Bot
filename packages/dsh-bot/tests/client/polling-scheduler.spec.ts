@@ -116,6 +116,29 @@ describe('one foreground polling scheduler per Client context', () => {
     await vi.advanceTimersByTimeAsync(1); expect(load).toHaveBeenCalledTimes(4);
   });
 
+  it('follows an occluded delivery until idle and recovers on a native click without focus', async () => {
+    const { ctx, page, load } = setup(false);
+    const read = vi.fn(async () => ({ running: true }));
+    const group = createPollingCatalog(ctx, { running: false }, read, {}, data => data.running);
+    group.subscribe(() => {});
+    await settle();
+    page.visibilityState = 'hidden';
+    page.dispatchEvent(new Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(1);
+    read.mockResolvedValue({ running: false });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(group.getSnapshot().running).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+    page.dispatchEvent(new Event('pointerdown'));
+    page.dispatchEvent(new Event('click'));
+    await settle();
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it('returns to 5 seconds on user interaction and refreshes explicit mutations immediately even in the background', async () => {
     const { page, view, load, catalog } = setup(); await settle();
     await vi.advanceTimersByTimeAsync(30_000);

@@ -2,9 +2,8 @@ import { companionFile } from './acceptance-suite.js';
 import { realpath, lstat } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { assertPath } from '../owned-skills/paths.js';
-import { sameBot } from '../../shared/identity.js';
 import type { GroupMember, GroupMessage, GroupRecord, GroupTurn } from '../../shared/groups.js';
-import { requestsDispatch } from './leader-dispatch.js';
+import { planMembers, requestsDispatch } from './leader-dispatch.js';
 import { artifactVersion } from './task-plan.js';
 import { digest, OperationError } from '../common/operations.js';
 import type { GroupState } from './state.js';
@@ -39,16 +38,8 @@ export function developmentTeam(state: GroupState, group: GroupRecord, turn: Gro
       !supervised(state,turn) || !recordsEnabled(state,group) || roster.length < 3 ||
       !developmentRequest(owner.text) || roster.some((_,i)=>!names[i]) ||
       requestsDispatch(owner.text,names.filter((_,i)=>roster[i]?.id !== turn.leaderMemberId))) return;
-  const members = new Map<string,string>();
-  const labels = roster.map((m,i)=>{
-    if (m.id === turn.leaderMemberId) return names[i] ?? '';
-    const address = `m${i+1}`;
-    members.set(address,m.id);
-    const role = group.memberRoles?.find(r=>sameBot(r.bot,m.bot))?.role;
-    return `${names[i]} (memberId=${address})${role ? ` · ${role}` : ''}`;
-  });
-  if (members.size < 2 || members.size !== roster.length - 1) return;
-  return { labels, plan:{ question:owner.text, members } };
+  const team = planMembers(group,turn,roster,names);
+  if (team) return { labels:team.labels, plan:{ question:owner.text, members:team.members } };
 }
 
 // Require both a literal output name and the user's matching local import.
@@ -71,6 +62,13 @@ export function developmentArtifact(question: string) {
   const instruction = prefix.slice(0,names[0].index);
   if (/(?:参考|读取|基于|依赖|使用已有|调用已有|不要修改|\b(?:using|from|based on|read|reference|dependency|import|without changing)\b)/iu.test(instruction)) return;
   return path;
+}
+
+// A require() alone does not distinguish a callable export from a
+// namespace. Only recognize an explicit, unique direct-function contract.
+export function directFunctionExport(request:string) {
+  if (request.match(/\bmodule\.exports\s*=/gu)?.length !== 1) return false;
+  return /(?:^|[，。；,:;：\n])\s*(?:直接导出函数|directly export (?:the )?function|export (?:the )?function directly)[\s:：\x60]*module\.exports\s*=\s*[a-zA-Z_$][\w$]*[\t \x60]*(?:$|[，。；,;\n]|\.(?=\s|$))/iu.test(request);
 }
 
 // Only retry a genuinely absent entry. Do not retry linked, inaccessible,

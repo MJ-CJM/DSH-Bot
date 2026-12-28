@@ -44,6 +44,21 @@ async function fixture() {
   } };
 }
 
+it('explains how to select a member when a restored execution tab has no target', async () => {
+  const f = await fixture();
+  const element = document.createElement('div');
+  const root = createRoot(element);
+  const Tab = f.core.entries('sidebar.right.pane.tab')[0]?.component as ComponentType<Record<string,unknown>>;
+  try {
+    for (const params of [undefined, {}, { childId: ' ' }]) {
+      await act(async () => root.render(<Tab useTabInfo={() => ({ tab: { navigation: { params } } })}
+        t={(key: keyof typeof en.ui) => en.ui[key]} />));
+      expect(element.textContent).toBe(en.ui['execution.chooseMember']);
+      expect(element.querySelector('[data-group-execution]')).toBeNull();
+    }
+  } finally { await act(async () => root.unmount()); await f.close(); }
+});
+
 it('lets a real pending native interaction win while keeping ordinary child input suppressed', async () => {
   const f = await fixture();
   const nativePending = { kind: 'approval', key: 'approval-exact' };

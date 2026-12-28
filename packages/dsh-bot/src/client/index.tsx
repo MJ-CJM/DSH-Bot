@@ -76,6 +76,7 @@ import { createPendingWorkSource } from './pending-work.js';
 import { BotConversationWorkspace, type BotWorkspaceInjected } from './components/BotConversationWorkspace.js';
 import { BotComposerIdentity } from './components/BotComposerIdentity.js';
 import { createOnboardingTransport } from './onboarding-transport.js';
+import { PreservedPersonaDraft } from './main-chat-draft.js';
 import { registerOnboardingNotice } from './onboarding-notice.js';
 import type { StartOnboardingInput } from '../shared/onboarding.js';
 import { FirstChatHint } from './components/FirstChatHint.js';
@@ -521,7 +522,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
         if (!active || navigation.aborted) return;
         if (latest.createdAt !== bot.createdAt) throw new Error(t('errors.detailMissing'));
         const result = conversation.input.requestDraftInitialization(binding, { prompt: t('persona.prompt') });
-        if (result !== 'applied') throw new Error(t('persona.draftBlocked'));
+        if (result !== 'applied') throw new PreservedPersonaDraft(t('persona.draftBlocked'));
         ctx.uiWorkspace.openSession(sessionId as SessionId);
       });
     },

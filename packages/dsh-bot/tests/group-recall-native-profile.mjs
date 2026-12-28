@@ -1,7 +1,7 @@
 import '../../../scripts/deepening/network-guard.mjs';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Peer } from '@deepseek-ai/dsh-client-connection';
@@ -76,7 +76,7 @@ export async function product(ctx, config, counts, releases, signal) {
   const recall = (bot, input = {}) => ctx.get('typertGateway').invoke({
     namespace: 'dshBot.groups', method: 'recallForBot', args: { bot, input }, peer, signal,
   });
-  const sendTurn = async (sessionId, text) => {
+  const sendTurn = async (sessionId, text, expectMainRefusal = false) => {
     const { agent } = await controller.resolveAgent(sessionId);
     assert.ok(agent);
     const history = await ctx.sessionQuery.readSession(sessionId);
@@ -88,6 +88,10 @@ export async function product(ctx, config, counts, releases, signal) {
       event.type === 'turn/end' && event.seq > previousTurn));
     await agent.whenIdle();
     assert.equal(await ctx.sessions.flush(agent.session), true);
+    if (expectMainRefusal) {
+      assert.equal(end.data.reason.kind, 'error');
+      assert.match(end.data.reason.error.message, /isn’t recall-alpha’s main conversation/);
+    }
     return end.data.reason.kind;
   };
   const forkSession = async (parent, atSeq, expectsQuote = true) => {
@@ -110,7 +114,11 @@ export async function product(ctx, config, counts, releases, signal) {
     assert.equal(adapter.calls.length, calls);
     assert.deepEqual(ctx.agents.list().map(agent => agent.session.id).sort(), agents);
   };
-  const desktop = config.cliVersion === '0.2.2-rc.1';
+  const desktop = ['0.2.2-rc.1', '0.4.0-rc.1'].includes(config.cliVersion);
+  // A 0.4 fork stays in the Bot's own workspace. Even with a valid quote it
+  // cannot be a second main conversation. Check the precise refusal and that
+  // the adapter received no request, separately from revoked-source checks.
+  const mainOnly = config.cliVersion === '0.4.0-rc.1';
   const noRecallSideEffects = async run => {
     const before = { ...counts };
     const calls = adapter.calls.length;
@@ -178,10 +186,16 @@ export async function product(ctx, config, counts, releases, signal) {
       : 'revoked main blocks the provider and the original atSeq fork is refused');
     if (desktop) {
       const clean = await forkSession(mainSessionId, cleanThroughSeq, false);
-      assert.equal(await sendTurn(clean, '分支不包含召回来源，请正常回应。'), 'completed');
-      assert.equal(adapter.calls.at(-1).sessionId, clean);
-      assert.equal(adapter.calls.at(-1).containsRecallQuote, false);
-      checks.push('a clean fork at the pre-recall boundary still supports ordinary conversation');
+      if (mainOnly) {
+        await sendTurn(clean, '分支不包含召回来源，请正常回应。', true);
+        assert.equal(adapter.calls.length, 1);
+        checks.push('a clean fork cannot take over the main session even without a group quote');
+      } else {
+        assert.equal(await sendTurn(clean, '分支不包含召回来源，请正常回应。'), 'completed');
+        assert.equal(adapter.calls.at(-1).sessionId, clean);
+        assert.equal(adapter.calls.at(-1).containsRecallQuote, false);
+        checks.push('a clean fork at the pre-recall boundary still supports ordinary conversation');
+      }
     }
     await memoryEnabled(true);
     assert.ok(hasRecallTool(agent) && hasRecallTool(betaAgent));
@@ -207,7 +221,7 @@ export async function product(ctx, config, counts, releases, signal) {
     assert.equal(raw.target.data.id, citation.messageId);
     await noRecallSideEffects(async () => assert.deepEqual((await recall(beta, { group, query: chineseSubstring, turnId: firstTurn })).items, []));
     checks.push('product recall excludes a natively replaced question while raw event still exists');
-    assert.equal(adapter.calls.length, desktop ? 2 : 1);
+    assert.equal(adapter.calls.length, desktop && !mainOnly ? 2 : 1);
     return { checks, syntheticRequests: adapter.calls.length, startupOrMutationAgents: counts.agentCreations,
       recallAgentCreations: 0, recallModelStreams: 0, realModelRequests: 0 };
   }
@@ -215,7 +229,11 @@ export async function product(ctx, config, counts, releases, signal) {
   const [alpha, beta, gamma] = await Promise.all(['recall-alpha', 'recall-beta', 'recall-gamma'].map(async id => botKey(await registry.create({
     id, name: id, template: 'minimal', model: route, memory: { enabled: true, injectLimit: 0 },
   }))));
-  const create = (name, members) => groups.create({ operationId: randomUUID(), name, mode: 'natural', members, historyConfirmed: true });
+  // Default groups now have distinct directories. Exercise the deliberate
+  // same-workspace case so path filtering alone cannot satisfy isolation.
+  const cwd = join(config.outputDir, 'shared-recall-workspace');
+  await mkdir(cwd, { recursive: true });
+  const create = (name, members) => groups.create({ operationId: randomUUID(), name, cwd, mode: 'natural', members, historyConfirmed: true });
   const first = await create(project, [alpha, beta, gamma]);
   const other = await create('隔离群', [beta, gamma]);
   assert.equal(first.cwd, other.cwd);
@@ -311,19 +329,25 @@ export async function product(ctx, config, counts, releases, signal) {
       const forkAgent = ctx.agents.get(fork);
       assert.ok(forkAgent);
       forkToolAdvertised ||= Boolean(forkAgent.ctx.tools.get(recallTool, forkAgent));
-      assert.equal(await sendTurn(fork, `当前有权限，第 ${generation} 代分支请求。`), 'completed');
-      assert.equal(adapter.calls.length, 7 + generation);
-      assert.equal(adapter.calls.at(-1).sessionId, fork);
-      assert.equal(adapter.calls.at(-1).containsRecallQuote, true);
+      const reason = await sendTurn(fork, `当前有权限，第 ${generation} 代分支请求。`, mainOnly);
+      if (mainOnly) {
+        assert.equal(adapter.calls.length, 7);
+      } else {
+        assert.equal(reason, 'completed');
+        assert.equal(adapter.calls.length, 7 + generation);
+        assert.equal(adapter.calls.at(-1).sessionId, fork);
+        assert.equal(adapter.calls.at(-1).containsRecallQuote, true);
+      }
       forks.push(fork);
       parent = fork;
     }
-    checks.push('first and second native forks verify the inherited quote against the exact main receipt');
+    checks.push(mainOnly ? 'two generations inherit the visible quote but cannot invoke a Bot outside its main'
+      : 'first and second native forks verify the inherited quote against the exact main receipt');
   } else {
     await assertForkRefused(sessionId);
     checks.push('rc.2 rejects native Bot fork creation without publishing an Agent');
   }
-  assert.equal(adapter.calls.length, config.browser || desktop ? 9 : 7);
+  assert.equal(adapter.calls.length, config.browser || (desktop && !mainOnly) ? 9 : 7);
   return { checks, forkToolAdvertised, groupRequests: groupCalls, syntheticRequests: adapter.calls.length, recallAgentCreations: 0, recallModelStreams: 0,
     realModelRequests: 0, fixture: { alpha, beta, gamma, group, expected, firstTurn, oldMember, mainSessionId: sessionId,
       rootSessionId: first.rootSessionId, forks, recalledThroughSeq, cleanThroughSeq, ...(latest ? { latest } : {}) } };

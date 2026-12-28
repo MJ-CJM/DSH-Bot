@@ -7,6 +7,7 @@ import type { BotDetailRequest } from '../detail-state.js';
 import { useSettingsNavigation } from '../components/SettingsNavigation.js';
 import { RESTART_REQUIRED_CODE, requiresRestart, restartFault, type PageRestart } from '../restart-required.js';
 import { canRecoverGroupRead } from '../group-read-recovery.js';
+import { PreservedPersonaDraft } from '../main-chat-draft.js';
 
 import type { Dialog, BotsPageProps } from './bots-page-types.js';
 import type { GroupActions } from '../groups-state.js';
@@ -307,7 +308,8 @@ export function useBotsPage({
     } catch (error: unknown) {
       if (alive() && !controller.signal.aborted)
         setToast({
-          text: errorKey === 'activity.openError' ? t(errorKey) : `${t(errorKey)} ${detail(error)}`.trim(),
+          text: error instanceof PreservedPersonaDraft ? error.message
+            : errorKey === 'activity.openError' ? t(errorKey) : `${t(errorKey)} ${detail(error)}`.trim(),
           error: true,
           inline: errorKey === 'errors.start',
         });

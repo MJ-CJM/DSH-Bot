@@ -1239,7 +1239,7 @@ export function GroupConversation({
           commands={commands} commandLauncher={commandLauncher} onCommandMenuOpenChange={setCommandMenuOpen}
           onChange={(text, mentionBindings) => {
             actions.patchDraft(rootId, value => clearDefinitiveError({ ...value, text, mentionBindings, mentions: [],
-              jointDraft: text === value.jointDraft?.text ? value.jointDraft : undefined,
+              jointDraft: text.trim() ? value.jointDraft : undefined,
               temporaryReply: !text && !value.uploads.length ? undefined : value.temporaryReply,
               memoryReferenceId: !automaticGroup && !value.replyTo && !value.followup && memoryOnlyIntent(text) === 'reference'
                 ? (memoryOnlyIntent(value.text) === 'reference' ? value.memoryReferenceId : singleMemoryReference(view)?.id) : undefined }));
@@ -1289,9 +1289,17 @@ export function GroupConversation({
           {t(staleTarget ? 'groups.replyPicker.stale' : 'groups.replyPicker.conflict')}
           <Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => chooseReplyTarget()}>{t('groups.replyPicker.reset')}</Button>
         </div>}
-        {(changedReview || missingReview) && <p role="alert" className={styles.modeHint}>
-          {t(changedReview ? 'groups.replyPicker.reviewChanged' : 'groups.replyPicker.quoteHint')}
-        </p>}
+        {changedReview && <div role="alert" className={styles.replyPreview} data-group-review-changed="">
+          {t('groups.replyPicker.reviewChanged')}
+          <Button type="button" size="sm" variant="ghost" disabled={busy || !!review}
+            onClick={() => {
+              if (lock.current) return;
+              actions.patchDraft(rootId, value => value.jointDraft === sharedDraft.jointDraft
+                ? clearDefinitiveError({ ...value, jointDraft: undefined }) : value);
+              composer.current?.focus({ preventScroll:true });
+            }}>{t('groups.replyPicker.releaseReview')}</Button>
+        </div>}
+        {!changedReview && missingReview && <p role="alert" className={styles.modeHint}>{t('groups.replyPicker.quoteHint')}</p>}
         {!changedReview && partner && coordinator && <p role="status" className={styles.jointPreview} data-group-joint-preview="">
           {t('groups.replyPicker.joint', { first: replyName(mentionTargets, partner, t), last: replyName(mentionTargets, coordinator, t) })}
         </p>}
@@ -1305,6 +1313,7 @@ export function GroupConversation({
           <Button variant="ghost" size="sm" className={styles.attachAction} aria-label={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} title={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} aria-haspopup="listbox" aria-expanded={commandMenuOpen}
             data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineMedium size={14} /></Button>
           {ordinary && <GroupReplyPicker group={view.group} members={mentionTargets} bots={memberBots} temporary={temporary} joint={!!partner}
+            explainReview={!!view.jointReply && view.group.mode !== 'round-robin' && (!reviewMessage || !!draft)}
             subject={reviewMessage ? { id: reviewMessage.id, preview: groupMessagePreview(reviewMessage.text) } : undefined}
             explicitIds={partner && coordinator ? [partner, coordinator] : autoRecipient && profilesReady && draft.trim() ? [autoRecipient.id] : explicitIds}
             disabled={busy || !usable || restart || !!review} onChoose={chooseReplyTarget} jointDraft={jointDraft} onInsert={insertJoint} t={t} />}

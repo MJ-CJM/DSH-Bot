@@ -17,7 +17,9 @@ const answer = '这份答复来自受邀的 Jarvis。';
 const relayTopic = '迁移验收的合成测试主题';
 const relayAnswer = 'B_REPLY_FOR_A_ONLY';
 const relayReport = '我向 Jarvis 核对过，迁移验收可以进行。';
-const guestTools = new Set(['bot_memory_search', 'bot_memory_list']);
+// A guest can use native tools, subject to Host approval, but cannot
+// modify Bot memories, schedule Bot follow-ups or post as a member.
+const guestTools = new Set(['bot_memory_search', 'bot_memory_list', 'bash', 'read_image', 'schedule_create', 'schedule_list']);
 const memberTools = new Set([...guestTools, 'bot_memory_save', 'bot_memory_forget', 'bot_follow_up', 'group_message']);
 
 export function apply(ctx, config) {

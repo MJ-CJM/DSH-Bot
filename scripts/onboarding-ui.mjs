@@ -6,8 +6,8 @@ import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
-import { webHost } from './deepening/b4-web-host.mjs';
-import { openSidebarSession, openBotsPanel } from './deepening/sidebar-session.mjs';
+import { closeWebFixture, webHost } from './deepening/b4-web-host.mjs';
+import { openSidebarSession, openBotsPanel, reviewDshDraft } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
@@ -20,7 +20,7 @@ const ids = process.env.FILTER?.split(',').filter(Boolean);
 if (ids) assert.ok(ids.every(id => allMatrix.some(item => `${item.language}-${item.theme}-${item.width}` === id)));
 const matrix = ids ? allMatrix.filter(item => ids.includes(`${item.language}-${item.theme}-${item.width}`)) : allMatrix;
 const redact = value => String(value).replace(/([?&]token=)[^\s&"'<>]+/g, '$1[redacted]');
-let host, browser, phase = 'host'; const results = [], pageErrors = [];
+let summary, host, browser, phase = 'host'; const results = [], pageErrors = [];
 const calls = async () => (await readFile(resolve(dir, 'ui-model-calls.jsonl'), 'utf8').catch(() => '')).trim().split('\n').filter(Boolean).map(JSON.parse);
 const until = async check => {
   const deadline = Date.now() + 20000;
@@ -69,8 +69,11 @@ try {
       check(`${state}: theme tokens reflect ${theme}`, rgb?.length === 3 && (theme === 'dark' ? rgb.reduce((a,b) => a+b,0) < 384 : rgb.reduce((a,b) => a+b,0) > 384));
       const file = `${id}-${state}.png`; await page.screenshot({ path: resolve(dir, file), fullPage: true }); screenshots.push({ file, state, colors });
     };
-    const openNative = async sessionId => {
-      await page.setViewportSize({ width: 1360, height: 1000 }); await openSidebarSession(page, sessionId);
+    const openNative = async (sessionId, workspace) => {
+      await page.setViewportSize({ width: 1360, height: 1000 });
+      // DSH 0.4 starts with inactive workspaces collapsed. Expand only
+      // the matching fixture workspace, then verify the exact session ID.
+      await openSidebarSession(page, sessionId, workspace);
       await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]:visible`).waitFor();
       await page.setViewportSize({ width, height: 1000 });
     };
@@ -82,17 +85,22 @@ try {
     };
     try {
       await installOverlayHandler(page, () => {}); await page.goto(host.url, { waitUntil: 'domcontentloaded' });
+      // Wait for the native session list and startup overlays to settle before
+      // testing a single click from the directory into an existing empty Bot.
+      await page.getByRole('treeitem', { name:'Empty Whale', exact:true }).waitFor();
       await dismissFirstRunOverlays(page, () => {}, 'onboarding-ui');
       await openBotsPanel(page, t['bots.title']);
-      let bots = page.locator('[data-bots-page]:visible'); await bots.locator('button[data-bot-id="v063-empty-whale"]').waitFor();
-      await bots.locator('button[data-bot-id="v063-empty-whale"]').click();
+      let bots = page.locator('[data-bots-page]:visible');
+      await bots.getByRole('navigation', { name: t['navigation.sections'] })
+        .getByRole('button', { name: t['navigation.myBots'], exact:true }).click();
+      await bots.locator('[data-bots-list="bots"] [data-directory-id="v063-empty-whale"] [data-directory-chat]').click();
       const blank = fixture.sessions['v063-empty-whale'];
       await page.locator(`[data-conversation-content][data-conversation-session="${blank}"]:visible`).waitFor();
       await page.locator('[data-bot-composer-identity] [data-bot-avatar]').waitFor();
       check('empty Bot has its own avatar above the native composer');
       const empty = await probe(blank, 'empty-main'); check('empty native conversation has no model requests', empty.requests === 0 && empty.inputs.length === 0);
       await page.setViewportSize({ width, height: 1000 }); await shot('empty-bot-avatar');
-      await openNative(fixture.sessions['v063-active-whale']);
+      await openNative(fixture.sessions['v063-active-whale'], 'Active Whale');
       await page.locator(`[data-row-key="session:${fixture.sessions['v063-active-whale']}"] [data-bot-avatar]`).waitFor({ state: 'attached' });
       await page.getByRole('button', { name: t['badge.open'].replace('{name}', 'Active Whale'), exact: true }).locator('[data-bot-avatar]').waitFor();
       check('ordinary Bot conversation has its own sidebar and header avatar');
@@ -109,6 +117,7 @@ try {
         await panel.or(detail).first().waitFor();
         if (!await detail.isVisible()) await panel.getByRole('button', { name: t['botPanel.settings'] }).click();
         await detail.waitFor();
+        await detail.getByRole('tab', { name:t['detail.overview'], exact:true }).click();
         const role = detail.locator('[data-bot-persona="v063-active-whale"]');
         const expand = role.getByText(t['persona.expand'], { exact: true });
         if (await expand.isVisible()) await expand.click();
@@ -120,17 +129,25 @@ try {
       await page.setViewportSize({ width, height: 1000 });
       // Native detail tabs may scroll horizontally; persona controls must fit
       // inside both the native dialog and the full detail page.
-      check('all persona actions fit inside the detail view', await role.evaluate(element => {
+      const fits = () => role.evaluate(element => {
         const container = element.closest('dialog') ?? element.closest('[data-bot-detail]');
         const bounds = container.getBoundingClientRect();
-        return Array.from(element.querySelectorAll('button, summary')).filter(action => action.checkVisibility()).every(action => {
-          const box = action.getBoundingClientRect(); return box.left >= bounds.left - 1 && box.right <= bounds.right + 1;
+        const visible = Array.from(element.querySelectorAll('button, summary')).filter(action => action.checkVisibility());
+        return visible.length > 0 && visible.every(action => {
+          const box = action.getBoundingClientRect();
+          return box.left >= Math.max(0, bounds.left) - 1 && box.right <= Math.min(innerWidth, bounds.right) + 1;
         });
-      }));
+      });
+      check('all persona actions fit inside the detail view', await until(fits));
       await shot('current-role');
       await role.getByRole('button', { name: t['persona.edit'], exact: true }).click();
       await page.locator(`[data-conversation-content][data-conversation-session="${activeSession}"]:visible`).waitFor();
-      let roleComposer = page.locator('[contenteditable="true"]:visible').first(); await roleComposer.waitFor();
+      const collapseSidebar = page.getByRole('button', { name: /^(Collapse right sidebar|(?:折叠|收起|关闭)右侧(?:边)?栏)$/ });
+      const editableDraft = async expected => {
+        if (width === 390 && await collapseSidebar.isVisible()) await collapseSidebar.click();
+        return reviewDshDraft(page, t, expected, text => assert.equal(text, expected));
+      };
+      let roleComposer = await editableDraft(t['persona.prompt'].trim());
       const draftText = async () => (await roleComposer.innerText()).replace(/\u00a0/g, ' ').trim();
       await until(async () => (await draftText()) === t['persona.prompt'].trim());
       const roleDraft = await probe(activeSession, 'role-draft');
@@ -139,30 +156,30 @@ try {
       await shot('role-draft');
       const retainedDraft = `ONBOARDING_UI_KEEP_DRAFT ${id}`;
       await roleComposer.fill(retainedDraft);
+      await until(async () => (await draftText()) === retainedDraft);
       role = await openActiveRole();
       await page.setViewportSize({ width, height: 1000 });
       await role.getByRole('button', { name: t['persona.edit'], exact: true }).click();
-      await page.locator(`[data-conversation-content][data-conversation-session="${activeSession}"]:visible`).waitFor();
-      roleComposer = page.locator('[contenteditable="true"]:visible').first(); await roleComposer.waitFor();
+      await page.getByText(t['persona.draftBlocked'], { exact:false }).first().waitFor();
+      await openNative(activeSession, 'Active Whale');
+      roleComposer = await editableDraft(retainedDraft);
       await until(async () => (await draftText()) === retainedDraft);
       const preservedDraft = await probe(activeSession, 'role-draft-preserved');
       check('Change role in chat preserves an existing native draft and does not send',
         preservedDraft.requests === roleBefore.requests && preservedDraft.inputs.length === roleBefore.inputs.length && preservedDraft.bot.persona.prefix === expectedRole);
       await shot('role-draft-preserved');
-      const collapseSidebar = page.getByRole('button', { name: /^(Collapse right sidebar|(?:折叠|收起|关闭)右侧(?:边)?栏)$/ });
-      if (width === 390 && await collapseSidebar.isVisible()) await collapseSidebar.click();
       await roleComposer.click(); await roleComposer.press('ControlOrMeta+A'); await roleComposer.press('Backspace');
       await until(async () => (await draftText()) === '');
       check('role draft is cleared through the native editor before subsequent cases');
-      await openNative(fixture.sessions['v063-empty-emoji']);
+      await openNative(fixture.sessions['v063-empty-emoji'], 'Emoji Helper');
       check('custom emoji Bot sidebar retains its chosen avatar', (await page.locator(`[data-row-key="session:${fixture.sessions['v063-empty-emoji']}"] [data-bot-avatar]`).textContent())?.includes('🦉'));
       await shot('emoji-avatar');
-      await openNative(fixture.group.rootSessionId);
+      await openNative(fixture.group.rootSessionId, 'Research Group');
       const groupRow = page.locator(`[data-row-key="session:${fixture.group.rootSessionId}"] [data-group-session-leading] [data-group-avatar="members"]`);
       await groupRow.waitFor({ state: 'attached' });
       const groupHeader = page.locator(`[data-group-details-opener="${fixture.group.id}"]`);
       await groupHeader.locator('[data-group-avatar="whales"]').waitFor();
-      await page.getByRole('textbox', { name: t['groups.message'], exact: true }).waitFor();
+      await page.getByRole('combobox', { name: t['groups.message'], exact: true }).waitFor();
       await page.locator('[data-conversation-content]:visible').getByText(language === 'zh' ? '加载历史记录中...' : 'Loading history...', { exact: true }).waitFor({ state: 'hidden' });
       check('group sidebar shows both member avatars and the header retains its group mark', await groupRow.locator('[data-bot-avatar]').count() === 2);
       await shot('group-avatars');
@@ -181,6 +198,12 @@ try {
       await create.waitFor({ state: 'hidden' });
       const chat = page.locator('[data-conversation-content][data-conversation-session]:visible'); await chat.waitFor();
       const sessionId = await chat.getAttribute('data-conversation-session'); assert.ok(sessionId);
+      const generate = chat.getByRole('button', { name:t['onboarding.generate'], exact:true });
+      await generate.waitFor();
+      const unprompted = await probe(sessionId, 'before-intro');
+      check('creation spends no model credits until the user opts in',
+        unprompted.requests === 0 && unprompted.inputs.length === 0 && unprompted.replies.length === 0);
+      await generate.click();
       const greeting = language === 'zh' ? '我是论文助手，可以协助整理文献和研究进展。你希望我先关注哪个方向？'
         : 'I can help organize papers and research updates. What would you like me to focus on first?';
       await chat.getByText(greeting, { exact: true }).waitFor();
@@ -215,9 +238,9 @@ try {
       check('greeting inserts no user source and saves no guessed persona', initial.inputs.every(input => input.source.kind !== 'user') && initial.bot.persona.prefix === '');
       check('greeting calls selected native model exactly once in this synthetic fixture', initial.requests === 1 && (await calls()).filter(call => call.sessionId === sessionId).length === 1);
       await shot('greeting');
-      await openNative(fixture.group.rootSessionId); await openNative(sessionId);
+      await openNative(fixture.group.rootSessionId, 'Research Group'); await openNative(sessionId, name);
       await page.reload({ waitUntil: 'domcontentloaded' }); await dismissFirstRunOverlays(page, () => {}, 'onboarding-reload');
-      await openNative(sessionId);
+      await openNative(sessionId, name);
       await chat.getByText(greeting, { exact: true }).waitFor();
       const reopened = await probe(sessionId, 'reopened');
       check('switch and browser reload preserve a single greeting request', reopened.requests === 1 && reopened.inputs.filter(input => input.source.kind === 'dsh-bot-onboarding').length === 1);
@@ -237,11 +260,14 @@ try {
     } finally { await context.close(); }
   }
   assert.deepEqual(pageErrors, []);
-  await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'PASS', coverage: ids ? 'filtered-debug' : 'full',
+  summary = { status: 'PASS', coverage: ids ? 'filtered-debug' : 'full',
     results, pageErrors, modelCalls: await calls(), loopbackRequests: host.requests(), realModelRequests: 0, artifact,
-    chromiumSandbox: true, scope: 'Synthetic model in real isolated Host and browser; content quality is not a real-model evaluation.' }, null, 2));
-  console.log(JSON.stringify({ status: 'PASS', dir, cases: results.length, screenshots: results.flatMap(item => item.screenshots).length }));
+    chromiumSandbox: true, scope: 'Synthetic model in real isolated Host and browser; content quality is not a real-model evaluation.' };
 } catch (error) {
   await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'FAIL', phase, results, pageErrors, error: redact(error), stack: redact(error.stack), artifact, realModelRequests: 0 }, null, 2));
   console.error(JSON.stringify({ status: 'FAIL', dir, phase, error: redact(error) })); process.exitCode = 1;
-} finally { await browser?.close(); await host?.stop(); }
+} finally { await closeWebFixture(browser, host); }
+if (summary) {
+  await writeFile(resolve(dir, 'summary.json'), JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify({ status: 'PASS', dir, cases: results.length, screenshots: results.flatMap(item => item.screenshots).length }));
+}

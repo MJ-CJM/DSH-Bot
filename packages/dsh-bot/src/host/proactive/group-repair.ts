@@ -1,3 +1,4 @@
+import { sessionReceipt } from './session-receipt.js';
 import type { Context } from "@deepseek-ai/cordis";
 import { SessionId } from "@deepseek-ai/dsh-session";
 import { z } from "zod";
@@ -40,7 +41,7 @@ export async function verifyGroupRepairEvidence(
 		if (!groups || evidence.state !== "completed" || evidence.grantDigest !== digest(grant)) return false;
 		const view = await groups.view(grant.group);
 		if (view.group.rootSessionId !== grant.rootSessionId) return false;
-		const root = await ctx.sessionController.inspect(SessionId(grant.rootSessionId));
+		const root = await sessionReceipt(ctx, SessionId(grant.rootSessionId));
 		const answers: unknown[] = [];
 		for (const [index, phase] of (["plan", "implement", "review"] as const).entries()) {
 			const stage = evidence.stages[index];
@@ -56,7 +57,7 @@ export async function verifyGroupRepairEvidence(
 				delivery.turnId !== turn.id || delivery.memberId !== role.memberId || digest(delivery.bot) !== digest(role.bot) || delivery.botRevision !== role.botUpdatedAt ||
 				delivery.childSessionId !== stage.sessionId || delivery.childMessageId !== stage.inputId || delivery.outputMessageId !== stage.outputId) return false;
 			if (index > 0 && turn.proactive.repair.predecessorTurnId !== evidence.stages[index - 1]?.turnId) return false;
-			const session = await ctx.sessionController.inspect(SessionId(stage.sessionId));
+			const session = await sessionReceipt(ctx, SessionId(stage.sessionId));
 			if (session.meta.parentSession !== grant.rootSessionId) return false;
 			const input = session.events.find(event => event.type === "user/message" && event.data.id === stage.inputId);
 			const answer = session.events.find(event => event.type === "assistant/message" && event.data.message.id === stage.assistantId);
@@ -211,7 +212,7 @@ export async function runGroupRepair(
 		input.signal.throwIfAborted();
 		await input.check();
 		if (!allowance || allowance.deliveryId !== delivery.id) throw new Error("Native group request allowance unavailable");
-		const session = await ctx.sessionController.inspect(
+		const session = await sessionReceipt(ctx,
 			SessionId(delivery.childSessionId),
 		);
 		const source = session.events.find(

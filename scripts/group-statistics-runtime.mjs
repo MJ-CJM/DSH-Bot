@@ -11,7 +11,7 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
 const root = process.cwd(); assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
 const require = createRequire(resolve(root, 'packages/dsh-bot/package.json')), { chromium } = require('playwright-core');
-const hostVersion = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'rc5';
+const hostVersion = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'local-runtime';
 const out = resolve(root, `output/playwright/group-statistics/${hostVersion}`); await mkdir(out, { recursive: true });
 const cache = join(homedir(), 'Library/Caches/ms-playwright');
 const candidates = (process.env.DSH_BOT_CHROMIUM ? [] : await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
@@ -21,7 +21,7 @@ const variants = [['en', 'light', 'detailed'], ['zh', 'dark', 'detailed'], ['zh'
 for (const [language, theme, mode] of process.env.DSH_BOT_STATS_COLD_ONLY === '1' ? variants.slice(0, 1) : variants) {
   const variant = `${language}-${theme}-${mode}`;
   const dir = resolve(root, `.dsh-dev/group-statistics/${language}-${Date.now()}`);
-  let host = await webHost(dir, `statistics-${language}`, undefined, resolve(root, 'packages/dsh-bot/tests/group-statistics-profile.mjs'), ['- id: ui-chat', '  config:', `    performanceUsage: ${mode}`]);
+  let host = await webHost(dir, `statistics-${language}`, process.env.DSH_BOT_ARTIFACT, resolve(root, 'packages/dsh-bot/tests/group-statistics-profile.mjs'), ['- id: ui-chat', '  config:', `    performanceUsage: ${mode}`]);
   let browser, page, stopped = false;
   try {
     const originalTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
@@ -119,7 +119,7 @@ for (const [language, theme, mode] of process.env.DSH_BOT_STATS_COLD_ONLY === '1
     if (language === 'en' && theme === 'light') {
       await browser.close(); browser = undefined; page = undefined;
       await host.stop(); stopped = true;
-      host = await webHost(dir, `statistics-${language}`, undefined, resolve(root, 'packages/dsh-bot/tests/group-statistics-profile.mjs'));
+      host = await webHost(dir, `statistics-${language}`, process.env.DSH_BOT_ARTIFACT, resolve(root, 'packages/dsh-bot/tests/group-statistics-profile.mjs'));
       stopped = false;
       const originalTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
       try { browser = await chromium.launch({ executablePath: process.env.DSH_BOT_CHROMIUM ?? candidates.find(existsSync), headless: true, env: host.env }); }

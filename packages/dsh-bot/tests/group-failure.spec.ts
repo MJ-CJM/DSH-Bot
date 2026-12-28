@@ -76,6 +76,10 @@ describe('member run failure', () => {
 
     const tEn = ((key: keyof typeof en.ui) => en.ui[key]) as PropsLocale<'dsh-bot'>['t'];
     const tZh = ((key: keyof typeof zh.ui) => zh.ui[key]) as PropsLocale<'dsh-bot'>['t'];
+    const empty = {code:'EMPTY_RESPONSE',message:'model returned a completed response with no content'};
+    expect(groupFailureText(empty,tZh)).toBe(zh.ui['groups.failure.emptyResponse']);
+    expect(groupFailureText(empty,tEn)).toBe(en.ui['groups.failure.emptyResponse']);
+    expect(groupFailureCode(empty)).toBe('EMPTY_RESPONSE');
     const legacyMisclassified = { code: 'RATE_LIMIT', status: 429, message: 'HTTP 429 code 1113: 余额不足或无可用资源包，请充值' };
     expect(groupFailureCode(legacyMisclassified)).toBe('QUOTA · 429');
     expect(groupFailureText(legacyMisclassified, tZh)).toBe(zh.ui['groups.failure.quota']);

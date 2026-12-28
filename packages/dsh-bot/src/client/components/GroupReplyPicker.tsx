@@ -16,6 +16,7 @@ type Props = PropsLocale<'dsh-bot'> & {
   explicitIds: string[];
   temporary?: TemporaryReply;
   joint?: boolean;
+  explainReview?: boolean;
   disabled: boolean;
   onChoose(mode?: TemporaryReply): void;
   jointDraft?(reviewer: string, partner: string): string | undefined;
@@ -26,7 +27,7 @@ type Props = PropsLocale<'dsh-bot'> & {
 type Selection = { revision: number; subjectId?: string; ids: string[] };
 
 /** Selection is local to the draft. The persistent preference lives in group settings. */
-export function GroupReplyPicker({ group, members, bots, explicitIds, temporary, joint, disabled, onChoose, jointDraft, subject, onInsert, t }: Props) {
+export function GroupReplyPicker({ group, members, bots, explicitIds, temporary, joint, explainReview, disabled, onChoose, jointDraft, subject, onInsert, t }: Props) {
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const selected = temporary?.kind === 'member' ? `bot:${temporary.memberId}` : temporary?.kind ?? 'default';
@@ -80,12 +81,12 @@ export function GroupReplyPicker({ group, members, bots, explicitIds, temporary,
       </Button>} />
   </span>
     {selection && <MultipleRecipients revision={group.membershipRevision} selection={selection} onSelection={setSelection} members={members} bots={bots}
-      disabled={disabled} subject={subject} jointDraft={jointDraft} onChoose={onChoose} onInsert={onInsert} t={t} />}
+      disabled={disabled} subject={subject} explainReview={explainReview} jointDraft={jointDraft} onChoose={onChoose} onInsert={onInsert} t={t} />}
   </>;
 }
 
-function MultipleRecipients({ revision, selection, onSelection, members, bots, disabled, subject, jointDraft, onChoose, onInsert, t }:
-  Pick<Props, 'members' | 'bots' | 'disabled' | 'subject' | 'jointDraft' | 'onChoose' | 'onInsert' | 't'> & {
+function MultipleRecipients({ revision, selection, onSelection, members, bots, disabled, subject, explainReview, jointDraft, onChoose, onInsert, t }:
+  Pick<Props, 'members' | 'bots' | 'disabled' | 'subject' | 'explainReview' | 'jointDraft' | 'onChoose' | 'onInsert' | 't'> & {
     revision: number; selection: Selection; onSelection(value?: Selection): void;
   }) {
   const memberName = (id: string) => replyName(members, id, t);
@@ -115,6 +116,8 @@ function MultipleRecipients({ revision, selection, onSelection, members, bots, d
           {t('groups.replyPicker.individual', { count: checked.length })}
         </Button>
         {checked.length === 2 && !stale && changed && <p role="alert">{t('groups.replyPicker.reviewChanged')}</p>}
+        {checked.length === 2 && !stale && !changed && !preview.length && explainReview &&
+          <p className={styles.modeHint} data-review-guidance="">{t('groups.replyPicker.reviewGuide')}</p>}
         {preview.length > 0 && <div className={styles.multipleSynthesis}>
           <strong className={styles.synthesisTitle}>{t('groups.replyPicker.synthesize')}</strong>
           <p data-review-subject="">{t('groups.replyPicker.subject', { text: subject?.preview ?? '' })}</p>

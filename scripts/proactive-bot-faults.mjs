@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { proactiveRuntime } from './deepening/desktop-runtime.mjs';
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -15,7 +15,7 @@ assert.ok(process.argv.length <= 4);
 const selected = process.argv[3] ? process.argv[3].split(',') : Object.keys(faultPoints);
 const budget = process.env.DSH_BOT_FAULT_RESPONSIBILITY === '1';
 assert.ok(selected.length && selected.every(point => Object.hasOwn(faultPoints, point)));
-assert.equal(execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim(), '0.2.1-rc.2');
+const nativeVersion = proactiveRuntime();
 const dir = await scratch('faults');
 const artifactAudit = process.env.DSH_BOT_ARTIFACT_AUDIT
   ? await frozenArtifactAudit(artifact, process.env.DSH_BOT_ARTIFACT_AUDIT, dir) : undefined;
@@ -25,7 +25,7 @@ const flags = ['- id: dsh-bot', '  config:', '    proactiveEnabled: true', '    
   `    proactiveNodeExecutable: ${JSON.stringify(process.execPath)}`];
 const results = { artifact, packageHash: createHash('sha256').update(await readFile(artifact)).digest('hex'),
   startedAt: new Date().toISOString(), currentWorktreeCompared: !artifactAudit, responsibilityBudget: budget,
-  scope: 'real rc.2 Host with loopback model; no real tools or external writes', cases: [] };
+  scope: `DSH ${nativeVersion} Host with loopback model and synthetic tools`, cases: [] };
 const stop = new AbortController();
 const interrupt = () => stop.abort();
 for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, interrupt);

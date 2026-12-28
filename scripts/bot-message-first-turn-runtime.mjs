@@ -1,4 +1,5 @@
 // Host-only matrix. No Browser, daily profile, real provider or inherited key.
+import { desktop040 } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -7,7 +8,7 @@ import { webHost } from './deepening/b4-web-host.mjs';
 import { sha256 } from './p34-artifact.mjs';
 
 const [mode, artifactArg, ...args] = process.argv.slice(2);
-assert.equal(mode, '--mock-only', 'usage: --mock-only frozen.tgz [--rc2 path] [--desktop022 path] [--only rc2|desktop022]');
+assert.equal(mode, '--mock-only', 'usage: --mock-only frozen.tgz [--rc2 path] [--desktop022 path] [--only rc2|desktop022|desktop040]');
 assert.ok(artifactArg && !artifactArg.startsWith('--'), 'a frozen artifact is required');
 const overrides = new Map();
 for (let index = 0; index < args.length; index += 2) {
@@ -16,7 +17,7 @@ for (let index = 0; index < args.length; index += 2) {
 }
 const root = process.cwd(), isolatedRoot = resolve(root, '.dsh-dev');
 assert.equal(process.env.DSH_HOME, isolatedRoot, 'run from the repository with DSH_HOME="$PWD/.dsh-dev"');
-const selected = overrides.get('--only'); assert.ok(!selected || ['rc2', 'desktop022'].includes(selected));
+const selected = overrides.get('--only'); assert.ok(!selected || ['rc2', 'desktop022', 'desktop040'].includes(selected));
 const artifact = resolve(artifactArg), artifactSha256 = sha256(await readFile(artifact));
 const out = resolve(isolatedRoot, 'bot-message-first-turn', `${Date.now()}-${process.pid}`);
 await mkdir(out, { recursive: true });
@@ -24,6 +25,7 @@ console.log(out);
 const variants = [
   { id: 'rc2', version: '0.2.1-rc.2', cli: overrides.get('--rc2') ?? process.env.DSH_BOT_RC2_DSH_BIN ?? resolve(isolatedRoot, 'proactive-bot/host-runtime/node_modules/.bin/dsh') },
   { id: 'desktop022', version: '0.2.2-rc.2', cli: overrides.get('--desktop022') ?? process.env.DSH_BOT_DESKTOP022_DSH_BIN ?? '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh' },
+  ...desktop040(selected),
 ].filter(variant => !selected || variant.id === selected);
 const results = [];
 try {

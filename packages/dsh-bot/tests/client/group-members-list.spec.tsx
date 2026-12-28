@@ -6,7 +6,8 @@ import { Context } from '@deepseek-ai/cordis';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol';
 import { expect, it, vi } from 'vitest';
-import { GroupMembersList } from '../../src/client/components/GroupOverview.js';
+import { GroupMembersList, GroupMembersView } from '../../src/client/components/GroupOverview.js';
+import { taskState } from '../../src/client/components/TaskRecord.js';
 import { createGroupActions } from '../../src/client/groups-state.js';
 import type { GroupMethods } from '../../src/shared/groups-contract.js';
 import type { GroupDelivery, GroupSummary, GroupView } from '../../src/shared/groups.js';
@@ -47,6 +48,45 @@ async function fixture(language: 'en' | 'zh' = 'en', onEdit?: (view: GroupView) 
     async close() { await act(async () => root.unmount()); await ctx.fiber.dispose(); },
   };
 }
+
+it.each(['en', 'zh'] as const)('%s member views distinguish an unsent reply from a failed execution', async language => {
+  const f = await fixture(language);
+  const full = document.createElement('div'), root = createRoot(full);
+  try {
+    const data = f.data(), member = required(data.members[0]);
+    data.turns.push({ id: 'turn:review', group: member.group, operationId: 'op:review', requestDigest: 'digest', inputMessageId: 'msg',
+      createdAt: 1, updatedAt: 1, revision: 1, schemaVersion: 1, membershipRevision: 1, orderedMemberIds: [member.id],
+      mode: 'natural', contextThroughSeq: 1, state: 'partial' });
+    const held: GroupView['deliveries'][number] = { id: 'held', turnId: 'turn:review', memberId: member.id, ordinal: 0,
+      bot: member.bot, botRevision: 1, presetId: 'bot-alpha', contextOutputMessageIds: [], contextTruncated: false,
+      state: 'failed', reasonCode: 'export-approval-required', exportFlowId: '3776dd87-b30b-462b-8c3d-bd300da5202f' };
+    data.deliveries = [held];
+    await f.render();
+    await vi.waitFor(() => expect(f.element.querySelectorAll('[data-group-member]')).toHaveLength(2));
+    const verify = async (label: string, taskLabel = label) => {
+      await f.refresh();
+      await act(async () => root.render(<GroupMembersView view={data} bots={f.bots()} t={f.t} />));
+      expect(taskState(data.group, data.turns, data.deliveries, f.t)).toBe(taskLabel);
+      for (const host of [full, f.element]) {
+        const row = required(host.querySelector('[data-group-member="member:alpha"]'));
+        expect(row.textContent).toContain(label);
+        expect(row.textContent).not.toContain(f.t('groups.failed'));
+        if (host === f.element && label !== f.t('execution.nativeDenied')) expect(row.getAttribute('data-group-member-state')).toBe('review');
+      }
+    };
+    await verify(f.t('groups.export.pending'));
+    data.group.membershipRevision++;
+    await verify(f.t('groups.export.expiredStatus'));
+    data.deliveries = [{ ...held, staleExportClosedAt: 2 }];
+    await verify(f.t('groups.export.expiredClosed'));
+    data.deliveries = [{ ...held, reasonCode: 'export-rejected' }];
+    await verify(f.t('groups.export.rejected'));
+    data.deliveries.push({ ...held, id: 'unrelated-failure', memberId: 'member:beta', reasonCode: 'native-failure', exportFlowId: undefined });
+    expect(taskState(data.group, data.turns, data.deliveries, f.t)).toBe(f.t('groups.partial'));
+    data.deliveries = [{ ...held, reasonCode: 'native-approval-denied', exportFlowId: undefined }];
+    await verify(f.t('execution.nativeDenied'), f.t('groups.partial'));
+  } finally { await act(async () => root.unmount()); await f.close(); }
+});
 
 it('uses all 16 roster places and hides roster edits on archived or automatic groups', async () => {
   const onEdit = vi.fn(), f = await fixture('zh', onEdit);

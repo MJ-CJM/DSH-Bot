@@ -1,3 +1,18 @@
+/** Native draft initialization can precede the engine binding. Exercise the
+ * explicit confirmation in that case, after checking the held text. */
+export async function reviewDshDraft(page, t, marker, verify) {
+  const adopt = page.getByRole('button', { name: t['engine.adoptDraft'].replace('{name}', 'DSH'), exact: true });
+  const composer = page.locator('[contenteditable="true"]:visible').first();
+  await adopt.or(composer).first().waitFor();
+  if (await adopt.isVisible()) {
+    const held = page.getByRole('textbox').filter({ hasText: marker });
+    verify((await held.textContent()).replace(/\u00a0/g, ' ').trim());
+    await adopt.click();
+  }
+  await composer.waitFor();
+  return composer;
+}
+
 /** Select rows by identity, including when different Bots share a display name. */
 export function botDirectoryMore(panel, botId) {
   return panel.locator(`[data-bots-list]:visible [data-directory-kind="bot"][data-directory-id="${botId}"] button[aria-haspopup="menu"]`);
@@ -15,9 +30,28 @@ export async function selectBotDirectoryAction(panel, botId, label) {
   await panel.page().getByRole('menu').getByRole('menuitem', { name: label, exact: true }).click();
 }
 
+/** Task navigation is a button within Overview. A previous sidebar jump
+ * may have selected a different primary tab, e.g. personal context. */
+export async function openBotWork(detail, t) {
+  await detail.locator('[data-detail-navigation]').getByRole('tab', { name: t['detail.overview'], exact: true }).click();
+  await detail.locator('[data-detail-section]').getByRole('button', { name: t['detail.work'], exact: true }).click();
+  await detail.locator('[data-detail-section="work"]').waitFor();
+}
+
+export async function openAdvancedWork(detail) {
+  const section = detail.locator('[data-proactive-advanced]');
+  await section.waitFor();
+  if (!await section.evaluate(node => node.open)) await section.locator('summary').first().click();
+  await detail.locator('[data-proactive-advanced][open]').waitFor();
+}
+
 /** Navigate the native sidebar, including paged overflow in both supported locales. */
-export async function openSidebarSession(page, sessionId) {
+export async function openSidebarSession(page, sessionId, workspace) {
   const target = page.getByRole('treeitem').and(page.locator(`[data-row-key="session:${sessionId}"]:visible`));
+  // The host may finish restoring workspace expansion after the rows
+  // are first visible. React to that state in the same loop as paging.
+  const folded = workspace ? page.locator('[role="treeitem"][data-row-key^="workspace:"][aria-expanded="false"]:visible')
+    .filter({ has: page.getByText(workspace, { exact: true }) }) : undefined;
   const more = page.getByRole('button', {
     name: /^(?:Show \d+ more sessions|显示更多\s*\d+\s*个会话|展开其余\s*\d+\s*个会话)$/,
   }).and(page.locator(':visible:enabled')).first();
@@ -27,9 +61,14 @@ export async function openSidebarSession(page, sessionId) {
   while (!await target.isVisible()) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error(`Sidebar session still hidden after expanding overflow: ${sessionId}`);
-    await target.or(more).first().waitFor({ state: 'visible', timeout: remaining });
+    const available = folded ? target.or(folded).or(more) : target.or(more);
+    await available.first().waitFor({ state: 'visible', timeout: remaining });
     if (await target.isVisible()) break;
-    await more.click({ timeout: Math.max(1, deadline - Date.now()) });
+    const action = folded && await folded.isVisible() ? folded : more;
+    if (await action.isVisible()) await action.click({ timeout: Math.max(1, Math.min(1200, deadline - Date.now())) }).catch(error => {
+      // The host expanded this row while the click was waiting for it to settle.
+      if (error.name !== 'TimeoutError' || action !== folded) throw error;
+    });
   }
   await target.click();
   await page.locator(`[data-row-key="session:${sessionId}"][aria-selected="true"]`).waitFor({ state: 'visible' });

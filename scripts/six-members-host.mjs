@@ -2,12 +2,12 @@ import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 import { webHost } from './deepening/b4-web-host.mjs';
+import { selectFixtureCli } from './deepening/desktop-runtime.mjs';
 import { scratch } from './proactive/worker.mjs';
 
 const [runtime, artifactPath] = process.argv.slice(2);
-assert.ok(['rc2', 'rc3', 'rc5'].includes(runtime) && artifactPath, 'Usage: DSH_HOME="$PWD/.dsh-dev" node scripts/six-members-host.mjs rc2|rc3|rc5 artifact.tgz [--legacy-config]');
-process.env.DSH_BOT_DSH_BIN = runtime === 'rc2' ? resolve('.dsh-dev/proactive-bot/host-runtime/node_modules/.bin/dsh')
-  : '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
+assert.ok(['rc2', 'rc3', 'rc5', 'desktop040'].includes(runtime) && artifactPath, 'Usage: DSH_HOME="$PWD/.dsh-dev" node scripts/six-members-host.mjs rc2|rc3|rc5|desktop040 artifact.tgz [--legacy-config]');
+selectFixtureCli(runtime);
 const legacy = process.argv.includes('--legacy-config');
 const dir = await scratch(`six-members-${runtime}${legacy ? '-legacy-config' : ''}`);
 console.log(dir);

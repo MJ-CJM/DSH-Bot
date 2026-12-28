@@ -14,11 +14,12 @@ for (const file of [old, next]) assert.ok(file.startsWith(root + '/'));
 // the expected candidate from the supplied filename or an unverified archive.
 const releases = new Map([
   ['e35af4f8c03007057b73c1f012ac40a560ed27d172e0e5fc833e1276930f9d46', ['0.7.10', '0.8.0']],
+  ['9d851953d1cfa5067b985e0f9f1d4eb2cc4bed298dbd6508fa5b7c95e1213bbd', ['0.9.0', '0.9.1']],
   ['24cee4907784a8375aa0c87011acabb589c678fc50130a70ee334f7b61573bef', ['0.8.2', '0.9.0']],
 ]);
 const hash = sha256(await readFile(old));
 const versions = releases.get(hash);
-assert.ok(versions, 'Expected the original 0.7.10 or 0.8.2 release asset');
+assert.ok(versions, 'Expected the original 0.7.10, 0.8.2 or 0.9.0 release asset');
 const [previous, target] = versions;
 const run = await mkdtemp(join(home, 'upgrade-080-'));
 console.log(run);
@@ -43,9 +44,18 @@ for (const entry of await readdir(extracted, { recursive: true, withFileTypes: t
   baseline.files.push({ file: relative(extracted, path), sha256: sha256(await readFile(path)) });
 }
 const fixture = resolve('packages/dsh-bot/tests/v080-upgrade-profile.mjs');
+// 0.4.0-rc.1 correctly refuses the original 0.9.0 manifest. Seed and
+// restore on its previous host, and open the upgraded copy on today's host.
+const targetCli = process.env.DSH_BOT_DSH_BIN;
+const baselineCli = process.env.DSH_BOT_BASELINE_DSH_BIN ?? targetCli;
+function selectCli(cli) {
+  if (cli) process.env.DSH_BOT_DSH_BIN = cli;
+  else delete process.env.DSH_BOT_DSH_BIN;
+}
 async function boot(stage) {
   await writeFile(at('stage'), stage);
   const candidate = stage === 'upgrade' || stage === 'reopen';
+  selectCli(candidate ? targetCli : baselineCli);
   const host = await webHost(dir, 'cold-upgrade', candidate ? next : old, fixture, [], {
     offline: true, preserveProfile: stage !== 'seed', artifactAudit: candidate ? artifact : baseline,
   });
@@ -57,6 +67,9 @@ async function boot(stage) {
   } finally { await host.stop(); }
 }
 const env = await boot('seed');
+selectCli(targetCli);
+if (targetCli) env.DSH_BOT_DSH_BIN = targetCli;
+else delete env.DSH_BOT_DSH_BIN;
 const copy = { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true };
 await cp(dir, backup, copy);
 const profile = at('home', 'profiles', 'b4-browser');

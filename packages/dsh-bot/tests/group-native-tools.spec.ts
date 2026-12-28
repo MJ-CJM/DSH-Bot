@@ -12,7 +12,8 @@ import type { DataLabel } from '../src/shared/data-flow.js';
 import { mergeLabels } from '../src/host/data-flow/labels.js';
 import { protectDataFlow } from '../src/host/data-flow/tool-guard.js';
 import { nativePolicy } from '../src/host/data-flow/native-policy.js';
-import { connectorDispatch } from '../src/host/data-flow/connector-boundary.js';
+import { connectorDestination, connectorDispatch } from '../src/host/data-flow/connector-boundary.js';
+import { describeRegistrations } from '../src/host/data-flow/tool-definition.js';
 import { protectWorkerCapabilities, type GroupWorkerMode } from '../src/host/groups/worker-capabilities.js';
 import { startMcpFixture } from '../../../spikes/p34/src/mcp-fixture.js';
 import { alpha, beta, withIntegrations } from './integration-support.js';
@@ -125,6 +126,14 @@ it('permits exact assigned MCP definitions and rechecks live authority after app
     const { flow, registry } = flowFixture(); protectWorkerCapabilities(agent, () => current, 'guest'); protectDataFlow(agent, alpha, registry);
     const close = await f.connectors.attach(agent, alpha);
     const name = 'mcp__github__alpha';
+    const pinned = agent.ctx.tools.get(name,agent);
+    expect(pinned).toBeDefined();
+    const runtime = vi.spyOn(f.connectors,'runtime').mockImplementation(() => { throw new Error('Recursive root read'); });
+    try {
+      expect(describeRegistrations(agent,pinned ? [pinned] : [],()=>connectorDestination(agent,name))).toContain('assigned');
+      expect(describeRegistrations(agent,[tool(name)],()=>connectorDestination(agent,name))).toBeUndefined();
+      expect(runtime).not.toHaveBeenCalled();
+    } finally { runtime.mockRestore(); }
     expect((await f.ctx.tools.execute(exec(agent, name))).isError).toBe(false);
     expect(flow.label().readers).toEqual([]);
     const unknown = agent.ctx.tools.register(tool('mcp__github__unregistered'));

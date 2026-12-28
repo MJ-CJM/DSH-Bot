@@ -30,7 +30,7 @@ import {
 } from '../shared/schema.js';
 import { DshBotError, parseInput } from './errors.js';
 import { HomeCleanupRecovery, HomeRemovalReview, isManagedWorkspacePath, isManagedWorkspacePathSync, resolveUserCwd } from './home.js';
-import { capturePrivateWorkspace, cleanupDeletedPrivateWorkspace, finalizePrivateHomeRemoval } from './registry/private-workspace.js';
+import { workspaceDirectory, capturePrivateWorkspace, cleanupDeletedPrivateWorkspace, finalizePrivateHomeRemoval } from './registry/private-workspace.js';
 import { BotMemoryService } from './memory/service.js';
 import type { ActivityListResult, ActivitySession } from '../shared/activity.js';
 import { activitySessionIdSchema } from '../shared/activity.js';
@@ -460,7 +460,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       if (this.stores.bots.botsWorkspaceId() !== workspace.id) await this.stores.bots.saveBotsWorkspaceId(workspace.id);
       // Never attach historical activity here. Native deletion deliberately
       // removed its membership; archive state and old private-home cwd survive.
-      return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspace.path });
+      return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspaceDirectory(registry,workspace) });
     } catch (error) {
       if (error instanceof DshBotError) throw error;
       throw new DshBotError('bot/unavailable', `Cannot ensure the shared Bots workspace: ${messageOf(error)}`, {
@@ -491,7 +491,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
         const canonical = await resolveUserCwd(bot.defaultCwd, this.cwdOptions());
         try {
           const workspace = (await registry.resolveByPath(canonical)) ?? (await registry.create(canonical));
-          return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspace.path });
+          return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspaceDirectory(registry,workspace) });
         } catch (error) {
           if (error instanceof DshBotError) throw error;
           throw new DshBotError('bot/unavailable', `Cannot ensure the Bot workspace: ${messageOf(error)}`, { cause: error });
@@ -501,7 +501,7 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       try {
         const title = bot.name.trim() || bot.id;
         const workspace = (await registry.resolveByPath(path)) ?? (await registry.create(path, title));
-        return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspace.path });
+        return botsWorkspaceSchema.parse({ workspaceId: workspace.id, path: workspaceDirectory(registry,workspace) });
       } catch (error) {
         if (error instanceof DshBotError) throw error;
         throw new DshBotError('bot/unavailable', `Cannot ensure the Bot workspace: ${messageOf(error)}`, { cause: error });

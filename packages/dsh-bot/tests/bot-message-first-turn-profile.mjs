@@ -141,7 +141,13 @@ export function apply(ctx, config) {
       await prompt('policy-planner', NEVER);
       const never = turn('policy-planner', NEVER);
       assert.ok(never.sourceKinds.includes('user-approval'), 'never transition uses the real native policy notice');
-      assert.ok(never.approvals.some(row => row.type === 'approval/decided' && row.outcome === 'rejected'), 'never stays rejected');
+      // The current send guard refuses a private export before opening the
+      // approval UI. Require the failed native result, not a synthetic decision.
+      assert.deepEqual(never.approvals, [], 'never must not create an interactive request');
+      const refusal = events('policy-planner').filter(event => event.seq > never.start && event.seq < never.end && event.type === 'tool/result');
+      assert.equal(refusal.length, 1);
+      assert.equal(refusal[0].data.message.isError, true);
+      assert.match(text(refusal[0].data.message), /The message was not sent\. Sharing it with policy-reviewer .*rejected automatically\./u);
       assert.equal(approvals.length, approvalsBeforeNever, 'never does not reach even an allowed-once answerer');
       assert.equal(rows().filter(row => row.envelope.from.botId === 'policy-planner').length, 0, 'never creates no message envelope');
       assert.equal(sources('policy-reviewer').filter(row => row.kind === 'dsh-bot-message').length, 0, 'never delivers nothing');

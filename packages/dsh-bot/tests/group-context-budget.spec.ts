@@ -11,6 +11,16 @@ const row = (seq: number): GroupMessage => ({
 });
 const question = { ...row(10001), text: 'Summarize this discussion.' };
 
+it('gives a concrete size for finite examples without overriding requested test coverage', () => {
+  const render = (text:string) => groupContext('Group', 'Tester', [], { ...question,text }, [], [], 32768,
+    undefined,false,undefined,undefined,'acceptance',undefined,undefined,false,undefined,
+    {author:true,startedEmpty:true,file:'app.test.cjs',command:'node --test app.test.cjs',entry:'app.cjs'}).text;
+  const contract = '产品要求：0 → 3，1 → 4，2 → 5。';
+  expect(render(contract)).toContain('只写 4 条。前 3 条');
+  expect(render(contract + '请提供至少十条用例。')).not.toContain('只写 4 条');
+  expect(render('Required examples: 0 -> 3, 1 -> 4, 2 -> 5.')).toContain('Write exactly 4 tests');
+});
+
 type WireRow = { id: string; currentReport?: boolean; chairOpening?: boolean };
 function split(text: string) {
   const line = text.lastIndexOf('\n') + 1;

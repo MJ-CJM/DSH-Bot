@@ -1,10 +1,10 @@
 # 社区发布与候选准备
 
-公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。0.9.0 的升级基线为 npm 0.8.2 原包。升级顺序、权限边界与兼容性见 [0.9.0 版本说明](releases/v0.9.0.md)，可复现步骤见[测试指南](testing.md)。
+公开发布状态与可下载版本以 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 为准，每次发版重新核对，源码版本号或本地候选不代表已公开发布。0.9.1 的升级基线为 npm 0.9.0 原包。升级顺序、权限边界与兼容性见 [0.9.1 版本说明](releases/v0.9.1.md)，可复现步骤见[测试指南](testing.md)。
 
 ## 本地检查与唯一候选
 
-从仓库根运行；使用已有 Node 和包装脚本，不全局安装依赖：
+用已有的 Node 环境从仓库根运行以下检查。
 
 ```sh
 scripts/pnpm install --frozen-lockfile
@@ -14,13 +14,14 @@ scripts/pnpm check:format
 scripts/pnpm check
 ```
 
-后续版本先更新版本号，再选择一个尚不存在的候选目录打包；不要覆盖已发布原包。以下保留 0.7.3 的历史准备命令用于核查，不用于重新发布同一版本：
+0.9.1 使用独立的候选目录。将同一份包用于安装、升级、回退和最终发布准备。保留公开的旧版原包。
 
 ```sh
-release_candidate_dir=$(mktemp -d "$PWD/.dsh-dev/release-0.7.3-XXXXXX")
+mkdir -p "$PWD/dist"
+release_candidate_dir=$(mktemp -d "$PWD/dist/release-0.9.1-XXXXXX")
 scripts/pnpm -C packages/dsh-bot pack --pack-destination "$release_candidate_dir"
-node scripts/verify-package.mjs "$release_candidate_dir/dsh-botgroup-0.7.3.tgz"
-scripts/pnpm release:prepare "$release_candidate_dir/dsh-botgroup-0.7.3.tgz"
+node scripts/verify-package.mjs "$release_candidate_dir/dsh-botgroup-0.9.1.tgz"
+scripts/pnpm release:prepare "$release_candidate_dir/dsh-botgroup-0.9.1.tgz"
 ```
 
 生成的 `dist/release-candidates/v<version>-<hash>/` 包含版本包、同字节 `dsh-bot.tgz`、两份单文件校验和、`release.json`、发布说明、审核清单和社区目录 YAML。该命令拒绝重复覆盖，不创建标签或发布；`runtimeAcceptance` 默认未运行，必须补上本次同包证据。同包复验完成后，将 `docs/releases/v<version>.md` 的已核对正文复制为候选目录的 `RELEASE_NOTES.md`，核对两份文件一致。确认后使用原包上传。
@@ -31,7 +32,9 @@ MIT 许可证及第三方告知须保留。包内只包含 files 白名单；不
 
 开发依赖参考锁定 DSH `0.2.1-rc.2`。使用仓库隔离 `DSH_HOME="$PWD/.dsh-dev"` 和 `scripts/dsh`；各实际运行器进一步隔离 profile／存储，完整 Host 串行运行。源码检查、真实 Host＋合成模型、Browser、桌面及真实模型质量分别报告。
 
-当前原生工作区版本只打包 `dsh-botgroup` 产品，本次目标为 DSH 0.3.0-rc.1 + 官方 web-app；此前 0.7.4 的同包 Host、浏览器、冷启动与公开 0.7.3 升级结果见[历史发版验收](verification/v074-release.md)。后续候选继续使用同一冻结包验证相应组合。隔离 profile 安装/定向回退工具见[迁移说明](verification/native-workspace-migration.md)。缺少最终同包证据时保持未验收，不因打包成功公布支持。
+0.9.1 只打包 `dsh-botgroup`。桌面验收目标为 DSH 0.4.0-rc.1 及其官方客户端。0.9.0 不能在该新版上直接加载，要先在兼容宿主验证原包，再带着数据升级。回退需要旧版宿主和升级前的数据副本。后台任务、群复核用量和本地提醒的验收方法见[测试指南](testing.md#background-work-and-follow-up)。
+
+此前 0.7.4 的同包 Host、浏览器、冷启动与公开 0.7.3 升级结果见[历史发版验收](verification/v074-release.md)。后续候选继续使用同一冻结包验证相应组合。隔离 profile 安装/定向回退工具见[迁移说明](verification/native-workspace-migration.md)。缺少最终同包证据时保持未验收，不因打包成功公布支持。
 
 以下是 11 月 16 日 0.7.0 旧候选的历史复现流程，保留旧适配构建工具以便核查，不作为新候选的安装前提。该候选使用 `scripts/openmaus-regression.mjs --include-review` 验证精确产品／适配 tgz；通过明确的 `--artifact`、`--compat`、`--app` 及两个 SHA 参数输入。官方 rc.3 适配使用独立 `dsh-bot-web-app`；普通产品包不替代原生 Client。新适配构建使用下列完整命令（先将官方应用放入仓库隔离目录，output 必须是新目录），记录精确 ASAR SHA，保留原生许可证及完整文件清单。
 

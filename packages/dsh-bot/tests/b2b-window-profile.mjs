@@ -101,6 +101,16 @@ export function apply(ctx, config) {
           const id = identity.row.envelope.id;
           await service.settled();
           await save('observed', { row: service.store.get(id), events: agents.flatMap(a => a.session.snapshotEvents()) });
+          if (config.window === 'pending') {
+            // With memory outlets enabled, a cold start must not wake
+            // a private Bot on its own. Resume it with an owner turn.
+            const pending = service.store.get(id);
+            assert.equal(pending.delivery, 'delivered');
+            assert.equal(pending.processing, 'pending');
+            assert.equal(beta.inbox.nextTurn.filter(m => m.id === pending.nativeInput.id).length, 1);
+            assert.ok(!beta.session.snapshotEvents().some(e => e.type === 'user/message' && e.data.id === pending.nativeInput.id));
+            await prompt(beta, 'B2B_OWNER_RESUME');
+          }
           if (config.window === 'claimed') await wait(() => service.store.get(id)?.processing === 'unknown');
           else if (config.window === 'canceled') await wait(() => service.store.get(id)?.delivery === 'canceled');
           else await wait(() => service.store.get(id)?.processing === 'completed' || service.store.get(id)?.delivery === 'unknown');
@@ -111,10 +121,21 @@ export function apply(ctx, config) {
           assert.ok(count <= 1);
           if (config.window === 'claimed') assert.equal(row.processing, 'unknown');
           if (config.window === 'canceled') assert.equal(count, 0);
-          if (config.window === 'outbox') {
-            assert.equal(row.response, 'replied');
-            const reply = service.store.rows().find(r => r.envelope.replyTo === id); assert.ok(reply);
-            assert.equal(reply.envelope.toSessionId, alpha.session.id);
+          if (config.window === 'pending') {
+            assert.equal(count, 1);
+            assert.equal(row.processing, 'completed');
+          }
+          if (config.window === 'outbox' || config.window === 'reply-accepted') {
+            // The durable outbox alone cannot authorize a new process to
+            // use a one-time grant which died before dispatch.
+            const flow = ctx.dshBots.memoryOutlets.kernel.domain.table('flows').get(row.flowId);
+            assert.ok(flow?.grantUse);
+            assert.equal(flow.state, 'cancelled');
+            assert.equal(row.delivery, 'unknown');
+            assert.equal(row.lastErrorCode, 'recovery-needed');
+            assert.equal(count, 0);
+            assert.equal(service.store.rows().some(r => r.envelope.replyTo === id), false);
+            if (config.window === 'outbox') assert.equal(row.response, 'waiting');
           }
           if (config.window === 'reply-accepted') assert.equal(row.envelope.toSessionId, alpha.session.id);
           await save('recovery', { status: 'PASS', window: config.window, nativeOccurrences: count, row, noBusinessReplay: true });

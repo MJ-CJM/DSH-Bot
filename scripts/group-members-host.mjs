@@ -9,15 +9,15 @@ import { auditArtifact } from './p34-artifact.mjs';
 
 const [runtime, artifactPath] = process.argv.slice(2), keepOpen = process.argv.includes('--keep-open');
 const offline = !process.argv.includes('--online-install');
-assert.ok(['rc2', 'rc5'].includes(runtime) && artifactPath,
-  'Usage: DSH_HOME="$PWD/.dsh-dev" node scripts/group-members-host.mjs rc2|rc5 candidate.tgz');
+assert.ok(['rc2', 'rc5', 'desktop040'].includes(runtime) && artifactPath,
+  'Usage: DSH_HOME="$PWD/.dsh-dev" node scripts/group-members-host.mjs rc2|rc5|desktop040 candidate.tgz');
 assert.ok(process.env.DSH_BOT_DSH_BIN, 'Set DSH_BOT_DSH_BIN to the selected runtime; scripts/dsh remains the CLI entrypoint');
 const artifact = resolve(artifactPath), dir = await scratch(`group-members-${runtime}`);
 console.log(dir);
 const runtimeVersion = execFileSync(resolve('scripts/dsh'), ['--version'], {
   env: { ...process.env, DSH_HOME: resolve(dir, 'home') }, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
 }).trim();
-assert.equal(runtimeVersion, runtime === 'rc2' ? '0.2.1-rc.2' : '0.2.2-rc.5');
+assert.equal(runtimeVersion, { rc2: '0.2.1-rc.2', rc5: '0.2.2-rc.5', desktop040: '0.4.0-rc.1' }[runtime]);
 const audit = await auditArtifact(process.cwd(), artifact, dir), runs = [];
 for (const cold of [false, true]) {
   const host = await webHost(dir, 'group-members', artifact,

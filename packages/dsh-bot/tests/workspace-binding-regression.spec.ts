@@ -503,7 +503,8 @@ describe('Bot and group workspace binding regressions (isolated temp directories
       }
     }));
 
-  it('enforces same-group sharing and cross-group isolation with distinct default group directories', async () =>
+  // Multiple native turns and real filesystem checks share this case's budget.
+  it('enforces same-group sharing and cross-group isolation with distinct default group directories', { timeout: 15_000 }, async () =>
     withWorkspaceHarness(
       async h => {
         const { ctx, registry, groups } = h.runtime;

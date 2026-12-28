@@ -40,6 +40,23 @@ export function apply(ctx, config) {
       async *stream(options) {
         modelRequests++;
         const who = Object.entries(mains).find(([, sessionId]) => sessionId === options.sessionId)?.[0];
+        // The native scoped exchange first drafts a question from the
+        // planner's user task, then obtains the answer in a separate child.
+        const relay = !who && options.messages.find(message =>
+          message.role === 'user' && message.source?.kind === 'agent-message');
+        if (relay) {
+          const packet = JSON.parse(relay.content.at(-1).text);
+          assert.equal(packet.sender.id, 'planner');
+          assert.equal(packet.recipient.id, 'reviewer');
+          if (packet.userTask) {
+            assert.match(packet.userTask, /release notes/);
+            yield* say(QUESTION);
+          } else {
+            assert.equal(packet.question, QUESTION);
+            yield* say(ANSWER);
+          }
+          yield { type: 'finish', reason: { kind: 'stop' } }; return;
+        }
         // One-shot helpers (titles) carry no tools and never belong to the scripted exchange.
         if (!who || !options.tools?.length) { yield* say('Release notes check'); yield { type: 'finish', reason: { kind: 'stop' } }; return; }
         const last = lastInstruction(options.messages), body = text(last);

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { resolve, join } from 'node:path';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { webHost } from './deepening/b4-web-host.mjs';
 import { scratch } from './proactive/worker.mjs';
 const artifact = resolve(process.argv[2]);
@@ -9,6 +9,7 @@ const proof = process.argv.find(a => a.startsWith('--audit='))?.slice('--audit='
 const artifactAudit = proof ? JSON.parse(await readFile(proof, 'utf8')) : undefined;
 process.env.DSH_BOT_DSH_BIN = '/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh';
 const dir = await scratch('group-export-rc3'); console.log(dir);
+await mkdir(resolve('.dsh-dev/group-export-repair'), { recursive: true });
 await writeFile(resolve('.dsh-dev/group-export-repair/host-directory.txt'), dir);
 let host;
 try {

@@ -1,8 +1,19 @@
 import { roleAliases } from '../shared/builtin-team.js';
 import { Context } from '@deepseek-ai/cordis';
-import { InputTriggerController, InputTriggerService, type InputTriggerCandidate, type InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client';
+import * as legacyTriggers from '@deepseek-ai/dsh-client-ui-input-trigger/client';
+import type { InputTriggerCandidate, InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import { ignoredMentionPosition, type MentionTarget } from './group-mentions.js';
+type TriggerRuntime = Pick<typeof legacyTriggers, 'InputTriggerController' | 'InputTriggerService'>;
+
+// DSH 0.4 split the UI menu from the runtime. Both entries are public
+// platform modules. Resolve the new entry only on hosts that supply it.
+export function triggerRuntime(menu: Partial<TriggerRuntime>, load: () => TriggerRuntime): TriggerRuntime {
+  const { InputTriggerController, InputTriggerService } = menu;
+  return typeof InputTriggerController === 'function' && typeof InputTriggerService === 'function'
+    ? { InputTriggerController, InputTriggerService } : load();
+}
+
 export const GROUP_COMMAND_SOURCE = 'dsh-bot-group-commands';
 /** The group composer's '/' entries: rows to offer now, and what a pick runs. */
 export interface GroupCommandSource {
@@ -18,6 +29,8 @@ const fold = (text: string) => text.normalize('NFKC').toLocaleLowerCase();
  */
 export function createGroupTrigger(sessionId: string, targets: () => MentionTarget[], insert: (span: Span, memberId: string | undefined, text: string) => boolean,
   commands?: () => GroupCommandSource | undefined, everyoneLabel: () => string = () => 'everyone') {
+  const { InputTriggerController, InputTriggerService } = triggerRuntime(legacyTriggers,
+    () => require('@deepseek-ai/dsh-client-input-trigger/client') as TriggerRuntime);
   const scope = new Context();
   let pending: { kind: 'member'; memberId: string } | { kind: 'command'; name: string } | undefined;
   const members: InputTriggerSource = { trigger: '@', name: 'dsh-bot-group-members',

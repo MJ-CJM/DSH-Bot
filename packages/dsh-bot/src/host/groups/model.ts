@@ -17,6 +17,11 @@ import {
 
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
+    'dsh-bot-suite-reminder': { kind:'dsh-bot-suite-reminder'; deliveryId:string };
+    'dsh-bot-build-reminder': { kind:'dsh-bot-build-reminder'; deliveryId:string };
+    'dsh-bot-repair-reminder': { kind:'dsh-bot-repair-reminder'; deliveryId:string };
+    'dsh-bot-speech-reminder': { kind:'dsh-bot-speech-reminder'; deliveryId:string };
+    'dsh-bot-dispatch-reminder': { kind:'dsh-bot-dispatch-reminder'; deliveryId:string };
     'dsh-bot-supergroup': { kind: 'dsh-bot-supergroup'; group: GroupKey; turnId: string; workId: string;
       originSessionId: string; originMessageId: string; originSeq: number };
     'dsh-bot-group-setup': { kind: 'dsh-bot-group-setup'; group: GroupKey; operation: 'create' | 'restore' | 'open'; operationId: string };

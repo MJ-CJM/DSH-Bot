@@ -7,11 +7,14 @@ import type { ManagedOutlets } from './outlets.js';
 import { unknownLabel } from './labels.js';
 
 export function connectorDestination(agent: Agent, name: string) {
+  if (!name.startsWith('mcp__')) return;
   const service = agent.ctx.get('dshBotConnectors'); if (!service) return;
-  for (const status of service.runtime().filter(r => r.sessionId === agent.session.id && r.state === 'ready')) {
-    const assignment = service.assignments().find(a => a.id === status.assignmentId);
-    const definition = assignment && service.definitions().find(d => d.id === assignment.connectorId);
-    if (assignment?.enabled && definition?.enabled && service.ownsTool(agent, assignment.id, name) && name.startsWith(`mcp__${definition.serverName}__`))
+  // The runtime status view counts tools by reading the selected registry.
+  // During root composition use only the current Agent's pinned registrations.
+  for (const assignment of service.assignments()) {
+    if (!assignment.enabled || !service.ownsTool(agent, assignment.id, name)) continue;
+    const definition = service.definitions().find(d => d.id === assignment.connectorId);
+    if (definition?.enabled && name.startsWith(`mcp__${definition.serverName}__`))
       return JSON.stringify([definition.id, definition.revision, assignment.id, assignment.desiredRevision,
         definition.transport, definition.url ?? definition.command, name]);
   }

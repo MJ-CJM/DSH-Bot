@@ -11,10 +11,10 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
 const root = process.cwd(); assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
 const require = createRequire(resolve(root, 'packages/dsh-bot/package.json')), { chromium } = require('playwright-core');
-const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'rc5';
+const version = process.env.DSH_BOT_DSH_BIN?.includes('native-api-rc2') ? 'rc2' : 'local-runtime';
 const dir = resolve(root, `.dsh-dev/group-failures/${version}-${Date.now()}`);
 const out = resolve(root, `output/playwright/group-failures/${version}`); await mkdir(out, { recursive: true });
-const host = await webHost(dir, 'failures', undefined, resolve(root, 'packages/dsh-bot/tests/group-failure-profile.mjs'));
+const host = await webHost(dir, 'failures', process.env.DSH_BOT_ARTIFACT, resolve(root, 'packages/dsh-bot/tests/group-failure-profile.mjs'));
 let browser, page, stopped = false;
 const checks = [], errors = [], check = (name, condition) => { assert.ok(condition, name); checks.push(name); };
 const expected = {
@@ -36,7 +36,7 @@ try {
   check('non-retryable failures make no extra model requests', receipt.modelRequests === 5);
 
   const cache = join(homedir(), 'Library/Caches/ms-playwright');
-  const candidates = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
+  const candidates = (await readdir(cache).catch(() => [])).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse()
     .flatMap(n => ['arm64', 'x64'].map(a => join(cache, n, `chrome-headless-shell-mac-${a}`, 'chrome-headless-shell')));
   const oldTmp = process.env.TMPDIR; process.env.TMPDIR = host.env.TMPDIR;
   try { browser = await chromium.launch({ executablePath: process.env.DSH_BOT_CHROMIUM ?? candidates.find(existsSync), headless: true, chromiumSandbox: true, env: host.env }); }

@@ -165,7 +165,17 @@ export function apply(ctx, config) {
       await groups.continueTurn(key, paused.id, paused.revision); const pausedAgain = await settled(budget.id);
       ok('explicit continue grants another bounded batch without replay', pausedAgain.state === 'paused' && pausedAgain.automaticExecutions === 4);
       const budgetRows = (await groups.view(key)).deliveries.filter(d => d.turnId === budget.id && d.startedAt && !d.requestDigest);
-      ok('continuation keeps the same two native children', new Set(budgetRows.map(d => d.childSessionId)).size === 2 && budgetRows.length === 5);
+      // A paused turn drains its workers. Resuming an idle session after
+      // its reservation ended would carry obsolete tools and context.
+      const firstWave = budgetRows.slice(0, 3), resumed = budgetRows.slice(3);
+      const completed = budgetRows.every((d, i) => d.state === 'completed' && d.childSessionId &&
+        d.memberId === members[i % 2].id && d.nativeRunId);
+      ok('continuation preserves five distinct executions for the original two members', completed &&
+        budgetRows.length === 5 && new Set(budgetRows.map(d => d.nativeRunId)).size === 5);
+      ok('same active worker reused before pause, drained workers replaced after explicit continue',
+        firstWave[0].childSessionId === firstWave[2].childSessionId &&
+        new Set(budgetRows.map(d => d.childSessionId)).size === 4 &&
+        resumed.every(d => firstWave.every(old => d.childSessionId !== old.childSessionId)));
       await groups.cancel(key, pausedAgain.id, pausedAgain.revision); ctx.dshBots.config.groupMaxContinuations = allowance;
       if (config.crash) {
         mark('crash-ready'); adapter.behavior = hold; const interrupted = await send('CRASH', [members[0].id, members[1].id]);

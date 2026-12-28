@@ -29,8 +29,13 @@ export function apply(ctx, config) {
         const betaMain = await ctx.dshBots.mainSessions.find('beta'); assert.ok(betaMain);
         const rows = (await ctx.sessionController.list({}, new AbortController().signal)).items;
         assert.deepEqual(rows.map(s=>s.sessionId).sort(), [alphaMain.sessionId,betaMain.sessionId].sort());
-        const workspace = ctx.workspaceRegistry.list().find(w=>w.sessionIds.includes(alphaMain.sessionId));
-        assert.deepEqual([...workspace.sessionIds].sort(), rows.map(s=>s.sessionId).sort());
+        const workspaces = [alphaMain, betaMain].map(main => {
+          const matches = ctx.workspaceRegistry.list().filter(w => w.sessionIds.includes(main.sessionId));
+          assert.equal(matches.length, 1);
+          assert.deepEqual([...matches[0].sessionIds], [main.sessionId]);
+          return matches[0].id;
+        });
+        assert.notEqual(workspaces[0], workspaces[1]);
         const identity = { alphaMain, betaMain };
         if (!first) assert.deepEqual(identity, JSON.parse(await readFile(resolve(config.outputDir, 'identity.json'))));
         else await writeFile(resolve(config.outputDir, 'identity.json'), JSON.stringify(identity));

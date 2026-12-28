@@ -4,7 +4,7 @@ import { access, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { webHost } from './deepening/b4-web-host.mjs';
+import { closeWebFixture, webHost } from './deepening/b4-web-host.mjs';
 import { openBotsPanel, openSidebarSession } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
@@ -13,7 +13,7 @@ const dir = resolve(root, '.dsh-dev/group-execution-ui', `${Date.now()}-${proces
 await mkdir(dir, { recursive: true });
 const require = createRequire(resolve(root, 'packages/dsh-bot/package.json'));
 const { chromium } = require('playwright-core');
-let host, browser, page, phase = 'host'; const errors = [], checks = [];
+let summary, host, browser, page, phase = 'host'; const errors = [], checks = [];
 const check = (name, condition) => { assert.ok(condition, name); checks.push(name); };
 const checkUniqueConversationTabs = async (stage, t) => {
   for (const delay of [0, 100, 1000]) {
@@ -46,7 +46,13 @@ try {
     page.on('console', message => { if (message.type() === 'error' || message.type() === 'warning') errors.push(`${phase}: ${message.text()}`); });
     await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
     phase = `${id}:open`; await installOverlayHandler(page, () => {}); await page.goto(host.url, { waitUntil: 'domcontentloaded' });
-    await dismissFirstRunOverlays(page, () => {}, 'group-api'); await openSidebarSession(page, fixture.rootId);
+    await dismissFirstRunOverlays(page, () => {}, 'group-api');
+    // After the private follow-up DSH can restore that Bot on the next
+    // cold start. Let its session acquire a composer before navigating.
+    const restored = page.locator('[data-conversation-content]:visible');
+    const ready = restored.locator('[contenteditable="true"]:visible, textarea:visible');
+    await ready.first().waitFor();
+    await openSidebarSession(page, fixture.rootId, fixture.groupName);
     await page.setViewportSize({ width, height: 1000 });
     const composer = page.locator('[data-workspace-group-composer]');
     const draft = composer.locator('textarea:visible'); await draft.fill(`draft-${id}`);
@@ -182,14 +188,20 @@ try {
 
     phase = `${id}:management-settings`;
     await management.getByRole('tab', { name: t['groups.view.settings'], exact: true }).click();
-    const editGroup = management.getByRole('button', { name: t['groups.edit'], exact: true });
-    await editGroup.waitFor();
+    const settings = management.getByRole('group', { name: t['groups.mode'], exact: true });
+    await settings.getByRole('combobox', { name: t['groups.mode'], exact: true }).waitFor();
     await page.screenshot({ path: resolve(dir, `${id}-group-management-settings.png`), fullPage: true });
+    phase = `${id}:management-roster`;
+    await management.getByRole('tab', { name: t['groups.view.members'], exact: true }).click();
+    const editGroup = management.getByRole('button', { name: t['groups.roster.editInline'], exact: true });
     await editGroup.click();
-    const editor = management.getByRole('form', { name: t['groups.edit'], exact: true });
+    const editor = management.getByRole('region', { name: t['groups.roster.editInline'], exact: true });
     await editor.waitFor();
-    check(`${id}: native management settings opens the editor for the selected group`, await editor.getByRole('textbox', { name: t['groups.name'], exact: true }).inputValue() === fixture.groupName);
-    check(`${id}: reused editor controls retain their themed base styling`, await editor.getByRole('textbox', { name: t['groups.name'], exact: true }).evaluate(element => {
+    const roles = editor.locator('[data-roster-member-role]');
+    check(`${id}: native members tab edits the selected group and its actual roster`,
+      await management.locator('[data-group-overview]').getAttribute('aria-label') === fixture.groupName &&
+      await roles.count() === 2 && await editor.locator('[data-roster-member]').filter({ hasText: 'api-alpha' }).count() === 1);
+    check(`${id}: reused editor controls retain their themed base styling`, await roles.first().evaluate(element => {
       const style = getComputedStyle(element);
       return parseFloat(style.borderRadius) >= 6 && parseFloat(style.paddingLeft) >= 8 && style.boxSizing === 'border-box';
     }));
@@ -198,9 +210,9 @@ try {
       check(`${id}: native management settings and the group editor fit the viewport`, await management.evaluate(element =>
         element.scrollWidth <= element.clientWidth + 1 && document.scrollingElement.scrollWidth <= innerWidth + 1));
     }
-    await editor.getByRole('button', { name: t['groups.close'], exact: true }).click();
+    await editor.getByRole('button', { name: t['actions.cancel'], exact: true }).click();
     await editor.waitFor({ state: 'hidden' });
-    check(`${id}: cancelling native group editing returns to settings without executing models`, await editGroup.isVisible() && host.requests() === viewRequestCount);
+    check(`${id}: cancelling native group editing returns to members without executing models`, await editGroup.isVisible() && host.requests() === viewRequestCount);
     if (id === 'en-light-1360') {
       await checkUniqueConversationTabs('active management view', t);
       await page.getByRole('tab', { name: 'Chat', exact: true }).click();
@@ -251,6 +263,16 @@ try {
       const privateContent = page.locator('[data-conversation-content]:visible').last();
       check('follow-up opens the Bot conversation rather than the group root', await privateContent.getAttribute('data-conversation-session') !== fixture.rootId);
       const privateDraft = page.locator('[contenteditable="true"]:visible').first();
+      const adopt = page.getByRole('button', { name: t['engine.adoptDraft'].replace('{name}', 'DSH'), exact: true });
+      await privateDraft.or(adopt).first().waitFor();
+      if (await adopt.isVisible()) {
+        const held = page.locator('textarea[readonly]:visible');
+        check('cross-view follow-up waits for review without sending or copying history',
+          await page.getByText(t['engine.heldDraft'], { exact: true }).isVisible() &&
+          (await held.inputValue()).includes(fixture.rootId) && !(await held.inputValue()).includes('UI_TRACE') &&
+          host.requests() === viewRequestCount);
+        await adopt.click();
+      }
       await privateDraft.waitFor();
       await page.waitForFunction(rootId => [...document.querySelectorAll('[contenteditable="true"]')].some(element =>
         element.checkVisibility() && element.textContent?.includes('bot_group_recall') && element.textContent.includes(rootId)), fixture.rootId);
@@ -260,7 +282,7 @@ try {
       await privateDraft.press('ControlOrMeta+A'); await privateDraft.press('Backspace');
       check('clearing the follow-up draft does not send it', host.requests() === viewRequestCount);
       phase = `${id}:ask-return`;
-      await openSidebarSession(page, fixture.rootId);
+      await openSidebarSession(page, fixture.rootId, fixture.groupName);
       await page.getByRole('tab', { name: 'Chat', exact: true }).click();
       const imageQuestion = page.locator('[data-workspace-group-message]').filter({ has: page.locator('[data-group-author="user"]', { hasText: 'UI_IMAGE_PREVIEW' }) });
       const openImage = imageQuestion.getByRole('button', { name: t['groups.openAttachment'].replace('{name}', 'ui-preview.png'), exact: true });
@@ -277,10 +299,13 @@ try {
     await context.close(); page = undefined;
   }
   check('browser reports no uncaught errors', errors.length === 0);
-  await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'PASS', checks, errors, modelRequestsAfter: host.requests(), fixture }, null, 2));
-  console.log(JSON.stringify({ status: 'PASS', dir }));
+  summary = { status: 'PASS', checks, errors, modelRequestsAfter: host.requests(), fixture };
 } catch (error) {
   if (page) { await page.screenshot({ path: resolve(dir, 'failure.png'), fullPage: true }).catch(() => {}); await writeFile(resolve(dir, 'failure-text.txt'), await page.locator('body').innerText().catch(() => '')); await writeFile(resolve(dir, 'failure-dom.html'), await page.locator('body').innerHTML().catch(() => '')); }
   await writeFile(resolve(dir, 'summary.json'), JSON.stringify({ status: 'FAIL', phase, error: String(error), errors, checks }, null, 2));
   console.error(JSON.stringify({ status: 'FAIL', phase, error: String(error), dir })); process.exitCode = 1;
-} finally { await browser?.close(); await host?.stop(); }
+} finally { await closeWebFixture(browser, host); }
+if (summary) {
+  await writeFile(resolve(dir, 'summary.json'), JSON.stringify(summary, null, 2));
+  console.log(JSON.stringify({ status: 'PASS', dir }));
+}

@@ -7,7 +7,7 @@ import type { ChatNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { PropsLocale, PropsRenderFactories, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client';
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
-import { supergroupViewSchema, type SupergroupWorkView } from '../shared/supergroup.js';
+import { isDirectPeerWork, supergroupViewSchema, type SupergroupWorkView } from '../shared/supergroup.js';
 import { SUPERGROUP_REMOTE } from '../shared/supergroup-contract.js';
 import type { GroupActions } from './groups-state.js';
 import type { BotCatalog } from './state.js';
@@ -285,7 +285,7 @@ export function SupergroupWorkCard({ sessionId, messageId, bridge, actions, bots
   const value = snapshot.value;
   if (!value) return snapshot.failed ? <p role="status">{t('supergroup.unavailable')}</p> : null;
   const { work } = value;
-  const directPeer = !work.group && work.id.startsWith('peer:');
+  const directPeer = isDirectPeerWork(work);
   // Direct messaging renders progress, receipts and the answer in the native conversation.
   // Keep its separate diagnostic only when a work state needs attention.
   if (work.inputMessageId !== messageId || (directPeer && work.state !== 'unknown' && work.state !== 'partial')) return null;

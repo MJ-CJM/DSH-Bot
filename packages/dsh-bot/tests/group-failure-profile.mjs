@@ -52,7 +52,7 @@ export function apply(ctx, config) {
       for (const [id, botName] of [['quota-partial', 'Quota Partial'], ['quota-silent', 'Quota Silent'], ['request-bot', 'Request Bot']])
         bots.push(await ctx.dshBots.create({ id, name: botName, template: 'standard', model: { provider: 'dp-loopback', model: 'fixture' } }));
       const groups = ctx.get('dshBotGroups'); assert.ok(groups);
-      group = await groups.create({ operationId: 'failure-group', name: 'Failure test group', mode: 'natural', historyConfirmed: true,
+      group = await groups.create({ operationId: 'failure-group', name: 'Failure test group', mode: 'natural', historyConfirmed: true, autoAllowExport: true,
         members: bots.map(b => ({ botId: b.id, botCreatedAt: b.createdAt })) });
       await writeFile(resolve(group.cwd, 'seed.txt'), 'FAILURE_FIXTURE_READ');
       const key = { groupId: group.id, groupCreatedAt: group.createdAt };

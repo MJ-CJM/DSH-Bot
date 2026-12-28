@@ -291,7 +291,7 @@ it.each(['en', 'zh'] as const)('shows the committed persona and initializes a na
   const role = '  Exact lasting role\nwith line breaks  ';
   const entry = bot({ id: 'alpha-bot', name: 'Role helper', persona: { prefix: role, suffix: 'private suffix', complete: false } });
   const app = await mountClient([entry], language); disposers.push(app.dispose);
-  const init = vi.fn(() => 'applied' as const);
+  const init = vi.fn((): 'applied' | 'blocked' => 'applied');
   const send = vi.fn();
   app.ctx.provide('conversation', { input: { requestDraftInitialization: init }, send } as never);
   const ready = { ctx: app.ctx };
@@ -306,6 +306,13 @@ it.each(['en', 'zh'] as const)('shows the committed persona and initializes a na
   expect(app.openSession).toHaveBeenCalledExactlyOnceWith('test-created-session');
   expect(send).not.toHaveBeenCalled();
   expect(app.remote.methods.update).not.toHaveBeenCalled();
+  const copy = language === 'en' ? en.ui : zh.ui;
+  init.mockReturnValueOnce('blocked');
+  await click(button(app.container, copy['persona.edit']));
+  expect(app.container.textContent).toContain(copy['persona.draftBlocked']);
+  expect(app.container.textContent).not.toContain(copy['errors.start']);
+  expect(app.openSession).toHaveBeenCalledTimes(1);
+  expect(send).not.toHaveBeenCalled();
 });
 
 it('shows a failed start transport only with Host-proven safe recovery and never retries automatically', async () => {
