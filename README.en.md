@@ -10,7 +10,7 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Walkthrough](#walkthrough) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [Changelog](CHANGELOG.md)
 
-**0.9.1** · [Release notes and rollback](docs/releases/v0.9.1.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 0.9.1](https://www.npmjs.com/package/dsh-botgroup/v/0.9.1) · [Download verification](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/PUBLICATION_VERIFICATION.json)
+**0.10.0** · [Feishu and Bot computers](#0100-feishu-and-bot-computers) · [Release notes and rollback](docs/releases/v0.10.0.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.0) · [npm 0.10.0](https://www.npmjs.com/package/dsh-botgroup/v/0.10.0) · [Download verification](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/PUBLICATION_VERIFICATION.json)
 
 ## Walkthrough
 
@@ -120,6 +120,17 @@ Open **Execution details** to see who wrote the implementation and tests, which 
 - **If DSH asks for approval**, check the directory, files and command before deciding. A denied action, missing test evidence or disputed expectation calls for review before accepting delivery.
 
 For a group discussion, try a [three-round review of a refund policy](#try-a-red-blue-review).
+
+## 0.10.0 Feishu and Bot computers
+
+Open **Bots → My Bots**, choose a Bot and open **Settings**. Both options below are off by default.
+
+- **Message channels.** Pair one or more Feishu apps through `@xmanrui/dsh-im` and grant access by sender and conversation. Continue the same Bot conversation in DSH. Check **Send to** before replying. Choose **DSH only** to keep the message local or select one authorized DM, group or topic. Feishu uses the DSH model approved for the channel, even when local messages use Codex.
+- **Bot computer.** Give the Bot a local Docker environment with its own storage. Try “Use your computer to run the tests and save the results.” Open **Tasks and results** to review the output. Installing tools and using the computer from Feishu each require permission. Your project directory stays separate.
+
+On supported desktops, expand **Bots** in the workspace list to open main chats and groups directly. Switching engines reuses the Bot’s directory and the last confirmed account source and model for each engine. Feishu-linked members can join a DSH group. Group messages stay in that group.
+
+[Setup guide](docs/acceptance/bot-computer-feishu-2026-12-28/guide.md) · [Switch engines](docs/acceptance/bot-computer-feishu-2026-12-28/engine-switch.md) · [Work with multiple Bots](docs/acceptance/bot-computer-feishu-2026-12-28/group-journey.md) (in Chinese)
 
 ## 0.9.1 · Verified retest results
 
@@ -442,14 +453,14 @@ The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup).
 
 ### Install or upgrade
 
-1. **Back up first.** Before upgrading, finish tasks, save drafts, note queued messages and quit all clients and Hosts using the profile. Back up the plugin and dependencies, complete DSH profile and data, sessions, memories, custom storage and external projects.
+1. **Back up first.** Before upgrading, finish tasks, save drafts, note queued messages and quit all clients and Hosts using the profile. Back up the plugin and dependencies, complete DSH profile and data, sessions, memories, custom storage, external projects and any Bot computer volumes.
 2. **Check versions.** Read the compatibility notes on [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases). Download the prebuilt plugin and its checksum file from the same release. Skip the source archives. The community listing may update later.
 3. **Install the plugin.** Use **Plugins → Add plugin → Install third-party plugin** to select the verified tgz. Enable it as prompted, fully quit DSH and reopen it. Keep your existing storage path, Bots, groups and data.
 4. **Check the upgrade.** Verify the version, existing chats, members, working directories, memories and reply settings. Send a test message. External connections, paid execution and sharing still require separate authorization.
 
 | Download | Checksum from the same release | macOS verification |
 | --- | --- | --- |
-| Versioned, e.g. `dsh-botgroup-0.9.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| Versioned, e.g. `dsh-botgroup-0.10.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | Fixed name `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### Upgrade and migration
@@ -478,6 +489,7 @@ Removed sessions go to `$DSH_HOME/dsh-bot-session-recovery/`. Protect these pote
 
 ## Validation and limits
 
+- [0.10.0 desktop checks](docs/acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md) on macOS with DSH `0.4.0-rc.2` covered Codex reuse, replies across Feishu and DSH, Docker tasks and 14 dispatches in groups of three and five Bots. We used one live Feishu app and a test adapter for the second. We did not test live Claude Code login or a Windows desktop upgrade.
 - [0.9.1 live checks (in Chinese)](docs/releases/v0.9.1.md#091-验证范围) ran on macOS with DSH `0.4.0-rc.1`. With DeepSeek-V4.1-Flash for every member, the five projects started in empty directories and passed all 57 tests on their first runs. We also checked 1,456 parking fee inputs on each of Node.js 22 and 26.
 - When the developer used Qwen3.5-9B, one of three trials delivered. One failed and one was cancelled. Results depend on the model and tool permissions.
 

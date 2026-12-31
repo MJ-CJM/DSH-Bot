@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.10.0 候选版（尚未发布）
+## 0.10.0
 
-[版本说明](docs/releases/v0.10.0.md) · [使用指南](docs/acceptance/bot-computer-feishu-2026-12-28/guide.md) · [引擎切换示例](docs/acceptance/bot-computer-feishu-2026-12-28/engine-switch.md) · [多 Bot 群聊](docs/acceptance/bot-computer-feishu-2026-12-28/group-journey.md) · [本地发版验收](docs/acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md)
+[版本说明](docs/releases/v0.10.0.md) · [使用指南](docs/acceptance/bot-computer-feishu-2026-12-28/guide.md) · [引擎切换示例](docs/acceptance/bot-computer-feishu-2026-12-28/engine-switch.md) · [多 Bot 群聊](docs/acceptance/bot-computer-feishu-2026-12-28/group-journey.md) · [桌面验收](docs/acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.0) · [npm](https://www.npmjs.com/package/dsh-botgroup/v/0.10.0) · [下载校验](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/PUBLICATION_VERIFICATION.json)
 
 - 增加 DSH `0.4.0-rc.2` 兼容声明。支持归类的宿主上，新建和已有群聊与主会话一起直接显示在 **Bots** 下。保留原有执行目录和用户自行管理的项目。
 - 同一个 Bot 切换 Codex、Claude Code 等引擎时，沿用工作目录，分别记住每个引擎上次确认的账号来源与模型。取消不覆盖原选择。写权限和共享内容单独确认。

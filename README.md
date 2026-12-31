@@ -10,7 +10,7 @@
 
 [安装与升级](#安装与兼容性) · [上手示例](#上手示例) · [默认队友](#认识总管杂活哥和额度管家) · [DSH 插件社区](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [更新记录](CHANGELOG.md)
 
-**0.9.1** · [版本说明与回退](docs/releases/v0.9.1.md) · [GitHub 安装包](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.9.1) · [npm 0.9.1](https://www.npmjs.com/package/dsh-botgroup/v/0.9.1) · [下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.9.1/PUBLICATION_VERIFICATION.json)
+**0.10.0** · [飞书与 Bot 的电脑](#0100-飞书与-bot-的电脑) · [版本说明与回退](docs/releases/v0.10.0.md) · [GitHub 安装包](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.0) · [npm 0.10.0](https://www.npmjs.com/package/dsh-botgroup/v/0.10.0) · [下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/PUBLICATION_VERIFICATION.json)
 
 ## 上手示例
 
@@ -118,6 +118,17 @@ fee(minutes) 返回整数分。分钟数必须是 0 到 1440 的整数，其他�
 - **遇到审批时**，核对目录、文件和命令再决定是否允许。拒绝执行、缺少实测记录或预期有分歧时，检查阻塞原因，暂缓验收。
 
 想试试多人讨论，可以让[红蓝双方评审退款方案](#快速体验一次红蓝评审)。
+
+## 0.10.0 飞书与 Bot 的电脑
+
+打开 **Bots → 我的 Bots**，选择一个 Bot，进入 **设置**。下面两项默认关闭，可以单独启用。
+
+- **消息通道**　通过 `@xmanrui/dsh-im` 配对一个或多个飞书应用，按发送人和会话授权。回到 DSH，在同一条主会话里接着聊。发消息前看一眼 **发送到**，选择 **仅 DSH** 可以留在本机，也可以选定一个已授权的私聊、群或话题。切换本机 Codex 后，飞书消息仍由通道授权的 DSH 模型处理。
+- **Bot 的电脑**　让 Bot 使用有独立存储的本机 Docker 环境。试着说“用你的电脑跑测试，保存结果”，然后在 **任务与成果** 查看输出。安装工具和从飞书使用电脑分别授权。指定的项目目录保持独立。
+
+在支持分组的客户端里，展开 **工作区 → Bots**，点名字直接打开主会话或群聊。切换引擎时沿用同一 Bot 的目录，分别记住各引擎上次确认的账号来源和模型。标有「已绑定飞书」的成员也能参加 DSH 群聊，群消息留在本群。
+
+[设置与使用](docs/acceptance/bot-computer-feishu-2026-12-28/guide.md) · [切换引擎](docs/acceptance/bot-computer-feishu-2026-12-28/engine-switch.md) · [多 Bot 群聊](docs/acceptance/bot-computer-feishu-2026-12-28/group-journey.md)
 
 ## 0.9.1 · 核对实际复测结果
 
@@ -442,14 +453,14 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
 ### 安装与升级
 
-1. **先备份。** 升级前等任务结束，保存草稿、记下排队消息，完全退出使用同一配置的客户端和 Host。备份插件和依赖、完整 DSH 配置与数据、会话、记忆、自定义存储目录和外部项目。
+1. **先备份。** 升级前等任务结束，保存草稿、记下排队消息，完全退出使用同一配置的客户端和 Host。备份插件和依赖、完整 DSH 配置与数据、会话、记忆、自定义存储目录、外部项目和已有的 Bot 电脑资料卷。
 2. **核对版本。** 在 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 查看对应版本的兼容说明。下载同一 Release 的插件和校验文件，避免选到源码压缩包。社区页面可能稍后更新。
 3. **安装插件。** 在 **插件 → 添加插件 → 安装第三方插件** 中选择校验通过的 tgz，按提示启用，完全退出并重开 DSH。保留原存储位置，无需删除 Bot、重建群或重置数据。
 4. **检查升级结果。** 核对版本、原会话、群成员、工作目录、记忆和回复偏好，再试发一条消息。外部连接、付费执行和共享权限仍需单独授权。
 
 | 下载的安装包 | 同一 Release 的校验文件 | macOS 校验命令 |
 | --- | --- | --- |
-| 版本名，例如 `dsh-botgroup-0.9.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| 版本名，例如 `dsh-botgroup-0.10.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | 固定名 `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### 升级与迁移
@@ -478,6 +489,7 @@ Antigravity 仅接受文件权限和 SHA-256 均通过核验的 `agy` 1.6.0 或 
 
 ## 验证与边界
 
+- [0.10.0 桌面实测](docs/acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md)覆盖 macOS 上的 DSH `0.4.0-rc.2`。已验证 Codex 配置复用、飞书与 DSH 双向续聊、Docker 任务以及三人群和五人群的 14 次派发。一个飞书应用使用真实账号，第二个应用使用测试适配器。未实测 Claude Code 登录和 Windows 桌面升级。
 - [0.9.1 实测记录](docs/releases/v0.9.1.md#091-验证范围)覆盖 macOS 上的 DSH `0.4.0-rc.1`。全部成员使用 DeepSeek-V4.1-Flash 的五个空项目首轮通过 57 项测试。停车计费案例还在 Node.js 22 和 26 上各核对了 1,456 个输入。
 - 将开发成员换成 Qwen3.5-9B 后，三次试验中只有一项交付。另两项分别未通过和手动取消。模型和工具权限都会影响结果。
 
