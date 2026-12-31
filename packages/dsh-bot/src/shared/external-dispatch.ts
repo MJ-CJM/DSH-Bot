@@ -46,6 +46,19 @@ export type RuntimeSource = z.infer<typeof runtimeSource>;
 const identity={connectionId:acpId.optional(),engineName:z.string().optional()};
 const runtimeView = z.object({ ...identity, engine: executor.optional(), source: runtimeSource, version: z.string(), location: z.string() });
 export const mainChatPreference = z.object({ ...identity, engine: executor.optional(), source: runtimeSource.optional(), runtimeFingerprint: z.string().optional(), roleDisabled: z.boolean().optional(), instructionsDisabled: z.boolean().optional(), accountBinding: z.string().optional(), id: z.uuid(), bot: botKeySchema, directory: z.string() });
+// Form defaults only. No chat identity, grants, account details or shared materials.
+export const engineDefaults = z.strictObject({
+  directory: z.string().min(1),
+  choices: z.array(z.strictObject({
+    engine: executor,
+    connectionId: acpId.optional(),
+    source: runtimeSource,
+    auth: z.enum(['cli', 'api']).optional(),
+    model: z.string().min(1).max(160).optional(),
+    option: z.string().min(1).max(200).optional(),
+  })),
+});
+export type EngineDefaults = z.infer<typeof engineDefaults>;
 const contextChoice = z.strictObject({
   dynamic: z.literal(true).optional(), oneTurn: z.literal(true).optional(),
   skills: z.array(z.string().max(128)).max(10).optional(),
@@ -59,7 +72,7 @@ const contextPreview = z.object({
   memoryItems: z.number(), memoryChars: z.number(), omitted: z.number(),
 });
 export type ContextPreview = z.infer<typeof contextPreview>;
-const chatInspection = z.object({ runtime: runtimeView.optional(), context: contextPreview.optional(), inspectionId: z.string(), directory: z.string(), account: z.string(), model: z.string(), sources: z.array(z.string()) });
+const chatInspection = z.object({ runtime: runtimeView.optional(), context: contextPreview.optional(), inspectionId: z.string(), directory: z.string(), account: z.string(), model: z.string(), sources: z.array(z.string()), accountChanged: z.literal(true).optional() });
 const omittedMemories = z.array(z.string().min(1).max(128)).max(10).optional();
 const turnPlan = z.object({
   id: z.uuid(), text: z.string(), added: z.number(), received: z.number(),
@@ -82,8 +95,8 @@ export const dispatchOperation = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('revokeReadOnly'), sessionId: z.string().min(1) }),
   z.strictObject({ op: z.literal('refreshConnections'), probe: executor.optional(), target:z.enum(['engine','task']).optional() }),
   z.strictObject({ op: z.literal('resolveUnknown'), id: z.uuid() }),
-  z.strictObject({ op: z.literal('inspectChat'), option: z.string().min(1).max(200).optional(), engine: executor.optional(), source: runtimeSource.optional(), access: access.optional(), withContext: z.literal(true).optional(), sessionId: z.string().min(1), directory: z.string().min(1) }),
-  z.strictObject({ op: z.literal('openChat'), option: z.string().min(1).max(200).optional(), engine: executor.optional(), source: runtimeSource.optional(), choice: contextChoice.optional(), sessionId: z.string().min(1), directory: z.string().min(1), access: access.optional(),
+  z.strictObject({ op: z.literal('inspectChat'), useSavedModel: z.literal(true).optional(), option: z.string().min(1).max(200).optional(), engine: executor.optional(), source: runtimeSource.optional(), access: access.optional(), withContext: z.literal(true).optional(), sessionId: z.string().min(1), directory: z.string().min(1) }),
+  z.strictObject({ op: z.literal('openChat'), useSavedModel: z.literal(true).optional(), option: z.string().min(1).max(200).optional(), engine: executor.optional(), source: runtimeSource.optional(), choice: contextChoice.optional(), sessionId: z.string().min(1), directory: z.string().min(1), access: access.optional(),
     includeRole: z.boolean().optional(), includeInstructions: z.boolean().optional(), expectedBotRevision: z.number().optional(),
     expectedAccount: z.string().min(1).optional(), expectedModel: z.string().min(1).optional(), replaceChatId: z.uuid().optional(),
     inspectionId: z.string().min(1).optional(), restart: z.literal(true).optional() }),
@@ -122,6 +135,7 @@ export const dispatchRow = z.strictObject({ ...identity,
 });
 export type DispatchRow = z.infer<typeof dispatchRow>;
 export const dispatchPage = z.object({
+  engineDefaults: engineDefaults.optional(),
   acp:z.array(acpChoice).optional(),
   features: z.object({ dynamicMemory: z.boolean(), skillGuidance: z.boolean(), memorySuggestions: z.boolean(), returnQuotes: z.boolean() }).optional(),
   receivedMemories: z.array(z.string()).optional(),

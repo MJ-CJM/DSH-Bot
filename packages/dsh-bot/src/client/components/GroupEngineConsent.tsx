@@ -1,8 +1,10 @@
 import { Button, Checkbox, IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
+import { useState } from 'react';
 import { engineName, type RuntimeSource } from '../../shared/external-dispatch.js';
 import type { GroupView } from '../../shared/groups.js';
 import { BotAvatar, type BotAvatarProps } from './BotAvatar.js';
+import { TimedStatus } from './ChatReceipt.js';
 import { Modal } from './Modal.js';
 import { useStyleSheet } from '../use-style-sheet.js';
 import dialogStyles from '../styles/bots.module.css';
@@ -20,12 +22,14 @@ export type GroupEngineReview = {
   checks?: InspectedEngine[]; failure?: string; stale?: boolean;
 };
 
-export function GroupEngineConsent({ review, canConfirm, onChange, onClose, onConfirm, onRevoke, t }: PropsLocale<'dsh-bot'> & {
-  review: GroupEngineReview; canConfirm: boolean; onChange(value: GroupEngineReview): void; onClose(): void; onConfirm(): void; onRevoke?(): void;
+export function GroupEngineConsent({ review, checkingIndex, canConfirm, onChange, onClose, onConfirm, onRevoke, t }: PropsLocale<'dsh-bot'> & {
+  review: GroupEngineReview; checkingIndex: number; canConfirm: boolean; onChange(value: GroupEngineReview): void; onClose(): void; onConfirm(): void; onRevoke?(): void;
 }) {
   useStyleSheet('group-engine-consent', css);
-  const ready = !review.failure && review.recipients.length > 0 &&
-    (!review.handoff || review.recipients.some(r => r.optional && !review.excluded?.includes(r.route.memberId))) &&
+  const [startedAt] = useState(Date.now);
+  const current = review.recipients[checkingIndex];
+  const needsDelegate = review.handoff && !review.recipients.some(r => r.optional && !review.excluded?.includes(r.route.memberId));
+  const ready = !review.failure && review.recipients.length > 0 && !needsDelegate &&
     review.recipients.every(({ route }) => review.checks?.some(check => check.scope === route.scope && check.proof));
   const write = review.canWrite && review.write;
   return <Modal title={t(review.settings ? 'groupCode.settings' : review.once ? 'groupCode.taskTitle' : 'groupCode.consentTitle')} t={t} onClose={onClose} className={styles.consentDialog}>
@@ -52,7 +56,11 @@ export function GroupEngineConsent({ review, canConfirm, onChange, onClose, onCo
         })}
       </div>
       {review.failure ? <div role="alert">{review.failure} · {t(review.stale ? 'groupCode.scopeChanged' : 'engine.changed')}</div>
-        : !ready && <p role="status">{t('engine.product.checking')}</p>}
+        : !review.checks && current ? <p><TimedStatus t={t} startedAt={startedAt} stage={t('groupCode.checkingMember', {
+          name: current.name, index: checkingIndex + 1, total: review.recipients.length,
+        })} /></p>
+        : needsDelegate ? <p role="status">{t('groupCode.chooseDelegate')}</p>
+        : !ready && <p role="alert">{t('engine.changed')}</p>}
       {review.settings && review.recipients[0]?.route.hostReview && <p>{t('groupCode.hostReview')}</p>}
       <div className={styles.consentDirectory}>
         <div><IconFolderOpenOutlineRegular size={16} />{t('dispatch.directory')}

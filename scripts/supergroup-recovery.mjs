@@ -1,3 +1,4 @@
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -23,7 +24,7 @@ async function patch(phase) {
 }
 try {
   const hostVersion = (await run.command(['--version'], 'version')).trim();
-  assert.ok(hostVersion === '0.2.1-rc.2' || (process.env.DSH_BOT_E2E_PACKAGE && hostVersion === '0.4.0-rc.1'), `Unexpected Host ${hostVersion}`);
+  assert.ok(hostVersion === '0.2.1-rc.2' || (process.env.DSH_BOT_E2E_PACKAGE && desktop040Versions.includes(hostVersion)), `Unexpected Host ${hostVersion}`);
   await run.command(['--profile', profile, '--from-default-profile', 'web', '--dump-config'], 'initialize');
   await run.command(['plugin', '--profile', profile, 'add', process.env.DSH_BOT_E2E_PACKAGE ?? resolve('packages/dsh-bot')], 'install');
   await patch('crash');

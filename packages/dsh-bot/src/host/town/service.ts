@@ -1,3 +1,4 @@
+import { readPresetStatus } from '../registry/snapshot.js';
 import { z } from 'zod';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
@@ -200,7 +201,7 @@ export class TownService implements TownMethods {
     if (card.roles.length > GROUP_MEMBER_LIMIT) throw new OperationError('member-limit');
 
     const bots = await this.registry.list();
-    const statuses = await this.registry.status();
+    const statuses = await readPresetStatus(this.registry);
     const activeBots = bots.filter((bot) =>
       statuses.some((status) => status.id === bot.id && status.preset.state === 'ok'),
     );
@@ -308,7 +309,7 @@ export class TownService implements TownMethods {
       );
       if (replay) return townAssembleGroupResultSchema.parse({ group: replay.group, createdBots: [] });
       const bots = await this.registry.list();
-      const statuses = await this.registry.status();
+      const statuses = await readPresetStatus(this.registry);
       const activeIds = new Set(statuses.filter((status) => status.preset.state === 'ok').map((status) => status.id));
       const existingIds = new Set(bots.map((bot) => bot.id));
       const slotByRole = new Map(input.slots.map((slot) => [slot.roleId, slot]));

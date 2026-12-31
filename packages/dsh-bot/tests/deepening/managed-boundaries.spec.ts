@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { SubagentActivationSpec, SubagentResult } from '@deepseek-ai/dsh-subagent';
 import type { Context } from '@deepseek-ai/cordis';
@@ -17,9 +17,17 @@ import { withIntegrations, policy } from '../integration-support.js';
 import { flowFixture, alpha, beta } from './managed-flow-fixture.js';
 
 describe('B6b product boundary wiring (UNIT: native transport doubles, real JSON and ToolRuntime)', () => {
-  it.each([false, true])('uses caller delivery and checks child-result taint: private child=%s', async privateChild => {
-    const x = await flowFixture();
-    try {
+  describe.sequential('delegate output', () => {
+    let x: Awaited<ReturnType<typeof flowFixture>>;
+    // A new durable store, migration and lineage seed belong to each case's
+    // setup. Keep the default test deadline on the entire delegation itself.
+    beforeEach(async () => {
+      const fixture = await flowFixture();
+      x = fixture;
+      return () => fixture.close();
+    });
+
+    it.each([false, true])('uses caller delivery and checks child-result taint: private child=%s', async privateChild => {
       let spec: SubagentActivationSpec | undefined, settle!: (value: SubagentResult) => void;
       const output = new Promise<SubagentResult>(accept => { settle = accept; });
       x.f.ctx.provide('subagents', { startActivation: vi.fn(async (value: SubagentActivationSpec) => {
@@ -44,7 +52,7 @@ describe('B6b product boundary wiring (UNIT: native transport doubles, real JSON
         expect(notice).not.toContain('Checked delegate result');
       }
       else { await activation.result; expect(followup).toHaveBeenCalledTimes(1); }
-    } finally { await x.close(); }
+    });
   });
   it('persists group audience, inherits input before startup, and blocks private member output before root append', async () => {
     const x = await flowFixture();

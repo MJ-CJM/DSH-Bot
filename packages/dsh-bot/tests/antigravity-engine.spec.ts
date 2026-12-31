@@ -385,7 +385,9 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
     expect(await chatThread.waitForClose()).toBe(true);
   });
 
-  it('fails closed on spoofed agentInfo, missing mode config, dropped mode on model change, and runtime mode drift', async () => {
+  // Twelve independent ACP failures each launch a fresh program. As in the
+  // account recheck below, the suite deadline covers all of those launches.
+  it('fails closed on spoofed agentInfo, missing mode config, dropped mode on model change, and runtime mode drift', { timeout: 15_000 }, async () => {
     const binary: programs.LocalProgram = { file: '/opt/agy', version: '1.6.0', stamp: 'fixed', valid: () => true };
     const profile = { auth: 'api' as const, identity: 'id1', valid: () => true, key: () => 'dummy-key' };
     const makeRuntime = (script: string) =>
@@ -488,7 +490,9 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
     expect(calls).toHaveLength(4);
   });
 
-  it('uses the active agy account only after an explicit check and rejects stale identity, lost authorization and missing effort acknowledgement', async () => {
+  // Eleven sequential login and ACP subprocesses can exceed five seconds
+  // under x64 emulation. Keep each agent's handshake deadline at 5 seconds.
+  it('uses the active agy account only after an explicit check and rejects stale identity, lost authorization and missing effort acknowledgement', { timeout: 15_000 }, async () => {
     for (const key of ['GEMINI_API_KEY', 'DSH_BOT_ANTIGRAVITY_API_KEY', 'GEMINI_API_BASE_URL', 'GOOGLE_GEMINI_BASE_URL']) vi.stubEnv(key, '');
     let account = 'fixture@example.invalid', refuseList = false, ignoreEffort = false;
     const { runtime, calls } = fakeSubprocess(spec => {
@@ -534,11 +538,15 @@ describe('Antigravity ACP stdio adapter (Orca agy acp launch spec & fail-closed 
     const thread = await start();
     try {
       const before = vi.fn();
+      const beforeChange = calls.length;
       account = 'changed@example.invalid';
       await expect(thread.send('do not send', new AbortController().signal, before)).rejects.toThrow();
       expect(before).not.toHaveBeenCalled();
       expect(thread.closed).toBe(true);
       await expect(start()).rejects.toThrow();
+      const rechecks = calls.slice(beforeChange).map(call => call.argv[4]);
+      expect(rechecks).toContain('login');
+      expect(rechecks).not.toContain('acp');
     } finally {
       expect(await thread.waitForClose()).toBe(true);
     }

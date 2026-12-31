@@ -107,6 +107,23 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     expect(app.remote.methods.retryOnboarding).not.toHaveBeenCalled();
   });
 
+  it('opens the exact new Bot before scanning older conversations and refreshes after a failed open', async () => {
+    const app = await mount();
+    await click(button(app.container, t['bots.create']));
+    await fill(field(app.container, t['editor.name']), 'Launch quickly');
+    const { status, openConversationExact, createForChat } = app.remote.methods;
+    status.mockClear();
+    openConversationExact.mockRejectedValueOnce(new Error('temporarily offline'));
+    await submit(app.container);
+    expect(openConversationExact).toHaveBeenCalledBefore(status);
+    expect(status).toHaveBeenCalled();
+    expect(app.container.textContent).toContain(t['chat.savedOpenFailed']);
+    await submit(app.container);
+    expect(createForChat).toHaveBeenCalledOnce();
+    expect(openConversationExact).toHaveBeenCalledTimes(2);
+    expect(app.openSession).toHaveBeenCalledOnce();
+  });
+
   it.each(['zh', 'en'] as const)('creates without opening a session or spending model credits (%s)', async language => {
     const app = await mount([], language);
     const ui = language === 'zh' ? zh.ui : t;
@@ -115,6 +132,7 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     await fill(field(app.container, ui['editor.persona']), 'Check the version');
     await click(button(app.container, ui['chat.createOnly']));
     expect(app.remote.methods.createForChat).toHaveBeenCalledOnce();
+    expect(app.container.textContent).toContain('Release Reviewer');
     expect(app.remote.data.records[0]).toMatchObject({ name: 'Release Reviewer', persona: { prefix: 'Check the version' } });
     expect(app.remote.methods.openConversation).not.toHaveBeenCalled();
     expect(app.remote.methods.openConversationExact).not.toHaveBeenCalled();
@@ -457,29 +475,35 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     expect(app.remote.methods.list).toHaveBeenCalledTimes(2);
   });
 
-  it('owns the built CSS through React across redraw, page exit, plugin unload and repeated hot reload', async () => {
-    const styleCount = () => document.head.querySelectorAll('style[data-dsh-bot-style="bots"]').length;
+  // Evaluate the release bundle five times. Under x64 emulation the complete
+  // lifecycle can take over five seconds, even with no application timers.
+  it('owns the built CSS through React across redraw, page exit, plugin unload and repeated hot reload', { timeout: 15_000 }, async () => {
+    const selector = 'style[data-dsh-bot-style="bots"]';
+    const styleCount = () => document.head.querySelectorAll(selector).length;
     const plugin = loadBuiltClient();
     // Factory evaluation itself creates no style elements.
     expect(styleCount()).toBe(0);
     const app = await mount([bot()], 'en', undefined, {}, plugin);
     expect(styleCount()).toBe(1);
     expect(app.container.querySelector('style')).toBeNull();
-    const style = document.head.querySelector('style[data-dsh-bot-style="bots"]');
-    expect(style?.textContent).toContain('.bots_page');
+    const style = document.head.querySelector(selector);
+    const css = style?.textContent;
+    expect(css).toContain('.bots_page');
     expect(app.container.querySelector('section')?.className).toContain('bots_page');
     await refreshBots(app);
     expect(styleCount()).toBe(1);
     expect(style?.isConnected).toBe(true);
     await app.unmountPage();
     expect(styleCount()).toBe(0);
+    expect(style?.isConnected).toBe(false);
     await app.remountPage();
     expect(styleCount()).toBe(1);
     for (let i = 0; i < 3; i++) {
-      const previous = document.head.querySelector('style[data-dsh-bot-style="bots"]');
+      const previous = document.head.querySelector(selector);
       await app.reloadPlugin(loadBuiltClient());
       expect(previous?.isConnected).toBe(false);
       expect(styleCount()).toBe(1);
+      expect(document.head.querySelector(selector)?.textContent).toBe(css);
     }
     // Do not manually unmount React first: disappearance of the public slot must remove its view and style.
     await app.unloadPlugin();
@@ -487,6 +511,7 @@ describe('Bots editor, explicit launch and lifecycle', () => {
     expect(app.container.textContent).toBe('');
     await app.reloadPlugin(loadBuiltClient());
     expect(styleCount()).toBe(1);
+    expect(document.head.querySelector(selector)?.textContent).toBe(css);
     await app.dispose();
     expect(styleCount()).toBe(0);
   });

@@ -31,7 +31,7 @@ export const botStatusSchema = z.strictObject({
   presetId: z.string().min(1),
   mainSessionId: z.string().min(1).optional(),
   boundMainSessionId: z.string().min(1).optional(),
-  mainSessionState: z.enum(['ready', 'unavailable']).optional(),
+  mainSessionState: z.enum(['ready', 'unavailable', 'detached']).optional(),
   memoryBlock: z.enum(['pending', 'legacy-proof']).optional(),
   warnings: z.array(z.enum(['avatar/invalid'])).optional(),
   preset: z.strictObject({ state: z.enum(['ok', 'broken', 'missing']), reason: z.string().optional() }),

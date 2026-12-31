@@ -21,7 +21,7 @@ import {
 import type { BotKey } from '../../shared/integrations.js';
 import { effectiveGroupMemberLimit, effectiveSupergroupMemberLimit } from '../../shared/group-limits.js';
 import type { DshBotRegistry } from '../registry.js';
-import { committedBot } from '../registry/snapshot.js';
+import { committedBot, readPresetStatus } from '../registry/snapshot.js';
 import { OperationError, Serial, need, parse } from '../common/operations.js';
 
 import type { groupExportReviewsDomain, groupsDomain } from './model.js';
@@ -274,7 +274,7 @@ export class GroupState {
   async validateMembers(keys: BotKey[]) {
     if (new Set(keys.map((k) => k.botId)).size !== keys.length)
       throw new OperationError('invalid');
-    const statuses = await this.registry.status();
+    const statuses = await readPresetStatus(this.registry);
     for (const key of keys) {
       await this.bot(key);
       if (statuses.find((s) => s.id === key.botId)?.preset.state !== 'ok') throw new OperationError('unavailable');

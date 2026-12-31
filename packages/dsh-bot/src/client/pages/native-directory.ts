@@ -1,3 +1,4 @@
+import { channelActivity } from '../../shared/channel-chat.js';
 import { builtinName, roleAliases } from '../../shared/builtin-team.js';
 import type { ActivitySession } from '../../shared/activity.js';
 import type { GroupSummary } from '../../shared/groups.js';
@@ -19,7 +20,7 @@ export function nativeDirectoryRows(entries: readonly BotCatalogEntry[], groups:
     const primary = activity.find(row => row.sessionId === status?.mainSessionId && row.botId === bot.id && row.botCreatedAt === bot.createdAt);
     const identity = { kind: 'bot' as const, id: bot.id, createdAt: bot.createdAt };
     return { ...identity, key: directoryKey(identity), hasActivity: !!primary, name: language ? builtinName(bot, language) : bot.name, entry, at: primary?.lastMessage.at ?? (bot.builtinRole ? 0 : bot.createdAt),
-      unread: primary?.unread ? 1 : 0, preview: primary?.lastMessage.preview, search: `${roleAliases(bot.builtinRole).join(' ')} ${bot.name} ${bot.id} ${bot.description}` };
+      unread: primary?.unread ? 1 : 0, preview: primary?.lastMessage.preview, search: `${roleAliases(bot.builtinRole).join(' ')} ${bot.name} ${bot.id} ${bot.description} ${primary?.lastMessage.preview === channelActivity ? "message channel 消息通道" : ""}` };
   }), ...groups.filter(row => !row.group.archived).map(group => {
     const identity = { kind: 'group' as const, id: group.group.id, createdAt: group.group.createdAt };
     return { ...identity, key: directoryKey(identity), name: group.group.name, group,

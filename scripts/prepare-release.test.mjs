@@ -18,7 +18,7 @@ test('Candidate preparation rejects stale/unlicensed packages and never overwrit
     await copyFile(`${root}docs/release-notes-template.md`, `${directory}/docs/release-notes-template.md`);
     const source = `${directory}/packages/dsh-bot`;
     const manifest = { name: 'dsh-botgroup', version: '0.6.3', license: 'MIT',
-      engines: { dsh: '>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1' }, exports: {}, dsh: { bundle: { patch: './cordis.patch.yml' } },
+      engines: { dsh: '>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2' }, exports: {}, dsh: { bundle: { patch: './cordis.patch.yml' } },
       repository: { url: 'git+https://github.com/MJ-CJM/DSH-Bot.git' },
       devDependencies: { '@deepseek-ai/cordis': '4.0.5' }, peerDependencies: { '@deepseek-ai/cordis': '^4.0.5' } };
     const hostSource = "export const DSH_BOT_MODULE_VERSION = '0.6.3';\n";

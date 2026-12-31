@@ -74,6 +74,17 @@ function fixture() {
   return { alpha, held, ordinary, byId, status, resolveBlank, refreshSessions, refreshCatalog, refreshProjections, beginNavigation, openSession, element, render };
 }
 
+it('shows recovery instructions for a detached main without redirecting or opening another conversation', async () => {
+  const f = fixture();
+  f.status.mainSessionState = 'detached';
+  f.status.mainSessionId = f.held.id;
+  await f.render();
+  expect(f.element.textContent).toContain('chat.restartMain');
+  expect(f.element.textContent).not.toContain('chat.identityUnavailable');
+  expect(f.resolveBlank).not.toHaveBeenCalled();
+  expect(f.openSession).not.toHaveBeenCalled();
+});
+
 it('opens the distinct ordinary session returned for a reused blank Bot main, once', async () => {
   const f = fixture();
   await f.render();

@@ -14,6 +14,8 @@ export const OPERATION_CODES = {
   'codex-not-installed': 'dsh-bot/codex-not-installed',
   'codex-ambiguous': 'dsh-bot/codex-ambiguous',
   'codex-unsupported': 'dsh-bot/codex-unsupported',
+  'codex-start-timeout': 'dsh-bot/codex-start-timeout',
+  'main-not-attached': 'dsh-bot/main-not-attached',
   'codex-sign-in-required': 'dsh-bot/codex-sign-in-required',
   'answers-not-sent': 'dsh-bot/answers-not-sent',
   'route-loop': 'dsh-bot/route-loop',

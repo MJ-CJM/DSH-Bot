@@ -28,6 +28,18 @@ createInterface({ input: process.stdin }).on('line', line => {
       reply({ turn: { id: turnId, status: 'inProgress' } });
       if (text === 'HOLD') return;
       if (text.startsWith('remember ')) previous = text.slice(9);
+      if (process.cwd().includes('/.dsh-dev/work-review-journey-')) {
+        assert.doesNotMatch(text, /DSHONLY|来自飞书的接话|来自客户端的接话|请整理回归清单|退出后不可访问|DSH-[A-F0-9]{12}/);
+        if (text.endsWith('remember CODEXONLY')) {
+          assert.match(text, /"previousCompletedRounds":\[\]/);
+          previous = 'CODEXONLY';
+        }
+        const tag = [...text.matchAll(/JA-[A-Z]+/g)].at(-1)?.[0];
+        if (tag) {
+          assert.doesNotMatch(text, /CODEXONLY/);
+          previous = tag;
+        }
+      }
       setTimeout(() => {
         event('item/completed', { turnId, item: { type: 'agentMessage', phase: 'final_answer', text: `TURN_RECEIPT ${previous}` } });
         event('turn/completed', { turn: { id: turnId, status: 'completed' } });

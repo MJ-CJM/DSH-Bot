@@ -1,6 +1,6 @@
 {
   "name": "dsh-botgroup",
-  "version": "0.9.1",
+  "version": "0.10.0",
   "publishConfig": {
     "registry": "https://registry.npmjs.org",
     "access": "public"
@@ -30,6 +30,10 @@
     "./host-contract": {
       "types": "./lib/typert.host.d.ts",
       "default": "./lib/typert.host.js"
+    },
+    "./feishu-transcript": {
+      "types": "./lib/host/im/transcript-guard.d.ts",
+      "default": "./lib/host/im/transcript-guard.js"
     },
     "./group-root-guard": {
       "types": "./lib/host/groups/root-guard.d.ts",
@@ -66,28 +70,28 @@
     }
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1"
+    "dsh": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2"
   },
   "scripts": {
-    "build": "node build/clean.mjs && tsc -p tsconfig.build.json && node build/host-versions.mjs && node build/client.config.ts && node build/proactive-coordinator.mjs",
+    "build": "node build/clean.mjs && tsc -p tsconfig.build.json && node build/host-versions.mjs && node build/client.config.ts && node build/proactive-coordinator.mjs && node build/computer.mjs",
     "test": "vitest run --config ../../vitest.config.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p coordinator/tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc -p coordinator/tsconfig.json && tsc -p computer/tsconfig.json"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.5",
-    "@deepseek-ai/dsh-agent-preset-registry": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-compaction": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-credentials": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-mcp-client": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-sandbox-policy": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-scope": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-session": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-session-title": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-storage-domain": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-system-prompt": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
-    "@deepseek-ai/dsh-typert-protocol": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1"
+    "@deepseek-ai/dsh-agent-preset-registry": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-compaction": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-credentials": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-llm": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-mcp-client": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-sandbox-policy": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-scope": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-session": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-session-title": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-storage-domain": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-system-prompt": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2"
   },
   "dependencies": {
     "@agentclientprotocol/sdk": "1.4.0",
@@ -104,6 +108,7 @@
     "@deepseek-ai/cordis-plugin-loader": "1.0.6",
     "@deepseek-ai/dsh-agent": "0.2.1-rc.2",
     "@deepseek-ai/dsh-agent-default-model": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-agent-loop": "0.2.1-rc.2",
     "@deepseek-ai/dsh-agent-loop-testkit": "0.2.1-rc.2",
     "@deepseek-ai/dsh-agent-preset-registry": "0.2.1-rc.2",
     "@deepseek-ai/dsh-api-gateway": "0.2.1-rc.2",

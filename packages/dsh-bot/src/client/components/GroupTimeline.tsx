@@ -10,6 +10,7 @@ import { sameBot } from '../../shared/identity.js';
 import { groupExportReviewStatus } from '../../shared/group-export-review.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { BotAvatar } from './BotAvatar.js';
+import { GroupChannelBadge } from './GroupChannelBadge.js';
 import { GroupRelayDetails } from './RelayDetails.js';
 import { GroupDiscussionProgress } from './GroupDiscussionProgress.js';
 import { ReportIssue } from './ReportIssue.js';
@@ -46,7 +47,11 @@ export function memberJoinsForMessage(view: GroupView, message: Message, positio
 export function GroupMemberJoins({ view, message, bots, position, t }: {
   view: GroupView; message: Message; bots: readonly BotRecord[]; position: 'before' | 'after';
 } & PropsLocale<'dsh-bot'>) {
-  return <>{memberJoinsForMessage(view, message, position).map(member => {
+  const joined = memberJoinsForMessage(view, message, position);
+  const latest = joined.at(-1);
+  if (!latest) return null;
+  const hasHistory = view.hasEarlier || view.messages.some(row => row.at < latest.joinedAt);
+  return <>{joined.map(member => {
     const bot = bots.find(row => row.id === member.bot.botId && row.createdAt === member.bot.botCreatedAt);
     const speaker = view.messages.find(row => row.speaker?.bot.botId === member.bot.botId && row.speaker.bot.botCreatedAt === member.bot.botCreatedAt)?.speaker;
     const name = bot?.name ?? speaker?.name ?? member.bot.botId;
@@ -54,13 +59,16 @@ export function GroupMemberJoins({ view, message, bots, position, t }: {
       <BotAvatar size={18} bot={bot ?? { id: member.bot.botId, avatar: speaker?.avatar, avatarColor: speaker?.avatarColor, avatarVariant: speaker?.avatarVariant }} />
       <span>{t('groups.memberJoined', { name })}</span><time dateTime={new Date(member.joinedAt).toISOString()}>{new Date(member.joinedAt).toLocaleTimeString(t('activity.locale'), { hour: '2-digit', minute: '2-digit' })}</time>
     </div>;
-  })}</>;
+  })}
+    {hasHistory && !view.group.supergroup && <p className={styles.joinHistoryHint}>{t('groups.joinHistoryHint')}</p>}
+  </>;
 }
-export function GroupMessageCard({ message: m, supervisedCwd, members, bots, quoted, quotedLoading = false, hideQuote = false, reviewSource = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
+export function GroupMessageCard({ message: m, channelRoster, supervisedCwd, members, bots, quoted, quotedLoading = false, hideQuote = false, reviewSource = false, sourceLabel, allowExecutionSource = true, labels, onReply, onOpenSession, onOpenAttachment, onPreviewAttachment, onJump, fold, t }: {
   members?: GroupView['members']; bots?: readonly BotRecord[];
   message: Message; quoted?: Message; quotedLoading?: boolean; onJump?(id: string): void; labels: MarkdownLabels; onReply(message: Message): void;
   /** The reply answers this round's own question, which is already shown right above it. */
   hideQuote?: boolean; reviewSource?: boolean;
+  channelRoster?: GroupActions['channelRoster'];
   supervisedCwd?: string;
   sourceLabel?: string; allowExecutionSource?: boolean;
   fold?: { expanded: boolean; toggle(): void };
@@ -106,10 +114,16 @@ export function GroupMessageCard({ message: m, supervisedCwd, members, bots, quo
   const showDirectory = supervisedCwd && !collapsed && m.authorKind === 'bot' && !m.guestReply && !m.relayReply &&
     /\bfile:\/\/|(?:^|[\s`'"(（:：])(?:~\/|[A-Za-z]:[\\/]|\/[^\s/]+\/)/iu.test(m.text);
   const foldLabel = t(collapsed ? 'groups.replies.expand' : 'groups.replies.collapse', { name: author });
+  // Show the Bot's current binding only on its own group replies. Guest and
+  // relay labels describe a different relationship with this conversation.
+  const speaker = m.speaker?.bot;
+  const linkedMember = channelRoster && speaker && m.authorKind === 'bot' && !m.guestReply && !m.relayReply &&
+    members?.some(member => member.removedAt === undefined && sameBot(member.bot, speaker));
   const identity = <>
     {m.speaker && <BotAvatar bot={{ id: m.speaker.bot.botId, avatar: m.speaker.avatar,
       avatarColor: m.speaker.avatarColor, avatarVariant: m.speaker.avatarVariant }} size={28} label={m.speaker.name} />}
     <strong className={styles.messageAuthor} title={author}>{author}</strong>
+    {linkedMember && <GroupChannelBadge source={channelRoster} bot={{ id: speaker.botId, createdAt: speaker.botCreatedAt }} t={t} />}
     {m.executor && <small>{executorNames[m.executor]}</small>}
     {m.relayReply && <small data-group-relay-author={m.speaker?.bot.botId}>{t('groups.relay.author')}</small>}
     {m.guestReply && <small data-group-guest-author={m.speaker?.bot.botId}>{t('groups.guest.author')}</small>}
@@ -229,7 +243,7 @@ export function GroupTimeline({ view, messages, lookup, expanded, onExpand, busy
         const round = actions?.replyFolds?.forTurn(group, turn, message.turnId || message.id);
         return <div key={message.id}>
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="before" t={t} />
-          <PublishedGroupMessage supervisedCwd={turn?.supervised ? view.group.cwd : undefined} members={view.members} bots={memberBots} detail={coordinationDetail(turn, message, view.deliveries)} round={round} reportId={reportId} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
+          <PublishedGroupMessage channelRoster={actions?.channelRoster} supervisedCwd={turn?.supervised ? view.group.cwd : undefined} members={view.members} bots={memberBots} detail={coordinationDetail(turn, message, view.deliveries)} round={round} reportId={reportId} autoFold={autoFoldLongReplies(turn)} message={message} sourceLabel={sourceLabel} allowExecutionSource={!turn?.guestQuestion}
             quoted={message.replyTo ? byId.get(message.replyTo) : undefined} hideQuote={answersOwnQuestion(message, turn)} labels={labels} onReply={onReply}
             onOpenSession={onOpenSession} onOpenAttachment={onOpenAttachment} onPreviewAttachment={onPreviewAttachment} t={t} />
           <GroupMemberJoins view={view} message={message} bots={memberBots} position="after" t={t} />

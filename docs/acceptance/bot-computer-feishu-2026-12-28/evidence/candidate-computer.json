@@ -1,0 +1,192 @@
+{
+  "runtime": {
+    "status": "PASS",
+    "checks": [
+      "ownerOnly",
+      "sharedImage",
+      "failedReport",
+      "offlineHost",
+      "identity",
+      "isolation",
+      "npm",
+      "separateVersions",
+      "toolVisibilityAfterPauseRestartResume",
+      "pauseResume",
+      "builtins",
+      "unpinnedToExact",
+      "badInstall",
+      "rebuild",
+      "stop",
+      "lease",
+      "relink"
+    ],
+    "platform": "linux/arm64",
+    "imageBytes": 1161183261,
+    "imageSha256": "sha256:7e8d5c998f00e294a204aae8cefb27a9ec9ca87cdad5b969f4b7bae2bb90740d",
+    "tagScopedToDataDirectory": true,
+    "scriptedModelCalls": 15,
+    "firstModelAfterSubmitterExitMs": 1049,
+    "toolInventory": {
+      "commands": [
+        "sh",
+        "bash",
+        "corepack",
+        "node",
+        "npm",
+        "npx",
+        "python",
+        "python3",
+        "pip",
+        "pip3",
+        "git",
+        "diff",
+        "patch",
+        "rsync",
+        "find",
+        "fd",
+        "rg",
+        "grep",
+        "sed",
+        "awk",
+        "jq",
+        "sqlite3",
+        "bc",
+        "file",
+        "less",
+        "tree",
+        "xxd",
+        "tar",
+        "gzip",
+        "bzip2",
+        "xz",
+        "zstd",
+        "zip",
+        "unzip",
+        "curl",
+        "wget",
+        "ps",
+        "timeout",
+        "time",
+        "sha256sum",
+        "shellcheck",
+        "make",
+        "gcc",
+        "g++",
+        "cmake",
+        "ninja",
+        "pkg-config"
+      ],
+      "install": false,
+      "dedicatedRunners": 2,
+      "previousScratchAbsent": true,
+      "inventoryUnchanged": true
+    },
+    "separateEnvironments": [
+      "pytest 8.3.5",
+      "pytest 8.3.4",
+      "npm is-number 7.0.0"
+    ],
+    "unpinnedToExact": {
+      "version": "26.4",
+      "install": false,
+      "sameVolume": true,
+      "unchangedInventory": true,
+      "mismatch": "computer-installation-denied"
+    },
+    "lease": {
+      "state": "stopped",
+      "ms": 10359
+    },
+    "outputsAfterRebuild": [
+      "2",
+      "4"
+    ]
+  },
+  "faults": {
+    "status": "PASS",
+    "cases": [
+      "policy",
+      "altered",
+      "offline",
+      "broken",
+      "full",
+      "cancel",
+      "incompatible-denied",
+      "incompatible-drift"
+    ],
+    "recoveryChecks": [
+      "offline-verified-reuse",
+      "fixed-expected-value-and-one-step-budget",
+      "executable-from-original-read-only-volume",
+      "updated-runner-reused-tools-offline",
+      "rebuilt-in-new-volume-with-same-lock"
+    ],
+    "runtimeUsers": {
+      "service": "4100:4100",
+      "install": "4101:4101",
+      "verify": "4102:4102",
+      "runner": "4102:4102"
+    },
+    "containerObservations": 21,
+    "fixtureNetwork": "none",
+    "observedRuntimeChanges": [
+      "runner.mjs",
+      "install.mjs"
+    ]
+  },
+  "upgrade": {
+    "status": "PASS",
+    "checks": [
+      "prior-package-produced-output",
+      "new-host-sees-running-legacy-manager-without-assuming-new-tools",
+      "old-main-explicit-chat-on-legacy-manager-no-history-no-relabel",
+      "same-identity-history-and-byte-identical-file-no-replay",
+      "new-main-direct-chat-one-tool-job-one-file",
+      "old-host-can-still-read-new-manager"
+    ],
+    "platform": "linux/arm64",
+    "modelCalls": 3,
+    "managerChange": true,
+    "chatBeforeAndAfter": {
+      "requests": 2,
+      "jobs": 1,
+      "calls": 1,
+      "output": "42",
+      "verified": true,
+      "file": "result.txt",
+      "fileHash": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049",
+      "historyIncluded": false
+    },
+    "preservedFileSha256": "255703f871486907cb7a6c85388489e0e2f3ba54d8714960e2e3e1c8f333d664"
+  },
+  "delayed": {
+    "status": "PASS",
+    "checks": [
+      "prior-package-produced-output",
+      "new-host-sees-running-legacy-manager-without-assuming-new-tools",
+      "old-main-explicit-chat-on-legacy-manager-no-history-no-relabel",
+      "same-identity-history-and-byte-identical-file-no-replay",
+      "delayed-rebuild-keeps-identity-history-and-file",
+      "new-main-direct-chat-one-tool-job-one-file",
+      "old-host-can-still-read-new-manager"
+    ],
+    "platform": "linux/arm64",
+    "modelCalls": 3,
+    "managerChange": true,
+    "chatBeforeAndAfter": {
+      "requests": 2,
+      "jobs": 1,
+      "calls": 1,
+      "output": "42",
+      "verified": true,
+      "file": "result.txt",
+      "fileHash": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049",
+      "historyIncluded": false
+    },
+    "preservedFileSha256": "255703f871486907cb7a6c85388489e0e2f3ba54d8714960e2e3e1c8f333d664",
+    "rebuildMs": 31605
+  },
+  "candidateSha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+  "priorPackageSha256": "1c200156302457ed7fab10ecea230e27dd64c7a2a8a3760110f1874022061113",
+  "scope": "Disposable local Docker runtime, scripted model, production plugin services. The offline fault tests use a local package fixture. No user workspace or daily Docker volume was used."
+}

@@ -133,6 +133,15 @@ describe.skipIf(process.platform !== 'darwin' || process.arch !== 'arm64')('Code
     expect(upgraded.get('local')?.previousHostFingerprint).toBe(next.get('local')?.generation);
     expect(upgraded.get('local')?.generation).not.toBe(next.get('local')?.generation);
     expect(upgraded.get('bundled')).toBeUndefined();
+    const current = new CodexRuntimeResolver();
+    await current.discover(makeContext('0.4.0-rc.2'), config);
+    expect(current.get('local')?.version).toBe('0.172.0');
+    expect(current.get('local')?.previousHostFingerprint).toBe(upgraded.get('local')?.generation);
+    expect(current.get('local')?.generation).not.toBe(upgraded.get('local')?.generation);
+    expect(current.get('bundled')).toBeUndefined();
+    const unreviewed = new CodexRuntimeResolver();
+    await unreviewed.discover(makeContext('0.4.0-rc.3'), config);
+    expect(unreviewed.get('local')).toBeUndefined();
     expect(next.get('bundled')).toBeUndefined();
 
     // Mutating/replacing the symlink after discovery invalidates the runtime and marks it changed/unsupported.

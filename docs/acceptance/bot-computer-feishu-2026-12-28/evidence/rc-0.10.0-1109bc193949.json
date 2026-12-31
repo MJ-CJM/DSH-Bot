@@ -1,0 +1,1244 @@
+{
+  "source": {
+    "base": "b31381fe133e0d67fcb3c46ec67af1069f6d441b",
+    "branch": "codex/bot-body-feishu",
+    "published": false,
+    "commitCreated": false
+  },
+  "artifact": {
+    "version": "0.10.0",
+    "name": "dsh-botgroup",
+    "license": "MIT",
+    "sha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+    "integrity": "sha512-bCYV3KHUwuuVU1Hb8soPiEtbFWSRUOPYDEzJtfau/NRuve6dg61DRTEQLvG0hlC4F8/MiN/uaKDT+lf+FN2iLw==",
+    "bytes": 5630200,
+    "entries": 1525,
+    "uncompressedContentBytes": 30502377,
+    "executableFiles": 0,
+    "hostModules": 493,
+    "verifiedInstalledCopy": true,
+    "stableAliasIdentical": true,
+    "packageManifestEquivalent": true,
+    "includesLicenseAndNotices": true,
+    "uiKeysPerLocale": 3691,
+    "locales": [
+      "zh",
+      "en"
+    ],
+    "dsh": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1",
+    "sameRuntimeDependenciesAndPeersAs091": true,
+    "identicalMacRepack": true,
+    "gzipPayloadSha256": "b6a73b95b023130c1189eb8bc62bdb10c6e5b92054e3155f6fa7d21bd06e5a04"
+  },
+  "verifiedInputs": {
+    "workReviewDev": {
+      "sha256": "3df6dc13c453dae303cd32b35d15efe7f0c3ff517649cf7302fa1ff830a2853f",
+      "bytes": 5605369,
+      "matchingArchiveFiles": 1522,
+      "package": "dsh-botgroup@0.9.1"
+    },
+    "priorComputer": {
+      "sha256": "1c200156302457ed7fab10ecea230e27dd64c7a2a8a3760110f1874022061113",
+      "bytes": 5575232,
+      "matchingArchiveFiles": 1507,
+      "package": "dsh-botgroup@0.9.1"
+    },
+    "priorFeishu": {
+      "sha256": "e0cdba101832bd5908fdb81a2bd3788bec5d14a60008db95a5ca0c55080c823c",
+      "bytes": 5528355,
+      "matchingArchiveFiles": 1492,
+      "package": "dsh-botgroup@0.9.1"
+    },
+    "public091": {
+      "sha256": "972dde00166e0e94682c05db1de5951840a27e8d394ba29ea3c70af144c1dbae",
+      "bytes": 4914032,
+      "matchingArchiveFiles": 1422,
+      "package": "dsh-botgroup@0.9.1"
+    },
+    "daily": {
+      "sha256": "b815f0aed2e0eda1fcb9b23b6cd5ee9f74e97c70ef9f4734c4c46a79d1b43d41",
+      "bytes": 5623494
+    },
+    "im": {
+      "sha256": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "bytes": 11039929,
+      "matchingArchiveFiles": 542,
+      "package": "@xmanrui/dsh-im@5.16.1"
+    }
+  },
+  "multiBot": {
+    "group-journey": {
+      "evidence": "group-journey.json",
+      "sha256": "d0a844e2b4356dd928b5a65edd473ae132962cbc5fec798e28e0c473879e5a57",
+      "freshLaunches": 4,
+      "coldRestores": 4,
+      "assertionsPerFreshLaunch": 18,
+      "assertionsPerRestore": 11
+    },
+    "group-journey-peers": {
+      "evidence": "group-journey-peers.json",
+      "sha256": "454a0b08f61597a3afaf428404b302e03301145d6fd68767b73191956007b704",
+      "freshLaunches": 4,
+      "coldRestores": 4,
+      "assertionsPerFreshLaunch": 18,
+      "assertionsPerRestore": 15
+    },
+    "group-journey-cold": {
+      "evidence": "group-journey-cold.json",
+      "sha256": "9784ff5eda02a3dd55f31e08dcdcfb3099de65671be3c0ac29dd7a903bfa7e25",
+      "freshLaunches": 0,
+      "coldRestores": 3,
+      "assertionsPerFreshLaunch": null,
+      "assertionsPerRestore": 15
+    },
+    "engines": {
+      "evidence": "engine-group-runtime.json",
+      "sha256": "a4ce11077faf8a31b7635e365d57d1c79cf6272e1affc6ca7c3eb93cf0571ff7"
+    },
+    "upgrade": {
+      "initialAndRestoredDsh": "0.4.0-rc.1",
+      "targetDsh": "0.4.0-rc.1",
+      "sequence": [
+        "0.9.1",
+        "0.10.0",
+        "offline ACP trial",
+        "0.10.0 reopen",
+        "0.9.1 complete snapshot restore"
+      ],
+      "baselineSha256": "972dde00166e0e94682c05db1de5951840a27e8d394ba29ea3c70af144c1dbae",
+      "identicalSnapshots": true,
+      "eachStage": {
+        "status": "PASS",
+        "members": 2,
+        "memory": 1,
+        "messages": 6
+      }
+    },
+    "cross": {
+      "initialAndRestoredDsh": "0.2.1-rc.2",
+      "targetDsh": "0.4.0-rc.1",
+      "sequence": [
+        "0.9.1",
+        "0.10.0",
+        "offline ACP trial",
+        "0.10.0 reopen",
+        "0.9.1 complete snapshot restore"
+      ],
+      "baselineSha256": "972dde00166e0e94682c05db1de5951840a27e8d394ba29ea3c70af144c1dbae",
+      "identicalSnapshots": true,
+      "eachStage": {
+        "status": "PASS",
+        "members": 2,
+        "memory": 1,
+        "messages": 5
+      }
+    },
+    "onboarding": {
+      "cases": 8,
+      "checksPerCase": 41,
+      "captures": 80,
+      "chromiumSandbox": true,
+      "locale": [
+        "zh",
+        "en"
+      ],
+      "themes": [
+        "light",
+        "dark"
+      ],
+      "widths": [
+        1360,
+        390
+      ],
+      "realModelRequests": 0,
+      "loopbackRequests": 18,
+      "pageErrors": 0
+    },
+    "native-directory": {
+      "separateRepeatedRuns": 3,
+      "status": "PASS",
+      "durationSeconds": [
+        56,
+        52,
+        43
+      ]
+    },
+    "group-history": {
+      "separateRepeatedRuns": 3,
+      "status": "PASS",
+      "durationSeconds": [
+        49,
+        40,
+        43
+      ]
+    },
+    "retentionOnOlderHost": [
+      {
+        "status": "PASS",
+        "cold": false,
+        "originalNativeLogEvents": 11,
+        "privateMemoryStoresVerified": 2,
+        "survivingSameNameGroup": true,
+        "archiveWrites": [],
+        "syntheticRequests": 1,
+        "rootRemoved": false,
+        "retainedReason": "missing-location",
+        "originalMessagesVerified": true
+      },
+      {
+        "status": "PASS",
+        "cold": true,
+        "originalNativeLogEvents": 11,
+        "privateMemoryStoresVerified": 2,
+        "survivingSameNameGroup": true,
+        "archiveWrites": [],
+        "syntheticRequests": 0,
+        "rootRemoved": false,
+        "retainedReason": "missing-location",
+        "originalMessagesVerified": true
+      }
+    ],
+    "groupUiAndHistory": {
+      "executionAssertions": 237,
+      "pageErrors": 0,
+      "scriptedRequestsAfter": 12,
+      "searchLayouts": 8,
+      "historyReadModelRequests": 0
+    },
+    "groupUiAndHistory-rc2": {
+      "executionAssertions": 237,
+      "pageErrors": 0,
+      "scriptedRequestsAfter": 12,
+      "searchLayouts": 8,
+      "historyReadModelRequests": 0
+    }
+  },
+  "relatedEvidence": {
+    "candidate-channels.json": "fd10abab1d74ccb509fc36c5e557c0740671c76d57d823e675c35ab802141576",
+    "candidate-computer.json": "fd52315cac1d3856412b46c61859668eb9e09738d47eecdca7ccbe95c014b99d",
+    "group-journey.json": "d0a844e2b4356dd928b5a65edd473ae132962cbc5fec798e28e0c473879e5a57",
+    "group-journey-peers.json": "454a0b08f61597a3afaf428404b302e03301145d6fd68767b73191956007b704",
+    "group-journey-cold.json": "9784ff5eda02a3dd55f31e08dcdcfb3099de65671be3c0ac29dd7a903bfa7e25",
+    "group-regression.json": "d7fddbb88f6627221e95f90fe2e967626c4bac7584aa44bca8b886cddef26901",
+    "engine-group-runtime.json": "a4ce11077faf8a31b7635e365d57d1c79cf6272e1affc6ca7c3eb93cf0571ff7"
+  },
+  "hostAndUI": {
+    "expected": 79,
+    "passed": 79,
+    "pending": [],
+    "scenarios": {
+      "preferences": {
+        "status": "PASS",
+        "seconds": 37
+      },
+      "acp-ui": {
+        "status": "PASS",
+        "seconds": 44
+      },
+      "engine-settings": {
+        "status": "PASS",
+        "seconds": 20
+      },
+      "engine-settings-existing": {
+        "status": "PASS",
+        "seconds": 22
+      },
+      "work-native": {
+        "status": "PASS",
+        "seconds": 8
+      },
+      "work-review": {
+        "status": "PASS",
+        "seconds": 43
+      },
+      "work-restart": {
+        "status": "PASS",
+        "seconds": 11
+      },
+      "bot-journey": {
+        "status": "PASS",
+        "seconds": 16
+      },
+      "collaboration": {
+        "status": "PASS",
+        "seconds": 22
+      },
+      "group-preflight": {
+        "status": "PASS",
+        "seconds": 13
+      },
+      "group-reply": {
+        "status": "PASS",
+        "seconds": 21
+      },
+      "group-expiry": {
+        "status": "PASS",
+        "seconds": 20
+      },
+      "group-tabs": {
+        "status": "PASS",
+        "seconds": 23
+      },
+      "town": {
+        "status": "PASS",
+        "seconds": 40
+      },
+      "first-chat": {
+        "status": "PASS",
+        "seconds": 21
+      },
+      "default-list": {
+        "status": "PASS",
+        "seconds": 14
+      },
+      "work-review-rc2": {
+        "status": "PASS",
+        "seconds": 39
+      },
+      "work-restart-rc2": {
+        "status": "PASS",
+        "seconds": 8
+      },
+      "work-restart-migrate": {
+        "status": "PASS",
+        "seconds": 24
+      },
+      "compat-cli": {
+        "status": "PASS",
+        "seconds": 123
+      },
+      "compat-desktop": {
+        "status": "PASS",
+        "seconds": 237
+      },
+      "bot-first-turn": {
+        "status": "PASS",
+        "seconds": 20
+      },
+      "bot-presence": {
+        "status": "PASS",
+        "seconds": 57
+      },
+      "supergroup-collab": {
+        "status": "PASS",
+        "seconds": 55
+      },
+      "composer": {
+        "status": "PASS",
+        "seconds": 31
+      },
+      "group-permission": {
+        "status": "PASS",
+        "seconds": 24
+      },
+      "group-failure": {
+        "status": "PASS",
+        "seconds": 23
+      },
+      "dispatch-review": {
+        "status": "PASS",
+        "seconds": 41
+      },
+      "followups-desktop040": {
+        "status": "PASS",
+        "seconds": 510
+      },
+      "setup-desktop040": {
+        "status": "PASS",
+        "seconds": 42
+      },
+      "task-transfer-desktop040": {
+        "status": "PASS",
+        "seconds": 45
+      },
+      "setup-rc2": {
+        "status": "PASS",
+        "seconds": 41
+      },
+      "group-guest": {
+        "status": "PASS",
+        "seconds": 19
+      },
+      "group-stats": {
+        "status": "PASS",
+        "seconds": 70
+      },
+      "group-stats-menu": {
+        "status": "PASS",
+        "seconds": 30
+      },
+      "sg-direct": {
+        "status": "PASS",
+        "seconds": 8
+      },
+      "sg-group": {
+        "status": "PASS",
+        "seconds": 30
+      },
+      "sg-settings": {
+        "status": "PASS",
+        "seconds": 15
+      },
+      "sg-browser": {
+        "status": "PASS",
+        "seconds": 25
+      },
+      "bot-first-turn-rc2": {
+        "status": "PASS",
+        "seconds": 9
+      },
+      "group-native-rc2": {
+        "status": "PASS",
+        "seconds": 3
+      },
+      "supergroup-collab-rc2": {
+        "status": "PASS",
+        "seconds": 31
+      },
+      "sg-group-rc2": {
+        "status": "PASS",
+        "seconds": 29
+      },
+      "native-persona": {
+        "status": "PASS",
+        "seconds": 11
+      },
+      "group-concurrency-settings": {
+        "status": "PASS",
+        "seconds": 22
+      },
+      "role-file-details": {
+        "status": "PASS",
+        "seconds": 44
+      },
+      "town-upgrade": {
+        "status": "PASS",
+        "seconds": 12
+      },
+      "onboarding-reinstall": {
+        "status": "PASS",
+        "seconds": 23
+      },
+      "onboarding-crash": {
+        "status": "PASS",
+        "seconds": 37
+      },
+      "group-batch-export": {
+        "status": "PASS",
+        "seconds": 23
+      },
+      "group-three": {
+        "status": "PASS",
+        "seconds": 30
+      },
+      "native-persona-rc2": {
+        "status": "PASS",
+        "seconds": 10
+      },
+      "task-transfer-rc2": {
+        "status": "PASS",
+        "seconds": 33
+      },
+      "followups-rc2": {
+        "status": "PASS",
+        "seconds": 295
+      },
+      "first-chat-rc2": {
+        "status": "PASS",
+        "seconds": 18
+      },
+      "long": {
+        "status": "PASS",
+        "seconds": 328
+      },
+      "crash": {
+        "status": "PASS",
+        "seconds": 30
+      },
+      "parallel": {
+        "status": "PASS",
+        "seconds": 18
+      },
+      "group-workspace": {
+        "status": "PASS",
+        "seconds": 9
+      },
+      "mix-models": {
+        "status": "PASS",
+        "seconds": 38
+      },
+      "natural": {
+        "status": "PASS",
+        "seconds": 6
+      },
+      "group-members": {
+        "status": "PASS",
+        "seconds": 33
+      },
+      "group-delete": {
+        "status": "PASS",
+        "seconds": 18
+      },
+      "group-tool-grants": {
+        "status": "PASS",
+        "seconds": 20
+      },
+      "group-safety": {
+        "status": "PASS",
+        "seconds": 13
+      },
+      "recall-native": {
+        "status": "PASS",
+        "seconds": 10
+      },
+      "recall-web": {
+        "status": "PASS",
+        "seconds": 29
+      },
+      "live-group-ui": {
+        "status": "PASS",
+        "seconds": 43
+      },
+      "recall-native-rc2": {
+        "status": "PASS",
+        "seconds": 9
+      },
+      "recall-web-rc2": {
+        "status": "PASS",
+        "seconds": 25
+      },
+      "live-group-ui-rc2": {
+        "status": "PASS",
+        "seconds": 38
+      },
+      "group-members-rc2": {
+        "status": "PASS",
+        "seconds": 18
+      },
+      "group-tool-grants-rc2": {
+        "status": "PASS",
+        "seconds": 14
+      },
+      "group-safety-rc2": {
+        "status": "PASS",
+        "seconds": 10
+      },
+      "native-directory": {
+        "status": "PASS",
+        "seconds": 31
+      },
+      "group-history": {
+        "status": "PASS",
+        "seconds": 26
+      },
+      "group-native": {
+        "status": "PASS",
+        "seconds": 8
+      },
+      "native-blank": {
+        "status": "PASS",
+        "seconds": 98
+      },
+      "group-retention-rc2": {
+        "status": "PASS",
+        "seconds": 8
+      }
+    },
+    "DSH 0.4.0-rc.1": 60,
+    "DSH 0.2.1-rc.2": 18,
+    "crossHost": 1,
+    "sequentialRerunsAlreadyCounted": 43,
+    "scenarioReference": "scenarios-candidate.md",
+    "scenarioReferenceSha256": "fd9ed3ca6ec6e3f135e17d7fa72240fe46a92aeaf597879fe9eb9ad8937c22b0"
+  },
+  "build": {
+    "environment": {
+      "macos": "27.0.1",
+      "architecture": "arm64",
+      "chrome": "159.0.8154.113",
+      "desktop": "0.4.0-rc.1",
+      "desktopSignature": "PASS (deep, strict)",
+      "pinnedDsh": "0.2.1-rc.2",
+      "docker": "29.10.2 linux/arm64",
+      "pnpm": "11.28.5",
+      "isolated": true
+    },
+    "packageSha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+    "install": {
+      "frozen": true,
+      "lockfilePolicyEntries": 522,
+      "firstOfflineCacheInsufficient": true,
+      "cleanOnlineInstall": "PASS"
+    },
+    "macOS": {
+      "node24_18_0": {
+        "files": 408,
+        "passed": 4846,
+        "skipped": 0,
+        "total": 4846,
+        "seconds": 1260.33
+      },
+      "node26_13_1": {
+        "files": 408,
+        "passed": 4846,
+        "skipped": 0,
+        "total": 4846,
+        "seconds": 659.12
+      },
+      "node26FirstFullCheck": {
+        "files": 408,
+        "passed": 4846,
+        "skipped": 0,
+        "total": 4846,
+        "seconds": 976.33
+      },
+      "releaseSuite": {
+        "files": 1,
+        "passed": 6,
+        "skipped": 0,
+        "total": 6,
+        "seconds": 1.7
+      },
+      "lintWarnings": 0,
+      "lintInfos": 41,
+      "lintBudget": 0,
+      "focusedBeforeRebuild": {
+        "files": 11,
+        "passed": 218,
+        "skipped": 0,
+        "total": 218,
+        "seconds": 26.17
+      },
+      "tooling": {
+        "tests": 87,
+        "pass": 87,
+        "fail": 0,
+        "skipped": 0
+      },
+      "officialArchiveSha256": "c0ce89f77d25e98e11952728d1fc054b6e2300db17402af83a1a225c8b36e843",
+      "toolingBeforeArchive": {
+        "skipped": 1
+      },
+      "apiSpikes": "PASS",
+      "repackedSameBytes": true,
+      "unpackedLibDiff": "none",
+      "node26Diagnostic": "ExperimentalWarning for localStorage without --localstorage-file in tests, no failed tests"
+    },
+    "windowsSelectionOnMac": {
+      "nativeWindows": false,
+      "community": {
+        "tests": 6,
+        "pass": 6,
+        "fail": 0,
+        "skipped": 0
+      },
+      "node24_18_0": [
+        {
+          "files": 127,
+          "passed": 1420,
+          "skipped": 0,
+          "total": 1420,
+          "seconds": 151.42
+        },
+        {
+          "files": 3,
+          "passed": 100,
+          "skipped": 0,
+          "total": 100,
+          "seconds": 3.47
+        },
+        {
+          "files": 2,
+          "passed": 7,
+          "skipped": 0,
+          "total": 7,
+          "seconds": 1.02
+        }
+      ],
+      "node26_1_0": {
+        "files": 1,
+        "passed": 4,
+        "skipped": 0,
+        "total": 4,
+        "seconds": 0.527
+      }
+    },
+    "debianFirst": {
+      "host": "Debian 12 linux/arm64",
+      "check": {
+        "files": 408,
+        "passed": 4830,
+        "skipped": 16,
+        "total": 4846,
+        "seconds": 807.61
+      },
+      "tooling": {
+        "tests": 87,
+        "pass": 85,
+        "fail": 0,
+        "skipped": 2
+      },
+      "macOnlyTests": {
+        "codex-probe.spec.ts": 12,
+        "antigravity-engine.spec.ts": 1,
+        "owned-skills.spec.ts": 1,
+        "harmony-migration.spec.ts": 1,
+        "home-volume.spec.ts": 1
+      },
+      "macOnlyTooling": [
+        "official rc.3 archive and installed adapter",
+        "Darwin atomic directory exchange"
+      ],
+      "frozenInstall": true,
+      "packageVerification": "PASS",
+      "releasePreparation": "PASS",
+      "tarGzSha256": "01f43149d48efe5c3a66c22797bf76447cf0ca6691d734e5902ab553daa539b2",
+      "gzipDifference": [
+        {
+          "offset": 9,
+          "darwin": 19,
+          "linux": 3
+        }
+      ],
+      "gunzippedTarSha256": "b6a73b95b023130c1189eb8bc62bdb10c6e5b92054e3155f6fa7d21bd06e5a04"
+    },
+    "ubuntuAmd64": {
+      "host": "Ubuntu 24.04 linux/amd64 (emulated)",
+      "check": {
+        "files": 408,
+        "passed": 4830,
+        "skipped": 16,
+        "total": 4846,
+        "seconds": 1165.56
+      },
+      "tooling": {
+        "tests": 87,
+        "pass": 85,
+        "fail": 0,
+        "skipped": 2
+      },
+      "macOnlyTests": {
+        "codex-probe.spec.ts": 12,
+        "antigravity-engine.spec.ts": 1,
+        "owned-skills.spec.ts": 1,
+        "harmony-migration.spec.ts": 1,
+        "home-volume.spec.ts": 1
+      },
+      "macOnlyTooling": [
+        "official rc.3 archive and installed adapter",
+        "Darwin atomic directory exchange"
+      ],
+      "frozenInstall": true,
+      "packageVerification": "PASS",
+      "releasePreparation": "PASS",
+      "tarGzSha256": "01f43149d48efe5c3a66c22797bf76447cf0ca6691d734e5902ab553daa539b2",
+      "gzipDifference": [
+        {
+          "offset": 9,
+          "darwin": 19,
+          "linux": 3
+        }
+      ],
+      "gunzippedTarSha256": "b6a73b95b023130c1189eb8bc62bdb10c6e5b92054e3155f6fa7d21bd06e5a04",
+      "coordinatorFollowup": {
+        "priorSnapshot": "one timeout (5135 ms versus 5000 ms) under emulation",
+        "case": "proactive-follow-up.spec.ts (projects the original work)",
+        "currentSuiteMs": 819,
+        "additionalTrialsMs": [
+          864,
+          971,
+          800,
+          931,
+          861
+        ],
+        "additionalTrialsPassed": 5,
+        "testTimeoutChanged": false,
+        "separateV8Migration": {
+          "elapsedMs": 5984,
+          "testTimeoutMs": 15000,
+          "alreadyAdjustedInEarlierBuild": true
+        }
+      }
+    },
+    "debianCleanReconstruction": {
+      "host": "Debian 12 linux/arm64",
+      "check": {
+        "files": 408,
+        "passed": 4830,
+        "skipped": 16,
+        "total": 4846,
+        "seconds": 487.26
+      },
+      "tooling": {
+        "tests": 87,
+        "pass": 85,
+        "fail": 0,
+        "skipped": 2
+      },
+      "macOnlyTests": {
+        "codex-probe.spec.ts": 12,
+        "antigravity-engine.spec.ts": 1,
+        "owned-skills.spec.ts": 1,
+        "harmony-migration.spec.ts": 1,
+        "home-volume.spec.ts": 1
+      },
+      "macOnlyTooling": [
+        "official rc.3 archive and installed adapter",
+        "Darwin atomic directory exchange"
+      ],
+      "frozenInstall": true,
+      "packageVerification": "PASS",
+      "releasePreparation": "PASS",
+      "tarGzSha256": "01f43149d48efe5c3a66c22797bf76447cf0ca6691d734e5902ab553daa539b2",
+      "gzipDifference": [
+        {
+          "offset": 9,
+          "darwin": 19,
+          "linux": 3
+        }
+      ],
+      "gunzippedTarSha256": "b6a73b95b023130c1189eb8bc62bdb10c6e5b92054e3155f6fa7d21bd06e5a04",
+      "appliedPatchBeforeFinalReport": {
+        "changedFiles": 277,
+        "changedScriptSyntaxChecks": 39,
+        "reverseCheck": "PASS",
+        "matchedContentAndExecutableBits": true
+      }
+    },
+    "sourceInputs": [
+      {
+        "jobs": [
+          "macOS Node 24",
+          "Debian ARM64 (first)"
+        ],
+        "sourceArchiveSha256BeforeFinalReport": "b4427b8e44aa6619e3c8023cd98ed4049d2983661fc69411dc7d3e4f508b4a08",
+        "ordinaryFiles": 2965,
+        "runtimeSourcesIdenticalToFinal": true,
+        "testScriptsChangedAfterSnapshot": [
+          "packages/dsh-bot/tests/feishu-rollback.mjs",
+          "packages/dsh-bot/tests/feishu-runtime.mjs",
+          "packages/dsh-bot/tests/group-delete-profile.mjs",
+          "scripts/group-concurrent-runtime.mjs",
+          "scripts/group-delete-host.mjs",
+          "scripts/group-native-api-runtime.mjs",
+          "scripts/groups-concurrent-runtime.mjs",
+          "scripts/groups-model-runtime.mjs",
+          "scripts/groups-natural-runtime.mjs"
+        ]
+      },
+      {
+        "jobs": [
+          "Ubuntu AMD64"
+        ],
+        "sourceArchiveSha256BeforeFinalReport": "f64f659853e76e9d97148790a8590c76b3fec850d13fae60b53c2f315b78c140",
+        "ordinaryFiles": 2972,
+        "runtimeSourcesIdenticalToFinal": true,
+        "testScriptsChangedAfterSnapshot": []
+      },
+      {
+        "jobs": [
+          "Debian ARM64 (rebuilt from clean base and working changes)"
+        ],
+        "sourceArchiveSha256BeforeFinalReport": "2f82b01071dbbd133f5918fd4df821022545a0871356322ff3fc244787ad3b6e",
+        "ordinaryFiles": 2973,
+        "runtimeSourcesIdenticalToFinal": true,
+        "testScriptsChangedAfterSnapshot": [],
+        "checkedPatchBeforeFinalReport": "aa11ac43acdb2b1c14b5258c0d7ba8ca88f8eeca8feeb121af5493d246170d7f",
+        "sourceFilesVerifiedBeforeFullRebuild": 2973
+      }
+    ],
+    "sourceNotes": "The reconstruction archive and its patch predate the final report. The delivered patch includes completed acceptance records. Only documentation and evidence differ from that reconstruction. The release manifest identifies the delivered patch."
+  },
+  "offlineReview": {
+    "status": "PASS",
+    "bundleFile": "acceptance.html",
+    "sha256": "2f93dd303ecbda62676168d622a1302c32d17390c40093334aafb47a7ceeafef",
+    "tested": "offline with Chrome sandbox, theme, viewport overflow, eight images and original size, dialog and Escape, search and host selection",
+    "views": [
+      {
+        "width": 1440,
+        "height": 910,
+        "colorScheme": "light",
+        "scenes": 8,
+        "actualSize": 8,
+        "expanded": 92,
+        "old": 18,
+        "remote": 0,
+        "errors": 0
+      },
+      {
+        "width": 992,
+        "height": 835,
+        "colorScheme": "dark",
+        "scenes": 8,
+        "actualSize": 8,
+        "expanded": 92,
+        "old": 18,
+        "remote": 0,
+        "errors": 0
+      },
+      {
+        "width": 820,
+        "height": 930,
+        "colorScheme": "light",
+        "scenes": 8,
+        "actualSize": 8,
+        "expanded": 92,
+        "old": 18,
+        "remote": 0,
+        "errors": 0
+      },
+      {
+        "width": 390,
+        "height": 844,
+        "colorScheme": "dark",
+        "scenes": 8,
+        "actualSize": 8,
+        "expanded": 92,
+        "old": 18,
+        "remote": 0,
+        "errors": 0
+      },
+      {
+        "width": 320,
+        "height": 740,
+        "colorScheme": "light",
+        "scenes": 8,
+        "actualSize": 8,
+        "expanded": 92,
+        "old": 18,
+        "remote": 0,
+        "errors": 0
+      }
+    ]
+  },
+  "manualReproduction": {
+    "source": "reproduce.md (first bash block), run in an empty directory under DSH_HOME, one new data directory per case",
+    "codeBlockSha256": "e6ad68534e416d1d9717597923c5b8974c10f8c5eb67aab07a5b786af5c3d1d2",
+    "sourceLines": 41,
+    "archiveSha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+    "websocket": true,
+    "realExternalProvider": false,
+    "cases": {
+      "desktop-one": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 7,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 27,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 11,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 28,
+          "newPlatformReplies": 1,
+          "wsHeartbeats": 17,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 13,
+          "exit": 0,
+          "errors": 0
+        }
+      },
+      "zh-one": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 7,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 30,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 11,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 28,
+          "newPlatformReplies": 1,
+          "wsHeartbeats": 19,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 15,
+          "exit": 0,
+          "errors": 0
+        }
+      },
+      "en-one": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 7,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 30,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 11,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 28,
+          "newPlatformReplies": 1,
+          "wsHeartbeats": 18,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 15,
+          "exit": 0,
+          "errors": 0
+        }
+      },
+      "rc2-one": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 6,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 30,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 11,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 28,
+          "newPlatformReplies": 1,
+          "wsHeartbeats": 18,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 15,
+          "exit": 0,
+          "errors": 0
+        }
+      },
+      "desktop-two": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 6,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 27,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 15,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 32,
+          "newPlatformReplies": 6,
+          "wsHeartbeats": 23,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 18,
+          "exit": 0,
+          "errors": 0
+        }
+      },
+      "zh-two": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 6,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 30,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 15,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 32,
+          "newPlatformReplies": 6,
+          "wsHeartbeats": 23,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 21,
+          "exit": 0,
+          "errors": 0
+        }
+      },
+      "en-two": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 6,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 30,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 15,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 32,
+          "newPlatformReplies": 6,
+          "wsHeartbeats": 23,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 21,
+          "exit": 0,
+          "errors": 0
+        }
+      },
+      "rc2-two": {
+        "initial": {
+          "status": "PASS",
+          "assertions": 18,
+          "mainCount": 3,
+          "groupCount": 2,
+          "deliveries": 11,
+          "newPlatformReplies": 7,
+          "wsHeartbeats": 6,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 30,
+          "exit": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "status": "PASS",
+          "assertions": 15,
+          "mainCount": 17,
+          "groupCount": 3,
+          "deliveries": 32,
+          "newPlatformReplies": 6,
+          "wsHeartbeats": 20,
+          "installedPackageComparison": "PASS",
+          "matchesPriorAssertionsAndCounts": true,
+          "screens": 21,
+          "exit": 0,
+          "errors": 0
+        }
+      }
+    },
+    "launches": 16,
+    "totalAssertions": 248
+  },
+  "releaseDecision": {
+    "status": "LOCAL_VERIFIED_WITH_LIMITS",
+    "approvedForPublicRelease": false,
+    "unmet": [
+      {
+        "target": "Real Feishu tenant with this exact candidate",
+        "result": "FAIL",
+        "tested": false,
+        "detail": "Only in-process HTTP and WebSocket fixtures. Earlier live checks used other plugin builds."
+      },
+      {
+        "target": "Real Codex and external provider account sessions",
+        "result": "FAIL",
+        "tested": false,
+        "detail": "No provider API key was used. Offline CLI and test-account fixtures only."
+      },
+      {
+        "target": "Feishu reactions during exclusive consumption",
+        "result": "FAIL",
+        "tested": true,
+        "detail": "IM 5.16.1 issued no reaction calls during the 6 checked text replies."
+      },
+      {
+        "target": "Physical removal of native group log on DSH 0.2.1-rc.2",
+        "result": "FAIL",
+        "tested": true,
+        "detail": "Refused when a verified archive location was unavailable. Warm and cold data preservation verified."
+      },
+      {
+        "target": "Upgrading the daily profile to this hash",
+        "result": "FAIL",
+        "tested": false,
+        "detail": "Daily app and data left intact on the previous 0.10.0 archive."
+      },
+      {
+        "target": "Windows 2025 native tests and post-commit CI",
+        "result": "FAIL",
+        "tested": false,
+        "detail": "macOS and Linux local tests only. No commit, no push and no public release."
+      }
+    ]
+  },
+  "testResources": {
+    "scopedTestTagsRemoved": 13,
+    "scopedTestDirectories": 9,
+    "existingVolumesUnchanged": 5,
+    "originalComputerTagsRetained": 3,
+    "originalServiceStillRunning": true,
+    "removedBuildTestImages": 2,
+    "retainedPreexistingImageRefs": 4,
+    "retainedServiceImages": 3,
+    "retainedNodeImage": 1
+  },
+  "cleanup": {
+    "status": "PASS",
+    "home": ".dsh-dev",
+    "beforeKiB": 141270972,
+    "afterKiB": 0,
+    "remainingEntries": 0,
+    "removed": {
+      "files": 3566826,
+      "folders": 455368,
+      "links": 14767
+    },
+    "preservedInHome": [],
+    "referencesVerified": [
+      "package.json",
+      "pnpm-lock.yaml"
+    ],
+    "externalPackagesRetained": {
+      "output/desktop-packages/bot-computer-feishu/b815f0aed2e0eda1/dsh-botgroup-0.10.0.tgz": "b815f0aed2e0eda1fcb9b23b6cd5ee9f74e97c70ef9f4734c4c46a79d1b43d41",
+      "output/desktop-packages/bot-computer-feishu/xmanrui-dsh-im-5.16.1.tgz": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+    },
+    "supersededReviewBuildCleared": "3ceea88aa71d",
+    "dailyPackagesUnchanged": true,
+    "candidateHashUnchanged": true
+  }
+}

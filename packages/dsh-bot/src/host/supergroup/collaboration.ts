@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 import type { BotKey } from '../../shared/identity.js';
 import { effectiveSupergroupMemberLimit } from '../../shared/group-limits.js';
 import type { DshBotRegistry } from '../registry.js';
-import { committedBot } from '../registry/snapshot.js';
+import { committedBot, readPresetStatus } from '../registry/snapshot.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
 import { outlets } from '../data-flow/tool-guard.js';
 import { reserveDelegate } from '../delegate/continuation.js';
@@ -318,7 +318,7 @@ export class ScopedCollaboration {
     const path = parent?.path ?? [from];
     if (path.some(key => same(key, to))) throw new OperationError('route-loop');
     if (path.length >= effectiveSupergroupMemberLimit(this.registry.config.supergroup.maxMembers)) throw new OperationError('member-limit');
-    const statuses = await this.registry.status();
+    const statuses = await readPresetStatus(this.registry);
     const status = statuses.find(row => row.id === target.id), senderStatus = statuses.find(row => row.id === from.botId);
     const provider = this.ctx.subagents?.getProvider('spawn');
     if (status?.preset.state !== 'ok' || senderStatus?.preset.state !== 'ok' || !provider || !supportsContinuableSpawn(provider) || provider.inheritsParentContext ||

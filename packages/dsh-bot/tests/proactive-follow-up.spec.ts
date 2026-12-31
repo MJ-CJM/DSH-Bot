@@ -141,6 +141,8 @@ test('projects the original work and independent watch in their existing coordin
   } finally { await core.close(); }
 });
 
+// One cold start and six sequential restarts can consume the default five-second
+// test budget under emulation. Keep the real migration sequence intact.
 test('migrates v8 and fences previous scopes before any cold recovery', async () => {
   const core = await proactiveWorker(true);
   try {
@@ -179,7 +181,7 @@ test('migrates v8 and fences previous scopes before any cold recovery', async ()
     try { expect(db.prepare('SELECT schema_version FROM pb_meta').get()).toMatchObject({ schema_version: 10 }); }
     finally { db.close(); }
   } finally { await core.close(); }
-});
+}, 15000);
 
 test('continues a bounded Work baseline after restart and rejects a paused revision', async () => {
   const core = await proactiveWorker();

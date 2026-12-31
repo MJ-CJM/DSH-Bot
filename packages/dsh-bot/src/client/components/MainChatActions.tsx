@@ -11,6 +11,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client';
 import { EngineUsageDialog } from './EngineUsage.js';
 import { AcpSwitch,type AcpChoice } from './AcpSwitch.js';
+import { ComputerPanel } from './ComputerPanel.js';
 import { EngineManager } from './EngineManager.js';
 import { useSettingsNavigation,SettingsDrafts } from './SettingsNavigation.js';
 import enginesStyle from '../styles/engines.module.css';
@@ -30,6 +31,7 @@ type DialogState =
   | { kind:'manage'; initial?:string }
   | { kind:'acp'; entry:AcpChoice }
   | { kind: 'task' }
+  | { kind: 'computer' }
   | { kind: 'usage' }
   | { kind: 'quote'; target: string };
 
@@ -93,7 +95,7 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
       size="sm"
       variant="ghost"
       className={styles.engineTrigger}
-      disabled={busy || (!hasActions && engineDisabled)}
+      disabled={busy || (!hasActions && !actions.computer && engineDisabled)}
       aria-label={t('engine.settings')}
       aria-description={engineLabel}
       aria-haspopup="menu"
@@ -124,6 +126,7 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
     { id: 'usage', label: t('statistics.engines') },
     ...(page?.autoRead ? [{ id: 'revoke', label: t('dispatch.revokeRead') + ' · ' + page.autoRead.directory + ' · ' +
       new Date(page.autoRead.expires).toLocaleTimeString() }] : []),
+    ...(actions.computer ? [{id:'computer',label:t('pc.assign')}] : []),
     ...(hasActions ? [
       { type: 'separator' as const, id: 'actions-sep' },
       { id: 'task', label: t('engine.newTask'), disabled: !page?.enabled, icon: <IconPaperPlaneOutlineRegular size={14} /> },
@@ -180,11 +183,23 @@ export function MainChatToolbarMenu({ bot, sessionId, binding, actions, page: pa
             const product=page?.products?.find(p=>id===`engine:${p.engine}`);
             if(product)openEngine(product.engine);
           }
+          else if(id==='computer'&&actions.computer)setDialog({kind:'computer'});
           else if (id === 'task' && hasActions && page?.enabled) setDialog({ kind: 'task' });
           else if (id === 'quote' && page?.chat && onQuote) setDialog({ kind: 'quote', target: page.chat.id });
         }}
       />
 
+    {dialog?.kind==='computer'&&actions.computer&&<>
+      <Modal title={t('pc.assign')} className={styles.taskDialog} t={t}
+        onClose={()=>navigation.leave(()=>setDialog(undefined))}>
+        <div className={styles.dialogBody}>
+          <SettingsDrafts.Provider value={navigation.registry}>
+            <ComputerPanel key={`${bot.id}:${bot.createdAt}`} bot={bot} request={actions.computer} t={t}/>
+          </SettingsDrafts.Provider>
+        </div>
+      </Modal>
+      {navigation.confirmation}
+    </>}
     {dialog?.kind==='manage'&&actions.engines&&<>
       <Modal title={t('engine.settings')} className={enginesStyle.dialog} t={t} busy={managing}
         onClose={()=>navigation.leave(()=>{setDialog(undefined);void store.refresh();})}>

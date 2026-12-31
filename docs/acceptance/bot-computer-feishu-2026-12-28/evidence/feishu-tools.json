@@ -1,0 +1,479 @@
+{
+  "date": "2026-12-29",
+  "scope": "DSH 小测 · 本人飞书私聊，虚构样本",
+  "env": {
+    "platform": "linux/arm64",
+    "image": "sha256:a825215178db1f4f2d406645733fb579b1687f5fcc362c7806bdb6eeab885cce",
+    "pluginSha256": "f32cb9c70fb59cd5611d4e38687c1f4b1abd06c4a15e7b47cf61fcdb6843ee31",
+    "computerRevision": 10,
+    "ruleComputerRevision": 10,
+    "installAllowed": {
+      "computer": true,
+      "dm": true
+    },
+    "groupComputer": "deny",
+    "enabledWithoutRuleChange": true,
+    "settingsUnchanged": true,
+    "sameService": true
+  },
+  "counts": [
+    {
+      "point": "before",
+      "observedAt": "2026-12-29T03:45:13.500Z",
+      "jobs": 12,
+      "messages": 28,
+      "volumes": 3,
+      "toolRecords": 2,
+      "compatible": 0
+    },
+    {
+      "point": "afterT14",
+      "observedAt": "2026-12-29T03:48:06.144Z",
+      "jobs": 13,
+      "messages": 29,
+      "volumes": 4,
+      "toolRecords": 3,
+      "compatible": 1
+    },
+    {
+      "point": "afterT15",
+      "observedAt": "2026-12-29T03:48:54.428Z",
+      "jobs": 14,
+      "messages": 30,
+      "volumes": 4,
+      "toolRecords": 3,
+      "compatible": 1
+    }
+  ],
+  "sets": [
+    {
+      "entry": "originalUnversioned",
+      "packages": [
+        {
+          "kind": "python",
+          "name": "pytest"
+        }
+      ],
+      "versionList": [
+        "iniconfig==2.3.1",
+        "packaging==26.4",
+        "pluggy==1.7.0",
+        "pytest==8.3.5"
+      ],
+      "image": "sha256:5886aa064bbf4d625cc5cc20eeabb67193df8c02aa7ca1662a1d8e8acf3f9b02",
+      "runtimeSha256": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268",
+      "lockSha256": "da26d7aace1d93777d7dfe91234fd8259c9dffb623e45dc4a564ce0f60776fee",
+      "installedAt": "2026-12-28T15:22:48.638Z",
+      "compatible": false,
+      "bytes": 26646590,
+      "downloadBytes": 1456023
+    },
+    {
+      "entry": "originalPinned",
+      "packages": [
+        {
+          "kind": "python",
+          "name": "pytest",
+          "version": "8.3.5"
+        }
+      ],
+      "versionList": [
+        "iniconfig==2.3.1",
+        "packaging==26.4",
+        "pluggy==1.7.0",
+        "pytest==8.3.5"
+      ],
+      "image": "sha256:bac9f4d158f44e6b348d951e9621fcde01f65bb273b0d1143aa3d189ee8b96ce",
+      "runtimeSha256": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268",
+      "lockSha256": "4304f63e6367f1d23c9eaa4c6e413c92cd41ec5deeea77a8a88e32775e20e278",
+      "installedAt": "2026-12-28T15:56:45.432Z",
+      "compatible": false,
+      "bytes": 26646608,
+      "downloadBytes": 1261577
+    },
+    {
+      "entry": "restored",
+      "packages": [
+        {
+          "kind": "python",
+          "name": "pytest",
+          "version": "8.3.5"
+        }
+      ],
+      "versionList": [
+        "iniconfig==2.3.1",
+        "packaging==26.4",
+        "pluggy==1.7.0",
+        "pytest==8.3.5"
+      ],
+      "image": "sha256:a825215178db1f4f2d406645733fb579b1687f5fcc362c7806bdb6eeab885cce",
+      "runtimeSha256": "6acc7adec84a3ad43ae4bbf1b73d61136a08b22c0c8bc5b4c9386cf6b497f743",
+      "lockSha256": "4304f63e6367f1d23c9eaa4c6e413c92cd41ec5deeea77a8a88e32775e20e278",
+      "installedAt": "2026-12-29T03:47:38.757Z",
+      "compatible": true,
+      "bytes": 26646608,
+      "downloadBytes": 1261577
+    }
+  ],
+  "tasks": [
+    {
+      "ticket": "T14",
+      "source": "feishu",
+      "scope": "dm",
+      "input": "请用你的电脑跑一次真实的 Python 测试。按需依赖只指定 pytest==8.3.5。写两个独立的 pytest 用例，分别测试虚构样本 [18, 26, 39] 的总和和最大值，实际运行 pytest，失败就退出。两项通过后，把 pytest 实际版本和总和用竖线分隔，写入 restore.txt 并保存为成果，标准输出只打印这一行。",
+      "receivedAt": "2026-12-29T03:47:14.825Z",
+      "mirroredFromDSH": false,
+      "channelState": "done",
+      "channelCalls": 2,
+      "requestMatchesJob": true,
+      "replies": [
+        {
+          "phase": "ack",
+          "state": "sent",
+          "routeAndBodyVerified": true,
+          "intentAt": "2026-12-29T03:47:15.927Z"
+        },
+        {
+          "phase": "result",
+          "state": "sent",
+          "routeAndBodyVerified": true,
+          "intentAt": "2026-12-29T03:47:40.134Z"
+        }
+      ],
+      "requested": [
+        {
+          "kind": "python",
+          "name": "pytest",
+          "version": "8.3.5"
+        }
+      ],
+      "observedJobStates": [
+        "planning",
+        "installing",
+        "running",
+        "completed"
+      ],
+      "createdAt": "2026-12-29T03:47:17.459Z",
+      "finishedAt": "2026-12-29T03:47:39.441Z",
+      "durationMs": 21982,
+      "planningCalls": 1,
+      "attempts": 1,
+      "scriptSha256": "849b6d68caafc8242f884aeedffe20372f5684f98051c895d2a6e4557ff55b3a",
+      "actualRunnerMatchesReceipt": true,
+      "scriptChecks": {
+        "sample": [
+          18,
+          26,
+          39
+        ],
+        "sum": 83,
+        "max": 39,
+        "command": "python -m pytest -q",
+        "requireExitZero": true,
+        "requireTwoPassed": true,
+        "reportedVersionFromPytest": true
+      },
+      "passed": true,
+      "exitCode": 0,
+      "stderrEmpty": true,
+      "stdout": "8.3.5|83\n",
+      "file": {
+        "name": "restore.txt",
+        "bytes": 9,
+        "content": "8.3.5|83\n",
+        "sha256": "ea4aca420aab584044684026886b6691a3571aa5b6a998cb226892126795c8bc"
+      },
+      "createdVolume": true,
+      "newInstallerDownloadBytes": 1261577,
+      "containers": [
+        {
+          "role": "install",
+          "startedAt": "2026-12-29T03:47:26.356Z",
+          "exitedAt": "2026-12-29T03:47:37.705Z",
+          "exitCode": 0,
+          "imageMatches": true,
+          "volume": "restored",
+          "mount": "/tools",
+          "access": "rw",
+          "unmounted": true,
+          "removed": true
+        },
+        {
+          "role": "verify",
+          "startedAt": "2026-12-29T03:47:37.931Z",
+          "exitedAt": "2026-12-29T03:47:38.705Z",
+          "exitCode": 0,
+          "imageMatches": true,
+          "volume": "restored",
+          "mount": "/tools",
+          "access": "ro",
+          "unmounted": true,
+          "removed": true
+        },
+        {
+          "role": "runner",
+          "startedAt": "2026-12-29T03:47:38.951Z",
+          "exitedAt": "2026-12-29T03:47:39.380Z",
+          "exitCode": 0,
+          "imageMatches": true,
+          "volume": "restored",
+          "mount": "/tools",
+          "access": "ro",
+          "unmounted": true,
+          "removed": true
+        }
+      ],
+      "ui": {
+        "feishu": {
+          "ack": "已接下 T14，完成后发在这里。要取消，请说「停止 T14」。",
+          "acknowledgements": 1,
+          "app": "Feishu",
+          "directRobotHeader": true,
+          "emptyComposer": true,
+          "priorReceiptVisible": true,
+          "quotedByReplies": 2,
+          "recipient": "DSH 小测",
+          "result": "T14 已完成\n8.3.5|83",
+          "results": 1,
+          "samples": 1,
+          "source": "macOS Accessibility",
+          "ticket": "T14"
+        },
+        "dsh": {
+          "app": "DSH",
+          "labels": [
+            "DSH 小测",
+            "平台已受理",
+            "已接下 T14，完成后发在这里。要取消，请说「停止 T14」。",
+            "T14 已完成\n8.3.5|83",
+            "私聊"
+          ],
+          "priorT13Visible": true,
+          "rows": 1,
+          "sameSample": true,
+          "source": "macOS Accessibility",
+          "stillDSHOnly": true,
+          "ticket": "T14"
+        }
+      }
+    },
+    {
+      "ticket": "T15",
+      "source": "feishu",
+      "scope": "dm",
+      "input": "请用你的电脑再跑一组真实的 Python 测试。按需依赖只填 pytest，不指定版本。写两个独立的 pytest 用例，分别测试虚构样本 [12, 25, 48] 的总和和最小值，实际运行 pytest，失败就退出。两项通过后，把 pytest 实际版本和总和用竖线分隔，写入 reuse.txt 并保存为成果，标准输出只打印这一行。",
+      "receivedAt": "2026-12-29T03:48:34.883Z",
+      "mirroredFromDSH": false,
+      "channelState": "done",
+      "channelCalls": 2,
+      "requestMatchesJob": true,
+      "replies": [
+        {
+          "phase": "ack",
+          "state": "sent",
+          "routeAndBodyVerified": true,
+          "intentAt": "2026-12-29T03:48:36.074Z"
+        },
+        {
+          "phase": "result",
+          "state": "sent",
+          "routeAndBodyVerified": true,
+          "intentAt": "2026-12-29T03:48:43.630Z"
+        }
+      ],
+      "requested": [
+        {
+          "kind": "python",
+          "name": "pytest"
+        }
+      ],
+      "observedJobStates": [
+        "queued",
+        "planning",
+        "installing",
+        "running",
+        "completed"
+      ],
+      "createdAt": "2026-12-29T03:48:37.564Z",
+      "finishedAt": "2026-12-29T03:48:42.680Z",
+      "durationMs": 5116,
+      "planningCalls": 1,
+      "attempts": 1,
+      "scriptSha256": "70c9eb168d32ba89bc42c3c28e2f931466b26935d9527e876c2988c3f99d165a",
+      "actualRunnerMatchesReceipt": true,
+      "scriptChecks": {
+        "sample": [
+          12,
+          25,
+          48
+        ],
+        "sum": 85,
+        "min": 12,
+        "command": "python -m pytest -q",
+        "requireExitZero": true,
+        "requireTwoPassed": true,
+        "reportedVersionFromPytest": true
+      },
+      "passed": true,
+      "exitCode": 0,
+      "stderrEmpty": true,
+      "stdout": "8.3.5|85\n",
+      "file": {
+        "name": "reuse.txt",
+        "bytes": 9,
+        "content": "8.3.5|85\n",
+        "sha256": "b30309800fc12fe8415666471970a77232e688f9ae02826f0f6d8a6779c99640"
+      },
+      "createdVolume": false,
+      "newInstallerDownloadBytes": 0,
+      "containers": [
+        {
+          "role": "verify",
+          "startedAt": "2026-12-29T03:48:41.542Z",
+          "exitedAt": "2026-12-29T03:48:42.112Z",
+          "exitCode": 0,
+          "imageMatches": true,
+          "volume": "restored",
+          "mount": "/tools",
+          "access": "ro",
+          "unmounted": true,
+          "removed": true
+        },
+        {
+          "role": "runner",
+          "startedAt": "2026-12-29T03:48:42.328Z",
+          "exitedAt": "2026-12-29T03:48:42.624Z",
+          "exitCode": 0,
+          "imageMatches": true,
+          "volume": "restored",
+          "mount": "/tools",
+          "access": "ro",
+          "unmounted": true,
+          "removed": true
+        }
+      ],
+      "ui": {
+        "feishu": {
+          "ack": "已接下 T15，完成后发在这里。要取消，请说「停止 T15」。",
+          "acknowledgements": 1,
+          "app": "Feishu",
+          "directRobotHeader": true,
+          "emptyComposer": true,
+          "priorReceiptVisible": true,
+          "quotedByReplies": 2,
+          "recipient": "DSH 小测",
+          "result": "T15 已完成\n8.3.5|85",
+          "results": 1,
+          "samples": 1,
+          "source": "macOS Accessibility",
+          "ticket": "T15"
+        },
+        "dsh": {
+          "app": "DSH",
+          "labels": [
+            "私聊",
+            "平台已受理",
+            "DSH 小测",
+            "T15 已完成\n8.3.5|85",
+            "已接下 T15，完成后发在这里。要取消，请说「停止 T15」。"
+          ],
+          "priorT13Visible": true,
+          "rows": 1,
+          "sameSample": true,
+          "source": "macOS Accessibility",
+          "stillDSHOnly": true,
+          "ticket": "T15"
+        }
+      }
+    }
+  ],
+  "native": {
+    "count": 30,
+    "unique": 30,
+    "events": [
+      {
+        "ticket": "T14",
+        "links": 1,
+        "raw": false,
+        "main": true
+      },
+      {
+        "ticket": "T15",
+        "links": 1,
+        "raw": false,
+        "main": true
+      }
+    ]
+  },
+  "checks": {
+    "originalVolumesPreserved": 3,
+    "oldToolEntriesAndVolumesPreserved": 2,
+    "oldTaskReceiptsIntact": 12,
+    "oldChannelRecordsIntact": 28,
+    "oldFilesReadAndVerified": [
+      "chat-sum.txt",
+      "channel-check.txt",
+      "feishu-sum.txt"
+    ],
+    "matchingPinnedLock": true,
+    "versionsAndSourceEqual": true,
+    "reusedToolIdAndVolume": true,
+    "secondVolumeCreationCount": 0,
+    "secondInstallerCount": 0,
+    "unchangedAfterReuse": [
+      "tool metadata",
+      "volume names and creation dates",
+      "policy",
+      "image",
+      "service",
+      "main session"
+    ],
+    "verifiedInBothApps": true
+  },
+  "validation": {
+    "initialCheck": {
+      "testFiles": 404,
+      "testsPassed": 4733,
+      "failed": 2,
+      "skipped": 1,
+      "failedCases": [
+        "groups-natural.spec.ts:827",
+        "integration-groups.spec.ts:1662"
+      ]
+    },
+    "focusedRetry": {
+      "passed": 3,
+      "failed": 0,
+      "workers": 1,
+      "cache": false
+    },
+    "fullRetry": {
+      "check": "PASS",
+      "testFiles": 404,
+      "testsPassed": 4735,
+      "testsFailed": 0,
+      "skipped": 1,
+      "skippedCase": "optional local Antigravity",
+      "lintWarnings": 0,
+      "info": 41
+    },
+    "docLinks": "PASS",
+    "format": "PASS",
+    "gitDiff": "PASS",
+    "redaction": "PASS"
+  },
+  "cleanup": {
+    "scope": "output/bot-body-feishu/.dsh-dev/",
+    "beforeKiB": 110308,
+    "retainedInside": [],
+    "desktopManifestAndLockMatch": true,
+    "externalReferences": {
+      "dsh-botgroup-0.9.1.tgz": "f32cb9c70fb59cd5611d4e38687c1f4b1abd06c4a15e7b47cf61fcdb6843ee31",
+      "xmanrui-dsh-im-5.16.1.tgz": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+    },
+    "dailyServicePreserved": true,
+    "afterKiB": 0,
+    "referencedFilesUnchanged": true,
+    "empty": true
+  }
+}

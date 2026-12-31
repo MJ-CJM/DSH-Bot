@@ -9,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-plugin-manager/client';
 import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
 import { isDirectPeerWork, supergroupViewSchema, type SupergroupWorkView } from '../shared/supergroup.js';
 import { SUPERGROUP_REMOTE } from '../shared/supergroup-contract.js';
-import type { GroupActions } from './groups-state.js';
+import { type GroupActions, waitForGroupStartup } from './groups-state.js';
 import type { BotCatalog } from './state.js';
 import type { ExecutionBridge } from './group-execution.js';
 import { sharedChangeStream } from './change-stream.js';
@@ -81,6 +81,26 @@ export interface SupergroupUiBridge {
  * authoritative reads too. No per-card polling, Session writes, or model execution. */
 export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): SupergroupUiBridge {
   const startup = new InitialReads();
+  // Restoring a transcript can mount every work slot before the Host has opened
+  // the work store. Share the group directory's bounded readiness check, including
+  // across invalidations, without blocking a later navigation on a cancelled read.
+  let cold = true;
+  let opening: { controller: AbortController; done: Promise<void> } | undefined;
+  const firstRead = () => {
+    if (!cold) return;
+    if (opening) return opening.done;
+    const controller = new AbortController();
+    const pending = waitForGroupStartup(ctx, controller.signal);
+    if (!pending) { cold = false; return; }
+    const done = pending.then(() => {
+      if (controller.signal.aborted) return;
+      cold = false;
+      opening = undefined;
+    });
+    opening = { controller, done };
+    return done;
+  };
+  const cancelOpening = () => { opening?.controller.abort(); opening = undefined; };
   const entries = new Map<string, { source: WorkSource; listeners: Set<() => void> }>();
   let active = true;
   const remote = () => {
@@ -101,8 +121,8 @@ export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): Su
     stream.start();
     offGroups ??= groups.catalog.watch?.(onGroupCatalogChange);
   };
-  const stop = () => { offGroups?.(); offGroups = undefined; void stream.stop(); };
-  ctx.effect(() => async () => { active = false; startup.clear(); offGroups?.(); offGroups = undefined; entries.clear(); await stream.dispose(); }, 'dsh-bot: Supergroup projection lifetime');
+  const stop = () => { cancelOpening(); offGroups?.(); offGroups = undefined; void stream.stop(); };
+  ctx.effect(() => async () => { active = false; cancelOpening(); startup.clear(); offGroups?.(); offGroups = undefined; entries.clear(); await stream.dispose(); }, 'dsh-bot: Supergroup projection lifetime');
   return {
     source(sessionId, messageId) {
       const key = JSON.stringify([sessionId, messageId]);
@@ -135,6 +155,9 @@ export function createSupergroupUiBridge(ctx: Context, groups: GroupActions): Su
           let task: Promise<void> | undefined;
           task = (async () => {
             try {
+              const readiness = firstRead();
+              if (readiness) await readiness;
+              if (!active || generation !== epoch || !listeners.size) return;
               do {
                 again = false;
                 startup.cancel(retry);
@@ -283,7 +306,9 @@ export function SupergroupWorkCard({ sessionId, messageId, bridge, actions, bots
     void source.refresh();
   }, [source, nativeRevision]);
   const value = snapshot.value;
-  if (!value) return snapshot.failed ? <p role="status">{t('supergroup.unavailable')}</p> : null;
+  if (!value) return snapshot.failed ? <p role="status">{t('supergroup.unavailable')}{' '}
+    <button type="button" onClick={() => void source.refresh()}>{t('bots.refresh')}</button>
+  </p> : null;
   const { work } = value;
   const directPeer = isDirectPeerWork(work);
   // Direct messaging renders progress, receipts and the answer in the native conversation.

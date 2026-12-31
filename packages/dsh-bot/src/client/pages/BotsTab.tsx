@@ -19,6 +19,8 @@ import { MessageOverviewPanel } from '../components/MessageOverview.js';
 import { BackgroundTasksPanel } from '../components/BackgroundTasksPanel.js';
 import { RoutinePanel } from '../components/RoutinePanel.js';
 import { BotAvatar } from '../components/BotAvatar.js';
+import { ComputerPanel } from '../components/ComputerPanel.js';
+import { ChannelsPanel } from '../components/ChannelsPanel.js';
 import { BotEditor } from '../components/BotEditor.js';
 import { ManagementPanel } from '../components/ManagementPanel.js';
 import { ConnectorsPanel } from '../components/ConnectorsPanel.js';
@@ -43,7 +45,7 @@ function primaryTab(section: Section): PrimaryTab {
   if (section === 'materials' || section === 'memory' || section === 'skills') return 'resources';
   return section === 'settings' ? 'settings' : 'overview';
 }
-type SettingsSection = 'profile' | 'capabilities' | 'connectors' | 'notifications';
+type SettingsSection = 'profile' | 'computer' | 'channels' | 'capabilities' | 'connectors' | 'notifications';
 const emptyGroupCatalog = { groups: [], loading: false, loaded: true, pollIntervalMs: 0 };
 const subscribeNoGroups = () => () => {};
 const getEmptyGroupCatalog = () => emptyGroupCatalog;
@@ -71,7 +73,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   const destination = model.detailDestination;
   const requestId = destination?.requestId;
   const requestedSection = destination?.section;
-  const destinationSection = requestedSection === 'capabilities' ? 'settings' : requestedSection;
+  const destinationSection = requestedSection === 'capabilities' || requestedSection === 'channels' ? 'settings' : requestedSection;
   const targetKind = destination?.target?.kind;
   const onTargetReached = model.onDetailTargetReached;
   const otherWork = useRef<HTMLElement>(null);
@@ -83,7 +85,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
   useLayoutEffect(() => {
     if (requestId !== undefined) {
       setPanel(destinationSection ?? 'overview');
-      if (requestedSection === 'capabilities') setSettingsPanel('capabilities');
+      if (requestedSection === 'capabilities' || requestedSection === 'channels') setSettingsPanel(requestedSection);
       if (requestedSection === 'settings') setSettingsPanel('profile');
     }
   }, [requestId, destinationSection, requestedSection]);
@@ -132,7 +134,10 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
     else setPanel(next);
   };
   const firstPanel = (value: PrimaryTab): Section => value === 'resources' ? page.materialsWorkspace ? 'materials' : 'memory' : value;
-  const settingsSections: SettingsSection[] = ['profile', ...(page.models ? ['capabilities' as const] : []), ...(page.integrations ? ['connectors' as const, 'notifications' as const] : [])];
+  const services: ('computer' | 'channels')[] = [];
+  if (page.management?.computer) services.push('computer');
+  if (page.management?.channels) services.push('channels');
+  const settingsSections: SettingsSection[] = ['profile', ...services, ...(page.models ? ['capabilities' as const] : []), ...(page.integrations ? ['connectors' as const, 'notifications' as const] : [])];
   return <SettingsDrafts.Provider value={navigation.registry}>
     <SettingsBotContext.Provider value={{ bot, select: () => {} }}>
     <article className={detailStyles.page} data-bot-detail={bot.id} data-bot-identity={`${bot.id}:${bot.createdAt}`}>
@@ -206,6 +211,18 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
         {!page.pendingWork && page.followUp && <div className={detailStyles.section}><FollowUpPanel source={page.followUp}
           subject={{ kind: 'bot', bot: { botId: bot.id, botCreatedAt: bot.createdAt } }} mode="summary" active={panel === 'overview'}
           onShowAll={() => { setPanel('work'); document.getElementById(`${uid}-work`)?.focus(); }} t={t} /></div>}
+        {services.length > 0 && <div className={detailStyles.services} data-bot-services="">
+          {services.map(key => <button type="button" key={key} onClick={() => {
+            setSettingsPanel(key);
+            setPanel('settings');
+            document.getElementById(`${uid}-settings`)?.focus();
+          }}>
+            <span><strong>{t(`detail.${key}`)}</strong><small>{t(`detail.${key}Hint`)}</small></span>
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true">
+              <path d="M6 3l5 5-5 5" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>)}
+        </div>}
         <section data-bot-persona={bot.id} className={detailStyles.section}>
           <div className={detailStyles.sectionHeading}>
             <h2>{t('persona.title')}</h2>
@@ -286,7 +303,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
           : <MemoryTab bot={bot} create={page.createMemoryPanel} active={panel === 'memory'} t={t} />}
       </RetainedPanel>
       <RetainedPanel active={panel === 'settings'} id={`${uid}-settings-panel`} labelledBy={`${uid}-settings`}>
-        <div className={detailStyles.settingsNav}>{settingsSections.map(key => <Button key={key} variant="ghost" aria-pressed={settingsPanel === key} onClick={() => setSettingsPanel(key)}>{t(`detail.${key}`)}</Button>)}</div>
+        <div className={detailStyles.settingsNav} data-bot-settings={settingsPanel}>{settingsSections.map(key => <Button key={key} variant="ghost" aria-pressed={settingsPanel === key} onClick={() => setSettingsPanel(key)}>{t(`detail.${key}`)}</Button>)}</div>
         <RetainedPanel active={settingsPanel === 'profile'}>
           {(profileActive || profileMounted) && (
             <section className={detailStyles.section} data-bot-profile-editor="" aria-label={t('detail.profile')}>
@@ -301,6 +318,15 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
             </section>
           )}
         </RetainedPanel>
+        {page.management?.computer && <RetainedPanel active={settingsPanel === 'computer'}>
+          <ComputerPanel key={`${bot.id}:${bot.createdAt}`} bot={bot} request={page.management.computer}
+            active={panel === 'settings' && settingsPanel === 'computer'} t={t} />
+        </RetainedPanel>}
+        {page.management?.channels && <RetainedPanel active={settingsPanel === 'channels'}>
+          <ChannelsPanel key={`${bot.id}:${bot.createdAt}:${requestId ?? ''}`} bot={bot} request={page.management.channels}
+            initialChannel={destination?.channelId}
+            active={panel === 'settings' && settingsPanel === 'channels'} t={t} onOpenSession={page.onOpenSession} />
+        </RetainedPanel>}
         {page.models && <RetainedPanel active={settingsPanel === 'capabilities'}>
           <Button variant="ghost" onClick={() => openFromMaterials('skills')}>{t('detail.skills')}</Button>
           <CapabilitiesPanel expanded placement="tools" bot={bot} actions={page.models} t={t} />

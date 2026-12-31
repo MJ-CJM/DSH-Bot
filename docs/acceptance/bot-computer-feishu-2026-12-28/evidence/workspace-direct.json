@@ -1,0 +1,350 @@
+{
+  "date": "2026-12-29",
+  "host": "0.4.0-rc.1",
+  "platform": "darwin-arm64",
+  "installation": {
+    "profile": "desktop",
+    "version": "0.9.1",
+    "files": 1522,
+    "artifactSha256": "3df6dc13c453dae303cd32b35d15efe7f0c3ff517649cf7302fa1ff830a2853f",
+    "status": "PASS",
+    "at": "2026-12-29T07:23:54+00:00",
+    "imUnchanged": true,
+    "managerRefreshed": false,
+    "originalStored": true,
+    "appSignatureUnchanged": true,
+    "profileCheckedCold": true,
+    "imageInputsUntouched": true,
+    "filesAfterLaunch": 12865,
+    "postLaunchDiff": 0,
+    "artifactBytes": 5605369,
+    "updatedPluginFiles": 13,
+    "addedFilesWithinPlugin": 6,
+    "metadataFiles": 4,
+    "otherDependencyChanges": 0,
+    "im": "@xmanrui/dsh-im@5.16.1"
+  },
+  "dailyDesktop": {
+    "old": {
+      "workspaceCount": 21,
+      "homes": 14,
+      "existingBotsRoot": 1,
+      "existingMembers": 15,
+      "auxiliaryBlank": 1
+    },
+    "sidebar": {
+      "beforeNativeTree": {
+        "allVisible": true,
+        "expanded": true,
+        "expectedPrivateWorkspaces": 14,
+        "outside": 0,
+        "target": 1,
+        "verified": true
+      },
+      "afterNativeTree": {
+        "childRows": 23,
+        "directRows": 23,
+        "expanded": true,
+        "firstSample": 1,
+        "foldersWithBotNames": 0,
+        "matches": 14,
+        "missing": 0,
+        "secondSample": 1,
+        "verified": true
+      },
+      "afterStandard": {
+        "childRows": 23,
+        "directRows": 23,
+        "expanded": true,
+        "firstSample": 1,
+        "foldersWithBotNames": 0,
+        "matches": 14,
+        "missing": 0,
+        "secondSample": 1,
+        "verified": true
+      },
+      "whenCollapsed": {
+        "expanded": false,
+        "matches": 0,
+        "folders": 0
+      },
+      "afterExpand": {
+        "childRows": 23,
+        "directRows": 23,
+        "expanded": true,
+        "firstSample": 1,
+        "foldersWithBotNames": 0,
+        "matches": 14,
+        "missing": 0,
+        "secondSample": 1,
+        "verified": true
+      }
+    },
+    "after": {
+      "nested": 0,
+      "roots": 1,
+      "ws": 7,
+      "direct": 22,
+      "moved": 15,
+      "matched": 14,
+      "legacy": 15,
+      "added": 0,
+      "unique": 30,
+      "extra": 0,
+      "allBefore": 30,
+      "candidates": 15,
+      "pending": 0,
+      "changes": [],
+      "deskChanged": [
+        "when",
+        "plugin"
+      ],
+      "sessionCount": 15,
+      "homeCount": 14,
+      "preservedPrefixes": 15,
+      "preservedEvents": 626,
+      "identicalBytes": 9,
+      "identicalRecords": 9,
+      "environmentAppends": 4,
+      "privateConfirmed": 15,
+      "privateMains": 14,
+      "projects": 6,
+      "projectsKept": 6,
+      "rootEnvironmentRetained": true,
+      "pinned": true,
+      "archived": true,
+      "oldOrderKept": true,
+      "mainBindingsUnchanged": true,
+      "feishuStable": true,
+      "managerStable": true,
+      "computerStable": true
+    },
+    "additionalEvents": {
+      "environment/change": 4,
+      "session/end-seed": 2,
+      "session/title": 1
+    },
+    "originalPermissionEventsUnchanged": true,
+    "settings": {
+      "computerRevision": 10,
+      "computerTasks": 16,
+      "tools": 4,
+      "volumes": 5,
+      "feishuHistory": 30,
+      "feishuDefaultUnchanged": true
+    }
+  },
+  "isolated": {
+    "fixture": "DSH web + Playwright + offline model adapter, localhost only",
+    "oldPackage": "c31e6d50478ea85fe587f03bdb77cdfd93db3707df1f17f02efa671ec4d9d5a3",
+    "rounds": "[stage, synthetic bot, turn number, observed host state]. cwd means the original private home. more lists additional writable roots. env counts environment/change records.",
+    "cases": {
+      "upgrade": {
+        "checks": [
+          "Host-ready",
+          "before-first-open-preserve-two-mains-and-blank",
+          "zh-light",
+          "zh-light-tree",
+          "zh-light-reload",
+          "en-dark",
+          "en-dark-tree",
+          "en-dark-reload",
+          "private-cwd-identities"
+        ],
+        "rounds": [
+          [
+            "upgrade",
+            "alpha",
+            "2",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ],
+          [
+            "upgrade",
+            "beta",
+            "1",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ],
+          [
+            "upgrade",
+            "gamma",
+            "1",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ]
+        ],
+        "noExternal": true
+      },
+      "restart": {
+        "checks": [
+          "Host-ready",
+          "same-workspace-including-ordinary-native-blanks-before-reopening-ui",
+          "private-cwd-identities",
+          "restart"
+        ],
+        "rounds": [
+          [
+            "restart",
+            "alpha",
+            "3",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ],
+          [
+            "restart",
+            "beta",
+            "2",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ],
+          [
+            "restart",
+            "gamma",
+            "2",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ]
+        ],
+        "noExternal": true
+      },
+      "fresh": {
+        "checks": [
+          "Host-ready",
+          "first",
+          "created-while-collapsed",
+          "new-with-ui",
+          "private-cwd-identities",
+          "explicit-projects",
+          "two-explicit-bots-one-separate-project",
+          "explicit-projects-reload"
+        ],
+        "rounds": [
+          [
+            "fresh",
+            "alpha",
+            "1",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ],
+          [
+            "fresh",
+            "beta",
+            "1",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ],
+          [
+            "fresh",
+            "gamma",
+            "1",
+            {
+              "cwd": true,
+              "mode": "workspace-write",
+              "more": [],
+              "owner": "Bots",
+              "env": 1
+            }
+          ]
+        ],
+        "noExternal": true
+      }
+    }
+  },
+  "verification": {
+    "command": "VITEST_MAX_WORKERS=1 scripts/pnpm check",
+    "result": "PASS",
+    "files": 405,
+    "passed": 4775,
+    "failed": 0,
+    "skipped": 1,
+    "skippedTestRunSeparately": "local pinned agy 1.6.1 offline ACP, explicitly enabled, 12 of 12 passed",
+    "placementCases": 31,
+    "hostModuleCount": 492,
+    "lintWarnings": 0,
+    "lintInfos": 41,
+    "workReview": {
+      "isolated": true,
+      "ui": "PASS",
+      "restart": "PASS",
+      "receipts": 7,
+      "pendingApprovals": 2,
+      "modelCallsOnRead": 0,
+      "resolvesSameTitleByWorkspaceId": true
+    },
+    "earlierRun": {
+      "passed": 4741,
+      "failed": 3,
+      "skipped": 1,
+      "affected": [
+        "groups-natural.spec.ts",
+        "integration-groups.spec.ts"
+      ],
+      "focusedRetryPassed": 5,
+      "intermediateFullRetryPassed": 4744
+    },
+    "docs": "PASS",
+    "whitespace": "PASS",
+    "gitDiff": "PASS",
+    "redaction": "PASS",
+    "markdownFiles": 485,
+    "localLinks": 2600,
+    "textFiles": 2536
+  },
+  "cleanup": {
+    "scope": "output/bot-body-feishu/.dsh-dev/",
+    "beforeKiB": 1271128,
+    "retainedInside": [],
+    "desktopManifestAndLockMatch": true,
+    "externalReferences": {
+      "dsh-botgroup-0.9.1.tgz": "3df6dc13c453dae303cd32b35d15efe7f0c3ff517649cf7302fa1ff830a2853f",
+      "xmanrui-dsh-im-5.16.1.tgz": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+    },
+    "unlinkedWithoutFollowing": 332,
+    "workspaceBackupFilesVerified": 17,
+    "afterKiB": 0,
+    "referencedFilesUnchanged": true,
+    "empty": true,
+    "dailyServicePreserved": true
+  }
+}

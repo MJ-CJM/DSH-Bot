@@ -1,3 +1,4 @@
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
@@ -8,7 +9,7 @@ import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { execFileSync } from 'node:child_process';
 import { webHost } from './deepening/b4-web-host.mjs';
-import { openSidebarSession } from './deepening/sidebar-session.mjs';
+import { openStoredSidebarSession } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
 const root = process.cwd(); assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
@@ -32,7 +33,7 @@ const wait = async (name, condition = value => value) => {
 };
 try {
   const version = execFileSync(resolve(root, 'scripts/dsh'), ['--version'], { cwd: root, env: process.env, encoding: 'utf8' }).trim();
-  assert.ok(version === '0.2.1-rc.2' || (artifactPath && version === '0.4.0-rc.1'), `Unexpected Host ${version}`);
+  assert.ok(version === '0.2.1-rc.2' || (artifactPath && desktop040Versions.includes(version)), `Unexpected Host ${version}`);
   const manifest = { version: JSON.parse(await readFile(resolve(root, 'packages/dsh-bot/package.json'), 'utf8')).version,
     hostVersion: version, clientSha256: createHash('sha256').update(await readFile(resolve(root, 'packages/dsh-bot/lib/client.js'))).digest('hex'),
     hostSha256: createHash('sha256').update(await readFile(resolve(root, 'packages/dsh-bot/lib/index.js'))).digest('hex'),
@@ -65,7 +66,8 @@ try {
     try {
       await installOverlayHandler(page, () => {}); await page.goto(host.url, { waitUntil: 'domcontentloaded' });
       await dismissFirstRunOverlays(page, () => {}, 'supergroup-browser');
-      await openSidebarSession(page, fixture.sessions[id], `sgui-${id}`);
+      const { workspaces } = JSON.parse(await readFile(resolve(dir, 'storage/workspace.json'), 'utf8')).tables;
+      await openStoredSidebarSession(page, fixture.sessions[id], workspaces);
       const original = page.locator(`[data-conversation-content][data-conversation-session="${fixture.sessions[id]}"]:visible`); await original.waitFor();
       const composer = page.locator('[contenteditable="true"]:visible').first(); await composer.waitFor();
       await composer.fill(`SG_UI_CASE_${id}: compare this supplied proposal; identify migration risks.`); await composer.press('Enter');

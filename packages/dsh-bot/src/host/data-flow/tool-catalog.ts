@@ -1,4 +1,5 @@
 import { ownsWorkerCapability } from '../groups/worker-capabilities.js';
+import { computerTool, offersComputerTool } from '../bot-computer/chat.js';
 import { ownsHarmonyTool } from '../extensions/harmony/harmony-tool.js';
 import { nativeRegistry, workspaceRoot, type RootService } from './workspace-root-registry.js';
 import { registeredTool } from './tool-definition.js';
@@ -29,6 +30,7 @@ function catalogFilter(agent: Agent, registry: DshBotRegistry, owner = getBotBin
   return (name: string) => {
     if (!owner || denied?.includes(name) || memory && !memory(name) || !registeredTool(agent, name)) return false;
     if (name === 'bot_dispatch_agent') return ownsWorkerCapability(agent, name);
+    if (name === computerTool) return offersComputerTool(agent, name);
     if (scoped && name === 'bot_delegate' && !registry.config.supergroup.enabled) return false;
     if (name === 'subagent') return ownsNativeTool(agent, name) && registry.memoryAdmission?.offersWorkspaceSubagent?.(agent) === true;
     return localBotTools.has(name) || ownsHarmonyTool(agent, name) || isOwnedGroupTool(agent, name) || ownsNativeTool(agent, name) || !!connectorDestination(agent, name);

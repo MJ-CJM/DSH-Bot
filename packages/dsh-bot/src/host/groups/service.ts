@@ -83,11 +83,11 @@ export class Groups {
       activations: this.state.activations.size,
     };
   }
-  async start() {
+  async start(preset?: Parameters<GroupRoots['start']>[0]) {
     this.state.exportReviews = await this.state.ctx.storageDomain.open(groupExportReviewsDomain);
     this.state.taskRecords = await this.state.ctx.storageDomain.open(taskDomain);
     await this.deletion.recover();
-    await this.roots.start();
+    await this.roots.start(preset);
   }
   setWorkingDirectory(...args: Parameters<GroupRoots['setWorkingDirectory']>) { return this.roots.setWorkingDirectory(...args); }
   open(...args: Parameters<GroupRoots['open']>) { return this.roots.open(...args); }
@@ -627,6 +627,7 @@ export class Groups {
       await attempt(() => this.deletion.close());
       await attempt(() => this.state.queue.close());
       await attempt(() => this.state.offTitle?.());
+      await attempt(() => this.roots.placement.close());
       await attempt(() => this.state.offWorkers?.());
       await attempt(() => this.state.closeIndex());
       for (const [childId, binding] of this.state.workers) {

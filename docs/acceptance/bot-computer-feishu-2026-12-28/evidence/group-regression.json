@@ -1,0 +1,553 @@
+{
+  "sha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+  "scope": "Synthetic models and projects. Native DSH sessions, groups, permissions, storage and shutdown. Counts for separate scenarios and both restarts are not additive.",
+  "long": {
+    "status": "PASS",
+    "checks": [
+      "default four native streams overlap",
+      "fifth member waits for shared capacity",
+      "all five members finish and task becomes naturally idle",
+      "first wave excludes completion-order peer output",
+      "concrete request and return complete without orchestration model",
+      "idle resume keeps one durable child per task member",
+      "each activation has distinct public run attribution",
+      "all three requests are preserved",
+      "one completed response triggers exactly one return for each distinct sender",
+      "busy request is durably joined to the active delivery",
+      "busy request does not create another member activation",
+      "stopping one member preserves the independent peer",
+      "ordinary progress does not wake idle members",
+      "initial wave excluded from automatic allowance and pending work pauses visibly",
+      "paused task starts no hidden work",
+      "explicit continue grants another bounded batch without replay",
+      "continuation preserves five distinct executions for the original two members",
+      "same active worker reused before pause, drained workers replaced after explicit continue",
+      "default task remains active beyond five minutes",
+      "long task completes after explicit synthetic release",
+      "group root never executes a model"
+    ],
+    "modelRequests": 37,
+    "maxConcurrent": 4,
+    "cliVersion": "0.4.0-rc.1",
+    "runsSeconds": [
+      332,
+      328
+    ]
+  },
+  "crash": {
+    "status": "PASS",
+    "checks": [
+      "cold restart retains the uncertain task instead of replaying it",
+      "in-flight native execution is unknown after a crash",
+      "cold views and root restoration perform zero model requests"
+    ],
+    "modelRequests": 0,
+    "cliVersion": "0.4.0-rc.1"
+  },
+  "parallel": {
+    "status": "PASS",
+    "nativePrompt": true,
+    "twoConcurrentTurns": true,
+    "boundedThird": true,
+    "exactSupplement": true,
+    "idempotentRetry": true,
+    "singleChainCancel": true,
+    "rootModelRequests": 0,
+    "realModelRequests": 0,
+    "cliVersion": "0.4.0-rc.1",
+    "cold": {
+      "status": "PASS",
+      "strictRegistration": true,
+      "preservedHistory": true,
+      "idempotentRetry": true,
+      "modelRequests": 0
+    }
+  },
+  "group-workspace": {
+    "status": "PASS",
+    "newRootInDedicatedGroupWorkspace": true,
+    "emptyRootNativeNonblank": true,
+    "setupFabricatedUsers": 0,
+    "outerNativeContextSuppressed": true,
+    "legacyCwdAndWorkspaceRetained": true,
+    "repeatedOpenSameIds": true,
+    "concurrentOpenSendCompleted": true,
+    "controllerFirstBorrowed": true,
+    "borrowedFileSendCompleted": true,
+    "archivedBorrowedNotDisposed": true,
+    "unloadBorrowedNotDisposed": true,
+    "unloadedNativeRootPromptBlocked": true,
+    "rootModelRequests": 0,
+    "syntheticModelRequests": 4,
+    "realModelRequests": 0,
+    "cliVersion": "0.4.0-rc.1"
+  },
+  "mix-models": {
+    "status": "PASS",
+    "strictSetModel": true,
+    "separateModelRevision": true,
+    "legacyModelRevisionZero": true,
+    "modelAbaRejected": true,
+    "nativeCatalog": true,
+    "defaultBotPriority": true,
+    "sameRouteDefaultEffort": true,
+    "nativeReadOnlyInherited": true,
+    "nativeWorkspaceWriteInherited": true,
+    "existingChildPermissionUnchanged": true,
+    "groupApprovalInherited": true,
+    "perMemberPrecedence": true,
+    "memberSnapshot": true,
+    "memberHandoffSnapshot": true,
+    "memberRemoveReaddIdentity": true,
+    "otherGroupUnchanged": true,
+    "queuedSnapshot": true,
+    "runningSupplementRetainsModel": true,
+    "privateChatUnchanged": true,
+    "globalDefaultUnchanged": true,
+    "rootModelRequests": 0,
+    "syntheticModelRequests": 40,
+    "realModelRequests": 0,
+    "cliVersion": "0.4.0-rc.1",
+    "cold": {
+      "status": "PASS",
+      "restoredSelection": true,
+      "restoredMemberSelections": true,
+      "legacyModelRevisionZeroAfterRestart": true
+    }
+  },
+  "natural": {
+    "status": "PASS",
+    "trueNativeActivations": true,
+    "trueToolExecution": true,
+    "memoryKernelEnabled": true,
+    "privateMemorySeeded": true,
+    "trueAttachmentStore": true,
+    "realModelRequests": 0,
+    "cliVersion": "0.4.0-rc.1"
+  },
+  "0.4.0-rc.1": {
+    "group-members": [
+      {
+        "status": "PASS",
+        "checks": [
+          "pure removal succeeds without history consent; addition without consent rejected without mutation or durable attempt",
+          "confirmed additions, owner guard, exact birthday, minimum two, configured maximum and operation replay/conflict verified",
+          "unavailable exact member can be retained and explicitly removed without blocking other membership edits",
+          "membership change invalidates old private preview/token without publishing or reexecuting it",
+          "removal cancels only the removed native worker; two retained native turns finish; removed reply is not published",
+          "original group native log prefix, all 17 Bots, private main-session identities and private-memory payloads are preserved"
+        ],
+        "fixtureRequests": 7,
+        "realModelRequests": 0
+      },
+      {
+        "status": "PASS",
+        "checks": [
+          "cold lookup/replay preserves receipts, memberships, native histories, private sessions and memories; no model replay"
+        ],
+        "fixtureRequests": 0,
+        "realModelRequests": 0
+      }
+    ],
+    "group-safety": {
+      "status": "PASS",
+      "checks": [
+        "approved-copy recall without root widening",
+        "new-member fresh input excludes unreadable old history",
+        "six verified memory saves with no narrative",
+        "status-only continuation refused",
+        "production proactive projected flow purge and native log preservation"
+      ],
+      "coldRequests": 0
+    },
+    "group-tool-grants": {
+      "status": "PASS",
+      "checks": [
+        "single Bot native web/file/shell/MCP control",
+        "ordinary group native web/file/shell results and MCP schema with export guard",
+        "group assigned MCP transport after inherited root ask and exact approval",
+        "guest native web search and fetch",
+        "configured deny masks and dispatch rejects",
+        "native never inherits root and rejects without approval or transport",
+        "native ask user rejection blocks shell",
+        "file/shell reply remains held and owner can reject",
+        "expired and cancelled worker reservations reject fresh dispatch",
+        "memory-only denies native and MCP but saves memory",
+        "memory-only continuation refuses",
+        "cancelled turn never runs command",
+        "native bash body sandbox escalation executes after exact approval",
+        "root revocation while native body approval waits blocks shell despite allowed-once answerer"
+      ],
+      "fixtureRequests": 38,
+      "coldRequests": 0,
+      "realModelRequests": 0
+    },
+    "group-native": {
+      "starts": [
+        {
+          "runId": "86a74bf7-c168-40b9-825a-ecca04ba4345",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "913efd1c-635b-4c89-973e-3505468a5d91",
+          "local": true,
+          "at": 1798571537371
+        },
+        {
+          "runId": "8772289b-83e4-4677-adc0-74202fa2a574",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "9d16ad01-0d4f-42ff-84a5-afcf118b8f06",
+          "local": true,
+          "at": 1798571537376
+        },
+        {
+          "runId": "15e848bc-d3a2-4b65-beb3-46517e73b980",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "913efd1c-635b-4c89-973e-3505468a5d91",
+          "local": true,
+          "at": 1798571537537
+        },
+        {
+          "runId": "fb456474-2702-4393-8369-5ae628139171",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "913efd1c-635b-4c89-973e-3505468a5d91",
+          "local": true,
+          "at": 1798571537590
+        },
+        {
+          "runId": "b76fe596-cb8d-44a4-a5af-d81b04f85024",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "9d16ad01-0d4f-42ff-84a5-afcf118b8f06",
+          "local": true,
+          "at": 1798571537594
+        }
+      ],
+      "ends": [
+        {
+          "runId": "86a74bf7-c168-40b9-825a-ecca04ba4345",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "913efd1c-635b-4c89-973e-3505468a5d91",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 1"
+            }
+          ],
+          "at": 1798571537493
+        },
+        {
+          "runId": "8772289b-83e4-4677-adc0-74202fa2a574",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "9d16ad01-0d4f-42ff-84a5-afcf118b8f06",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 2"
+            }
+          ],
+          "at": 1798571537510
+        },
+        {
+          "runId": "15e848bc-d3a2-4b65-beb3-46517e73b980",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "913efd1c-635b-4c89-973e-3505468a5d91",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 2"
+            }
+          ],
+          "at": 1798571537564
+        },
+        {
+          "runId": "fb456474-2702-4393-8369-5ae628139171",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "913efd1c-635b-4c89-973e-3505468a5d91",
+          "local": true,
+          "stopReason": "aborted",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            }
+          ],
+          "at": 1798571537636
+        },
+        {
+          "runId": "b76fe596-cb8d-44a4-a5af-d81b04f85024",
+          "provider": "spawn",
+          "parentSessionId": "group-root-9d192dff-9c9e-4b1b-be6c-f6b0ae1e300f",
+          "id": "9d16ad01-0d4f-42ff-84a5-afcf118b8f06",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 3"
+            }
+          ],
+          "at": 1798571537655
+        }
+      ],
+      "accepted": {
+        "bridge": "96e470af-6707-4572-a44c-f164badd3f5d",
+        "messageId": "3a279db8-435a-4260-8fb5-b945b2c7bbc7"
+      },
+      "rootModelRequests": 0,
+      "realModelRequests": 0,
+      "checks": 16
+    },
+    "groupDeletion": [
+      {
+        "status": "PASS",
+        "cold": false,
+        "originalNativeLogEvents": 11,
+        "privateMemoryStoresVerified": 2,
+        "survivingSameNameGroup": true,
+        "archiveWrites": [],
+        "syntheticRequests": 1,
+        "rootRemoved": true,
+        "deletedGroupCreateReplayBlocked": true
+      },
+      {
+        "status": "PASS",
+        "cold": true,
+        "originalNativeLogEvents": 11,
+        "privateMemoryStoresVerified": 2,
+        "survivingSameNameGroup": true,
+        "archiveWrites": [],
+        "syntheticRequests": 0,
+        "rootRemoved": true,
+        "deletedGroupCreateReplayBlocked": true
+      }
+    ],
+    "sameRecoveryLogAfterRestart": true
+  },
+  "0.2.1-rc.2": {
+    "group-members": [
+      {
+        "status": "PASS",
+        "checks": [
+          "pure removal succeeds without history consent; addition without consent rejected without mutation or durable attempt",
+          "confirmed additions, owner guard, exact birthday, minimum two, configured maximum and operation replay/conflict verified",
+          "unavailable exact member can be retained and explicitly removed without blocking other membership edits",
+          "membership change invalidates old private preview/token without publishing or reexecuting it",
+          "removal cancels only the removed native worker; two retained native turns finish; removed reply is not published",
+          "original group native log prefix, all 17 Bots, private main-session identities and private-memory payloads are preserved"
+        ],
+        "fixtureRequests": 7,
+        "realModelRequests": 0
+      },
+      {
+        "status": "PASS",
+        "checks": [
+          "cold lookup/replay preserves receipts, memberships, native histories, private sessions and memories; no model replay"
+        ],
+        "fixtureRequests": 0,
+        "realModelRequests": 0
+      }
+    ],
+    "group-safety": {
+      "status": "PASS",
+      "checks": [
+        "approved-copy recall without root widening",
+        "new-member fresh input excludes unreadable old history",
+        "six verified memory saves with no narrative",
+        "status-only continuation refused",
+        "production proactive projected flow purge and native log preservation"
+      ],
+      "coldRequests": 0
+    },
+    "group-tool-grants": {
+      "status": "PASS",
+      "checks": [
+        "single Bot native web/file/shell/MCP control",
+        "ordinary group native web/file/shell results and MCP schema with export guard",
+        "group assigned MCP transport after inherited root ask and exact approval",
+        "guest native web search and fetch",
+        "configured deny masks and dispatch rejects",
+        "native never inherits root and rejects without approval or transport",
+        "native ask user rejection blocks shell",
+        "file/shell reply remains held and owner can reject",
+        "expired and cancelled worker reservations reject fresh dispatch",
+        "memory-only denies native and MCP but saves memory",
+        "memory-only continuation refuses",
+        "cancelled turn never runs command",
+        "native bash body sandbox escalation executes after exact approval",
+        "root revocation while native body approval waits blocks shell despite allowed-once answerer"
+      ],
+      "fixtureRequests": 38,
+      "coldRequests": 0,
+      "realModelRequests": 0
+    },
+    "group-native": {
+      "starts": [
+        {
+          "runId": "4f51ebb3-f661-4943-b18c-cf388ae2d5c8",
+          "provider": "spawn",
+          "id": "5650b75e-01dd-4e01-8639-2db9691ab4af",
+          "local": true,
+          "at": 1798571828118
+        },
+        {
+          "runId": "77c76746-7cbd-4c35-9caf-f3b6f147746f",
+          "provider": "spawn",
+          "id": "f6ae280d-69cb-41d0-8acd-d0294dbd4cb6",
+          "local": true,
+          "at": 1798571828122
+        },
+        {
+          "runId": "171f922f-470e-4f31-ad1e-018665bb92e1",
+          "provider": "spawn",
+          "id": "5650b75e-01dd-4e01-8639-2db9691ab4af",
+          "local": true,
+          "at": 1798571828245
+        },
+        {
+          "runId": "b46accf0-9925-4e69-a06d-d0e08ae24ea4",
+          "provider": "spawn",
+          "id": "5650b75e-01dd-4e01-8639-2db9691ab4af",
+          "local": true,
+          "at": 1798571828354
+        },
+        {
+          "runId": "8402f308-7f65-4e9d-8af3-8a95da1779f3",
+          "provider": "spawn",
+          "id": "f6ae280d-69cb-41d0-8acd-d0294dbd4cb6",
+          "local": true,
+          "at": 1798571828358
+        }
+      ],
+      "ends": [
+        {
+          "runId": "77c76746-7cbd-4c35-9caf-f3b6f147746f",
+          "provider": "spawn",
+          "id": "f6ae280d-69cb-41d0-8acd-d0294dbd4cb6",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 2"
+            }
+          ],
+          "at": 1798571828217
+        },
+        {
+          "runId": "4f51ebb3-f661-4943-b18c-cf388ae2d5c8",
+          "provider": "spawn",
+          "id": "5650b75e-01dd-4e01-8639-2db9691ab4af",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 1"
+            }
+          ],
+          "at": 1798571828219
+        },
+        {
+          "runId": "171f922f-470e-4f31-ad1e-018665bb92e1",
+          "provider": "spawn",
+          "id": "5650b75e-01dd-4e01-8639-2db9691ab4af",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 2"
+            }
+          ],
+          "at": 1798571828310
+        },
+        {
+          "runId": "b46accf0-9925-4e69-a06d-d0e08ae24ea4",
+          "provider": "spawn",
+          "id": "5650b75e-01dd-4e01-8639-2db9691ab4af",
+          "local": true,
+          "stopReason": "aborted",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            }
+          ],
+          "at": 1798571828443
+        },
+        {
+          "runId": "8402f308-7f65-4e9d-8af3-8a95da1779f3",
+          "provider": "spawn",
+          "id": "f6ae280d-69cb-41d0-8acd-d0294dbd4cb6",
+          "local": true,
+          "stopReason": "completed",
+          "lastAssistantMessage": [
+            {
+              "type": "reasoning",
+              "text": "Synthetic native reasoning"
+            },
+            {
+              "type": "text",
+              "text": "Native result 3"
+            }
+          ],
+          "at": 1798571828456
+        }
+      ],
+      "accepted": {
+        "bridge": "08c33a92-fe62-4129-9b65-f9966e4d3da7",
+        "messageId": "ffe87131-3b07-4977-a954-8ae98b935875"
+      },
+      "rootModelRequests": 0,
+      "realModelRequests": 0,
+      "checks": 16
+    },
+    "groupDeletion": {
+      "supported": false,
+      "actualRemoval": "FAIL",
+      "preservationCheck": "PASS",
+      "reason": "Host lacks verified native session location. Refusal preserves group and original messages both before and after a cold restart."
+    }
+  }
+}

@@ -42,6 +42,72 @@ function quantityFollowup(text: string) {
   return !ask || /^how (?:much|many)\b[a-z ]{0,40}$/u.test(ask);
 }
 
+// A bare ticket or product number is not a link. Require either an explicit
+// reference to this chat or a request to carry a particular result forward.
+const roomLabel = /(?:(?:本群|这个群|该群)(?:里|中)?的?\s*|\bthis (?:group|chat)(?:['’]s)?\s+(?:(?:round|message|question|task|item)\s+)?)#?([a-z][a-z0-9_-]{1,31})(?![a-z0-9_-]|\.\w)|\b(?:round|message|question|task|item)\s+#?([a-z][a-z0-9_-]{1,31})\s+(?:in|from|of) this (?:group|chat)\b/gu;
+const excluded = /(?:忽略|跳过|排除|(?:^|[\s,。.!?:;]|请|千万)(?:别|勿)|不(?:要|用|看|按|再|参考|采用)|无需|无须)[^,。.!?:;\n]{0,12}$|\b(?:ignore|skip|exclude|not|don['’]t)\b[^,。.!?:;\n]{0,24}$/u;
+const anotherLabel = /^\s*(?:和|与|或|、|and |or )\s*#?[a-z][a-z0-9_-]{0,29}\d/u;
+const resultLabel = /(?:沿用|复用|承接|接着用|继续用|基于|[只仅]使?用)\s*#?([a-z][a-z0-9_-]{1,31})(?![a-z0-9_-]|\.\w)/gu;
+const resultNoun = /^\s*的?\s*(?:结果|结论|答[案复]|回答|回复|余量|余额|余数|剩余量|剩余数|剩下的|总(?:数|量|和|额|价)|合计|小计)/u;
+// A baseline may be qualified ("after dispatch"). Keep it within one
+// clause, require an outcome and an explicit baseline, and never consume
+// a second identifier or an unrelated product description.
+const baselineLabel = /(?:以|把|将|用)\s*#?([a-z][a-z0-9_-]{1,31})(?![a-z0-9_-]|\.\w)/gu;
+const baseline = /^\s*(?:\p{Script=Han}{1,10}后)?(?:的)?(?:结果|答案|回答|结论|余量|余额|合计|小计|总[数量额和价]|剩[余下](?:的?\p{Script=Han}{0,12})?)\s*(?:作(?:为)?|当作|为)(?:起点|基准|基数|初始值|起始值)/u;
+const resultLabelEn = /\b(?:use|reuse|carry forward|continue from|build on)\s+(?:(?:the )?(?:result|answer|remainder|balance|total)\s+(?:of|from)\s+#?([a-z][a-z0-9_-]{1,31})(?![a-z0-9_-]|\.\w)|#?([a-z][a-z0-9_-]{1,31})(?=['’]s\s+(?:result|answer|remainder|balance|total)\b))/gu;
+
+function namedReference(instruction: string) {
+  let label: string | undefined;
+  for (const cue of [roomLabel, resultLabel, baselineLabel, resultLabelEn]) {
+    for (const match of instruction.matchAll(cue)) {
+      const token = match[1] ?? match[2];
+      if (!token || !/\d/u.test(token)) continue;
+      const before = instruction.slice(Math.max(0, match.index - 40), match.index);
+      const after = instruction.slice(match.index + match[0].length);
+      if (cue === baselineLabel && !baseline.test(after)) continue;
+      // “继续用” alone normally asks for the last turn. When it names a
+      // product instead, do not fall back to that unrelated turn.
+      if (cue === resultLabel && !resultNoun.test(after)) {
+        if ((match[0].startsWith('继续用') && !baseline.test(after)) || anotherLabel.test(after)) return 'fresh';
+        continue;
+      }
+      if ((label && token !== label) || excluded.test(before) || /不\s*$/u.test(before) || anotherLabel.test(after)) return 'fresh';
+      label = token;
+    }
+  }
+  return label ? { label } : undefined;
+}
+
+// Only a completed reply to this owner message can authenticate an
+// opening salutation. A comma in arbitrary prose does not introduce a title.
+function namedHistory(label: string, history: GroupMessage[]) {
+  const byOwner = new Map<string, GroupMessage[]>();
+  for (const reply of history) {
+    if (!reply.replyTo || reply.authorKind !== 'bot' || reply.stopReason !== 'completed' ||
+        reply.failure || reply.guestReply || reply.relayReply || reply.hasNonText || reply.attachments?.length) continue;
+    const answers = byOwner.get(reply.replyTo) ?? [];
+    answers.push(reply);
+    byOwner.set(reply.replyTo, answers);
+  }
+  let selected: GroupMessage[] | undefined;
+  for (const row of history) {
+    if (row.authorKind !== 'user') continue;
+    // Only the opening title can declare a label. A later mention of the
+    // same label in the body of a follow-up is not a second declaration.
+    const opening = row.text.slice(0, 192).normalize('NFKC').toLowerCase().trimStart();
+    const address = /^@?([^,:\n。.!?;>"“‘「『\x60]{1,64})[,:][ \t]*/u.exec(opening);
+    const replies = byOwner.get(row.id)?.filter(reply => reply.turnId === row.turnId);
+    const recipient = address?.[1]?.trimEnd();
+    const heading = address && recipient && replies?.some(reply =>
+      reply.speaker?.name.normalize('NFKC').toLowerCase() === recipient) ? opening.slice(address[0].length) : opening;
+    const title = /^([^\n。.!?:,;>"“‘「『\x60]{1,96})[。.!?:,;\n]/u.exec(heading)?.[1]?.trimEnd();
+    if (!title || /(?:^|\s)#?([a-z][a-z0-9_-]*)$/u.exec(title)?.[1] !== label || namedReference(title)) continue;
+    if (selected || !row.turnId || row.hasNonText || row.attachments?.length || !replies?.length) return [];
+    selected = [row, ...replies];
+  }
+  return selected ?? [];
+}
+
 function reference(text: string, joint: boolean) {
   // A request to keep working without another user message is not a
   // reference to the preceding task. Preserve other references in the input.
@@ -50,6 +116,8 @@ function reference(text: string, joint: boolean) {
     .replace(/(?:do not|don't|no need to) wait for me to (?:say|type|send) continue\b/gu, '');
   if (reset.test(instruction)) return 'fresh';
   if (transcript.test(instruction)) return 'transcript';
+  const named = namedReference(instruction);
+  if (named) return named;
   // A counted reference after an inline list can name the input data
   // just defined. Preserve explicit chat references elsewhere in the text.
   const list = instruction.indexOf('、');
@@ -80,6 +148,7 @@ export function questionHistory(question: GroupMessage, history: GroupMessage[],
   if (scope === 'unmarked') return fallback === 'conversation' ? history : [];
   if (scope === 'fresh') return [];
   if (scope === 'transcript') return history;
+  if (typeof scope === 'object') return namedHistory(scope.label, history);
   const target = scope === 'quote' ? history.find(row => row.id === question.replyTo)
     : history.findLast(row => row.authorKind === 'user');
   if (!target) return [];

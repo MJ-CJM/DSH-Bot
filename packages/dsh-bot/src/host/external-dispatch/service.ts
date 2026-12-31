@@ -1,5 +1,6 @@
 import {recoveryHistory} from './acp-recovery.js';
 import { AcpDirectory } from './acp-directory.js';
+import { changedCodexAccount, engineFormDefaults, rememberEngines, savedCodexModel } from './engine-defaults.js';
 import { describeRuntime } from './runtime.js';
 import { canReadLabel, mergeLabels } from '../data-flow/labels.js';
 import { readableFacts } from '../memory/query.js';
@@ -35,6 +36,7 @@ import { historyPage } from './history.js';
 import { summaryWindow } from './summary.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { projectMainChatTurn } from './timeline.js';
+import { mainChatActivity } from '../../shared/main-chat-command.js';
 
 type Prepare = Extract<DispatchOperation, { op: 'prepare' }> & {
   guidance?: NonNullable<import('../../shared/external-dispatch.js').ContextPreview['skills']>;
@@ -431,6 +433,8 @@ export class ExternalDispatch {
     const record = need(this.bots.botSnapshot(bot.botId, bot.botCreatedAt));
     if (this.closed || this.main(bot) !== op.sessionId ||
         !this.bots.config.externalDispatch.enabled || !isAbsolute(op.directory)) throw new OperationError('unavailable');
+    if (op.useSavedModel && ((op.engine ?? 'codex') !== 'codex' || !op.source ||
+      (op.op === 'inspectChat' ? !op.withContext : !op.inspectionId || !op.choice))) throw new OperationError('invalid');
     if(op.engine==='acp'){
       if(op.source!=='local'||op.access==='workspace-write'||!op.option||
         (op.op==='openChat'&&(!op.choice||op.choice.skills?.length)))throw new OperationError('approval-denied');
@@ -454,7 +458,21 @@ export class ExternalDispatch {
         ? 'codex-not-installed' : issue === 'ambiguous' ? 'codex-ambiguous' : 'codex-unsupported');
     }
     const runtime = describeRuntime(connection);
-    if (!this.parent(bot, op.sessionId)) await this.ctx.get('sessionController')?.resolveAgent(SessionId(op.sessionId));
+    const model = op.useSavedModel
+      ? savedCodexModel(this.flow.kernel, bot, connection, op.sessionId)
+      : connection.model;
+    if (!this.parent(bot, op.sessionId)) {
+      const id = SessionId(op.sessionId);
+      const resolved = await this.ctx.get('sessionController')?.resolveAgent(id);
+      // A plugin reload can leave the native Agent alive after its preset
+      // disposed the Bot context. Resolution returns that same live instance
+      // without another agent/created. A saved pointer cannot grant authority.
+      if (resolved && 'agent' in resolved && this.ctx.get('agents')?.get(id) === resolved.agent &&
+          this.main(bot) === id && !getBotBinding(resolved.agent)) {
+        this.previews.delete(id);
+        throw new OperationError('main-not-attached');
+      }
+    }
     const parent = need(this.parent(bot, op.sessionId));
     const directory = await realpath(op.directory);
     const info = await stat(directory, { bigint: true });
@@ -466,8 +484,8 @@ export class ExternalDispatch {
     const epoch = this.flow.kernel.epoch;
     const access = op.op === 'openChat' ? op.access ?? 'read-only' : 'read-only';
     const shareName = op.op === 'openChat' && !!op.inspectionId;
+    const preference = op.op === 'openChat' ? await this.preference(bot, op.sessionId) : undefined;
     if (op.op === 'openChat') {
-      const preference = await this.preference(bot, op.sessionId);
       if ((op.source==='local' || (preference && preference.source !== connection.source)) && !shareName && !existing) throw new OperationError('conflict');
       const explicit = op.access !== undefined || op.includeRole !== undefined || op.includeInstructions !== undefined ||
         op.expectedAccount !== undefined || op.expectedModel !== undefined || op.expectedBotRevision !== undefined || shareName;
@@ -497,7 +515,7 @@ export class ExternalDispatch {
       if (!preview || op.inspectionId !== preview.id || preview.digest !== scope || Date.now() >= preview.expires ||
           op.expectedAccount !== inspection.account || op.expectedModel !== inspection.model) throw new OperationError('conflict');
     }
-    const session = await openEngineThread(connection, need(this.ctx.get('subprocess')), directory, connection.model,
+    const session = await openEngineThread(connection, need(this.ctx.get('subprocess')), directory, model,
       this.bots.config.externalDispatch.chatTimeoutMs ?? 180000, access, this.bots.config.externalDispatch, this.lifecycle.signal);
     let retained = false;
     try {
@@ -516,7 +534,9 @@ export class ExternalDispatch {
         context.historyRestricted = !!label && (label.sourceVersions.length > 0 || label.restrictions.includes('no-egress'));
         if (!connection.acp&&options.skillGuidance !== false) context.skills = await skillTexts(record, this.bots.config);
       }
-      const inspection = { runtime, ...(context?{context}:{}), account: session.email, model: session.model, directory, sources: session.instructionSources };
+      const accountChanged = op.useSavedModel && changedCodexAccount(this.flow.kernel.domain, bot, session.email, session.model);
+      const inspection = { runtime, ...(context?{context}:{}), account: session.email, model: session.model, directory, sources: session.instructionSources,
+        ...(accountChanged ? { accountChanged: true as const } : {}) };
       const inspectionId = fingerprint([bot.botId, bot.botCreatedAt, op.sessionId, record.updatedAt, connection.generation, epoch, inode, policy, inspection,
         connection.acp && !connection.acp.live && this.acp.canOfferProfile(connection.acp)]);
       const scope = fingerprint([inspectionId, op.access ?? 'read-only']);
@@ -563,10 +583,15 @@ export class ExternalDispatch {
         await this.flow.kernel.domain.table('layout').put('acp-fence',{phase:'ready',acpVersion:1});
         await session.validate();
       }
-      await this.preferences.put(preferenceKey(bot), { id: session.id, directory, bot,
+      const confirmed = { id: session.id, directory, bot,
         ...(connection.acp?{connectionId:runtime.connectionId,engineName:runtime.engineName}:{}), engine:connection.engine, source:connection.source, runtimeFingerprint:connection.generation,
         roleDisabled: !!record.persona.prefix && op.includeRole === false,
-        instructionsDisabled: !!record.workInstructions && op.includeInstructions === false, accountBinding:fingerprint([connection.acp?.live?connection.generation:session.email,session.model]) });
+        instructionsDisabled: !!record.workInstructions && op.includeInstructions === false, accountBinding:fingerprint([connection.acp?.live?connection.generation:session.email,session.model]) };
+      await this.preferences.put(preferenceKey(bot), confirmed);
+      await rememberEngines(this.flow.kernel, bot, op.sessionId, [
+        ...(preference ? [{ preference, model: existing?.session.model }] : []),
+        { preference: confirmed, runtime: connection, model: session.model },
+      ]).catch(() => this.ctx.logger.warn('[dsh-bot] Cannot save engine form defaults'));
       await this.peers.invalidate(bot); await this.groupEngines.invalidate(bot);
       this.bots.invalidate?.();
       this.flow.kernel.listeners.add(this.memoryChanged);
@@ -832,6 +857,19 @@ export class ExternalDispatch {
       }
       throw error;
     }
+    // The native message observer does not see command-only chat turns. Publish
+    // the accepted owner action once, outside the model's admission/error path.
+    try {
+      if (this.main(bot) !== op.sessionId || this.parent(bot, op.sessionId) !== parent) return;
+      await this.bots.recordActivity({
+        sessionId: op.sessionId, botId: bot.botId, expectedBotCreatedAt: bot.botCreatedAt,
+        role: 'user', text: mainChatActivity(row.executor), at: row.createdAt,
+      });
+      if (this.main(bot) === op.sessionId && this.parent(bot, op.sessionId) === parent)
+        this.ctx.emit('api-session/activity', parent.id, row.createdAt);
+    } catch {
+      this.ctx.logger?.warn('[dsh-bot] Main chat activity unavailable');
+    }
   }
   request(bot: BotKey, op: DispatchOperation) {
     if (this.closed) return Promise.reject(new OperationError('unavailable'));
@@ -880,6 +918,8 @@ export class ExternalDispatch {
         if (legacy && sameBot(legacy.bot, bot)) await this.preferences.delete(op.sessionId);
         await this.preferences.delete(preferenceKey(bot));
         this.chats.delete(op.sessionId);
+        await rememberEngines(this.flow.kernel, bot, op.sessionId, [{ preference, model: binding?.session.model }])
+          .catch(() => this.ctx.logger.warn('[dsh-bot] Cannot save engine form defaults'));
         await this.peers.invalidate(bot); await this.groupEngines.invalidate(bot);
         this.bots.invalidate?.();
       } else if (op.op === 'readLimits') {
@@ -998,6 +1038,9 @@ export class ExternalDispatch {
       const sessionId = (op.op === 'list' && op.sessionId) || current;
       const historical = !!sessionId && sessionId !== current;
       const preference = !historical && sessionId ? await this.preference(bot, sessionId) : undefined;
+      const ownerSession = !historical && !(op.op === 'list' && op.group) ? sessionId : undefined;
+      const home = ownerSession && settings.enabled && !initial.defaultCwd && !this.parent(bot, ownerSession)
+        ? await this.bots.existingBotDirectories?.(initial).catch(() => undefined) : undefined;
       // No await after this point. A forget or Bot replacement during a slow
       // handshake must never make an old snapshot visible on the way out.
       this.flow.kernel.assertOwnership();
@@ -1029,10 +1072,13 @@ export class ExternalDispatch {
       const config = this.bots.config.externalDispatch;
       const binding = !historical && sessionId && this.chat(bot, sessionId);
       const mainAgent = !historical && config.enabled && sessionId ? this.parent(bot,sessionId) : undefined;
-      const chatDirectory = mainAgent?.ctx?.get('workingDirectory')?.get?.(mainAgent.session);
+      const chatDirectory = mainAgent?.ctx?.get('workingDirectory')?.get?.(mainAgent.session) ??
+        (config.enabled && initial.updatedAt === record.updatedAt ? home?.home : undefined);
       const page: DispatchPage = { features: { dynamicMemory: config.dynamicMemory !== false, skillGuidance: config.skillGuidance !== false,
         memorySuggestions: config.memorySuggestions !== false, returnQuotes: config.returnQuotes !== false }, plan, savedMemory, memoryRestricted, timelineIssue: sessionId && !historical ? timelineIssue(this.parent(bot, sessionId)) : undefined, inspection, historical, maxTaskChars: config.maxTaskChars, unresolved: orphans,
         preference: preference && sameBot(preference.bot, bot) ? preference : undefined,
+        engineDefaults: ownerSession && config.enabled
+          ? engineFormDefaults(this.flow.kernel, bot, this.connections, ownerSession, rows) : undefined,
         ...(!historical && config.enabled ? this.connections.runtime.view() : {}),
         acp: !historical&&config.enabled?this.acp.choices():undefined,
         chatDirectory, tasksChecked:this.connections.checked,

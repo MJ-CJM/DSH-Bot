@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
 import {
   messageRecordSchema,
@@ -264,50 +265,55 @@ export class MessageStore {
     });
   }
   private async index(r: MessageRecord) {
-    await this.domain.table('dedupe').put(
-      r.envelope.id,
-      dedupeSchema.parse({
-        id: r.envelope.id,
-        invocationKey: r.invocationKey,
-        invocationDigest: r.invocationDigest,
-        messageId: r.envelope.id,
-        at: r.envelope.ts,
-        ...(r.nativeRef ? { nativeRef: r.nativeRef } : {}),
-        ...(r.outgoingRef ? { outgoingRef: r.outgoingRef } : {}),
-      }),
-    );
-    const rows = this.rows().filter((v) => v.envelope.threadId === r.envelope.threadId),
-      root = rows.find((v) => v.envelope.id === v.envelope.correlationId);
+    await this.indexMessage(r);
+    const { threadId } = r.envelope;
+    await this.indexThread(threadId, this.rows().filter((v) => v.envelope.threadId === threadId));
+  }
+  private async indexMessage(r: MessageRecord) {
+    const dedupe = this.domain.table('dedupe');
+    const entry = dedupeSchema.parse({
+      id: r.envelope.id,
+      invocationKey: r.invocationKey,
+      invocationDigest: r.invocationDigest,
+      messageId: r.envelope.id,
+      at: r.envelope.ts,
+      ...(r.nativeRef ? { nativeRef: r.nativeRef } : {}),
+      ...(r.outgoingRef ? { outgoingRef: r.outgoingRef } : {}),
+    });
+    if (!isDeepStrictEqual(dedupe.get(entry.id), entry)) await dedupe.put(entry.id, entry);
+  }
+  private async indexThread(threadId: string, rows: MessageRecord[]) {
+    const root = rows.find((v) => v.envelope.id === v.envelope.correlationId);
     if (!root) throw new OperationError('recovery-needed');
     const replies = new Set(rows.map((v) => v.envelope.replyTo));
-    const old = this.domain.table('threads').get(r.envelope.threadId);
-    await this.domain.table('threads').put(
-      r.envelope.threadId,
-      threadSchema.parse({
-        id: r.envelope.threadId,
-        rootId: root.envelope.id,
-        authorizationId: root.envelope.authorizationId,
-        count: rows.length,
-        openAsks: rows
-          .filter(
-            (v) =>
-              v.envelope.mode === 'ask' &&
-              !replies.has(v.envelope.id) &&
-              v.response !== 'timed-out' &&
-              !terminal.has(v.delivery),
-          )
-          .map((v) => v.envelope.id),
-        deadline: root.envelope.ts + this.config.messageAskTimeoutMs,
-        closed: rows.every(
+    const threads = this.domain.table('threads');
+    const old = threads.get(threadId);
+    const next = threadSchema.parse({
+      id: threadId,
+      rootId: root.envelope.id,
+      authorizationId: root.envelope.authorizationId,
+      count: rows.length,
+      openAsks: rows
+        .filter(
           (v) =>
-            v.response !== 'waiting' &&
-            v.response !== 'reply-queued' &&
-            v.processing !== 'pending' &&
-            v.processing !== 'claimed',
-        ),
-        revision: (old?.revision ?? 0) + 1,
-      }),
-    );
+            v.envelope.mode === 'ask' &&
+            !replies.has(v.envelope.id) &&
+            v.response !== 'timed-out' &&
+            !terminal.has(v.delivery),
+        )
+        .map((v) => v.envelope.id),
+      deadline: root.envelope.ts + this.config.messageAskTimeoutMs,
+      closed: rows.every(
+        (v) =>
+          v.response !== 'waiting' &&
+          v.response !== 'reply-queued' &&
+          v.processing !== 'pending' &&
+          v.processing !== 'claimed',
+      ),
+      revision: (old?.revision ?? 0) + 1,
+    });
+    if (old && isDeepStrictEqual(old, { ...next, revision: old.revision })) return;
+    await threads.put(threadId, next);
   }
   async update(
     id: string,
@@ -343,21 +349,28 @@ export class MessageStore {
   }
   async reconcile() {
     return this.run(async () => {
-      for (const r of this.rows()) await this.index(r);
+      const threads = new Map<string, MessageRecord[]>();
+      for (const row of this.rows()) {
+        await this.indexMessage(row);
+        const id = row.envelope.threadId;
+        const members = threads.get(id) ?? [];
+        members.push(row);
+        threads.set(id, members);
+      }
+      for (const [id, rows] of threads) await this.indexThread(id, rows);
     });
   }
   async compact() {
     return this.run(async () => {
       const all = this.rows(),
         at = all.reduce((at, r) => Math.max(at, r.envelope.ts), this.now());
+      const open = new Set(
+        all.filter((v) => v.response === 'waiting' || v.response === 'reply-queued').map((v) => v.envelope.threadId),
+      );
       for (const r of all) {
-        const open = all.some(
-          (v) =>
-            v.envelope.threadId === r.envelope.threadId &&
-            (v.response === 'waiting' || v.response === 'reply-queued'),
-        );
         if (
-          open ||
+          open.has(r.envelope.threadId) ||
+          (r.retainedAt !== undefined && r.envelope.content === undefined && !r.nativeInput && !r.outgoingInput) ||
           r.delivery !== 'delivered' ||
           !r.nativeRef ||
           !r.outgoingRef ||

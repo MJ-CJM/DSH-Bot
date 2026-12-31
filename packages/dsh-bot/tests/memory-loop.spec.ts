@@ -20,6 +20,8 @@ import * as storageJson from '@deepseek-ai/dsh-storage-json';
 import { PERSONA_PREFIX_SECTION, renderPrompt } from '@deepseek-ai/dsh-system-prompt';
 import { describe, expect, it, vi } from 'vitest';
 import * as botContext from '../lib/host/bot-context.js';
+import { exposeComputerStatus } from '../lib/host/bot-computer/awareness.js';
+import type { Receipt } from '../lib/shared/computer.js';
 import { BotMemoryService } from '../lib/host/memory/service.js';
 import { Config as RegistryConfig } from '../lib/host/registry.js';
 import { MemoryAdmission } from '../lib/host/memory/admission.js';
@@ -129,6 +131,94 @@ function wireSystem(body: unknown): unknown {
 }
 
 describe('Bot memory through the production Agent loop and local Messages mock', () => {
+  it(
+    'offers the computer on its first online turn and hides it while paused, offline or unlinked',
+    async () =>
+      withRuntime(async ({ ctx, stores, create }) => {
+        const mock = await startMockLlmServer({
+          host: '127.0.0.1',
+          port: 0,
+          randomSeed: 6,
+          sequence: ['success', 'tool_call_success', 'success', 'success', 'success', 'success', 'success'],
+          apiKey: 't06-local-mock-key',
+          successText: 'T06_COMPUTER_LOOP_OK',
+          toolName: 'bot_computer',
+          toolArguments: '{}',
+        });
+        ctx.effect(() => () => mock.close());
+        vi.stubEnv('DSH_BOT_T06_MOCK_KEY', 't06-local-mock-key');
+        await ctx
+          .plugin(deepSeekApiKey, {
+            baseURL: `${mock.baseURL}/v1`,
+            apiKeyEnv: 'DSH_BOT_T06_MOCK_KEY',
+            thinking: 'disabled',
+            streamIdleTimeoutMs: 2_000,
+            retryPolicy: { mode: 'normal', maxRetries: 0 },
+          })
+          .await();
+        const { agent } = await create('alpha');
+        const record = required(stores.bots.get('alpha'));
+        Object.assign(ctx.dshBots, {
+          mainSessions: {
+            isBoundLiveMain: (_id: string, _at: number, a: Agent) => a === agent,
+            boundSessionId: () => agent.session.id,
+            boundSessionIds: () => [agent.session.id],
+          },
+          botSnapshot: (id: string, at: number) =>
+            id === record.id && at === record.createdAt ? record : undefined,
+        });
+        let state: 'absent' | 'online' | 'paused' | 'offline' | 'unlinked' = 'absent';
+        const deliver = vi.fn(
+          async (id: string, prompt: string) =>
+            ({
+              id,
+              prompt,
+              source: 'owner',
+              state: 'completed',
+              result: '42',
+              attempts: [{ code: 0, passed: true, artifacts: [] }],
+            }) as unknown as Receipt
+        );
+        const host = ctx.dshBots as unknown as Parameters<typeof exposeComputerStatus>[0];
+        const remove = exposeComputerStatus(
+          host,
+          async () => {
+            const observed = state;
+            return { state, current: () => state === observed, deliver: state === 'online' ? deliver : undefined };
+          },
+          () => state === 'online'
+        );
+        try {
+          const visible = () => ctx.tools.schemas(agent).some((tool) => tool.name === 'bot_computer');
+          const offered = (index: number) =>
+            (mock.requests[index]?.body as { tools?: { name: string }[] } | undefined)?.tools?.map((t) => t.name) ?? [];
+          await send(agent, '你的电脑有吗？');
+          expect(visible()).toBe(false);
+          expect(offered(0)).not.toContain('bot_computer');
+          state = 'online';
+          await send(agent, '请用你的电脑计算 17 加 25');
+          expect(visible()).toBe(true);
+          expect(deliver).toHaveBeenCalledOnce();
+          expect(deliver.mock.calls[0]?.[1]).toBe('请用你的电脑计算 17 加 25');
+          expect(offered(1)).toContain('bot_computer');
+          const result = agent.session.snapshotEvents().find((e) => e.type === 'tool/result');
+          expect(JSON.stringify(result)).toContain('verified\\":true');
+          for (const next of ['paused', 'online', 'offline', 'unlinked'] as const) {
+            state = next;
+            const index = mock.requests.length;
+            await send(agent, '现在有电脑吗？');
+            expect(mock.requests).toHaveLength(index + 1);
+            expect(visible()).toBe(state === 'online');
+            expect(offered(index).includes('bot_computer')).toBe(state === 'online');
+          }
+          expect(deliver).toHaveBeenCalledOnce();
+        } finally {
+          remove();
+        }
+      }),
+    15_000
+  );
+
   it('executes bot_memory_save from an HTTP model response and refreshes required memory context on the next request', async () => withRuntime(async ({
     ctx, stores, create, memoryText,
   }) => {

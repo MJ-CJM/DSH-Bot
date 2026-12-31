@@ -17,6 +17,14 @@ Linux and macOS CI run the full default suite and the POSIX tooling fixtures. Wi
 
 The default worker limit is two because many suites fsync real JSON files or launch subprocesses. Running one worker per available CPU can overload local storage and expire workflow polling deadlines. This bound preserves test assertions and timeouts; do not run full Host/browser suites concurrently with the unit suite.
 
+The [memory write cost test](../packages/dsh-bot/tests/deepening/write-cost.spec.ts) measures thread CPU time. A Linux guest can report zero for a short batch. On Linux the test times eight independent copies of each history together and divides by the number of writes. Each copy still spans 500–599 or 5,000–5,099 entries. Both medians must be positive, and the larger history must stay within twice the cost of the smaller one. A detailed receipt is written to `.dsh-dev/deepening/b5-rework-2/write-regression.json`.
+
+The [follow-up migration test](../packages/dsh-bot/tests/proactive-follow-up.spec.ts) starts the packaged coordinator seven times in sequence. Those starts alone took 4.943 seconds in a timed Linux x64 emulation run. This test has a 15-second total limit. The coordinator’s startup rules, SQLite checks and per-request deadlines remain unchanged.
+
+The [Antigravity account recheck](../packages/dsh-bot/tests/antigravity-engine.spec.ts) uses local doubles for seven login checks and four ACP connections. In Linux x64 emulation, ten empty Node launches took 5.116 seconds. The full sequence took 6.326 seconds. This sequence and the separate 12-process failure case each have a 15-second budget. Each connection still has five seconds, and a changed account must block delivery and prevent another ACP launch.
+
+The [built client stylesheet test](../packages/dsh-bot/tests/client/ui-editor.spec.tsx) evaluates the actual plugin bundle five times in one React lifecycle. It also has a 15-second budget after taking 5.486 seconds on its own under x64 emulation. The test checks both removal of the previous style element and exact CSS equality after each reload. The global test timeout stays unchanged.
+
 ## Current packed installation and cache guards
 
 `tests/deepening/v041-cache.spec.ts` packs the current build using `scripts/pnpm pack` into a unique `.dsh-dev/current-cache/` directory, then extracts it into independent installations. The shared `scripts/verify-package.mjs` audits packed metadata, source bytes, publication allowlist, notices, and complete Host manifest coverage. Cold Node processes also verify every Host manifest digest and concrete package export. They exercise fresh linkage, changed/missing modules, linker failures, missing/invalid/version-mismatched manifests, cached unversioned or wrong-version namespaces, and an already-cached bootstrap after disk replacement. Failed installations must show the bilingual restart message before accessing Host services. These deliberate mutations are synthetic current-install tests, not historical release reconstructions.
@@ -26,6 +34,21 @@ The tarball and installations are removed when the suite finishes. No `dist/` fi
 ```sh
 scripts/pnpm -F dsh-botgroup exec vitest run --config ../../vitest.config.ts tests/deepening/v041-cache.spec.ts tests/deepening/release-fixtures.spec.ts tests/deepening/catalog-validation.spec.ts
 ```
+
+## Main chat, engine selection and the default team
+
+Set `DSH_HOME="$PWD/.dsh-dev"`, `DSH_BOT_DSH_BIN` (isolated 0.4.0-rc.1 CLI), `DSH_BOT_CHROMIUM` and `artifact` (the built plugin archive). The Web profiles use a local package cache, a loopback model and synthetic accounts. A C compiler builds the handshake fixture. No provider credentials are needed.
+
+```sh
+node scripts/engine-defaults-browser.mjs --mock-only "$artifact"
+CHROMIUM_EXECUTABLE_PATH="$DSH_BOT_CHROMIUM" node scripts/default-team-browser.mjs --first-chat "$artifact"
+```
+
+The engine test installs and audits the tarball, reopens the same profile twice, and checks nine views, model removal, account changes, cancellation and a second Bot. The default-team check covers native grouping, private working directories, restoring a detached main on explicit open, and first-turn delegation. On legacy Hosts the private workspace still owns the main.
+
+## Bot creation, messaging channels and group dispatch
+
+The [group walkthrough](acceptance/bot-computer-feishu-2026-12-28/group-journey.md) covers new main sessions, engine reuse, SDK traffic on loopback, the owner-only binding summary, group permissions and dispatch from a signed, isolated macOS client or Web host. See [reproduction commands and prerequisites](acceptance/bot-computer-feishu-2026-12-28/reproduce.md). Run the initial journey before restarting the same isolated profile. The archive audit checks member identities and message keys against native session logs. An SDK acknowledgement alone cannot pass this test. The separate Codex CLI probe uses a new account-free environment and scripted responses on loopback.
 
 ## Background work and follow-up
 
@@ -40,6 +63,8 @@ node scripts/proactive-bot-cd.mjs "$artifact" --ui
 The fixtures use separate profiles, a loopback model and simulated CI responses. Verify local reminders separately from the administrator-enabled shared source. For a group review, check three 60-token receipts and two unmetered attempts before and after restart. The execution boundary test requires automatic workspace repair to remain closed. The historical positive workspace fixture predates that restriction.
 
 ## Cold upgrade and rollback
+
+For 0.10.0, use the [published npm 0.9.1 archive](https://registry.npmjs.org/dsh-botgroup/-/dsh-botgroup-0.9.1.tgz) as `OLD` and the frozen 0.10.0 tgz as `NEW`. Keep both in the checkout. The expected SHA-256 for 0.9.1 is `972dde00166e0e94682c05db1de5951840a27e8d394ba29ea3c70af144c1dbae`. Set `DSH_HOME="$PWD/.dsh-dev"`, select the 0.4.0-rc.1 CLI, and unset `DSH_BOT_BASELINE_DSH_BIN`. Run the shared command below with a C compiler and cached dependencies. The separate read-only Feishu upgrade uses the earlier development archive documented in the [optional services acceptance guide](acceptance/bot-computer-feishu-2026-12-28/reproduce.md).
 
 For 0.9.1 on Apple silicon, place the [published npm 0.9.0 archive](https://registry.npmjs.org/dsh-botgroup/-/dsh-botgroup-0.9.0.tgz) and the frozen 0.9.1 candidate inside the checkout. Set `OLD` and `NEW` to their absolute paths. Use a C compiler, cached installer dependencies and two verified CLI executables. Set `DSH_BOT_BASELINE_DSH_BIN` to the DSH 0.3.0-rc.5 executable and `DSH_BOT_DSH_BIN` to the 0.4.0-rc.1 executable. Check the selection before running the shared command below.
 

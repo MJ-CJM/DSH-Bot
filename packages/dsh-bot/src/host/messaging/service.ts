@@ -8,7 +8,7 @@ import { isWake, withoutWakeControls } from './wake.js';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import { getBotBinding } from '../bot-context.js';
 import { MessagingProjection } from './scoped-projection.js';
-import { committedBotById, committedMainSessionId } from '../registry/snapshot.js';
+import { committedBotById, committedMainSessionId, readPresetStatus } from '../registry/snapshot.js';
 import type { BotKey } from '../../shared/identity.js';
 export { messagingDomain } from './store.js';
 export type { MessagingAuthorization, MessagingCapabilities } from './core.js';
@@ -42,7 +42,7 @@ export class Messaging extends MessagingProjection {
       throw new OperationError('approval-denied');
     const owner = await this.exact(agent);
     if (input.to === owner.botId) throw new OperationError('invalid');
-    const status = (await this.registry.status()).find(row => row.id === input.to);
+    const status = (await readPresetStatus(this.registry)).find(row => row.id === input.to);
     if (status?.preset.state !== 'ok') throw new OperationError('unavailable');
     if (input.topic === 'capabilities') {
       const entry = this.registry.directorySnapshot().find(row => row.id === input.to);

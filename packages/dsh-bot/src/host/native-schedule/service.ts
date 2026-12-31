@@ -1,3 +1,4 @@
+import { readPresetStatus } from '../registry/snapshot.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ScheduleCatalogEntry } from '@deepseek-ai/dsh-schedule';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
@@ -62,7 +63,7 @@ export class NativeSchedules {
     const catalog = await schedule.catalog();
     if (!catalog.length) return [];
     const bots = await this.bots.list();
-    const statuses = await this.bots.status();
+    const statuses = await readPresetStatus(this.bots);
     const table = this.bindings.table('bindings');
     const visible: ScheduleBinding[] = [];
     for (const task of catalog) {

@@ -42,7 +42,7 @@ export async function auditArtifact(root, artifact, runDir) {
   const current = JSON.parse(await readFile(resolve(root, 'packages/dsh-bot/package.json')));
   assert.equal(manifest.name, current.name);
   assert.equal(manifest.version, JSON.parse(await readFile(resolve(root, 'packages/dsh-bot/package.json'))).version);
-  assert.equal(manifest.engines.dsh, '>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1');
+  assert.equal(manifest.engines.dsh, '>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2');
   assert.equal(manifest.license, JSON.parse(await readFile(resolve(root, 'packages/dsh-bot/package.json'))).license);
   for (const [name, version] of Object.entries(manifest.devDependencies)) {
     if (name.startsWith('@deepseek-ai/dsh-')) assert.equal(version, '0.2.1-rc.2', name);

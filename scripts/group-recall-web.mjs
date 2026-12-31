@@ -1,3 +1,4 @@
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -48,7 +49,7 @@ try {
   const version = await command(resolve('scripts/dsh'), ['--version'], { env: host.env });
   assert.equal(version.code, 0);
   hostVersion = version.output.trim();
-  assert.ok(['0.2.1-rc.2', '0.2.2-rc.1', '0.4.0-rc.1'].includes(hostVersion), `Unexpected Host ${hostVersion}`);
+  assert.ok(['0.2.1-rc.2', '0.2.2-rc.1', ...desktop040Versions].includes(hostVersion), `Unexpected Host ${hostVersion}`);
   const previous = process.env.TMPDIR;
   process.env.TMPDIR = host.env.TMPDIR;
   try {

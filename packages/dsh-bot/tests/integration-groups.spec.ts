@@ -3,7 +3,7 @@ import { engines, GroupEngines } from '../src/host/groups/engines.js';
 import { ForgetPreviews } from '../src/host/memory/forget-preview.js';
 import { ForgetRunner } from '../src/host/memory/forget-runner.js';
 import { createHash } from 'node:crypto';
-import { readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { digest, need } from '../src/host/common/operations.js';
 import { executeRootSetup } from '../src/host/groups/root-guard.js';
@@ -39,11 +39,20 @@ vi.mock('../src/host/registry/native-session-files.js', () => ({
   inspectSessionFile: vi.fn(), moveSessionFile: vi.fn(), wasSessionMoved: vi.fn(),
 }));
 
+// Use real shipping budgets when testing successful dispatch. The short
+// fixture deadlines are useful for expiry tests but include durable JSON I/O.
+function shippingDeadlines(f: Parameters<Parameters<typeof withIntegrations>[0]>[0]) {
+  const defaults = Config({ dataDir: f.root, seedExamples: false });
+  f.registry.config.groupTaskTimeoutMs = defaults.groupTaskTimeoutMs;
+  f.registry.config.groupRoundTimeoutMs = defaults.groupRoundTimeoutMs;
+}
+
 async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0], verifyRoot = false) {
   const roots = new Map<string, AgentHandle>(); const persisted = new Map<string, AgentHandle>(); const sequence: string[] = [];
   const config = Config({ dataDir: f.root, seedExamples: false, groupRoundTimeoutMs: 1000, groupTaskTimeoutMs: 1000 });
   Object.assign(f.registry, { config, list: async () => [...f.bots.values()], status: async () => [...f.bots.keys()].map(id => ({ id, presetId: `bot-${id}`, preset: { state: 'ok' } })) });
-  const workspaces = new Map<string, { id: string; path: string; sessionIds: SessionId[];
+  let workspaceNumber = 0;
+  const workspaces = new Map<string, { id: string; path: string; title: string; createdAt: string; defaultEnvironmentId: string; sessionIds: SessionId[];
     attachSession(id: SessionId): Promise<void>; detachSession(id: SessionId): Promise<void> }>();
   const archivedSessionIds: SessionId[] = [];
   const pinnedSessionIds: SessionId[] = [];
@@ -57,12 +66,12 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   const unarchiveSession = vi.fn(async (id: SessionId) => removeId(archivedSessionIds, id));
   const unpinSession = vi.fn(async (id: SessionId) => removeId(pinnedSessionIds, id));
   const workspaceRegistry = { archiveSession, archivedSessionIds, pinnedSessionIds, unarchiveSession, unpinSession,
-    list: () => [...workspaces.values()], create: vi.fn(async (path: string) => {
+    list: () => [...workspaces.values()], create: vi.fn(async (path: string, title = '') => {
     let workspace = workspaces.get(path);
     if (!workspace) {
       workspace = {
-        id: `workspace-${workspaces.size}`, path, sessionIds: [],
-        async attachSession(id: SessionId) { if (!this.sessionIds.includes(id)) this.sessionIds.push(id); },
+        id: `workspace-${workspaceNumber++}`, title, path, createdAt: new Date().toISOString(), defaultEnvironmentId: `env-${workspaceNumber}`, sessionIds: [],
+        async attachSession(id: SessionId) { if (!this.sessionIds.includes(id)) this.sessionIds.unshift(id); },
         async detachSession(id: SessionId) { removeId(this.sessionIds, id); },
       };
       workspaces.set(path, workspace);
@@ -72,7 +81,7 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   f.ctx.provide('workspaceRegistry', workspaceRegistry as never);
   Object.assign(f.registry, { ensureBotsWorkspace: async () => { const workspace = await workspaceRegistry.create(f.root); return { path: workspace.path, workspaceId: workspace.id }; } });
   f.ctx.provide('agentDefaultModel', { currentSelection: () => ({ provider: 'synthetic', model: 'loopback' }) } as typeof f.ctx.agentDefaultModel);
-  f.ctx.provide('agentPresets', { register: vi.fn(() => async () => { sequence.push('preset-dispose'); }), mount: vi.fn(async () => {}) } as unknown as typeof f.ctx.agentPresets);
+  f.ctx.provide('agentPresets', { defaultId: 'standard', register: vi.fn(() => async () => { sequence.push('preset-dispose'); }), mount: vi.fn(async () => {}) } as unknown as typeof f.ctx.agentPresets);
   const create = vi.fn(async ({ sessionId, meta }: { sessionId: SessionId; meta?: { cwd?: string; agentPreset?: string } }) => {
     const session = Session.create(sessionId, undefined, { version: 4, id: sessionId, createdAt: Date.now(), isSeeded: false, ...meta });
     let activity = Promise.resolve();
@@ -179,7 +188,7 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
   let domain = await f.ctx.storageDomain.open(groupsDomain); let groups = new Groups(f.ctx, f.registry, domain, () => {}); await groups.start();
   const createGroup = (op = 'create-1') => groups.create({ operationId: op, name: 'Same name', members: [alpha, beta], mode: 'mention', historyConfirmed: true });
   const settle = async (g: GroupRecord) => { await vi.waitFor(async () => expect((await groups.view(groupKey(g))).turns.every(t => !['running', 'accepted'].includes(t.state))).toBe(true)); return groups.view(groupKey(g)); };
-  return { get groups() { return groups; }, get domain() { return domain; }, createGroup, settle, calls, create, resume, flush, rename, roots, workspaces, archiveSession, archivedSessionIds, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
+  return { get groups() { return groups; }, get domain() { return domain; }, createGroup, settle, calls, create, resume, flush, rename, roots, workspaces, workspaceRegistry, archiveSession, archivedSessionIds, sequence, start, setBehavior(b: typeof behavior) { behavior = b; },
     persisted, writers, moved, open, stat, inspect, move, wasMoved, pinnedSessionIds, unpinSession, unarchiveSession,
     async seedUncertain(turnId: string) {
       const t = domain.table('turns').get(turnId); if (!t) throw new Error();
@@ -194,6 +203,256 @@ async function fixture(f: Parameters<Parameters<typeof withIntegrations>[0]>[0],
       await groups.start();
     }, close: () => groups.close() };
 }
+// Exercise the same Groups API as the old host fixture with the 0.4 distinction
+// between session membership and its persisted, independently owned environment.
+async function withSavedEnvironments(f: Parameters<typeof fixture>[0], s: Awaited<ReturnType<typeof fixture>>) {
+  const shared = await s.workspaceRegistry.create(f.root, 'My team');
+  const rows = () => [...s.workspaces.values()];
+  const get = (id: string) => rows().find(row => row.id === id);
+  const resolveBySession = (id: SessionId) => rows().find(row => row.sessionIds.includes(id));
+  const directories = new Map(rows().map(row => [row.defaultEnvironmentId, row.path]));
+  const mainDirectory = (id: string) => rows().find(row => row.defaultEnvironmentId === id)?.path;
+  const unregister = vi.fn(async (id: string) => {
+    const row = need(get(id));
+    expect(row.sessionIds).toEqual([]);
+    expect(row.id).not.toBe(shared.id);
+    directories.set(row.defaultEnvironmentId, row.path);
+    s.workspaces.delete(row.path);
+  });
+  Object.assign(s.workspaceRegistry, {
+    get, resolveBySession, delete: unregister, resolveByPath: async (path: string) => s.workspaces.get(path),
+    // 0.4 removes a workspace's environment on unregister. Keep the map
+    // above only as test evidence of the directory selected before removal.
+    environments: { mainDirectory, get: (id: string) => {
+      const path = mainDirectory(id);
+      return path && { resources: [{ kind: 'dir', path }] };
+    } },
+  });
+  Object.assign(f.registry, {
+    existingGroupDirectories: async (_id: string, home: string) => ({ home, root: f.root, managed: home !== join(f.root, 'project') }),
+    isManagedGroupDirectory: async (path: string) => path !== f.root && path !== join(f.root, 'project'),
+  });
+  return { shared, directories, unregister };
+}
+
+it.each(['owner', 'borrowed', 'missing guard', 'wrong guard', 'inspection failed', 'automatic title', 'different title', 'unfinished', 'failed flush', 'new event'] as const)(
+  'restores a configured group without changing sidebar activity only when it is safe (%s)', mode => withIntegrations(async f => {
+    const s = await fixture(f, true);
+    try {
+      const { shared } = await withSavedEnvironments(f, s);
+      await s.reopen();
+      const g = await s.createGroup();
+      const id = g.rootSessionId;
+      const { agent } = need(s.roots.get(id));
+      const session = agent.session;
+      const preview = vi.fn(() => ({
+        title: mode === 'different title' ? 'Another name' : g.name,
+        source: { kind: mode === 'automatic title' ? 'fallback' : 'user' },
+      }));
+      f.ctx.provide('sessionTitle', { get: preview } as unknown as typeof f.ctx.sessionTitle);
+      const inspect = vi.fn(() => [{
+        id: GROUP_ROOT_PRESET, modules: mode === 'missing guard' ? [] :
+          [{ moduleName: mode === 'wrong guard' ? 'another/plugin' : 'dsh-botgroup/group-root-guard' }],
+      }]);
+      if (mode === 'inspection failed') inspect.mockImplementation(() => { throw new Error('revision unavailable'); });
+      Object.assign(f.ctx.agentPresets, { inspectCompositions: inspect });
+      if (mode === 'unfinished') session.append('turn/start', { turn: 2 });
+      const before = session.snapshotEvents();
+      const follow = vi.mocked(agent.followup);
+      follow.mockClear(); s.rename.mockClear(); s.flush.mockClear();
+      await s.reopen(async () => {
+        if (mode === 'borrowed') await s.resume({ resumeSessionId: id });
+        if (mode === 'failed flush') s.flush.mockResolvedValueOnce(false);
+        if (mode === 'new event') s.flush.mockImplementationOnce(async () => {
+          session.append('turn/start', { turn: 2 }); return true;
+        });
+      });
+      expect(shared.sessionIds).toEqual([id]);
+      expect(s.calls).toHaveLength(0);
+      if (mode === 'failed flush' || mode === 'new event') {
+        expect(s.roots.has(id)).toBe(false);
+        expect(follow).not.toHaveBeenCalled();
+        return;
+      }
+      expect(await s.groups.open(groupKey(g))).toEqual({ sessionId: id, workspaceId: shared.id });
+      if (mode === 'owner' || mode === 'borrowed') {
+        await s.reopen();
+        expect(inspect).toHaveBeenCalledWith(agent.ctx);
+        expect(s.flush).toHaveBeenCalledWith(session);
+        expect(session.snapshotEvents()).toEqual(before);
+        expect(follow).not.toHaveBeenCalled();
+        expect(s.rename).not.toHaveBeenCalled();
+        expect(s.roots.get(id)?.agent.session).toBe(session);
+      } else {
+        expect(follow).toHaveBeenCalledTimes(1);
+        expect(s.rename).toHaveBeenCalledWith({ sessionId: id, title: g.name });
+      }
+    } finally { await s.close(); }
+  }),
+);
+
+it('places two new same-name group sessions under Bots once, including reopen and deletion', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const { shared, directories, unregister } = await withSavedEnvironments(f, s);
+    await s.reopen();
+    const first = await s.createGroup(), other = await s.createGroup('create-second');
+    expect(first.cwd).not.toBe(other.cwd);
+    expect(s.workspaces.size).toBe(1);
+    expect(shared.sessionIds).toEqual([other.rootSessionId, first.rootSessionId]);
+    const count = s.workspaceRegistry.create.mock.calls.length;
+    for (const group of [first, other]) {
+      const key = groupKey(group);
+      const expected = { sessionId: group.rootSessionId, workspaceId: shared.id };
+      expect(await s.groups.open(key)).toEqual(expected);
+      await s.reopen();
+      expect(await s.groups.open(key)).toEqual(expected);
+      const session = need(s.roots.get(group.rootSessionId)).agent.session;
+      expect(session.header.cwd).toBe(group.cwd);
+      const choices = session.snapshotEvents().filter(e => e.type === 'environment/change');
+      expect(choices).toHaveLength(1);
+      expect(directories.get(need(choices[0]).data.id)).toBe(group.cwd);
+    }
+    expect(s.workspaceRegistry.create.mock.calls.length).toBe(count);
+    expect(shared.title).toBe('My team');
+    expect(unregister).toHaveBeenCalledTimes(2);
+    expect(s.calls).toHaveLength(0);
+    await s.groups.deleteGroup(groupKey(first), first.revision);
+    expect(shared.sessionIds).toEqual([other.rootSessionId]);
+    expect(s.workspaces.get(f.root)).toBe(shared);
+    expect(unregister).toHaveBeenCalledTimes(2);
+  } finally { await s.close(); }
+}));
+
+it.each(['blank', 'ordinary', 'pinned blank', 'archived', 'renamed', 'user moved', 'detached', 'foreign environment', 'no proof'] as const)(
+  'handles existing group sidebar membership with %s', mode => withIntegrations(async f => {
+    const s = await fixture(f, mode !== 'no proof');
+    try {
+      const g = await s.createGroup();
+      const id = g.rootSessionId as SessionId;
+      const own = need(s.workspaces.get(g.cwd)), env = own.defaultEnvironmentId;
+      const { shared, unregister } = await withSavedEnvironments(f, s);
+      const session = need(s.roots.get(id)).agent.session;
+      session.append('environment/change', { id: mode === 'foreign environment' ? 'other' : env });
+      const blank = 'blank-session' as SessionId;
+      const sibling = Session.create(blank, undefined, { version: 4, id: blank, createdAt: Date.now(), isSeeded: false, cwd: g.cwd, agentPreset: 'standard' });
+      if (mode === 'blank' || mode === 'ordinary' || mode === 'pinned blank') {
+        await own.attachSession(blank);
+        const readSession = f.ctx.sessions.get;
+        vi.spyOn(f.ctx.sessions, 'get').mockImplementation(key => key === blank ? sibling : readSession(key));
+        if (mode === 'ordinary') sibling.append('session/title', { title: 'My own conversation', messageSeqs: [], source: { kind: 'user' } });
+        if (mode === 'pinned blank') s.pinnedSessionIds.push(blank);
+      }
+      if (mode === 'archived') s.archivedSessionIds.push(id);
+      if (mode === 'renamed') own.title = 'My project';
+      if (mode === 'detached' || mode === 'user moved') await own.detachSession(id);
+      if (mode === 'user moved') await (await s.workspaceRegistry.create(join(f.root, 'other'), 'Other')).attachSession(id);
+      await s.reopen();
+      expect(session.snapshotEvents().filter(e => e.type === 'environment/change')).toHaveLength(1);
+      if (mode === 'blank') {
+        expect(shared.sessionIds).toEqual([blank, id]);
+        expect(sibling.snapshotEvents().at(-1)).toMatchObject({ type: 'environment/change', data: { id: env } });
+        expect(s.workspaces.has(g.cwd)).toBe(false);
+      } else {
+        expect(shared.sessionIds).toEqual([]);
+        expect(unregister).not.toHaveBeenCalled();
+        if (mode === 'user moved' || mode === 'detached') expect(own.sessionIds).toEqual([]);
+        else expect(own.sessionIds).toContain(id);
+        if (mode === 'renamed') expect(own.title).toBe('My project');
+        expect(sibling.snapshotEvents().some(e => e.type === 'environment/change')).toBe(false);
+      }
+    } finally { await s.close(); }
+  }),
+);
+
+it('recovers a missing Bots entry on explicit group creation without gathering unrelated sessions', () =>
+  withIntegrations(async f => {
+    const s = await fixture(f, true);
+    try {
+      const { shared, unregister } = await withSavedEnvironments(f, s);
+      await s.reopen();
+      const old = await s.createGroup();
+      expect(shared.sessionIds).toContain(old.rootSessionId);
+      s.workspaces.delete(f.root);
+      const fresh = await s.createGroup('after-removal');
+      const replacement = need(s.workspaces.get(f.root));
+      expect(replacement.id).not.toEqual(shared.id);
+      expect(replacement.sessionIds).toEqual([fresh.rootSessionId]);
+      expect(unregister).toHaveBeenCalledTimes(2);
+      expect(s.workspaces.has(fresh.cwd)).toBe(false);
+      expect(s.calls).toHaveLength(0);
+    } finally { await s.close(); }
+  }),
+);
+
+it.each(['renamed', 'recreated'] as const)('leaves a %s native folder alone when deleting a group', mode =>
+  withIntegrations(async f => {
+    const s = await fixture(f, true);
+    try {
+      const g = await s.createGroup();
+      const original = need(s.workspaces.get(g.cwd));
+      const { shared, unregister } = await withSavedEnvironments(f, s);
+      if (mode === 'renamed') original.title = 'Keep this project';
+      await s.reopen();
+      if (mode === 'recreated') {
+        expect(shared.sessionIds).toEqual([g.rootSessionId]);
+        expect(s.workspaces.has(g.cwd)).toBe(false);
+        await s.workspaceRegistry.create(g.cwd, g.name);
+      }
+      const keep = need(s.workspaces.get(g.cwd));
+      const title = keep.title;
+      unregister.mockClear();
+      await s.groups.deleteGroup(groupKey(g), g.revision);
+      expect(s.workspaces.get(g.cwd)).toBe(keep);
+      expect(keep.title).toBe(title);
+      expect(unregister).not.toHaveBeenCalled();
+      expect(shared.sessionIds).toEqual([]);
+    } finally { await s.close(); }
+  }),
+);
+
+it.each([true, false])('only retires an empty custom registration created by the group itself (existing: %s)', existing => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const { shared, unregister, directories } = await withSavedEnvironments(f, s);
+    await s.reopen();
+    const cwd = join(f.root, 'project');
+    await mkdir(cwd);
+    const title = 'Project group';
+    if (existing) (await s.workspaceRegistry.create(cwd, title)).createdAt = new Date(1000).toISOString();
+    const g = await s.groups.create({ operationId: 'project-group', name: title, cwd, members: [alpha, beta], mode: 'mention', historyConfirmed: true });
+    expect(g.cwd).toBe(cwd);
+    if (existing) {
+      expect(need(s.workspaces.get(cwd)).sessionIds).toEqual([g.rootSessionId]);
+      expect(unregister).not.toHaveBeenCalled();
+    } else {
+      expect(shared.sessionIds).toEqual([g.rootSessionId]);
+      const event = need(s.roots.get(g.rootSessionId)).agent.session.snapshotEvents().find(e => e.type === 'environment/change');
+      expect(directories.get(need(event).data.id)).toBe(cwd);
+      expect(s.workspaces.has(cwd)).toBe(false);
+    }
+  } finally { await s.close(); }
+}));
+
+it('replays an interrupted group move only for the detached session in its durable receipt', () => withIntegrations(async f => {
+  const s = await fixture(f, true);
+  try {
+    const g = await s.createGroup(), source = need(s.workspaces.get(g.cwd));
+    const { shared, unregister } = await withSavedEnvironments(f, s);
+    vi.spyOn(shared, 'attachSession').mockRejectedValueOnce(new Error('cannot attach'));
+    vi.spyOn(source, 'attachSession').mockRejectedValueOnce(new Error('cannot restore'));
+    await s.reopen();
+    expect(source.sessionIds).toEqual([]);
+    expect(shared.sessionIds).toEqual([]);
+    expect(unregister).not.toHaveBeenCalled();
+    await s.reopen();
+    expect(shared.sessionIds).toEqual([g.rootSessionId]);
+    expect(unregister).toHaveBeenCalledOnce();
+    expect(await s.groups.open(groupKey(g))).toEqual({ sessionId: g.rootSessionId, workspaceId: shared.id });
+    expect(shared.attachSession).toHaveBeenCalledTimes(2);
+  } finally { await s.close(); }
+}));
+
 it.each(['cancel', 'stopMember', 'deadline'] as const)('releases a queued member on %s without waiting for another turn', action => withIntegrations(async f => {
   const s = await fixture(f), state = (s.groups as unknown as { state: GroupState }).state;
   f.registry.config.groupConcurrentMembers = 1;
@@ -301,6 +560,7 @@ it('does not start an expired round-robin request when a slot is released', () =
 it.each(['mention', 'round-robin'] as const)('rejects missing Bot defaults before native %s dispatch and respects overrides', mode => withIntegrations(async f => {
   const s = await fixture(f);
   try {
+    shippingDeadlines(f);
     const available = { provider: 'synthetic', model: 'loopback' };
     const listModels = vi.fn(async () => [{ id: available.model }]);
     f.ctx.provide('llm', { listProviders: () => [{ id: available.provider }], listModels,
@@ -320,7 +580,10 @@ it.each(['mention', 'round-robin'] as const)('rejects missing Bot defaults befor
       failure: { code: 'DSH_BOT_MODEL_UNAVAILABLE' } });
     expect((await s.groups.view(key)).turns[0]?.state).toBe('partial');
     await s.groups.setModel(key, { expectedModelRevision: 0, memberId: need(memberIds[0]), modelSelection: available });
-    expect(await send('one-override')).toMatchObject([{ state: 'completed' }, { state: 'failed' }]);
+    expect(await send('one-override')).toMatchObject([
+      { state: 'completed' },
+      { state: 'failed', reasonCode: 'bot-model-unavailable', failure: { code: 'DSH_BOT_MODEL_UNAVAILABLE' } },
+    ]);
     await s.groups.setModel(key, { expectedModelRevision: 1, modelSelection: available });
     listModels.mockClear();
     expect(await send('both-override')).toMatchObject([{ state: 'completed' }, { state: 'completed' }]);
@@ -999,10 +1262,14 @@ describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
   }));
   it('uses each preset in deterministic order, forwards actual output, persists context IDs and deduplicates sends', () => withIntegrations(async f => {
     const s = await fixture(f); try {
+      shippingDeadlines(f);
       const g = await s.createGroup(); const members = (await s.groups.view(groupKey(g))).members;
       const input = { operationId: 'send-1', text: 'question', memberIds: members.map(m => m.id).reverse(), expectedMembershipRevision: 1 };
       const t = await s.groups.send(groupKey(g), input); const repeated = await s.groups.send(groupKey(g), input); expect(repeated.id).toBe(t.id);
-      const v = await s.settle(g); expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha','bot-beta']);
+      await s.groups.waitForTurn(t.id);
+      const v = await s.groups.view(groupKey(g));
+      expect(v.turns[0]?.state).toBe('idle');
+      expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha','bot-beta']);
       expect(v.messages.map(m => m.text)).toEqual(['question','reply-1','reply-2']); expect(v.deliveries.map(d => d.state)).toEqual(['completed','completed']);
       expect(v.deliveries[1]?.contextOutputMessageIds).toEqual([]); expect(s.calls[1]?.prompt).not.toContain('reply-1');
       expect(s.roots.get(g.rootSessionId)?.agent.session.snapshotEvents().filter(e => e.type === 'assistant/message')).toEqual([]);
@@ -1500,6 +1767,7 @@ it('serializes standalone owner access changes without opening a turn or editing
 it('checks the owner, saved target and scope before using remembered access, never routing an engine @ as user input', () => withIntegrations(async f => {
   const s = await fixture(f), flow = await flowFixture();
   try {
+    shippingDeadlines(f);
     flow.current.set(alpha.botId, alpha.botCreatedAt);
     flow.current.set(beta.botId, beta.botCreatedAt);
     Object.assign(f.registry, flow.registry(), { list: async () => [...f.bots.values()] });
@@ -1531,7 +1799,8 @@ it('checks the owner, saved target and scope before using remembered access, nev
     expect((await s.groups.view(key)).turns).toHaveLength(0);
     const turn = await s.groups.sendOwner(key, input);
     expect(turn.orderedMemberIds).toEqual([memberId]);
-    const result = await s.settle(g);
+    await s.groups.waitForTurn(turn.id);
+    const result = await s.groups.view(key);
     expect(result.deliveries).toHaveLength(1);
     expect(s.domain.table('deliveries').get(need(result.deliveries[0]).id)?.codex).toEqual({
       memberId, scope: access.proof, write: true, instructions: true, once: false,
@@ -1591,13 +1860,24 @@ it.each(['native', 'parallel', 'chain', 'cycle', 'denied', 'budget', 'cancel', '
         approved: (scope:string,proof:string) => scope==='scope-a' ? proof==='initial' : scope==='scope-b' && proof==='second', run,
       } as never);
       if (scenario==='budget') f.registry.config.groupMaxContinuations=1;
-      if (scenario==='cancel') s.setBehavior('hold');
+      // Slow receipt writes can take longer than a polling interval. Cancel
+      // only once the delegated native worker has actually started.
+      const started = scenario === 'cancel' ? new Promise<void>(ready => {
+        s.setBehavior('hold');
+        const start = need(s.start.getMockImplementation());
+        s.start.mockImplementationOnce(async input => {
+          const worker = await start(input);
+          ready();
+          return worker;
+        });
+      }) : undefined;
       if (scenario==='failed') s.setBehavior('quota-empty');
       const input={ operationId:'hand-off',text:'@alpha Delegate',memberIds:[a],expectedMembershipRevision:g.membershipRevision,
         engines:[permission,...(external && scenario!=='denied'?[delegate]:[])] };
       const t=await s.groups.sendOwner(key,input);
-      if (scenario==='cancel') {
-        await vi.waitFor(()=>expect(s.start).toHaveBeenCalledOnce());
+      if (started) {
+        await Promise.race([started, s.groups.waitForTurn(t.id)]);
+        expect(s.start).toHaveBeenCalledOnce();
         await s.groups.cancel(key,t.id,need(s.domain.table('turns').get(t.id)).revision);
       }
       await s.groups.waitForTurn(t.id);
@@ -1665,7 +1945,9 @@ it('routes @ by active group membership, including Bot IDs and everyone, while k
   } finally { await s.close(); }
 }));
 
-it('only delivers the explicitly addressed owner question to a guest and publishes its exact native reply once', async () => {
+// Five durable turns, including both export decisions. Bound the whole
+// scenario separately from the timeout of a single guest task.
+it('only delivers the explicitly addressed owner question to a guest and publishes its exact native reply once', { timeout: 15_000 }, async () => {
   const x = await flowFixture();
   x.current.set('beta', beta.botCreatedAt);
   x.current.set('visitor', 5);

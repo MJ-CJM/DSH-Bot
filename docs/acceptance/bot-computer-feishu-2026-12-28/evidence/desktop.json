@@ -1,0 +1,255 @@
+{
+  "testedInstalledBundle": true,
+  "redactedSessions": 7,
+  "pcResult": {
+    "image": "sha256:44c173f900f84dcf67871079ceec4c04cd4940b84bb8c768633906ad01337bee",
+    "platform": "linux/arm64",
+    "first": {
+      "id": "841ac8d239a62ed7124d8016403df922",
+      "source": "feishu",
+      "prompt": "用你的电脑验证 CSV 的两行非空样本",
+      "inputHash": "487f969ee2c5184f62a21a5b627cd32912eeab75ad91c5de8885e55da3c079f0",
+      "state": "completed",
+      "created": 1798474814759,
+      "updated": 1798474826703,
+      "expires": 1798475714590,
+      "calls": 3,
+      "result": "2\n",
+      "attempts": [
+        {
+          "time": 1798474825818,
+          "container": "59b51ff960a115c7657ad781023d22a580310696889a09a71cb79c607395a22c",
+          "code": 1,
+          "stdout": "3\n",
+          "stderr": "",
+          "passed": false,
+          "scriptHash": "b06f4c05d4280fbeaf308ce5d04ab1ebb0628274620000bd984db627a862f627",
+          "tools": "9e5ef148316815915067ce6eff3263ca",
+          "artifacts": [
+            {
+              "name": "tests.txt",
+              "bytes": 488,
+              "hash": "b936b5c07d21fc9009c39bbcd26ffe840a5f112d5e05acd4d6b0d70ba7afbee3"
+            }
+          ]
+        },
+        {
+          "time": 1798474826700,
+          "container": "9de5d876b53282f0cb94b43446dad2da2e0c61367e76b6ee55140215ea51c62d",
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": "",
+          "passed": true,
+          "scriptHash": "6e1e177def23ff52a94fbf03b418434adb06cad692bf44e57d99c0d4a33009cb",
+          "tools": "9e5ef148316815915067ce6eff3263ca",
+          "artifacts": [
+            {
+              "name": "tests.txt",
+              "bytes": 98,
+              "hash": "ea1473e2dd8696e5563c596f88447465643cca5ffcdbeb4fe5eda43632df278a"
+            }
+          ]
+        }
+      ],
+      "image": "sha256:44c173f900f84dcf67871079ceec4c04cd4940b84bb8c768633906ad01337bee",
+      "platform": "linux/arm64"
+    },
+    "tools": [
+      {
+        "id": "9e5ef148316815915067ce6eff3263ca",
+        "packages": [
+          {
+            "kind": "python",
+            "name": "pytest",
+            "version": "8.3.5"
+          }
+        ],
+        "versions": "iniconfig==2.3.1\npackaging==26.4\npluggy==1.7.0\npytest==8.3.5",
+        "bytes": 26646608,
+        "installed": 1798474825532,
+        "lock": "4304f63e6367f1d23c9eaa4c6e413c92cd41ec5deeea77a8a88e32775e20e278",
+        "runtime": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268",
+        "source": "f44b4e83c1638ee5579141e117b1acf3dee3aaf2ab89d3b65b869b6ce255e038",
+        "downloadBytes": 1261577,
+        "reason": "Validate CSV rows using pytest",
+        "image": "sha256:44c173f900f84dcf67871079ceec4c04cd4940b84bb8c768633906ad01337bee"
+      }
+    ],
+    "testHash": "ea1473e2dd8696e5563c596f88447465643cca5ffcdbeb4fe5eda43632df278a",
+    "stopped": true
+  },
+  "modelCalls": [
+    {
+      "time": 1798474814953,
+      "task": "用你的电脑验证 CSV 的两行非空样本"
+    },
+    {
+      "time": 1798474825862,
+      "task": "用你的电脑验证 CSV 的两行非空样本",
+      "feedback": 1
+    },
+    {
+      "time": 1798474827164,
+      "task": "用你的电脑做停止演练"
+    }
+  ],
+  "host": "desktop",
+  "success": true,
+  "checks": [
+    "Host-ready",
+    "desktop-zh-light-1280",
+    "desktop-computer-online",
+    "exclusive-consumer",
+    "DM-chat-automatic-task-dedup-progress",
+    "group-mention-topic-summary",
+    "truncated-draft-discarded-one-billed-regeneration",
+    "feishu-real-docker-install-fail-retry",
+    "feishu-cancel-running-container",
+    "cancel-reconciled-billed-calls",
+    "recent-list-separate-native-rows",
+    "owner-native-DM-messages-ack-reply-status",
+    "owner-native-separate-group-topic-only-sent-summary",
+    "unbind-no-fallback",
+    "two-no-model-native-timelines-no-raw-text",
+    "desktop-model-bridge-no-tools-or-raw-session-content",
+    "redacted-native-sessions"
+  ],
+  "issues": [],
+  "screens": [
+    "zh-light-computer.png",
+    "zh-light-feishu.png",
+    "desktop-computer-online.png",
+    "desktop-computer-jobs.png",
+    "zh-feishu-bound.png",
+    "zh-feishu-recent.png",
+    "zh-feishu-direct.png",
+    "zh-feishu-topic.png"
+  ],
+  "errors": [],
+  "requests": 125,
+  "framesReceived": 14,
+  "routeReads": 10,
+  "replies": [
+    {
+      "text": "你好，已收到。",
+      "thread": false
+    },
+    {
+      "text": "已接下 T1，完成后发在这里。要取消，请说「停止 T1」。",
+      "thread": false
+    },
+    {
+      "text": "T1 已完成\n1. 登录成功\n2. 退出后不可访问",
+      "thread": false
+    },
+    {
+      "text": "T1 已完成\n1. 登录成功\n2. 退出后不可访问",
+      "thread": false
+    },
+    {
+      "text": "已接下 T2，完成后发在这里。要取消，请说「停止 T2」。",
+      "thread": true
+    },
+    {
+      "text": "T2 已完成，已生成 18 字的结果。",
+      "thread": true
+    },
+    {
+      "text": "已接下 T3，完成后发在这里。要取消，请说「停止 T3」。",
+      "thread": true
+    },
+    {
+      "text": "T3 已完成，电脑验证通过。",
+      "thread": true
+    },
+    {
+      "text": "已接下 T4，完成后发在这里。要取消，请说「停止 T4」。",
+      "thread": true
+    },
+    {
+      "text": "T4 已停止",
+      "thread": true
+    }
+  ],
+  "journal": [
+    {
+      "transcriptGuestDenied": true,
+      "owner": [
+        {
+          "namespace": "dshBot.computer",
+          "state": "absent",
+          "guestDenied": true
+        },
+        {
+          "namespace": "dshBot.feishu",
+          "state": "off",
+          "guestDenied": true
+        }
+      ],
+      "im": 1,
+      "hostPid": 836
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 0,
+      "tools": 0
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 1,
+      "tools": 0
+    },
+    {
+      "plan": false,
+      "actor": "小测",
+      "history": 1,
+      "tools": 0
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 0,
+      "tools": 0
+    },
+    {
+      "plan": false,
+      "actor": "小测",
+      "history": 0,
+      "tools": 0
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 1,
+      "tools": 0
+    },
+    {
+      "bridge": true,
+      "tools": 0,
+      "maxTokens": 4096
+    },
+    {
+      "bridge": true,
+      "tools": 0,
+      "maxTokens": 8192
+    },
+    {
+      "bridge": true,
+      "tools": 0,
+      "maxTokens": 4096
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 2,
+      "tools": 0
+    },
+    {
+      "bridge": true,
+      "tools": 0,
+      "maxTokens": 4096
+    }
+  ]
+}

@@ -10,6 +10,10 @@ const run = (id: number, attempt = 1) => ({ id, run_attempt: attempt, workflow_i
   head_branch: 'main', head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'failure',
   updated_at: observedAt, created_at: '2026-11-01T00:00:00Z', repository: { full_name: scope.repository } });
 
+// Exercise a real worker process and durable storage, including restart or
+// checkpoint recovery. Allow the same startup margin as the follow-up tests.
+const workerTimeout = 15_000;
+
 test('GitHub pagination, replay, rerun and restart cursor use the existing observation core without work', async () => {
   const worker = await proactiveWorker();
   const requests: string[] = [];
@@ -43,7 +47,7 @@ test('GitHub pagination, replay, rerun and restart cursor use the existing obser
     expect(suggestions.kind === 'suggestions' && suggestions.suggestions.some(row => row.attempt === 2)).toBe(true);
     expect(await worker.read({ kind: 'work-list' })).toMatchObject({ kind: 'work-list', work: [] });
   } finally { await worker.close(); }
-});
+}, workerTimeout);
 
 test.each(['rate-limit','network','scope','credential','partial','overflow','revoked'] as const)('GitHub %s never advances the cursor', async failure => {
   let commits = 0, calls = 0, credentialReads = 0;
@@ -119,4 +123,4 @@ test('a legacy 256-run checkpoint catches up, resumes partial commits, and revis
     for (let i = 0; i < 5; i++) await poll();
     expect(await worker.read({ kind: 'snapshot' })).toMatchObject({ snapshot: { triggerCount: 259, ticketCount: 0 } });
   } finally { await worker.close(); }
-});
+}, workerTimeout);

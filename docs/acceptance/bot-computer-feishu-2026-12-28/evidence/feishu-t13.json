@@ -1,0 +1,203 @@
+{
+  "date": "2026-12-29",
+  "scope": "Original signed DSH desktop and Feishu client, owner direct message only, fictional data",
+  "bot": "DSH 小测",
+  "pluginSha256": "f32cb9c70fb59cd5611d4e38687c1f4b1abd06c4a15e7b47cf61fcdb6843ee31",
+  "upgrade": {
+    "state": "online",
+    "platform": "linux/arm64",
+    "priorImage": "sha256:4f19943dafcb68d55546f2fd54d2299f96a65043ec0a3bbba910387b469ecc5c",
+    "activeImage": "sha256:a825215178db1f4f2d406645733fb579b1687f5fcc362c7806bdb6eeab885cce",
+    "recipeSha256": "10026c9321654031eeb9c9cd3006a83270c7befb975534468a66e3d1553a43c5",
+    "imageBytes": 1161183279,
+    "serviceReplaced": true,
+    "liveImageConfirmed": true,
+    "briefStatus": true,
+    "priorComputerRevision": 8,
+    "computerRevision": 10,
+    "commands": 47,
+    "inventoryMatchesRecipe": true,
+    "priorInstalledSets": 2,
+    "installedSetsNow": 2,
+    "instantReuseCompatibleSets": 0,
+    "toolRecordsPreserved": true,
+    "volumesUnchanged": 3,
+    "priorFilesVerified": [
+      "chat-sum.txt",
+      "channel-check.txt"
+    ],
+    "priorJobsPreserved": 11,
+    "totalJobs": 12,
+    "sameInstance": true,
+    "computerSettingsUnchanged": true
+  },
+  "permissions": {
+    "directMessage": "resaved",
+    "priorComputerRevision": 8,
+    "currentComputerRevision": 10,
+    "previousBindingVersion": 11,
+    "currentBindingVersion": 12,
+    "subjectAndPolicyUnchanged": true,
+    "ruleVersionRenewed": true,
+    "modelUnchanged": true,
+    "defaultsUnchanged": true,
+    "groupRuleUnchanged": true,
+    "groupComputerMode": "deny",
+    "otherChannelsUnchanged": true,
+    "otherComputerBindingsUnchanged": true,
+    "modes": {
+      "chat": "allow",
+      "task": "allow",
+      "status": "allow",
+      "cancel": "allow",
+      "computer": "allow",
+      "read": "deny",
+      "create": "deny",
+      "write": "deny"
+    },
+    "reply": "text",
+    "install": true,
+    "daily": 30,
+    "modelCalls": 100,
+    "ttlMinutes": 15
+  },
+  "dispatch": {
+    "input": "请用你的电脑实际运行 sh，调用镜像自带的 g++ 编译并运行 C++ 程序，计算虚构样本 [18, 27, 31] 的总和，再用 jq 独立求和核对。两者一致才通过。把总和写入 feishu-sum.txt 并保存为成果，标准输出只打印总和。只用自带工具。",
+    "source": "feishu",
+    "scope": "dm",
+    "mirroredFromDSH": false,
+    "channelState": "done",
+    "ticket": "T13",
+    "receivedAt": "2026-12-29T03:32:25.207Z",
+    "calls": 2,
+    "permissionsVerified": true,
+    "oneIncomingEvent": true,
+    "oneComputerJob": true,
+    "deliveries": [
+      {
+        "phase": "ack",
+        "state": "sent",
+        "expectedRouteAndBody": true,
+        "intentAt": "2026-12-29T03:32:26.224Z"
+      },
+      {
+        "phase": "result",
+        "state": "sent",
+        "expectedRouteAndBody": true,
+        "intentAt": "2026-12-29T03:32:35.650Z"
+      }
+    ],
+    "additionalOutboundFromDSH": false,
+    "priorChannelRowsUnchanged": 26,
+    "originalMain": true,
+    "singleNativeMarker": true,
+    "markers": 27,
+    "mainContainsRawSample": false
+  },
+  "execution": {
+    "source": "channel",
+    "state": "completed",
+    "matchedTaskAndActiveImage": true,
+    "created": "2026-12-29T03:32:28.020Z",
+    "finished": "2026-12-29T03:32:34.712Z",
+    "elapsedMs": 6692,
+    "attempts": 1,
+    "computerCalls": 1,
+    "scriptHash": "8714cdef8fd6f41aff1701e9a13759e58f3069437ced3f4c6c5223e3ae001e29",
+    "verifiedCommands": [
+      "g++ -std=c++17",
+      "./sum_bin",
+      "jq 'add'"
+    ],
+    "stdout": "76\n",
+    "stderrBytes": 0,
+    "comparedBeforeWriting": true,
+    "code": 0,
+    "passed": true,
+    "temporaryContainerRemoved": true,
+    "artifact": {
+      "name": "feishu-sum.txt",
+      "sha256": "461144ccfd56ee3cf0f9a9d80e520c5b872166b23092d5fd838ecbdb46d64dab",
+      "bytes": 3,
+      "readBack": true
+    }
+  },
+  "ui": {
+    "feishu": {
+      "ack": "已接下 T13，完成后发在这里。要取消，请说「停止 T13」。",
+      "acknowledgements": 1,
+      "app": "Feishu",
+      "directRobotHeader": true,
+      "emptyComposer": true,
+      "priorReceiptVisible": true,
+      "quotedByReplies": 2,
+      "recipient": "DSH 小测",
+      "result": "T13 已完成\n76",
+      "results": 1,
+      "samples": 1,
+      "source": "macOS Accessibility",
+      "ticket": "T13"
+    },
+    "dsh": {
+      "app": "DSH",
+      "labels": [
+        "DSH 小测",
+        "T13 已完成\n76",
+        "已接下 T13，完成后发在这里。要取消，请说「停止 T13」。",
+        "平台已受理",
+        "私聊"
+      ],
+      "priorT12Visible": true,
+      "rows": 1,
+      "sameSample": true,
+      "source": "macOS Accessibility",
+      "stillDSHOnly": true,
+      "ticket": "T13"
+    },
+    "computer": {
+      "name": "DSH 小测的电脑",
+      "realClient": "macOS Accessibility",
+      "state": "可用",
+      "builtins": 47,
+      "installed": 2,
+      "latestMatchesSample": true,
+      "source": "消息通道",
+      "status": "已验证",
+      "attempts": 1,
+      "scriptHashMatches": true,
+      "verified": true,
+      "file": "feishu-sum.txt",
+      "bytes": 3,
+      "stdout": 76,
+      "code": 0
+    }
+  },
+  "validation": {
+    "check": "PASS",
+    "testFiles": 404,
+    "testsPassed": 4735,
+    "testsFailed": 0,
+    "skipped": 1,
+    "caseSkipped": "optional Antigravity",
+    "lintWarnings": 0,
+    "info": 41,
+    "docLinks": "PASS",
+    "format": "PASS",
+    "gitDiff": "PASS",
+    "redaction": "PASS"
+  },
+  "cleanup": {
+    "scope": "output/bot-body-feishu/.dsh-dev/",
+    "beforeKiB": 91728,
+    "retainedInside": [],
+    "desktopManifestAndLockMatch": true,
+    "externalReferences": {
+      "dsh-botgroup-0.9.1.tgz": "f32cb9c70fb59cd5611d4e38687c1f4b1abd06c4a15e7b47cf61fcdb6843ee31",
+      "xmanrui-dsh-im-5.16.1.tgz": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+    },
+    "dailyServicePreserved": true,
+    "afterKiB": 0,
+    "referencedFilesUnchanged": true,
+    "empty": true
+  }
+}

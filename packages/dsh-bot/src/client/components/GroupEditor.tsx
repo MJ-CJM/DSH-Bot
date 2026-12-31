@@ -1,3 +1,5 @@
+import { GroupChannelBadge } from './GroupChannelBadge.js';
+import type { GroupActions } from '../groups-state.js';
 import { groupChoice } from './group-choice.js';
 import { useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Button, Menu, PathLabel, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
@@ -68,6 +70,7 @@ function GroupWorkspaceField({ cwd, onChange, workspaces = [], onPickDirectory, 
 }
 export function GroupEditor({
   bots,
+  channelRoster,
   initial,
   creationSaved = false,
   createdName,
@@ -78,6 +81,7 @@ export function GroupEditor({
   t,
 }: {
   bots: BotRecord[];
+  channelRoster?: GroupActions['channelRoster'];
   workspaces?: readonly GroupWorkspaceChoice[];
   onPickDirectory?: () => Promise<string | null>;
   initial?: GroupView;
@@ -266,7 +270,7 @@ export function GroupEditor({
                 }}
               />
               <BotAvatar bot={b} size={24} />
-              <span>{botDisplayName(b)}</span>
+              <span>{botDisplayName(b)}<GroupChannelBadge bot={b} source={channelRoster} t={t} /></span>
             </label>
           );
         })}

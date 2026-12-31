@@ -143,10 +143,20 @@ export function apply(ctx, config) {
       assert.equal(agents.tally.id, orphan.sessionId);
       // A bound main that is not listed is placed again when it is next opened.
       assert.equal(workspaceOf(agents.tally.id)?.id, workspaceId);
+      const flat = typeof ctx.workspaceRegistry.environments?.mainDirectory === 'function';
       for (const role of ['chief', 'sidekick']) {
         const bot = byRole(role);
-        const own = await ctx.dshBots.ensureBotWorkspace(bot.id, bot.createdAt);
-        assert.equal(workspaceOf(agents[role].id)?.id, own.workspaceId);
+        if (flat) {
+          // A mutating workspace lookup would recreate the empty folder we just removed.
+          const own = await ctx.dshBots.existingBotDirectories(bot);
+          assert.ok(own?.home && own.home !== botsPath);
+          assert.equal(agents[role].ctx.get('workingDirectory').get(agents[role].session), own.home);
+          assert.equal(workspaceOf(agents[role].id)?.id, workspaceId);
+          assert.ok(!ctx.workspaceRegistry.list().some(row => row.title === bot.name));
+        } else {
+          const own = await ctx.dshBots.ensureBotWorkspace(bot.id, bot.createdAt);
+          assert.equal(workspaceOf(agents[role].id)?.id, own.workspaceId);
+        }
       }
       await ctx.workspaceRegistry.get(workspaceOf(agents.chief.id).id).detachSession(agents.chief.id);
       assert.equal(listed(agents.chief.id), false);
@@ -154,6 +164,7 @@ export function apply(ctx, config) {
       const placement = { refusal, adopted: orphan.sessionId,
         listed: Object.fromEntries(Object.entries(agents).map(([role, agent]) => [role, listed(agent.id)])) };
       assert.deepEqual(placement.listed, { chief: true, sidekick: true, tally: true });
+      if (flat) assert.equal(workspaceOf(agents.chief.id)?.id, workspaceId);
       assert.equal(calls.length, 0);
       if (config.suite === 'default-team-first-chat') {
         await report('browser-input', { instructions, body, chief: agents.chief.id, tally: agents.tally.id });

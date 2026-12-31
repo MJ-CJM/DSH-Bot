@@ -1,4 +1,5 @@
 import { required } from '../fixtures/required.js';
+import type { ComputerMethods,ChannelMethods } from "../../src/shared/channel-contract.js";
 import type { WorkspaceMethods, ReferenceMemoryMethods } from "../../src/shared/workspace-contract.js";
 import type { GroupMethods } from "../../src/shared/groups-contract.js";
 import type { GroupView, GroupSummary } from "../../src/shared/groups.js";
@@ -381,6 +382,8 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			},
 		})),
 	};
+	const computer={request:vi.fn<ComputerMethods["request"]>(async()=>({ok:true as const,value:{state:'absent' as const,revision:0,tools:[],jobs:[]}}))};
+	const channels={request:vi.fn<ChannelMethods["request"]>(async()=>({ok:true as const,value:{state:'missing' as const,revision:0,rules:[],records:[]}}))};
 	const workspaceManagement = { request: vi.fn<WorkspaceMethods["request"]>() };
 	const referenceMemory = {
 		request: vi.fn<ReferenceMemoryMethods["request"]>(async (input) => ({
@@ -553,5 +556,5 @@ export function remoteDouble(initial: BotRecord[] = []) {
 			value: { format: "dsh-bot-town" as const, version: 1 as const, bots: data.townCustom.bots, groups: data.townCustom.groups },
 		})),
 	};
-	return { methods, data, routine, schedule, run, automation, connectors, notifications, collaboration, im, groups, workspaceManagement, referenceMemory, town };
+	return { methods, data, routine, schedule, run, automation, connectors, notifications, collaboration, im, groups, computer, channels, workspaceManagement, referenceMemory, town };
 }

@@ -1,6 +1,7 @@
 import '../../../scripts/deepening/network-guard.mjs';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { readFile, readdir, realpath, writeFile } from 'node:fs/promises';
 import { basename, dirname, join, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -82,6 +83,7 @@ async function run(ctx, outputDir, signal) {
     namespace: 'dshBot.groups', method: 'deleteGroup', args: { group, expectedRevision }, peer, signal,
   });
   const savedPath = join(outputDir, 'identities.json');
+  const retained = existsSync(join(outputDir, 'expect-retained'));
   const logHash = async (id, count) => {
     const handle = await ctx.sessionPersistence.open(id, 'read');
     try {
@@ -148,11 +150,15 @@ async function run(ctx, outputDir, signal) {
       const root = target.rootSessionId;
       assert.ok(await ctx.sessions.flush(ctx.agents.get(root).session));
       const { location } = await checkNative(ctx, root, true, signal);
-      assert.equal(location.kind, 'jsonl');
-      assert.ok(location.path.startsWith(join(home, 'sessions') + sep));
-      assert.equal(basename(dirname(location.path)), root);
+      if (retained) assert.equal(location, undefined);
+      else {
+        assert.equal(location?.kind, 'jsonl');
+        assert.ok(location.path.startsWith(join(home, 'sessions') + sep));
+        assert.equal(basename(dirname(location.path)), root);
+      }
       saved = { key, root, revision, privateSessions, survivor: groupKey(survivor),
-        path: location.path, file: await fileHash(location.path), survivorLog: await logHash(survivor.rootSessionId),
+        ...(retained ? { messages: contentHash(finished.messages) } : { path: location.path, file: await fileHash(location.path) }),
+        survivorLog: await logHash(survivor.rootSessionId),
         privateLogs: await Promise.all(privateSessions.map(id => logHash(id))),
         survivorRoot: survivor.rootSessionId, input, ids, memories: await memories(ids), originalLog: await logHash(target.rootSessionId) };
       await assert.rejects(remove(guest, key, revision));
@@ -165,18 +171,38 @@ async function run(ctx, outputDir, signal) {
       assert.ok(ctx.workspaceRegistry.pinnedSessionIds.includes(target.rootSessionId));
       assert.ok(pinObserved, 'The workspace listener observed the pin transaction');
       assert.deepEqual(await logHash(root, saved.originalLog.count), saved.originalLog);
-      assert.equal(await remove(owner, key, revision), true);
-      await checkNative(ctx, root, false, signal);
+      if (!retained) {
+        assert.equal(await remove(owner, key, revision), true);
+        await checkNative(ctx, root, false, signal);
+      }
       await writeFile(savedPath, JSON.stringify(saved));
     }
-    await checkNative(ctx, saved.root, false, signal);
-    await checkRecovery(home, saved);
-    assert.deepEqual((await groups.list()).map(row => groupKey(row.group)), [saved.survivor]);
-    await assert.rejects(groups.view(saved.key));
-    assert.equal(await remove(owner, saved.key, saved.revision), true);
-    await assert.rejects(groups.create(saved.input));
-    await checkNative(ctx, saved.root, false, signal);
-    await checkRecovery(home, saved);
+    if (retained) {
+      // Never infer the on-disk path from the ID on older hosts. Exercise the
+      // actual owner Remote before and after restart, then verify both groups.
+      const before = await checkNative(ctx, saved.root, true, signal);
+      assert.equal(before.location, undefined);
+      await assert.rejects(remove(owner, saved.key, saved.revision), /recovery-needed/);
+      const current = await groups.view(saved.key);
+      assert.equal(current.group.rootSessionId, saved.root);
+      assert.equal(current.group.revision, saved.revision);
+      assert.equal(current.group.state, 'ready');
+      assert.equal(contentHash(current.messages), saved.messages);
+      assert.equal((await groups.list()).length, 2);
+      await checkNative(ctx, saved.root, true, signal);
+      assert.ok(ctx.workspaceRegistry.pinnedSessionIds.includes(saved.root));
+      assert.deepEqual(await logHash(saved.root, saved.originalLog.count), saved.originalLog);
+      await assert.rejects(realpath(join(home, 'dsh-bot-session-recovery')), { code: 'ENOENT' });
+    } else {
+      await checkNative(ctx, saved.root, false, signal);
+      await checkRecovery(home, saved);
+      assert.deepEqual((await groups.list()).map(row => groupKey(row.group)), [saved.survivor]);
+      await assert.rejects(groups.view(saved.key));
+      assert.equal(await remove(owner, saved.key, saved.revision), true);
+      await assert.rejects(groups.create(saved.input));
+      await checkNative(ctx, saved.root, false, signal);
+      await checkRecovery(home, saved);
+    }
     const survivor = (await groups.view(saved.survivor)).group;
     assert.equal(survivor.rootSessionId, saved.survivorRoot);
     assert.equal(survivor.name, saved.input.name);
@@ -197,8 +223,10 @@ async function run(ctx, outputDir, signal) {
     assert.equal(calls.length, cold ? 0 : 1);
     await writeFile(join(outputDir, cold ? 'cold-result.json' : 'result.json'), JSON.stringify({
       status: 'PASS', cold, originalNativeLogEvents: saved.originalLog.count, privateMemoryStoresVerified: saved.ids.length,
-      survivingSameNameGroup: true, deletedGroupCreateReplayBlocked: true,
-      rootRemoved: true, recovery: saved.file, archiveWrites, syntheticRequests: calls.length,
+      survivingSameNameGroup: true, archiveWrites, syntheticRequests: calls.length,
+      ...(retained
+        ? { rootRemoved: false, retainedReason: 'missing-location', originalMessagesVerified: true }
+        : { rootRemoved: true, recovery: saved.file, deletedGroupCreateReplayBlocked: true }),
     }, null, 2));
   } finally { gate.resolve(); off(); await release(); await Promise.all([owner.dispose(), guest.dispose()]); }
 }

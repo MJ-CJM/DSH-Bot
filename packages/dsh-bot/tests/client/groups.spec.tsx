@@ -532,7 +532,9 @@ describe('workspace group composer and management', () => {
       expect(document.querySelector('[data-group-engine-consent]')?.textContent).toContain(f.t('groupCode.handoffHint'));
       await click(field(document, 'Same name'));
       expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      expect(document.querySelector('[data-group-engine-consent] [role="status"]')?.textContent).toBe(f.t('groupCode.chooseDelegate'));
       await click(field(document, 'Same name'));
+      expect(document.querySelector('[data-group-engine-consent] [role="status"]')).toBeNull();
       await click(button(document, f.t('groupCode.sendRead')));
       const grants = f.send.mock.calls[0]?.[1].engines;
       expect(grants).toMatchObject([{ memberId: route.memberId, write: false },
@@ -790,6 +792,33 @@ describe('workspace group composer and management', () => {
         scope: 'f'.repeat(64), write: false, instructions: false }]);
     } finally { await f.close(); }
     expect(listeners.size).toBe(0);
+  });
+  it.each(['en', 'zh'] as const)('%s shows the current member while checking without enabling a partial grant', async language => {
+    const f = await composer(language, true, [bot({ id: 'alpha', name: 'North' }), bot({ id: 'beta', name: 'West' })]);
+    try {
+      f.data.engines = f.data.members.map((member, i) => ({ memberId: member.id, scope: String(i).repeat(64),
+        inherited: true, directory: '/project', writable: false }));
+      type Result = Awaited<ReturnType<GroupMethods['inspectEngine']>>;
+      const finish: ((value: Result) => void)[] = [];
+      f.inspectEngine.mockImplementation(() => new Promise<Result>(resolve => { finish.push(resolve); }));
+      await f.remount();
+      const draft = field(f.element, f.t('groups.message'));
+      await fill(draft, 'Compare the two plans');
+      await click(button(f.element, f.t('groups.send')));
+      const status = () => document.querySelector('[data-group-engine-consent] [role="status"]');
+      expect(status()?.textContent).toBe(f.t('groupCode.checkingMember', { name: 'North', index: 1, total: 2 }));
+      expect(status()?.nextElementSibling?.textContent).toContain(f.t('timeline.elapsed', { seconds: 0 }));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      const value = { proof: 'a'.repeat(64), source: 'local' as const, model: 'model', account: 'test', version: '1' };
+      await act(async () => required(finish[0])({ ok: true, value }));
+      expect(status()?.textContent).toBe(f.t('groupCode.checkingMember', { name: 'West', index: 2, total: 2 }));
+      expect(button(document, f.t('groupCode.sendRead')).disabled).toBe(true);
+      await click(button(document, f.t('actions.cancel')));
+      await act(async () => required(finish[1])({ ok: true, value }));
+      expect(document.querySelector('[data-group-engine-consent]')).toBeNull();
+      expect(draft.value).toBe('Compare the two plans');
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
   });
   it('joins only the in-flight check on cancel and reopen, without resuming a dismissed review', async () => {
     const f = await composer();

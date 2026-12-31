@@ -1,3 +1,5 @@
+import { ComputerPanel } from './ComputerPanel.js';
+import { ChannelsPanel } from './ChannelsPanel.js';
 import { EngineManager } from './EngineManager.js';
 import type { DispatchActions } from './ExternalDispatch.js';
 import { RetainedPanel } from './RetainedPanel.js';
@@ -25,7 +27,7 @@ function NotificationLabel({ actions, t }: { actions: IntegrationActions } & Pro
   return <>{t('notifications.notifications')}{snapshot.unread > 0 && <span role="status" aria-label={t('settings.unreadAllBots')} title={t('settings.unreadAllBots')}><WhaleGlyph size={14} />{snapshot.unread}</span>}</>;
 }
 
-type Tab = 'engines' | 'records' | 'connectors' | 'notifications' | 'routines' | 'collaboration' | 'im';
+type Tab = 'engines' | 'records' | 'connectors' | 'notifications' | 'routines' | 'collaboration' | 'im' | 'computer' | 'channels';
 const noSubscribe = () => () => {};
 export function ManagementWorkspace({
   engines,
@@ -70,10 +72,14 @@ export function ManagementWorkspace({
     routines: routines ? 'routine.title' : 'manage.statistics',
     collaboration: 'team.title',
     im: 'im.title',
+    computer: 'pc.tab',
+    channels: 'channels.tab',
   } as const;
   const tabs: Tab[] = [
     ...(management ? (['records'] as const) : []),
     ...(integrations ? (['connectors', 'notifications'] as const) : []),
+    ...(management?.computer ? (['computer'] as const) : []),
+    ...(management?.channels ? (['channels'] as const) : []),
     ...(engines ? (['engines'] as const) : []),
     ...(routines || management ? (['routines'] as const) : []),
     ...(collaboration ? (['collaboration'] as const) : []),
@@ -117,6 +123,16 @@ export function ManagementWorkspace({
           </div>
         )}
         <div key={identity} data-settings-bot={identity} hidden={global}>
+          {management?.computer && selection.bot && (
+            <RetainedPanel active={tab === 'computer'} id={`${uid}-computer-panel`} labelledBy={`${uid}-computer`}>
+              <ComputerPanel bot={selection.bot} request={management.computer} t={t} active={tab==='computer'} />
+            </RetainedPanel>
+          )}
+          {management?.channels && selection.bot && (
+            <RetainedPanel active={tab === 'channels'} id={`${uid}-channels-panel`} labelledBy={`${uid}-channels`}>
+              <ChannelsPanel onOpenSession={onOpenSession} bot={selection.bot} request={management.channels} t={t} active={tab==='channels'} />
+            </RetainedPanel>
+          )}
           {management && (
             <RetainedPanel active={tab === 'records'} id={`${uid}-records-panel`} labelledBy={`${uid}-records`}>
               <ManagementPanel bots={bots} actions={management} createMemoryPanel={createMemoryPanel} active={tab === 'records'} t={t} />

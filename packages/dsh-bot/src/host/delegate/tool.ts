@@ -1,3 +1,4 @@
+import { readPresetStatus } from '../registry/snapshot.js';
 import { peerRoute } from '../external-dispatch/peer.js';
 import { digest } from '../common/operations.js';
 import { requiresScopedExchange, EXCHANGE_FAILED, scopedDelegateCalls } from '../memory/exchange-lease.js';
@@ -192,7 +193,7 @@ export function registerDelegateTool(owner: Agent): () => void {
               const targetApproval = approved.get(exec);
               const origin = await registry.get(binding.botId);
               const target = await registry.get(args.targetBotId);
-              const status = (await registry.status()).find((row) => row.id === target.id);
+              const status = (await readPresetStatus(registry)).find((row) => row.id === target.id);
               if (
                 origin.createdAt !== binding.botCreatedAt ||
                 targetApproval?.id !== target.id ||

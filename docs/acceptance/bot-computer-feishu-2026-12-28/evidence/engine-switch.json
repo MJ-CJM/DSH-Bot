@@ -1,0 +1,269 @@
+{
+  "date": "2026-12-29",
+  "branch": "codex/bot-body-feishu",
+  "base": "b31381f",
+  "package": {
+    "name": "dsh-botgroup",
+    "version": "0.10.0",
+    "sha256": "b815f0aed2e0eda1fcb9b23b6cd5ee9f74e97c70ef9f4734c4c46a79d1b43d41",
+    "bytes": 5623494,
+    "archiveEntries": 1525,
+    "changesVsPrevious": 537,
+    "verifiedHostModules": 493
+  },
+  "host": "DSH 0.4.0-rc.1",
+  "client": "Isolated DSH Web Client in local Google Chrome",
+  "fixtures": "Codex app-server and Claude Code SDK initialization offline, synthetic identity and model catalog",
+  "endpoints": "Loopback only",
+  "liveProviderRequests": 0,
+  "dailyProfileModifiedByIsolatedTests": false,
+  "reuse": {
+    "sameBotSessionOnRestart": true,
+    "nativePrivateDirectoryUnchanged": true,
+    "directorySequence": [
+      "private-home",
+      "selected-project",
+      "selected-project",
+      "selected-project",
+      "selected-project"
+    ],
+    "firstLaunchOperations": 8,
+    "operationCounts": {
+      "inspectChat": 5,
+      "openChat": 5,
+      "refreshConnections": 1,
+      "closeChat": 2
+    },
+    "confirmed": [
+      {
+        "kind": "openChat",
+        "source": "bundled",
+        "access": "read-only",
+        "model": "fixture",
+        "bound": true,
+        "includeRole": false,
+        "includeInstructions": false
+      },
+      {
+        "kind": "openChat",
+        "engine": "claude-code",
+        "source": "local",
+        "option": "api-sonnet",
+        "access": "read-only",
+        "model": "sonnet",
+        "bound": true,
+        "includeRole": false,
+        "includeInstructions": false
+      },
+      {
+        "kind": "openChat",
+        "source": "bundled",
+        "useSavedModel": true,
+        "access": "read-only",
+        "model": "fixture",
+        "bound": true,
+        "includeRole": false,
+        "includeInstructions": false
+      },
+      {
+        "kind": "openChat",
+        "engine": "claude-code",
+        "source": "local",
+        "option": "api-sonnet",
+        "access": "read-only",
+        "model": "sonnet",
+        "bound": true,
+        "includeRole": false,
+        "includeInstructions": false
+      },
+      {
+        "kind": "openChat",
+        "source": "bundled",
+        "useSavedModel": true,
+        "access": "read-only",
+        "model": "fixture",
+        "bound": true,
+        "includeRole": false,
+        "includeInstructions": false
+      }
+    ],
+    "additionalModelRequestsDuringSwitches": 0,
+    "automaticOutboundTurns": 0,
+    "reusedPrivateContext": false,
+    "canceledEditsRetained": false,
+    "clientErrors": 0,
+    "networkGuardDenials": 0,
+    "rawDialogMeasurements": [
+      {
+        "name": "light-return",
+        "width": 498,
+        "h": 518,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(255, 255, 255)"
+      },
+      {
+        "name": "zh-checked-Codex",
+        "width": 498,
+        "h": 516,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(255, 255, 255)"
+      },
+      {
+        "name": "light-claude",
+        "width": 498,
+        "h": 478,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(255, 255, 255)"
+      },
+      {
+        "name": "dark-claude",
+        "width": 498,
+        "h": 476,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "narrow-claude",
+        "width": 340,
+        "h": 543,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "en-checked-Claude",
+        "width": 498,
+        "h": 522,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "narrow-confirm",
+        "width": 340,
+        "h": 679,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "dark-return",
+        "width": 498,
+        "h": 516,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "en-checked-Codex",
+        "width": 498,
+        "h": 522,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      }
+    ],
+    "screenshotPrivacy": "Temporary directory prefix hidden in the capture only. Measurements taken with the full path.",
+    "sha256": {
+      "engine-switch-light-return.png": "dafa9977392ce8c352ad0626295072fae0389efd1146c589ccaf30a85ee44502",
+      "engine-switch-zh-checked-Codex.png": "484ec7292351c52426f75ca483f8a29730d62eae1f754fea250b40e52375e87d",
+      "engine-switch-dark-claude.png": "0d387543822548af20e04d7d365cbd3888c7b98eb0da3d4d86432b7a331db33b",
+      "engine-switch-narrow-confirm.png": "c75218b91805a4640149ac0fff273152b90094272e9d84091177732f5daeb7af"
+    }
+  },
+  "upgrade": {
+    "basePackageSha256": "3df6dc13c453dae303cd32b35d15efe7f0c3ff517649cf7302fa1ff830a2853f",
+    "bindingAtUpgrade": "DSH",
+    "defaultsBeforeUpgrade": false,
+    "sameSessionAndDirectory": true,
+    "originalOfflineCodexTurns": 1,
+    "replayedTurns": 0,
+    "earlierReplyVisible": true,
+    "recovered": {
+      "kind": "openChat",
+      "source": "bundled",
+      "useSavedModel": true,
+      "access": "read-only",
+      "model": "fixture",
+      "bound": true,
+      "includeRole": false,
+      "includeInstructions": false
+    },
+    "activeExternalAfterReturn": false
+  },
+  "changedCatalogAndSecondBot": {
+    "independentBot": true,
+    "retainedSourceOnModelLoss": true,
+    "explicitReplacementRequired": true,
+    "canceledReplacementPersisted": false,
+    "accountDriftVisible": true,
+    "accountDriftAccepted": false,
+    "newBotInheritedOtherDirectory": false,
+    "newBotInheritedOtherSource": false,
+    "inspections": 4,
+    "confirmedBindings": 2,
+    "applicationErrors": 0,
+    "networkGuardDenials": 0,
+    "unintendedModelCalls": 0
+  },
+  "activeBindingUpgradeAndRollback": {
+    "sequence": [
+      "previous",
+      "candidate",
+      "previous",
+      "candidate"
+    ],
+    "trace": [
+      {
+        "phase": 1,
+        "requests": 1,
+        "errors": [],
+        "count": 3,
+        "theme": "zh",
+        "prior": false
+      },
+      {
+        "phase": 2,
+        "requests": 0,
+        "errors": [],
+        "count": 7,
+        "theme": "en",
+        "prior": true
+      },
+      {
+        "phase": 3,
+        "requests": 0,
+        "errors": [],
+        "count": 7,
+        "theme": "en",
+        "prior": true
+      },
+      {
+        "phase": 4,
+        "requests": 0,
+        "errors": [],
+        "count": 7,
+        "theme": "en",
+        "prior": true
+      }
+    ],
+    "originalOfflineCodexTurns": 1,
+    "replayedTurns": 0,
+    "visibleReplyAfterEachReopen": true,
+    "previousBinding": "Codex",
+    "networkGuardDenials": 0
+  }
+}

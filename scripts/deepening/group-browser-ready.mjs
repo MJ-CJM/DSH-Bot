@@ -1,3 +1,4 @@
+import { desktop040Versions } from './desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../../packages/dsh-bot/scripts/screenshot-support.ts';
 
@@ -5,7 +6,7 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../../packages/d
 // after the directory is usable. Closing it mid-navigation can replace
 // the selected session. Later clients share the same Host and receipt.
 export async function prepareGroupPage(page, { runtime, firstEnglishClient, checkpoint }) {
-  const welcome = firstEnglishClient && runtime === '0.4.0-rc.1';
+  const welcome = firstEnglishClient && desktop040Versions.includes(runtime);
   if (welcome) {
     const notice = { name: 'Preview Notice', exact: true };
     await page.getByRole('dialog', notice).or(page.getByRole('alertdialog', notice)).waitFor();

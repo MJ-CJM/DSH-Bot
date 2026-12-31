@@ -45,13 +45,29 @@ export async function openAdvancedWork(detail) {
   await detail.locator('[data-proactive-advanced][open]').waitFor();
 }
 
-/** Navigate the native sidebar, including paged overflow in both supported locales. */
+/** When a test owns the workspace fixture, match its durable ID. Two
+ * workspace rows can have the same title after restoring a profile. */
+export async function openStoredSidebarSession(page, sessionId, workspaces) {
+  const matches = Object.entries(workspaces).filter(([, row]) => row.sessionIds.includes(sessionId));
+  if (matches.length !== 1) throw new Error('Expected exactly one native workspace for the fixture session');
+  const [[id, owner]] = matches;
+  const key = JSON.stringify(`workspace:${id}`);
+  const folded = page.locator(`[role="treeitem"][data-row-key=${key}][aria-expanded="false"]:visible`);
+  await navigateSidebarSession(page, sessionId, folded);
+  return owner;
+}
+
 export async function openSidebarSession(page, sessionId, workspace) {
+  const folded = workspace ? page.locator('[role="treeitem"][data-row-key^="workspace:"][aria-expanded="false"]:visible')
+    .filter({ has: page.getByText(workspace, { exact: true }) }) : undefined;
+  await navigateSidebarSession(page, sessionId, folded);
+}
+
+/** Navigate the native sidebar, including paged overflow in both supported locales. */
+async function navigateSidebarSession(page, sessionId, folded) {
   const target = page.getByRole('treeitem').and(page.locator(`[data-row-key="session:${sessionId}"]:visible`));
   // The host may finish restoring workspace expansion after the rows
   // are first visible. React to that state in the same loop as paging.
-  const folded = workspace ? page.locator('[role="treeitem"][data-row-key^="workspace:"][aria-expanded="false"]:visible')
-    .filter({ has: page.getByText(workspace, { exact: true }) }) : undefined;
   const more = page.getByRole('button', {
     name: /^(?:Show \d+ more sessions|显示更多\s*\d+\s*个会话|展开其余\s*\d+\s*个会话)$/,
   }).and(page.locator(':visible:enabled')).first();

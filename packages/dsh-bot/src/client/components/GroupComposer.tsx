@@ -10,8 +10,9 @@ const emptyMenu: MenuState = { open: false, hit: null, generation: 0, groups: []
 const subscribeEmptyMenu = () => () => {};
 const getEmptyMenu = () => emptyMenu;
 
-export function GroupComposerInput({ sessionId, quiet, text, bindings, targets, inputRef, commands, commandLauncher, onCommandMenuOpenChange, onChange, onSubmit, t }: {
+export function GroupComposerInput({ memberBadge, sessionId, quiet, text, bindings, targets, inputRef, commands, commandLauncher, onCommandMenuOpenChange, onChange, onSubmit, t }: {
   sessionId: string; quiet?: boolean; text: string; bindings: MentionBinding[]; targets: MentionTarget[]; inputRef: RefObject<HTMLTextAreaElement>;
+  memberBadge?(id: string): ReactNode;
   /** Entries of the leading '/' menu; absent leaves '/' as plain text. */
   commands?: GroupCommandSource;
   /** Receives a toggle for the '/' menu, used by the composer's add button. */
@@ -95,6 +96,7 @@ export function GroupComposerInput({ sessionId, quiet, text, bindings, targets, 
           onMouseDown={event => event.preventDefault()} onMouseEnter={() => bridge?.controller.hover(group.source, index)} onClick={() => bridge?.controller.pick(group.source, index)}>
           {Icon && <span className={styles.commandIcon} aria-hidden="true"><Icon size={16} /></span>}
           <strong>{item.label ?? item.name}</strong>
+          {!command && memberBadge?.(item.name)}
           {command && item.label && item.label !== item.name && <small className={styles.commandAlias}>{item.name}</small>}
           {item.description && <small className={command ? styles.commandHint : undefined}>{item.description}</small>}
         </button>;

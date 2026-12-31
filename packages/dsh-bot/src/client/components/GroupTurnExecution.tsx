@@ -335,6 +335,8 @@ export function GroupTurnExecution({ view, turn, actions, bots, onOpenExecution,
     {exportState === 'groups.export.expiredStatus' && <GroupExportQueueLink view={view} actions={actions} stale t={t} />}
     {turn.memoryStatusOnly && <p role="status">{t('groups.memoryStatus.summary', groupMemoryWriteCounts(deliveries))}</p>}
     <div id={bodyId} hidden={!expanded}>
+      {expanded && !view.group.supergroup && turnDeliveries.some(row => row.contextTruncated) &&
+        <p className={styles.executionMeta}>{t('groups.historyOmitted')}</p>}
       {expanded && <GroupRelayDetails actions={actions} view={view} turn={turn} deliveries={turnDeliveries} t={t} />}
       {turn.state === 'paused' && <p role="status">{t('execution.budgetPaused')} <button type="button" disabled={disabled} onClick={() => {
         void perform(async () => unwrapGroup(await actions.remote().continueTurn(key, turn.id, turn.revision)));

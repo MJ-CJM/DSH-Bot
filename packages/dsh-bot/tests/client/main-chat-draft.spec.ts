@@ -65,5 +65,9 @@ it('only identifies typed Codex setup refusals, never an ambiguous transport mes
   expect(codexSetupError({ code: 'dsh-bot/codex-ambiguous' })).toBe('engine.codexAmbiguous');
   expect(codexSetupError({ code: 'dsh-bot/codex-unsupported' })).toBe('engine.codexUnsupported');
   expect(codexSetupError({ code: 'dsh-bot/codex-sign-in-required' })).toBe('engine.codexSignInRequired');
+  expect(codexSetupError({ code: 'dsh-bot/main-not-attached' })).toBe('engine.mainNotAttached');
+  expect(codexSetupError(new Error('dsh-bot/main-not-attached'))).toBeUndefined();
+  expect(codexSetupError({ code: 'dsh-bot/codex-start-timeout' })).toBe('engine.codexStartTimeout');
+  expect(codexSetupError(new Error('dsh-bot/codex-start-timeout'))).toBeUndefined();
   expect(codexSetupError(new Error('dsh-bot/codex-sign-in-required'))).toBeUndefined();
 });

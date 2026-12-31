@@ -10,6 +10,8 @@ import * as storageJson from '@deepseek-ai/dsh-storage-json';
 import { describe, expect, it, vi } from 'vitest';
 import { MainSessions, mainSessionDomain } from '../src/host/main-session.js';
 import * as botContext from '../src/host/bot-context.js';
+import * as mainPresence from '../src/host/main-presence.js';
+import { BotWorkspacePlacement } from '../src/host/registry/bot-workspace.js';
 import { botCreateSchema, botSchema } from '../src/shared/schema.js';
 import { createUserMessage } from '@deepseek-ai/dsh-llm';
 import type { Agent } from '@deepseek-ai/dsh-agent';
@@ -40,6 +42,7 @@ async function setup() {
   const bots = {
     invalidate: vi.fn(),
     get: async () => structuredClone(bot),
+    botSnapshot: (id: string, generation: number) => id === bot.id && generation === bot.createdAt ? bot : undefined,
     config: { presetIdPrefix: 'bot-' },
     ensureBotsWorkspace: async () => ({ workspaceId: 'bots', path: '/bots' }),
     ensureBotWorkspace: async (id: string) => ({ workspaceId: `bot-ws-${id}`, path: `/bots/${id}/home` }),
@@ -53,6 +56,34 @@ async function setup() {
 }
 async function fixture(test: (f: Awaited<ReturnType<typeof setup>>) => Promise<void>) { const f = await setup(); try { await test(f); } finally { await f.close(); } }
 describe('single main mapping with real JSON store and native title service', () => {
+  it('lists history once for unmapped Bots in one directory read and sees later sessions on the next read', async () => fixture(async f => {
+    const list = vi.spyOn(f.ctx.sessionController, 'list');
+    const read = {};
+    const original = f.bots.get;
+    Object.assign(f.bots, { get: async (id: string) => ({ ...await original(), id }) });
+    f.add('old-beta', 30, { agentPreset: 'bot-beta' });
+    f.add('new-beta', 50, { agentPreset: 'bot-beta' });
+    f.add('child', 90, { agentPreset: 'bot-alpha', parentSession: 'some-root' });
+    await expect(f.mains.find('alpha', read)).resolves.toBeUndefined();
+    await expect(f.mains.find('beta', read)).resolves.toEqual({ sessionId: 'new-beta' });
+    await expect(f.mains.find('gamma', read)).resolves.toBeUndefined();
+    expect(list).toHaveBeenCalledTimes(1);
+    f.add('late-alpha', 60);
+    await expect(f.mains.find('alpha', {})).resolves.toEqual({ sessionId: 'late-alpha' });
+    await expect(f.mains.find('beta', {})).resolves.toEqual({ sessionId: 'new-beta' });
+    expect(list).toHaveBeenCalledTimes(2);
+    expect(f.create).not.toHaveBeenCalled();
+  }));
+  it('retries a failed listing without caching partial results or sharing them with an explicit open', async () => fixture(async f => {
+    const list = vi.spyOn(f.ctx.sessionController, 'list').mockRejectedValueOnce(new Error('temporary listing failure'));
+    const read = {};
+    await expect(f.mains.find('alpha', read)).rejects.toThrow('temporary listing failure');
+    await expect(f.mains.find('alpha', read)).resolves.toBeUndefined();
+    f.add('late-main', 70);
+    await expect(f.mains.open('alpha', 10)).resolves.toEqual({ sessionId: 'late-main' });
+    expect(list).toHaveBeenCalledTimes(3);
+    expect(f.create).not.toHaveBeenCalled();
+  }));
   async function workspace(f: Fixture, change = 'working-directory/change') {
     const owner = { botId: 'alpha', botCreatedAt: 10 }, main = await f.mains.open('alpha', 10);
     const session = required(f.ctx.sessions.get(SessionId(main.sessionId)));
@@ -244,18 +275,88 @@ describe('single main mapping with real JSON store and native title service', ()
     expect(f.rename.mock.calls.length).toBe(before + 1);
     await f.mains.find('alpha'); expect(f.rename.mock.calls.length).toBe(before + 1);
   }));
+  it('distinguishes an exact retained main with no current binding from cold or newly loaded Agents', async () => fixture(async f => {
+    const main = await f.mains.open('alpha');
+    const session = required(f.ctx.sessions.get(SessionId(main.sessionId)));
+    const retained = { session } as Agent;
+    const get = vi.spyOn(f.ctx.agents, 'get').mockReturnValue(retained);
+    const detached = (createdAt = 10, id = main.sessionId) => f.mains.isDetachedMain('alpha', createdAt, id);
+    expect(detached()).toBe(false);
+    await f.reopen();
+    expect(detached()).toBe(true);
+    expect(await f.mains.find('alpha')).toEqual(main);
+    expect(detached(11)).toBe(false);
+    expect(detached(10, 'other')).toBe(false);
+    get.mockReturnValue(undefined);
+    expect(detached()).toBe(false);
+    get.mockReturnValue({ session } as Agent);
+    expect(detached()).toBe(false);
+    get.mockReturnValue(retained);
+    bindings.set(retained, { botId: 'alpha', botCreatedAt: 10 });
+    expect(detached()).toBe(false);
+    expect(f.create).toHaveBeenCalledTimes(1);
+  }));
+  it.each([false, true])('keeps a logged user title without rewriting it on reload (retained Agent: %s)', async retained => fixture(async f => {
+    const main = await f.mains.open('alpha');
+    const session = required(f.ctx.sessions.get(main.sessionId as SessionId));
+    if (retained) vi.spyOn(f.ctx.agents, 'get').mockReturnValue({ session } as Agent);
+    const before = session.snapshotEvents().length;
+    await f.reopen();
+    expect(await f.mains.find('alpha')).toEqual(main);
+    expect(await f.mains.open('alpha')).toEqual(main);
+    expect(f.rename).toHaveBeenCalledTimes(1);
+    expect(session.snapshotEvents()).toHaveLength(before);
+    f.ctx.sessionTitle.rename(session, 'Different');
+    await vi.waitFor(() => expect(f.ctx.sessionTitle.get(session)?.title).toBe('Alpha'));
+    expect(f.rename).toHaveBeenCalledTimes(2);
+  }));
+
+  it('still pins a matching automatic title as a user title', async () => fixture(async f => {
+    const session = f.add('fallback', 70);
+    session.append('user/message', createUserMessage({ content: [{ type: 'text', text: 'Alpha' }], source: { kind: 'user' } }), { surfaceOp: 'append' });
+    await vi.waitFor(() => expect(f.ctx.sessionTitle.get(session)?.title).toBe('Alpha'));
+    expect(f.ctx.sessionTitle.get(session)?.source.kind).not.toBe('user');
+    expect(await f.mains.find('alpha')).toEqual({ sessionId: session.id });
+    expect(f.ctx.sessionTitle.get(session)?.source.kind).toBe('user');
+    expect(f.rename).toHaveBeenCalledTimes(1);
+  }));
+
   it('does not resume an already named cold main just to refresh a directory', async () => fixture(async f => {
     const cold = f.add('cold', 50);
     await f.table.put(JSON.stringify(['alpha', 10]), { botId: 'alpha', botCreatedAt: 10, sessionId: cold.id });
     f.ctx.provide('sessionPersistence', { stat: async () => ({ header: cold.header }) } as unknown as Context['sessionPersistence']);
     vi.spyOn(f.ctx.sessions, 'get').mockReturnValue(undefined);
-    Object.assign(f.ctx.sessionController, { projections: async () => ({
+    const projections = vi.fn(async () => ({
       kind: 'sequenced', asOfSeq: 1, values: { agentPreset: 'bot-alpha', title: 'Alpha' },
-    }) });
-    expect(await f.mains.find('alpha')).toEqual({ sessionId: 'cold' });
+    }));
+    Object.assign(f.ctx.sessionController, { projections });
+    expect(await f.mains.find('alpha', {})).toEqual({ sessionId: 'cold' });
+    expect(projections).toHaveBeenCalledTimes(1);
+    projections.mockResolvedValue({ kind: 'sequenced', asOfSeq: 2, values: { agentPreset: 'standard', title: 'Alpha' } });
+    expect(await f.mains.find('alpha', {})).toBeUndefined();
+    expect(projections).toHaveBeenCalledTimes(2);
     expect(f.rename).not.toHaveBeenCalled();
     expect(f.create).not.toHaveBeenCalled();
     expect(f.ctx.sessionController.inspect).not.toHaveBeenCalled();
+  }));
+  it('rechecks a saved cold main activated or superseded during a directory lookup', async () => fixture(async f => {
+    const cold = f.add('cold-race', 50);
+    await f.table.put(JSON.stringify(['alpha', 10]), { botId: 'alpha', botCreatedAt: 10, sessionId: cold.id });
+    f.ctx.provide('sessionPersistence', { stat: async () => ({ header: cold.header }) } as unknown as Context['sessionPersistence']);
+    const get = vi.spyOn(f.ctx.sessions, 'get').mockReturnValue(undefined);
+    vi.spyOn(f.ctx.sessionProjections, 'snapshot').mockReturnValue({ values: { agentPreset: 'standard' } } as ReturnType<Context['sessionProjections']['snapshot']>);
+    let activate = true;
+    Object.assign(f.ctx.sessionController, { projections: async () => {
+      if (activate) get.mockRestore();
+      else f.change({ createdAt: 11 });
+      return { kind: 'sequenced', asOfSeq: 1, values: { agentPreset: 'bot-alpha', title: 'Alpha' } };
+    } });
+    await expect(f.mains.find('alpha', {})).rejects.toMatchObject({ code: 'bot/conflict' });
+    activate = false;
+    vi.spyOn(f.ctx.sessions, 'get').mockReturnValue(undefined);
+    await expect(f.mains.find('alpha', {})).rejects.toMatchObject({ code: 'bot/conflict' });
+    expect(f.rename).not.toHaveBeenCalled();
+    expect(f.create).not.toHaveBeenCalled();
   }));
   it('uses stat headers for cold migration without requesting session content', async () => fixture(async f => {
     const cold = f.add('cold', 50);
@@ -357,6 +458,63 @@ describe('single main mapping with real JSON store and native title service', ()
     expect(f.create).toHaveBeenCalledOnce();
     expect(f.mains.boundSessionIds()).toEqual([main.sessionId]);
   }));
+  it.each(['exact', 'id-only', 'pending', 'another', 'started'] as const)(
+    'verifies the Bot again after workspace placement changes its preset (%s)', async mode => fixture(async f => {
+      let preset = 'bot-alpha';
+      vi.spyOn(f.ctx.sessionProjections, 'snapshot').mockImplementation(() =>
+        ({ values: { agentPreset: preset } }) as ReturnType<Context['sessionProjections']['snapshot']>);
+      const select = vi.fn(async (_agent, value: string) => { preset = value; return value; });
+      Object.assign(f.ctx.agentPresets, { defaultId: 'standard', select });
+      const prepare = vi.spyOn(botContext, 'blankBotPreparation').mockReturnValue(async (agent, owner) => {
+        bindings.set(agent, owner);
+      });
+      const place = vi.spyOn(BotWorkspacePlacement.prototype, 'place').mockImplementationOnce(async (_bot, id) => {
+        const session = required(f.ctx.sessions.get(SessionId(id)));
+        if (mode === 'started') session.append('turn/start', { turn: 1 });
+        const runMaintenance = <T>(task: (signal: AbortSignal) => Promise<T>) => task(new AbortController().signal);
+        const agent = { ctx: f.ctx, session, status: 'idle', runMaintenance,
+          inbox: { nextTurn: mode === 'pending' ? [{}] : [], nextStep: [] } } as unknown as Agent;
+        vi.spyOn(f.ctx.agents, 'get').mockReturnValue(agent);
+        preset = mode === 'another' ? 'another' : 'standard';
+      });
+      try {
+        const opening = f.mains.open('alpha', mode === 'id-only' ? undefined : 10);
+        if (mode === 'exact') {
+          const opened = await opening;
+          expect(opened.sessionId).toBe(required(f.rows[0]).sessionId);
+          expect(preset).toBe('bot-alpha');
+          expect(select).toHaveBeenCalledOnce();
+        } else {
+          await expect(opening).rejects.toMatchObject({ code: 'bot/conflict' });
+          expect(select).not.toHaveBeenCalled();
+        }
+        expect(place).toHaveBeenCalledOnce();
+        expect(f.create).toHaveBeenCalledOnce();
+      } finally {
+        place.mockRestore();
+        prepare.mockRestore();
+      }
+    }),
+  );
+  it.each(['main', 'channel'] as const)(
+    'initializes a newly opened template Bot without onboarding only on its first explicit main open (%s)', origin =>
+    fixture(async f => {
+      const setup = vi.spyOn(mainPresence, 'ensureMainVisible').mockResolvedValue(true);
+      const rename = required(f.rename.getMockImplementation());
+      f.rename.mockImplementationOnce(async input => {
+        const session = required(f.ctx.sessions.get(input.sessionId));
+        const agent = { ctx: f.ctx, session, status: 'idle', id: session.id } as unknown as Agent;
+        vi.spyOn(f.ctx.agents, 'get').mockReturnValue(agent);
+        bindings.set(agent, { botId: 'alpha', botCreatedAt: 10 });
+        return rename(input);
+      });
+      try {
+        const opened = await f.mains.open('alpha', 10, origin);
+        expect(await f.mains.open('alpha', 10)).toEqual(opened);
+        expect(setup).toHaveBeenCalledTimes(origin === 'main' ? 1 : 0);
+      } finally { setup.mockRestore(); }
+    }),
+  );
   it.each(['exact', 'id-only', 'queued input', 'other preset'] as const)(
     'rechecks a native preset switch during the first main rename (%s)', async mode => fixture(async f => {
       let preset = 'bot-alpha';

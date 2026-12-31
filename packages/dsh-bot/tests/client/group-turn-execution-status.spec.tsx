@@ -313,6 +313,7 @@ describe('GroupTurnExecution per-member real status & reply correlation', () => 
       f.data.deliveries = [
         makeDelivery({
           id: 'del-alpha', turnId: turn.id, memberId: 'member:alpha', ordinal: 0,
+          contextTruncated: true,
           bot: { botId: 'alpha', botCreatedAt: 1 }, state: 'completed',
           startedAt: 1_000, endedAt: 5_000, outputMessageId: 'reply-alpha', outputSeq: 2, childSessionId: 'child-alpha',
         }),
@@ -413,7 +414,9 @@ describe('GroupTurnExecution per-member real status & reply correlation', () => 
 
       // Expand details: collapsed strip hides, per-delivery cards show role, StateDot, duration, and Jump to reply button
       const toggle = must(f.element.querySelector<HTMLButtonElement>('[data-group-turn="broadcast-1"] > button[aria-expanded]'), 'turn toggle');
+      expect(f.element.textContent).not.toContain(f.t('groups.historyOmitted'));
       await click(toggle);
+      expect(f.element.textContent).toContain(f.t('groups.historyOmitted'));
       expect(f.element.querySelector('[data-group-member-statuses]')).toBeNull();
       const alphaCard = must(f.element.querySelector('[data-group-execution-card="del-alpha"]'), 'alpha card');
       expect(alphaCard.getAttribute('data-group-delivery-state')).toBe('completed');

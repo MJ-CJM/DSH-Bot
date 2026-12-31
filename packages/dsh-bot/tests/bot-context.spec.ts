@@ -8,6 +8,8 @@ import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools';
 import type {} from '@deepseek-ai/dsh-user-approval';
 import { describe, expect, it, vi } from 'vitest';
 import * as botContext from '../src/host/bot-context.js';
+import { exposeComputerStatus, type Observation } from '../src/host/bot-computer/awareness.js';
+import type { Receipt } from '../src/shared/computer.js';
 import * as toolCatalog from '../src/host/data-flow/tool-catalog.js';
 import { notMainRefusal } from '../src/host/main-entry.js';
 import { workerReservations } from '../src/host/groups/worker-tool.js';
@@ -124,6 +126,164 @@ async function withFixture(run: (value: Awaited<ReturnType<typeof fixture>>) => 
 }
 
 describe('Bot preset context using the published scope and tool services', () => {
+  it('accepts one direct owner message once and keeps the task target, payload and receipt inside this Bot', () =>
+    withFixture(async (f) => {
+      const preset = await f.preset('alpha'),
+        main = f.agent(preset.key);
+      const agent = main.subject;
+      let live = true,
+        valid = true;
+      Object.assign(f.ctx.dshBots, {
+        mainSessions: { isBoundLiveMain: (_id: string, _at: number, a: Agent) => live && a === agent },
+      });
+      const prompt = '用你的电脑算一下 17 加 25，保存到 result.txt。';
+      const message = (text: string, kind = 'user') => {
+        const data = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] });
+        return { type: 'user/message', data: { ...data, source: { kind } } };
+      };
+      let rows: unknown[] = [];
+      Object.assign(agent.session, { snapshotEvents: () => [{ type: 'turn/start' }, ...rows] });
+      const deliver = vi.fn(
+        async (id: string, prompt: string) =>
+          ({
+            id,
+            prompt,
+            source: 'owner',
+            state: 'completed',
+            result: '42',
+            image: 'private image',
+            attempts: [
+              {
+                code: 0,
+                passed: true,
+                stderr: 'private error',
+                artifacts: [{ name: 'result.txt', bytes: 2, hash: 'local' }],
+              },
+            ],
+          }) as unknown as Receipt
+      );
+      const remove = exposeComputerStatus(f.ctx.dshBots, async () => ({
+        state: 'online',
+        current: () => valid,
+        deliver,
+      }));
+      await main.announce();
+      const assembled = await main.scope.ctx.systemPrompt.assemble({ scope: agent, agent });
+      expect(assembled.contexts.find((c) => c.name === 'dsh-bot:computer')?.text).toContain(
+        'call bot_computer'
+      );
+      const call = (args = {}, nested = false) =>
+        f.ctx.tools.execute({
+          agent,
+          name: 'bot_computer',
+          arguments: args,
+          callId: ToolCallId(crypto.randomUUID()),
+          signal: new AbortController().signal,
+          ...(nested ? { parent: Symbol() as import('@deepseek-ai/dsh-tools').ToolExecutionToken } : {}),
+        });
+      const typed = message(prompt);
+      for (rows of [
+        [],
+        [message('你的电脑有吗？')],
+        [message('例如“用你的电脑验证 CSV”。')],
+        [message('不要用你的电脑计算')],
+        [message(prompt, 'schedule')],
+        [message(prompt, 'dsh-bot-message')],
+        [typed, message('后续')],
+        [typed, { type: 'turn/end' }],
+      ])
+        expect((await call()).isError).toBe(true);
+      rows = [typed];
+      expect((await call({ prompt: 'secret history' })).isError).toBe(true);
+      expect((await call({}, true)).isError).toBe(true);
+      live = false;
+      expect((await call()).isError).toBe(true);
+      live = true;
+      valid = false;
+      expect((await call()).isError).toBe(true);
+      valid = true;
+      expect(deliver).not.toHaveBeenCalled();
+      const [one, duplicate] = await Promise.all([call(), call()]);
+      expect(one.isError).toBe(false);
+      expect(duplicate.isError).toBe(false);
+      expect(JSON.stringify(one)).toContain('result.txt');
+      expect(JSON.stringify(one)).not.toMatch(/private image|private error|stderr|inputHash/);
+      expect(deliver).toHaveBeenCalledOnce();
+      expect(deliver.mock.calls[0]?.[1]).toBe(prompt);
+      rows = [message(prompt)];
+      await call();
+      expect(deliver.mock.calls[1]?.[0]).not.toEqual(deliver.mock.calls[0]?.[0]);
+      remove();
+      expect((await call()).isError).toBe(true);
+      expect(deliver).toHaveBeenCalledTimes(2);
+    }));
+  it('refreshes the dedicated computer in the live owner main only, including a complete persona', () =>
+    withFixture(async (f) => {
+      const bot = f.ctx.dshBots.presetBot('alpha');
+      f.records.set('alpha', { ...bot, persona: { prefix: 'Custom persona', complete: true } });
+      const preset = await f.preset('alpha'),
+        main = f.agent(preset.key);
+      const agent = main.subject;
+      let live = true,
+        valid = true;
+      Object.assign(f.ctx.dshBots, {
+        mainSessions: { isBoundLiveMain: (_id: string, _at: number, a: Agent) => live && a === agent },
+      });
+      let state: Observation['state'] = 'absent';
+      const read = vi.fn(async () => ({
+        state,
+        install: true,
+        current: () => valid,
+        note: 'secret endpoint and history',
+      }));
+      const remove = exposeComputerStatus(f.ctx.dshBots, read);
+      await main.announce();
+      const system = main.scope.ctx.systemPrompt;
+      const context = { scope: agent, agent };
+      const find = (assembly: Awaited<ReturnType<typeof system.assemble>>) =>
+        assembly.contexts.find((value) => value.name === 'dsh-bot:computer')?.text ?? '';
+      const assemble = async () => find(await system.assemble(context));
+      expect(await assemble()).toContain('No dedicated Bot Computer');
+      expect(read).toHaveBeenCalledWith({ botId: 'alpha', botCreatedAt: bot.createdAt });
+      state = 'online';
+      const active = await system.assemble(context);
+      expect(find(active)).toContain('You have your own dedicated computer');
+      expect(find(active)).toContain('online');
+      expect(find(active)).not.toContain('secret endpoint');
+      valid = false;
+      expect(find(system.refreshContext(active, context))).toContain('could not be verified');
+      valid = true;
+      for (const next of ['paused', 'preparing', 'offline', 'error', 'linked', 'unlinked'] as const) {
+        state = next;
+        const text = await assemble();
+        expect(text).not.toContain('online');
+        expect(text).toContain(
+          {
+            paused: 'paused',
+            preparing: 'prepared',
+            offline: 'offline',
+            error: 'problem',
+            linked: 'could not be verified',
+            unlinked: 'disconnected',
+          }[next]
+        );
+      }
+      read.mockRejectedValueOnce(new Error('secret endpoint'));
+      expect(await assemble()).toContain('could not be verified');
+      const other = f.agent(preset.key);
+      await other.announce();
+      read.mockClear();
+      expect(
+        find(await other.scope.ctx.systemPrompt.assemble({ scope: other.subject, agent: other.subject }))
+      ).toBe('');
+      live = false;
+      expect(await assemble()).toBe('');
+      expect(read).not.toHaveBeenCalled();
+      live = true;
+      remove();
+      expect(await assemble()).toBe('');
+    }));
+
   it('gives literal format guidance only for a human request in the live main conversation', () => withFixture(async f => {
     const preset = await f.preset('alpha'), main = f.agent(preset.key);
     let live = true;

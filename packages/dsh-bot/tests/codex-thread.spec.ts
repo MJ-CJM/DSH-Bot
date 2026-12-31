@@ -96,6 +96,31 @@ describe('live Codex thread', () => {
       expect(second.calls).not.toContain('turn/start');
     } finally { first.session.close(); second.session.close(); }
   });
+  it.each(['startup', 'shutdown'] as const)('classifies %s cancellation by the signal that ended the Codex handshake', async cause => {
+    const f = fixture();
+    const timeout = new AbortController(), shutdown = new AbortController();
+    const clock = vi.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(timeout.signal);
+    const request = f.wire.request.bind(f.wire);
+    const rejection = new DOMException('slow', 'TimeoutError');
+    f.wire.request = async (method, params, signal?: AbortSignal) => {
+      if (method === 'thread/start') {
+        (cause === 'startup' ? timeout : shutdown).abort(rejection);
+        signal?.throwIfAborted();
+      }
+      return request(method, params);
+    };
+    try {
+      const attempt = f.session.open('/project', 'test', 'read-only', shutdown.signal);
+      if (cause === 'startup') await expect(attempt).rejects.toMatchObject({ code: 'dsh-bot/codex-start-timeout' });
+      else await expect(attempt).rejects.toBe(rejection);
+      expect(f.calls).not.toContain('turn/start');
+      expect(f.calls).not.toContain('mcpServerStatus/list');
+    } finally {
+      clock.mockRestore();
+      await f.session.waitForClose();
+      expect(f.child.terminate).toHaveBeenCalledTimes(1);
+    }
+  });
   it('counts only matching progress, interrupts idle work once and waits for a terminal receipt', async () => {
     vi.useFakeTimers();
     const f = fixture();

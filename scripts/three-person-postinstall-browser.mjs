@@ -12,7 +12,7 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
   const t = JSON.parse(await readFile(resolve(dirname(dirname(fixture.productPath)), 'locale/en.json'))).ui;
   const expected = (await readFile(fixture.productPath, 'utf8')).trimEnd().replace(/(?:\r?\n)?\/\/# sourceMappingURL=[^\r\n]*$/u, '').trimEnd();
   const cache = resolve(homedir(), 'Library/Caches/ms-playwright');
-  const executablePath = (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse().flatMap(n => ['arm64','x64'].map(a => resolve(cache,n,`chrome-headless-shell-mac-${a}`,'chrome-headless-shell'))).find(existsSync); assert.ok(executablePath);
+  const executablePath = process.env.DSH_BOT_CHROMIUM ?? (await readdir(cache)).filter(n => /^chromium_headless_shell-\d+$/.test(n)).sort().reverse().flatMap(n => ['arm64','x64'].map(a => resolve(cache,n,`chrome-headless-shell-mac-${a}`,'chrome-headless-shell'))).find(existsSync); assert.ok(executablePath);
   const browser = await chromium.launch({ executablePath, headless: true, chromiumSandbox: true, env: host.env });
   const checks = [], screenshots = [], errors = [], bodies = [];
   const context = await browser.newContext({ locale: 'en-US', colorScheme: 'light', viewport: { width: 1360, height: 1000 }, reducedMotion: 'reduce' });
@@ -24,16 +24,28 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
   const shot = async name => { await page.screenshot({ path: resolve(dir,name+'.png'), fullPage: true }); await writeFile(resolve(dir,name+'.txt'),await page.locator('body').ariaSnapshot()); screenshots.push(name+'.png'); };
   const live = async predicate => { for(let n=0;n<1500;n++){const error=await readFile(resolve(dir,'observer-error.json'),'utf8').catch(()=>undefined);assert.ok(!error,error);const report=await readFile(resolve(dir,'proof-live.json'),'utf8').then(JSON.parse).catch(()=>undefined);if(report&&predicate(report))return report;await delay(30);}throw Error('Browser Host-proof timeout'); };
   const phase = async marker => live(report => report.phases[marker] && !['accepted','running'].includes(report.phases[marker].turn.state) && report.phases[marker].deliveries.length===3);
+  const dismissed = new WeakSet();
+  const handleNotices = screen => installOverlayHandler(screen, event => {
+    if (event.outcome === 'dismissed') dismissed.add(screen);
+  });
   const openGroupFromDirectory = async (screen, labels) => {
     await openBotsPanel(screen, labels['bots.title']);
     await screen.getByRole('navigation', { name: labels['navigation.sections'], exact: true })
       .getByRole('button', { name: labels['groups.title'], exact: true }).click();
-    await screen.locator(`[data-directory-kind="group"][data-directory-id="${fixture.key.groupId}"] [data-directory-open]`).click();
-    await screen.locator(`[data-workspace-group-composer="${fixture.sessionId}"]:visible`).waitFor();
+    const open = screen.locator(`[data-directory-kind="group"][data-directory-id="${fixture.key.groupId}"] [data-directory-open]`);
+    const input = screen.locator(`[data-workspace-group-composer="${fixture.sessionId}"]:visible`);
+    dismissed.delete(screen);
+    await open.click();
+    try { await input.waitFor(); } catch (error) {
+      // A delayed Host preview dialog may intercept navigation. Never repeat a send.
+      if (error.name !== 'TimeoutError' || !dismissed.has(screen) || !await open.isVisible()) throw error;
+      await open.click();
+      await input.waitFor();
+    }
   };
   try {
     await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
-    await installOverlayHandler(page,()=>{});await page.goto(host.url,{waitUntil:'domcontentloaded'});await dismissFirstRunOverlays(page,()=>{},'three-person-postinstall');
+    await handleNotices(page);await page.goto(host.url,{waitUntil:'domcontentloaded'});await dismissFirstRunOverlays(page,()=>{},'three-person-postinstall');
     if (native) {
       await openGroupFromDirectory(page, t);
       check('stock DSH has no mode switch or replacement sidebar', await page.locator('[data-bot-mode-switch-button], [data-bot-mode-sidebar]').count() === 0);
@@ -48,6 +60,40 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
     const openOther = count => queue.getByRole('button', { name: t['groups.export.showOtherPending'].replace('{count}', count), exact: true }).click();
     const preview = async delivery => { await snapshot();await row(delivery.id).getByRole('button',{name:t['groups.export.review'],exact:true}).click();const body=row(delivery.id).locator('pre');await body.waitFor();assert.ok((await body.textContent()).includes('PRIVATE_EXPORT:'));assert.equal(await row(delivery.id).locator('img').count(),0);for(const bot of fixture.bots)assert.ok((await row(delivery.id).textContent()).includes(bot.botId)); };
     const receipt = async (delivery,kind) => { const node=row(delivery.id).locator('[data-export-receipt]');await node.waitFor();assert.equal(await node.textContent(),t['groups.export.receipt.'+kind]); };
+    // Native DSH can preview the first reply before its peers finish. Wait for
+    // the expected audience and all replies, then open this exact round if needed.
+    const reviewBatch = async deliveries => {
+      const total = String(deliveries.length);
+      const selected = queue.locator(`[data-send-selection="${total}"]`);
+      const remaining = queue.locator('[data-other-replies]');
+      const round = queue.locator(`[data-review-round="${deliveries[0].turnId}"]`);
+      await queue.getByRole('button', { name: t['groups.export.queueCount'].replace('{count}', total), exact: true }).waitFor();
+      await selected.or(remaining).or(round).first().waitFor();
+      if (await remaining.isVisible()) await remaining.click();
+      await selected.or(round).first().waitFor();
+      if (await round.isVisible()) await round.click();
+      await selected.waitFor();
+      const copy = await queue.innerText();
+      for (const bot of fixture.bots) assert.ok(copy.includes(bot.botId));
+      for (const delivery of deliveries) {
+        const item = row(delivery.id);
+        await item.locator('pre').waitFor();
+        assert.ok((await item.locator('pre').textContent()).includes('PRIVATE_EXPORT:'));
+        assert.equal(await item.locator('img').count(), 0);
+        assert.ok(await item.getByRole('checkbox').isChecked());
+      }
+    };
+    const rejectRound = async deliveries => {
+      if (native) {
+        await reviewBatch(deliveries);
+        await queue.locator(`[data-reject-selection="${deliveries.length}"]`).click();
+      } else {
+        await openOther(deliveries.length);
+        for (const delivery of deliveries)
+          await row(delivery.id).getByRole('button', { name: t['groups.export.reject'], exact: true }).click();
+      }
+      for (const delivery of deliveries) await receipt(delivery, 'rejected');
+    };
     const policyPanel = page.locator(native ? '[data-group-details]:visible' : '[data-bot-mode-details-panel]:visible');
     const openPolicy = async botId => {
       await snapshot();
@@ -65,15 +111,11 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
       return row;
     };
     const closePolicy = async () => policyPanel.getByRole('button',{name:t[native ? 'actions.close' : 'botMode.closeDetails'],exact:true}).click();
-    const send = async text => { await snapshot();await composer.getByRole('textbox',{name:t['groups.message'],exact:true}).fill(text);await composer.getByRole('button',{name:t['groups.send'],exact:true}).click(); };
+    const send = async text => { await snapshot();await composer.getByRole(native ? 'combobox' : 'textbox',{name:t['groups.message'],exact:true}).fill(text);await composer.getByRole('button',{name:t['groups.send'],exact:true}).click(); };
     let report=await phase('THREE_R1'),ds=report.phases.THREE_R1.deliveries;
     assert.ok(ds.every(d=>d.reasonCode==='export-approval-required'));check('all three native private replies are held before owner review');
-    await queue.locator('[data-review-round]').click();
-    for(const delivery of ds) {
-      const item = row(delivery.id); await item.locator('pre').waitFor();
-      assert.ok((await item.locator('pre').textContent()).includes('PRIVATE_EXPORT:'));
-      assert.equal(await item.getByRole('checkbox').isChecked(),true);
-    }
+    if (!native) await queue.locator('[data-review-round]').click();
+    await reviewBatch(ds);
     check('one round preview selects exactly three complete replies for the same three readers',fixture.bots.every(bot=>ds.some(d=>d.bot.botId===bot.botId)));
     await row(ds[2].id).getByRole('checkbox').uncheck();
     assert.equal(await queue.locator('[data-send-selection="2"]').textContent(),t['groups.export.sendSelection'].replace('{count}','2').replace('{group}',fixture.name).replace('{readers}','3'));
@@ -83,9 +125,21 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
     await queue.locator('[data-send-selection="3"]').click();for(const delivery of ds)await receipt(delivery,'sent');
     report=await live(r=>r.phases.THREE_R1.publishedPrivateExportReplies===3);check('UI batch once publishes exactly the three reviewed replies',report.phases.THREE_R1.deliveries.every(d=>d.outputMessageId));check('one-time batch creates no automatic-export preference',report.exportApprovals.length===0);await shot('02-three-batch-once-sent');
     await send('THREE_R2: review updated private notes for this group.');report=await phase('THREE_R2');ds=report.phases.THREE_R2.deliveries;check('a new round again requires approval for all three after once',ds.every(d=>d.reasonCode==='export-approval-required'));
-    await openOther(3);
-    const alpha=ds.find(d=>d.bot.botId==='proof-alpha');await preview(alpha);
-    check('pending reply review has no persistent-always decision',await row(alpha.id).getByRole('button',{name:t['groups.export.always'],exact:true}).count()===0);
+    const alpha = ds.find(d => d.bot.botId === 'proof-alpha');
+    const others = ds.filter(d => d.id !== alpha.id);
+    if (native) {
+      await reviewBatch(ds);
+      for (const delivery of others) await row(delivery.id).getByRole('checkbox').uncheck();
+      await queue.locator('[data-send-selection="1"]').waitFor();
+      await queue.locator('[data-send-selection-always="1"]').waitFor();
+      const pending = await phase('THREE_R2');
+      check('reviewing or changing a selection grants no automatic export',
+        pending.exportApprovals.length === 0 && pending.phases.THREE_R2.publishedPrivateExportReplies === 0);
+    } else {
+      await openOther(3);
+      await preview(alpha);
+      check('pending reply review has no persistent-always decision',await row(alpha.id).getByRole('button',{name:t['groups.export.always'],exact:true}).count()===0);
+    }
     const alphaPolicy=await openPolicy('proof-alpha');await alphaPolicy.locator('[data-export-policy-action]').click();
     await policyPanel.locator('[data-export-policy-confirm]').waitFor();
     for(const bot of fixture.bots)assert.ok((await policyPanel.locator('[data-group-export-settings]').textContent()).includes(bot.botId));
@@ -95,19 +149,23 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
     check('settings enable records the exact three-person audience',report.exportApprovals[0].members.length===3);
     check('enabling future export does not publish or alter already pending replies',report.phases.THREE_R2.publishedPrivateExportReplies===0&&report.phases.THREE_R2.deliveries.every(d=>d.reasonCode==='export-approval-required'&&!d.outputMessageId));
     await closePolicy();
-    await row(alpha.id).locator('[data-send-one]').click();await receipt(alpha,'sent');
-    const others = ds.filter(d=>d.id!==alpha.id);
-    for(const delivery of others){await preview(delivery);await row(delivery.id).getByRole('checkbox').check();}
+    if (native) await queue.locator('[data-send-selection="1"]').click();
+    else await row(alpha.id).locator('[data-send-one]').click();
+    await receipt(alpha, 'sent');
+    for (const delivery of others) {
+      if (!native) await preview(delivery);
+      await row(delivery.id).getByRole('checkbox').check();
+    }
     const nextQuestion = 'THREE_R3: prove the other Bots still need their own approval.';
     if (native) {
       const secondTab = await context.newPage();
       try {
         await secondTab.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
-        await installOverlayHandler(secondTab, () => {}); await secondTab.goto(host.url, { waitUntil: 'domcontentloaded' });
+        await handleNotices(secondTab); await secondTab.goto(host.url, { waitUntil: 'domcontentloaded' });
         await dismissFirstRunOverlays(secondTab, () => {}, 'review-position');
         await openGroupFromDirectory(secondTab, t);
         const otherComposer = secondTab.locator(`[data-workspace-group-composer="${fixture.sessionId}"]:visible`);
-        await otherComposer.getByRole('textbox', { name: t['groups.message'], exact: true }).fill(nextQuestion);
+        await otherComposer.getByRole('combobox', { name: t['groups.message'], exact: true }).fill(nextQuestion);
         const reading = row(others[1].id).locator('pre');
         await reading.scrollIntoViewIfNeeded(); await reading.focus();
         const position = () => reading.evaluate(node => ({
@@ -132,8 +190,7 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
     report=await phase('THREE_R3');ds=report.phases.THREE_R3.deliveries;
     check('next native round automatically publishes only alpha',ds.find(d=>d.bot.botId==='proof-alpha').state==='completed'&&report.phases.THREE_R3.publishedPrivateExportReplies===1);
     const held=ds.filter(d=>d.bot.botId!=='proof-alpha');check('other Bots remain independently held',held.length===2&&held.every(d=>d.reasonCode==='export-approval-required'&&!d.outputMessageId));await shot('04-next-round-bot-scoped-approval');
-    await openOther(2);
-    for(const delivery of held){await row(delivery.id).getByRole('button',{name:t['groups.export.reject'],exact:true}).click();await receipt(delivery,'rejected');}
+    await rejectRound(held);
     report=await live(r=>r.phases.THREE_R3.deliveries.filter(d=>d.reasonCode==='export-rejected').length===2);check('explicitly rejected-only remainder does not publish or become a false execution failure',['completed','idle'].includes(report.phases.THREE_R3.turn.state));
     const enabledPolicy=await openPolicy('proof-alpha');await enabledPolicy.locator('[data-export-policy-action]').click();
     report=await live(r=>r.exportApprovals.length===0);
@@ -141,8 +198,7 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
     await closePolicy();await send('THREE_R4: after disabling the policy, all Bots need approval again.');
     report=await phase('THREE_R4');ds=report.phases.THREE_R4.deliveries;
     check('disabled policy restores individual approval for all three Bots',ds.every(d=>d.reasonCode==='export-approval-required'&&!d.outputMessageId));
-    await openOther(3);
-    for(const delivery of ds){await row(delivery.id).getByRole('button',{name:t['groups.export.reject'],exact:true}).click();await receipt(delivery,'rejected');}
+    await rejectRound(ds);
     const memoryChip=composer.locator('[data-group-memory-status]');
     check('memory option is not a permanent composer checkbox',await composer.getByRole('checkbox',{name:t['groups.memoryStatus.toggle'],exact:true}).count()===0&&await memoryChip.count()===0);
     const armMemory=async()=>{await composer.locator('[data-group-command-launcher]').click();await snapshot();await composer.locator('[data-group-command="memory"]').click();await memoryChip.waitFor();};
@@ -164,7 +220,7 @@ export async function verifyThreePersonBrowser(host, dir, { native = false } = {
       try {
         const screen = await sample.newPage(); screen.setDefaultTimeout(30000); screen.on('pageerror', error => errors.push(String(error)));
         await screen.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
-        await installOverlayHandler(screen, () => {}); await screen.goto(host.url, { waitUntil: 'domcontentloaded' });
+        await handleNotices(screen); await screen.goto(host.url, { waitUntil: 'domcontentloaded' });
         await dismissFirstRunOverlays(screen, () => {}, 'memory-menu-sample');
         if (native) {
           await openGroupFromDirectory(screen, labels);

@@ -4,8 +4,17 @@ import { dirname, isAbsolute, join } from 'node:path';
 import { OperationError } from '../common/operations.js';
 
 // Direct local CLIs use the public subprocess service. Official extensions have a separate integrity matrix.
-export const directEngineHost = (host?: string): host is '0.3.0-rc.2' | '0.3.0-rc.3' | '0.3.0-rc.4' | '0.3.0-rc.5' | '0.4.0-rc.1' =>
-  host === '0.3.0-rc.2' || host === '0.3.0-rc.3' || host === '0.3.0-rc.4' || host === '0.3.0-rc.5' || host === '0.4.0-rc.1';
+const directHosts = {
+  '0.3.0-rc.2': undefined,
+  '0.3.0-rc.3': undefined,
+  '0.3.0-rc.4': '0.3.0-rc.3',
+  '0.3.0-rc.5': '0.3.0-rc.4',
+  '0.4.0-rc.1': '0.3.0-rc.5',
+  '0.4.0-rc.2': '0.4.0-rc.1',
+} as const;
+export const directEngineHost = (host?: string): host is keyof typeof directHosts =>
+  host !== undefined && Object.hasOwn(directHosts, host);
+export const previousEngineHost = (host?: string) => directEngineHost(host) ? directHosts[host] : undefined;
 
 // SHA-256 of the actual Apple Silicon binary inside the integrity-checked npm release.
 // The npm entry point is only a hint. Never evaluate it or use its choice of node.

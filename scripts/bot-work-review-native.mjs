@@ -1,5 +1,6 @@
 // From the repo root run DSH_HOME="$PWD/.dsh-dev" node scripts/bot-work-review-native.mjs
 // Select a previously installed CLI via DSH_BOT_DSH_BIN. No install, build, or daily profile access.
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
@@ -12,7 +13,7 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
 const version = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
-const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.3.0-rc.1': 'rc1-03', '0.4.0-rc.1': 'desktop040' }[version];
+const cli = desktop040Versions.includes(version) ? 'desktop040' : { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.3.0-rc.1': 'rc1-03' }[version];
 assert.ok(cli, `Unexpected Host ${version}`);
 const language = cli === 'rc2' ? 'en' : 'zh';
 const labels = JSON.parse(await readFile(resolve('packages/dsh-bot/locale',language+'.json'),'utf8')).ui;

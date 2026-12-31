@@ -29,6 +29,21 @@ async function exportedFiles(value) {
 }
 await exportedFiles(entrypoints);
 
+if (mode === 'same-version-filter') {
+  // A previous build exposed only text filtering and the old job detector here.
+  // Leave that namespace cached, then put the verified package back on disk.
+  const name = 'host/bot-computer/intent.js';
+  const current = await readFile(path(name), 'utf8');
+  await writeFile(path(name), `${current}
+    export function computerAssignment() { return false; }
+    export function computerQuestion() { return false; }
+  `);
+  const retained = await import(url(name));
+  assert.equal(retained.DSH_BOT_MODULE_VERSION, version);
+  assert.equal('restrictsInstallation' in retained, false);
+  unpack();
+  assert.equal(await import(url(name)), retained);
+}
 if (mode === 'legacy-schema-cache' || mode === 'other-cache') {
   const name = mode === 'legacy-schema-cache' ? 'shared/schema.js' : 'shared/version.js';
   // Deliberate current-install corruption models an unversioned or stale cached namespace.
@@ -65,9 +80,18 @@ if (mode === 'invalid-manifest') {
 if (mode === 'missing-manifest') await rm(manifestPath);
 const plugin = await import(`${url('index.js')}?current-install`);
 assert.equal(plugin.VERSION, version);
-if (mode === 'fresh') {
+if (mode === 'fresh' || mode === 'same-version-filter') {
   assert.equal(typeof plugin.Config, 'function'); assert.equal(typeof plugin.DshBotRegistry, 'function');
   assert.ok(plugin.inject.length > 0, 'Fresh package must link the real Host runtime');
+  if (mode === 'same-version-filter') {
+    const { explicitAction, previewAction } = await import(url('host/im/policy.js'));
+    const { restrictsInstallation } = await import(url('host/bot-computer/assignment.js'));
+    const request = '请用你的电脑运行测试。不要安装新工具。';
+    assert.equal(previewAction(request), 'computer');
+    assert.equal(explicitAction(request, { action: 'computer' }), true);
+    assert.equal(restrictsInstallation(request), true);
+    assert.equal(explicitAction('请不要运行测试。不要安装新工具。', { action: 'computer' }), false);
+  }
 } else {
   const loadedBeforeDamage = mode === 'replaced-entry' || mode === 'replaced-module';
   if (loadedBeforeDamage) {
@@ -81,6 +105,10 @@ if (mode === 'fresh') {
   const restart = error => {
     assert.match(error.message, /请完全退出并重新打开 DSH/);
     assert.match(error.message, /Fully quit and reopen DSH/);
+    if (mode === 'link-error') assert.match(error.message, /\[import:\d+\]/);
+    if (mode === 'other-cache') assert.match(error.message, /\[version:\d+\]/);
+    if (mode === 'legacy-schema-cache') assert.match(error.message, /\[schema\]/);
+    if (mode === 'replaced-entry') assert.match(error.message, /\[apply\]/);
     if (damagedDigest) {
       assert.ok(error.message.includes('lib/shared/schema.js'));
       assert.ok(error.message.includes(`expected ${manifest.files['shared/schema.js']}`));

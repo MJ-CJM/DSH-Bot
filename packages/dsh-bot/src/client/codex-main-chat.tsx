@@ -355,10 +355,13 @@ export function registerCodexMainChat(ctx: Context, catalog: BotCatalog, actions
     return catalog.getSnapshot().entries.find(row => row.status?.mainSessionId === id);
   };
   const native = new Map<string, string>();
+  const opening = new Map<string, Set<symbol>>();
+  ctx.effect(() => () => opening.clear(), 'dsh-bot: pending main session opens');
   const identifier = (row: BotCatalogEntry) => JSON.stringify([row.bot.id, row.bot.createdAt]);
   let reelect = () => {};
   const refreshRoutes = new Map<string, () => void>();
   const coldCandidate = (id: SessionId) => {
+    if (opening.has(id)) return true;
     const catalogState = catalog.getSnapshot();
     if (catalogState.loaded && !catalogState.error && catalogState.entries.every(row => row.status)) return false;
     const sessions = ctx.get('sessions') as unknown as ISessions | undefined;
@@ -441,4 +444,18 @@ export function registerCodexMainChat(ctx: Context, catalog: BotCatalog, actions
     const row = owner(sessionId);
     return row ? <MainChatToolbarMenu binding={nativeBinding(ctx, sessionId)} bot={row.bot} sessionId={sessionId} actions={actions} t={t} /> : null;
   })), 'dsh-bot: native composer engine settings');
+  // A newly created main can open before the first catalog refresh containing
+  // it. Gate just that session until the dock can attribute its first draft.
+  // A row with a known engine always takes precedence, even mid-navigation.
+  return (id: string) => {
+    if (owner(id)) return;
+    const token = Symbol();
+    const pending = opening.get(id) ?? new Set<symbol>();
+    opening.set(id, pending.add(token));
+    return () => {
+      if (!pending.delete(token) || pending.size || opening.get(id) !== pending) return;
+      opening.delete(id);
+      if (!owner(id)) reelect();
+    };
+  };
 }

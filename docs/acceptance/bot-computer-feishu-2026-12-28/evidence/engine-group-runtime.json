@@ -1,0 +1,274 @@
+{
+  "package": "dsh-botgroup@0.10.0",
+  "sha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+  "isolated": true,
+  "scope": {
+    "engineDefaults": "Real DSH web host, scripted accounts and engine replies. The metrics describe the unchanged-settings summary.",
+    "promotion": "Signed desktop, new profile on each run. Test group and private memory canary, scripted responses.",
+    "codex": "Actual local CLI binary. Plugin requires sign-in. Separate uncredentialed JSON-RPC test with a temporary thread and a loopback provider."
+  },
+  "engineDefaults": {
+    "version": "0.4.0-rc.1",
+    "reports": [
+      {
+        "phase": "setup",
+        "locale": "zh",
+        "initialModelCalls": 1,
+        "extraModelCalls": 0,
+        "inspections": 3,
+        "bindings": 3,
+        "unbindings": 1,
+        "errors": []
+      },
+      {
+        "phase": "reopen",
+        "locale": "en",
+        "initialModelCalls": 0,
+        "extraModelCalls": 0,
+        "inspections": 5,
+        "bindings": 5,
+        "unbindings": 2,
+        "errors": []
+      },
+      {
+        "phase": "drift",
+        "locale": "en",
+        "initialModelCalls": 1,
+        "extraModelCalls": 0,
+        "inspections": 7,
+        "bindings": 5,
+        "unbindings": 2,
+        "errors": []
+      }
+    ],
+    "metrics": [
+      {
+        "name": "light-return",
+        "width": 498,
+        "h": 518,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(255, 255, 255)"
+      },
+      {
+        "name": "zh-checked-Codex",
+        "width": 498,
+        "h": 516,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(255, 255, 255)"
+      },
+      {
+        "name": "light-claude",
+        "width": 498,
+        "h": 478,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(255, 255, 255)"
+      },
+      {
+        "name": "dark-claude",
+        "width": 498,
+        "h": 476,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "narrow-claude",
+        "width": 340,
+        "h": 543,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "en-checked-Claude",
+        "width": 498,
+        "h": 522,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "narrow-confirm",
+        "width": 340,
+        "h": 679,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "dark-return",
+        "width": 498,
+        "h": 516,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      },
+      {
+        "name": "en-checked-Codex",
+        "width": 498,
+        "h": 522,
+        "over": 0,
+        "fields": 0,
+        "readOnly": true,
+        "bg": "rgb(35, 35, 36)"
+      }
+    ]
+  },
+  "promotion": [
+    {
+      "groupMembers": 3,
+      "peerRequested": true,
+      "expertRequested": true,
+      "sameWorkContinued": true,
+      "existingExpertReused": true,
+      "replayZeroRequests": true,
+      "nativeConfigHotUpdate": true,
+      "ordinaryChatAfterDisable": true,
+      "directToGroupSameWork": true,
+      "sharedRequests": 13,
+      "privateMemoryCanaryAbsentFromWorkers": true,
+      "inFlightGroupStopped": true,
+      "realModelRequests": 0,
+      "syntheticRequests": 23
+    },
+    {
+      "groupMembers": 3,
+      "peerRequested": true,
+      "expertRequested": true,
+      "sameWorkContinued": true,
+      "existingExpertReused": true,
+      "replayZeroRequests": true,
+      "nativeConfigHotUpdate": true,
+      "ordinaryChatAfterDisable": true,
+      "directToGroupSameWork": true,
+      "sharedRequests": 13,
+      "privateMemoryCanaryAbsentFromWorkers": true,
+      "inFlightGroupStopped": true,
+      "realModelRequests": 0,
+      "syntheticRequests": 23
+    },
+    {
+      "groupMembers": 3,
+      "peerRequested": true,
+      "expertRequested": true,
+      "sameWorkContinued": true,
+      "existingExpertReused": true,
+      "replayZeroRequests": true,
+      "nativeConfigHotUpdate": true,
+      "ordinaryChatAfterDisable": true,
+      "directToGroupSameWork": true,
+      "sharedRequests": 13,
+      "privateMemoryCanaryAbsentFromWorkers": true,
+      "inFlightGroupStopped": true,
+      "realModelRequests": 0,
+      "syntheticRequests": 23
+    },
+    {
+      "groupMembers": 3,
+      "peerRequested": true,
+      "expertRequested": true,
+      "sameWorkContinued": true,
+      "existingExpertReused": true,
+      "replayZeroRequests": true,
+      "nativeConfigHotUpdate": true,
+      "ordinaryChatAfterDisable": true,
+      "directToGroupSameWork": true,
+      "sharedRequests": 13,
+      "privateMemoryCanaryAbsentFromWorkers": true,
+      "inFlightGroupStopped": true,
+      "realModelRequests": 0,
+      "syntheticRequests": 23
+    }
+  ],
+  "codex": [
+    {
+      "artifact": "0.10.0",
+      "version": "codex-cli 0.172.0",
+      "signedIn": false,
+      "rejectedUnsignedBinding": true,
+      "remoteProvider": false,
+      "provider": "127.0.0.1",
+      "apiKey": false,
+      "actualCliTurns": 2,
+      "sameEphemeralThread": true,
+      "sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "exits": [
+        {
+          "code": 0,
+          "signal": null
+        },
+        {
+          "code": 0,
+          "signal": null
+        }
+      ],
+      "errors": []
+    },
+    {
+      "artifact": "0.10.0",
+      "version": "codex-cli 0.172.0",
+      "signedIn": false,
+      "rejectedUnsignedBinding": true,
+      "remoteProvider": false,
+      "provider": "127.0.0.1",
+      "apiKey": false,
+      "actualCliTurns": 2,
+      "sameEphemeralThread": true,
+      "sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "exits": [
+        {
+          "code": 0,
+          "signal": null
+        },
+        {
+          "code": 0,
+          "signal": null
+        }
+      ],
+      "errors": []
+    },
+    {
+      "artifact": "0.10.0",
+      "version": "codex-cli 0.172.0",
+      "signedIn": false,
+      "rejectedUnsignedBinding": true,
+      "remoteProvider": false,
+      "provider": "127.0.0.1",
+      "apiKey": false,
+      "actualCliTurns": 2,
+      "sameEphemeralThread": true,
+      "sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "exits": [
+        {
+          "code": 0,
+          "signal": null
+        },
+        {
+          "code": 0,
+          "signal": null
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

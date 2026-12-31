@@ -38,6 +38,10 @@ const executablePath = process.env.DSH_BOT_CHROMIUM ?? (existsSync(cache) ? awai
 assert.ok(executablePath);
 const checks = [], errors = [], screenshots = [], appearance = [];
 let host, browser, page, context, sessions;
+let dismissedNotices = 0;
+const recordNotice = event => {
+  if (event.outcome === 'dismissed') dismissedNotices++;
+};
 const record = name => checks.push(name);
 async function startScreen(language, theme, width) {
   const labels = JSON.parse(await readFile(resolve(root, 'locale', language + '.json'), 'utf8'));
@@ -47,9 +51,9 @@ async function startScreen(language, theme, width) {
   page.setDefaultTimeout(18000);
   page.on('pageerror', error => errors.push(String(error)));
   await page.route('**/*', route => new URL(route.request().url()).hostname === '127.0.0.1' ? route.continue() : route.abort());
-  await installOverlayHandler(page, () => {});
+  await installOverlayHandler(page, recordNotice);
   await page.goto(host.url, { waitUntil: 'domcontentloaded' });
-  await dismissFirstRunOverlays(page, () => {}, 'bots-collaboration-settings');
+  await dismissFirstRunOverlays(page, recordNotice, 'bots-collaboration-settings');
   await openBotsPanel(page, labels.ui['bots.title']);
   const appearanceNow = await page.locator('[data-bots-page]:visible').evaluate(el => {
     const box = el.getBoundingClientRect();
@@ -130,11 +134,22 @@ try {
   await status(t, false, false);
   await capture('zh-light-off');
   const disclosure = inline(t).button;
-  await disclosure.click({ trial: true });
-  await disclosure.focus();
-  await disclosure.and(page.locator(':focus')).waitFor();
-  await page.keyboard.press('Enter');
-  await status(t, false, true);
+  // A late native Preview Notice can take focus after the trial click.
+  // Repeat only the keyboard step it interrupted, never an applied change.
+  for (let attempt = 0; ; attempt++) {
+    const beforeFocus = dismissedNotices;
+    try {
+      await disclosure.click({ trial: true });
+      await disclosure.focus();
+      await disclosure.and(page.locator(':focus')).waitFor();
+      await disclosure.press('Enter');
+      await status(t, false, true);
+      break;
+    } catch (error) {
+      if (attempt >= 2 || error.name !== 'TimeoutError' || beforeFocus === dismissedNotices ||
+          await disclosure.getAttribute('aria-expanded') !== 'false') throw error;
+    }
+  }
   await inline(t).button.click();
   await status(t, false, false);
   assert.deepEqual(await pluginConfig(), before);

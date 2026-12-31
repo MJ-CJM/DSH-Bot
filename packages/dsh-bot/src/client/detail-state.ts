@@ -7,7 +7,8 @@ export interface ProactiveDetailTarget {
 export type BotDetailTarget = ProactiveDetailTarget | { kind: 'other-work' } | { kind: 'messages' };
 export interface BotDetailDestination {
   botCreatedAt?: number;
-  section?: 'work' | 'memory' | 'materials' | 'skills' | 'capabilities' | 'settings' | 'history';
+  section?: 'work' | 'memory' | 'materials' | 'skills' | 'capabilities' | 'settings' | 'channels' | 'history';
+  channelId?: string;
   target?: BotDetailTarget;
 }
 export interface BotDetailRequest extends BotDetailDestination {

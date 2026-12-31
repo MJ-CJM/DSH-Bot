@@ -347,6 +347,23 @@
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;
 }
+.memberChannels {
+  display: inline-block;
+  max-inline-size: 100%;
+  box-sizing: border-box;
+  vertical-align: middle;
+  padding: 1px 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: var(--dsw-alias-interactive-bg-hover);
+  color: var(--dsw-alias-label-secondary);
+}
+.memberOptions .memberChannels, .mentionMenu .memberChannels { margin-inline-start: 5px; }
+.compactMemberBody > .memberChannels, .memberOverviewIdentity > .memberChannels { margin-block-start: 3px; }
 .memberOptions {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 188px), 1fr));
@@ -937,6 +954,7 @@
 }
 .mentionMenu button[aria-selected="true"] { background: var(--dsw-alias-interactive-bg-hover); }
 .mentionMenu small { color: var(--dsw-alias-label-secondary); }
+.mentionMenu:not(.commandMenu) small:not(.memberChannels) { margin-inline-start: 6px; overflow-wrap: anywhere; }
 @media (hover: none), (max-width: 640px) {
   .message .replyAction { color: var(--dsw-alias-label-secondary); }
 }
@@ -1636,6 +1654,14 @@
 .panel.workspaceMessage { padding-block: 0; scroll-margin-block-start: 12px; }
 .bar.messageHeader { gap: 6px; flex-wrap: nowrap; }
 .messageHeader small { flex: none; }
+.messageHeader .memberChannels {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  max-inline-size: min(40%, 16em);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .botMessage .replyFoldToggle[data-short-message][aria-expanded="true"] { order: 1; }
 .foldedReply { padding-block: 2px; }
 .userMessage.foldedReply .messageHeader { margin-block: 0; }
@@ -1679,6 +1705,7 @@
 .memberJoin { display: flex; align-items: center; justify-content: center; gap: 6px; margin-block: 14px; color: var(--dsw-alias-label-tertiary); font-size: 12px; line-height: 1.6; }
 .memberJoin > span:not([data-bot-avatar]) { min-width: 0; overflow-wrap: anywhere; }
 .memberJoin time { flex: none; font-size: 11px; font-variant-numeric: tabular-nums; }
+.joinHistoryHint { margin: 0 auto 14px; max-width: 54ch; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .panel .inlineExecution .turnSummary { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-height: 32px; border: 0; color: var(--dsw-alias-label-secondary); font-size: 12px; }
 .executionChevron { width: 10px; flex: none; color: var(--dsw-alias-label-tertiary); }
 .turnSummaryState { color: var(--dsw-alias-label-tertiary); }
@@ -1692,6 +1719,7 @@
   .panel .messageHeader .replyAction,
   .panel .inlineExecution .turnSummary { min-height: 44px; }
   .memberJoin { justify-content: flex-start; }
+  .joinHistoryHint { text-align: start; }
 }
 
 /* The narrow read-only member list is intentionally separate from management. */

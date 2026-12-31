@@ -1,3 +1,4 @@
+import { GroupChannelBadge } from './GroupChannelBadge.js';
 import { previewSend, SendPlanChanged, useDraftPreview } from '../group-preflight.js';
 import { sendScope } from '../../shared/group-preview.js';
 import { GroupReadNotice } from './GroupReadNotice.js';
@@ -228,6 +229,7 @@ export function GroupsPanel({
           {creating ? (
             <GroupEditor
               key="create"
+              channelRoster={actions.channelRoster}
               creationSaved={Boolean(created)}
               createdName={created?.name}
               bots={bots}
@@ -524,6 +526,11 @@ export function GroupConversation({
   const availableMembers = (view?.members ?? []).filter(m => m.enabled && m.removedAt === undefined && !view?.unavailableMemberIds.includes(m.id));
   const memberBots = bots.filter(bot => availableMembers.some(m => m.bot.botId === bot.id && m.bot.botCreatedAt === bot.createdAt));
   const mentionTargets = view ? replyTargets(view, memberBots, t) : [];
+  const memberBadge = (id: string) => {
+    const member = availableMembers.find(row => row.id === id);
+    const bot = member && memberBots.find(row => row.id === member.bot.botId && row.createdAt === member.bot.botCreatedAt);
+    return bot && <GroupChannelBadge bot={bot} source={actions.channelRoster} t={t} />;
+  };
   const guestCandidates = automaticGroup ? [] : bots.filter(bot => !view?.members.some(member =>
     member.removedAt === undefined && member.bot.botId === bot.id && member.bot.botCreatedAt === bot.createdAt));
   const author = replyTo?.speaker?.bot;
@@ -592,6 +599,7 @@ export function GroupConversation({
     run(name) { if ((GROUP_COMMANDS as readonly string[]).includes(name)) runRef.current(name as GroupCommandName); },
   }));
   const [review, setReview] = useState<GroupEngineReview>();
+  const [checkingIndex, setCheckingIndex] = useState(0);
   const [approved, setApproved] = useState<{ scope: string; proof: string; instructions: boolean; write?: boolean }[]>([]);
   const refreshScope = useCallback(() => {
     if (!catalog) return;
@@ -677,11 +685,14 @@ export function GroupConversation({
   const openReview = (next: GroupEngineReview) => {
     if (!view) return;
     inspecting.current = next;
+    setCheckingIndex(0);
     setReview(next);
     void (async () => {
       const checks: InspectedEngine[] = [];
       for (const { route, name } of next.recipients) {
         if (inspecting.current !== next) return;
+        // Only the progress is visible until the entire set has been checked.
+        if (checks.length) setCheckingIndex(checks.length);
         try {
           const actual = unwrapGroup(await actions.inspectEngine(groupKey(view.group), route.scope));
           checks.push({ scope: route.scope, ...actual });
@@ -1064,7 +1075,8 @@ export function GroupConversation({
   return (
     <article className={`${styles.conversation} ${workspace ? `${styles.panel} ${styles.workspace}` : ''}`} aria-label={view.group.name} data-workspace-group-composer={workspace ? view.group.rootSessionId : undefined}>
       {workspace && !automaticGroup && <GroupTaskHistory name={id=>lookup(id)?.name} view={view} actions={actions} t={t} />}
-      {view.group.state === 'ready' && !view.group.archived && !view.hasEarlier && !view.messages.length && !view.turns.length && (
+      {view.group.state === 'ready' && !view.group.archived && !sharedDraft.sending && !view.running &&
+        !view.hasEarlier && !view.messages.length && !view.turns.length && (
         <>
           <p role="status" data-group-empty-conversation="">{t('groups.emptyConversation')}</p>
           {(view.group.playbook || view.group.starterPrompt) && (
@@ -1200,7 +1212,7 @@ export function GroupConversation({
         t={t}
       />
       </>}
-      {review && <GroupEngineConsent review={review} t={t} onChange={setReview}
+      {review && <GroupEngineConsent review={review} checkingIndex={checkingIndex} t={t} onChange={setReview}
         canConfirm={review.settings ? canConfigure && review.key === selectedEngine?.scope : canSend && !snapshot.error}
         onRevoke={review.settings && (selectedEngine?.access || pageAccess) ? () => void changeAccess(true) : undefined}
         onClose={() => { inspecting.current = undefined; setReview(undefined); }}
@@ -1235,7 +1247,7 @@ export function GroupConversation({
           {followupEnded && !(sharedDraft.operation?.request.followup?.deliveryId === sharedDraft.followup.deliveryId && sharedDraft.operation?.request.followup?.turnId === sharedDraft.followup.turnId) && <span> · {t('groups.supplementEndedShort')}</span>}
           <button type="button" onClick={() => actions.patchDraft(rootId, value => clearDefinitiveError({ ...value, followup: undefined }))}>{t('groups.close')}</button>
         </div>}
-        <GroupComposerInput sessionId={rootId} text={draft} quiet={mode?.kind === 'mentions' && !explicitIds.length} bindings={sharedDraft.mentionBindings ?? []} targets={mentionTargets} inputRef={composer} t={t}
+        <GroupComposerInput memberBadge={memberBadge} sessionId={rootId} text={draft} quiet={mode?.kind === 'mentions' && !explicitIds.length} bindings={sharedDraft.mentionBindings ?? []} targets={mentionTargets} inputRef={composer} t={t}
           commands={commands} commandLauncher={commandLauncher} onCommandMenuOpenChange={setCommandMenuOpen}
           onChange={(text, mentionBindings) => {
             actions.patchDraft(rootId, value => clearDefinitiveError({ ...value, text, mentionBindings, mentions: [],
@@ -1312,7 +1324,7 @@ export function GroupConversation({
         <div className={`${styles.bar} ${styles.composerFooter}`} title={t('groups.keyboardHint')}>
           <Button variant="ghost" size="sm" className={styles.attachAction} aria-label={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} title={t(automaticGroup ? 'groups.commands' : 'groups.addOrCommand')} aria-haspopup="listbox" aria-expanded={commandMenuOpen}
             data-group-command-launcher="" disabled={view.group.archived} onMouseDown={event => event.preventDefault()} onClick={() => commandLauncher.current?.()}><IconPlusOutlineMedium size={14} /></Button>
-          {ordinary && <GroupReplyPicker group={view.group} members={mentionTargets} bots={memberBots} temporary={temporary} joint={!!partner}
+          {ordinary && <GroupReplyPicker memberBadge={memberBadge} group={view.group} members={mentionTargets} bots={memberBots} temporary={temporary} joint={!!partner}
             explainReview={!!view.jointReply && view.group.mode !== 'round-robin' && (!reviewMessage || !!draft)}
             subject={reviewMessage ? { id: reviewMessage.id, preview: groupMessagePreview(reviewMessage.text) } : undefined}
             explicitIds={partner && coordinator ? [partner, coordinator] : autoRecipient && profilesReady && draft.trim() ? [autoRecipient.id] : explicitIds}

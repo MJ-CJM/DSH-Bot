@@ -1,5 +1,5 @@
 import { acpRecord } from '../../shared/acp.js';
-import { dispatchRow, mainChatPreference } from '../../shared/external-dispatch.js';
+import { dispatchRow, engineDefaults, mainChatPreference } from '../../shared/external-dispatch.js';
 import { consolidationRunSchema } from '../../shared/memory-consolidation.js';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
 import { z } from 'zod';
@@ -22,6 +22,11 @@ export const memoryDomain = defineDomain({ name: 'dsh_bot_memory', version: 3, c
   flows: domainTable(flowRecordSchema), flow_sessions: domainTable(flowSessionSchema),
   acp_connections: domainTable(acpRecord),
   external_main_chats: domainTable(mainChatPreference),
+  // Switching back to DSH removes the binding. These hints cannot select a route.
+  external_engine_defaults: domainTable(engineDefaults.extend({
+    bot: botKeySchema,
+    codexBinding: z.string().optional(),
+  })),
   external_dispatches: domainTable(dispatchRow),
   consolidation_runs: domainTable(consolidationRunSchema),
   recall_reads: domainTable(groupRecallReadsSchema),

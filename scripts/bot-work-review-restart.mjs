@@ -1,6 +1,7 @@
 // Without a prior package, verify cold + hot reload. For a 0.4 round trip,
 // supply a 0.2.1-rc.2 snapshot and its DSH_BOT_BASELINE_DSH_BIN.
 // node scripts/bot-work-review-restart.mjs .dsh-dev/work-review-rcX-... .dsh-dev/.../unpacked/package
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
@@ -9,7 +10,7 @@ import { createRequire } from 'node:module';
 import { join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { webHost } from './deepening/b4-web-host.mjs';
-import { openSidebarSession } from './deepening/sidebar-session.mjs';
+import { openStoredSidebarSession } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 
 const home = resolve('.dsh-dev');
@@ -17,7 +18,7 @@ assert.equal(process.env.DSH_HOME, home);
 const pkg = resolve('packages/dsh-bot');
 const version = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
 const [source, prior] = await Promise.all(process.argv.slice(2).map(file => realpath(file)));
-const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.4.0-rc.1': 'desktop040' }[version];
+const cli = desktop040Versions.includes(version) ? 'desktop040' : { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5' }[version];
 // With no prior package, only verify cold/hot reload. For a cross-Host
 // round trip restore the original snapshot: 0.4 workspace storage is v3
 // and cannot be opened by a Host expecting v2.
@@ -88,9 +89,10 @@ for (const suite of prior ? ['reload', 'rollback', 'restore'] : ['reload']) {
     await installOverlayHandler(page, () => {});
     await page.goto(host.url);
     await dismissFirstRunOverlays(page, () => {}, 'work-restart');
-    // The restored Bot owns its own workspace. Select the persisted session
-    // by identity even when the host opens an empty workspace on first use.
-    await openSidebarSession(page, ready.sessionId, 'Researcher');
+    // The same main may belong to Bots or to its private workspace on a
+    // legacy host. Read the fixture's current owner before expanding it.
+    const { workspaces } = (await read('storage/workspace.json')).tables;
+    await openStoredSidebarSession(page, ready.sessionId, workspaces);
     const history = async label => {
       const card = page.locator('[data-dispatch-message="' + ready.messageId + '"]:visible');
       await card.getByText(/DISPATCH_RECEIPT/).first().waitFor();

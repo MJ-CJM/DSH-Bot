@@ -1,0 +1,425 @@
+{
+  "branch": "codex/bot-body-feishu",
+  "base": "b31381f",
+  "date": "2026-12-29",
+  "package": {
+    "name": "dsh-botgroup",
+    "version": "0.9.1",
+    "sha256": "f32cb9c70fb59cd5611d4e38687c1f4b1abd06c4a15e7b47cf61fcdb6843ee31",
+    "bytes": 5598769,
+    "files": 1516,
+    "hostModules": 490,
+    "rebuild": {
+      "exactFileHashes": 1515,
+      "packageJsonDeepEqual": true
+    },
+    "published": false,
+    "retainedPathRelativeToPrimaryWorktree": "output/desktop-packages/bot-computer-feishu/f32cb9c70fb59cd5/dsh-botgroup-0.9.1.tgz"
+  },
+  "frozenInstall": {
+    "previousNodeModuleEntries": 12706,
+    "freshNodeModuleEntries": 12715,
+    "onlyPluginAndMetadata": true
+  },
+  "docker": {
+    "platform": "linux/arm64",
+    "scope": "isolated, real Docker, controlled model, live PyPI/npm for runtime only",
+    "runtime": [
+      "ownerOnly",
+      "sharedImage",
+      "failedReport",
+      "offlineHost",
+      "identity",
+      "isolation",
+      "npm",
+      "separateVersions",
+      "pauseResume",
+      "builtins",
+      "unpinnedToExact",
+      "badInstall",
+      "rebuild",
+      "stop",
+      "lease",
+      "relink"
+    ],
+    "sharedImage": {
+      "tagScopedToDataDirectory": true,
+      "image": "sha256:adcc8954e1cba0e50716be633cf9a874c9ebeb43eeba6354ad912b18038ecd0b",
+      "platform": "linux/arm64",
+      "ms": 1848,
+      "bytes": 1161187357
+    },
+    "builtins": {
+      "commands": [
+        "sh",
+        "bash",
+        "corepack",
+        "node",
+        "npm",
+        "npx",
+        "python",
+        "python3",
+        "pip",
+        "pip3",
+        "git",
+        "diff",
+        "patch",
+        "rsync",
+        "find",
+        "fd",
+        "rg",
+        "grep",
+        "sed",
+        "awk",
+        "jq",
+        "sqlite3",
+        "bc",
+        "file",
+        "less",
+        "tree",
+        "xxd",
+        "tar",
+        "gzip",
+        "bzip2",
+        "xz",
+        "zstd",
+        "zip",
+        "unzip",
+        "curl",
+        "wget",
+        "ps",
+        "timeout",
+        "time",
+        "sha256sum",
+        "shellcheck",
+        "make",
+        "gcc",
+        "g++",
+        "cmake",
+        "ninja",
+        "pkg-config"
+      ],
+      "install": false,
+      "dedicatedRunners": 2,
+      "previousScratchAbsent": true,
+      "inventoryUnchanged": true
+    },
+    "faults": [
+      "policy",
+      "altered",
+      "offline",
+      "broken",
+      "full",
+      "cancel",
+      "incompatible-denied",
+      "incompatible-drift"
+    ],
+    "recovery": [
+      "offline-verified-reuse",
+      "fixed-expected-value-and-one-step-budget",
+      "executable-from-original-read-only-volume",
+      "updated-runner-reused-tools-offline",
+      "rebuilt-in-new-volume-with-same-lock"
+    ],
+    "trialImageBytes": {
+      "cli": 673162539,
+      "dev": 1161114226,
+      "chosen": 1161187276
+    }
+  },
+  "upgrade": {
+    "scope": "unpacked previous and current plugins, pinned DSH dependencies, real Docker, fake model and synthetic chat",
+    "checks": [
+      "prior-package-produced-output",
+      "new-host-sees-running-legacy-manager-without-assuming-new-tools",
+      "old-main-explicit-chat-on-legacy-manager-no-history-no-relabel",
+      "same-identity-history-and-byte-identical-file-no-replay",
+      "new-main-direct-chat-one-tool-job-one-file",
+      "old-host-can-still-read-new-manager"
+    ],
+    "originalManagerChat": {
+      "requests": 2,
+      "jobs": 1,
+      "calls": 1,
+      "output": "42",
+      "verified": true,
+      "file": "result.txt",
+      "fileHash": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049",
+      "historyIncluded": false
+    },
+    "upgradedManagerChat": {
+      "requests": 2,
+      "jobs": 1,
+      "calls": 1,
+      "output": "42",
+      "verified": true,
+      "file": "result.txt",
+      "fileHash": "73475cb40a568e8da8a045ced110137e159f890ac4da883b6b17dc651b3a8049",
+      "historyIncluded": false
+    },
+    "platform": "linux/arm64",
+    "builtins": 47,
+    "modelCalls": 3,
+    "finalRepeatMatches": true
+  },
+  "intermediateDesktop": {
+    "scope": "isolated, before natural-language submission, simulated provider and Feishu service",
+    "checks": [
+      "Host-ready",
+      "desktop-zh-light-1280",
+      "base-tools-visible-before-first-job",
+      "desktop-computer-online",
+      "manager-cwd-owned-by-computer-outside-plugin-installation",
+      "exclusive-consumer",
+      "Bot-settings-auto-select-only-account-pair-sync",
+      "DM-chat-automatic-task-dedup-progress",
+      "group-mention-topic-summary",
+      "truncated-draft-discarded-one-billed-regeneration",
+      "feishu-real-docker-install-fail-retry",
+      "feishu-cancel-running-container",
+      "cancel-reconciled-billed-calls",
+      "one-entry-in-recent",
+      "destination-primary-group-visibility-escape",
+      "Bot-main-DM-and-group-topic-only-permitted-replies",
+      "DSH-to-DM-to-DSH-context-and-replies",
+      "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+      "dock-switch-does-not-send-or-change-default",
+      "open-this-Bot-channel-settings",
+      "switch-away-and-open-titled-nonblank-native-main-by-id",
+      "native-draft-survives-switch-no-copy-to-DM",
+      "native-send-no-platform-echo-still-accepts-inbound",
+      "owner-aware-online-paused-offline",
+      "brief-status-no-jobs-tools-or-settings",
+      "channel-aware-no-extra-task",
+      "unbind-no-fallback",
+      "nonblank-native-main-one-empty-turn-no-inference",
+      "computer-questions-remain-in-native-main",
+      "one-Bot-main-no-replay-no-raw-text",
+      "desktop-model-bridge-no-tools-or-raw-session-content",
+      "redacted-native-sessions"
+    ],
+    "screenshot": "computer-base-commands.png",
+    "sha256": "aee2ae7f46734c174729ba340f1927a2d6341b92f6de657116b7c455c7f59c22"
+  },
+  "deployment": {
+    "previousSha256": "1c200156302457ed7fab10ecea230e27dd64c7a2a8a3760110f1874022061113",
+    "backupDirectory": "computer-feishu-20261229-111207-WSUAO7",
+    "profile": "desktop",
+    "at": "2026-12-29T03:12:11.255Z",
+    "updatedPluginFiles": 60,
+    "installMetadata": [
+      "node_modules/.modules.yaml",
+      "node_modules/.pnpm/lock.yaml",
+      "package.json",
+      "pnpm-lock.yaml"
+    ],
+    "previousProfileEntries": 12851,
+    "candidateProfileEntries": 12860,
+    "installedFiles": 1516,
+    "imUnchanged": true,
+    "originalProfileArchived": true,
+    "appSignatureUnchanged": true,
+    "managerUnchanged": true,
+    "dailyProfileStops": 1,
+    "dailyProfileOpens": 1,
+    "extraIsolatedWelcomeClosedWithoutSignIn": true
+  },
+  "native": {
+    "scope": "Daily signed macOS desktop, owner main, synthetic input, existing DeepSeek-V4.1-Flash provider and real Docker, no IM send",
+    "start": "DSH 小测",
+    "model": "DeepSeek-V4.1-Flash",
+    "uiLanguage": "zh",
+    "evidence": "Accessibility tree, stored native turns, authenticated status, script and file requests",
+    "menu": [
+      "发送到 飞书 · 私聊",
+      "仅 DSH 不转发到外部聊天，仍可接收消息",
+      "私聊 默认同步 新消息和回复将同步到此私聊",
+      "群聊 新消息和回复对全群可见",
+      "管理消息通道"
+    ],
+    "selected": "仅 DSH",
+    "retainedChoiceAfterSettings": true,
+    "settingsReceiptMatchesChat": true,
+    "turns": [
+      {
+        "sample": "你有自己的电脑吗？它现在可用吗？只根据本轮状态简短回答，不要执行任务。",
+        "status": "completed",
+        "callTypes": [],
+        "errors": 0,
+        "typed": true,
+        "originalMain": true,
+        "onlyOne": true,
+        "unique": true,
+        "answer": "有自己的专用电脑，目前在线可用，存储独立。",
+        "limitation": "另称未在该电脑执行过任务。若用于判断历史，则与 10 条既有任务记录不符。状态查询不提供历史。",
+        "jobs": 10
+      },
+      {
+        "sample": "请用你自己的电脑实际运行 Python，计算虚构样本 [16, 29, -8] 的总和，断言结果为 37。把数字写入 chat-sum.txt 并读回核对，将该文件保存为成果，标准输出只打印总和。只用标准库。完成后告诉我结果和文件名。",
+        "status": "completed",
+        "callTypes": [
+          "bot_computer"
+        ],
+        "errors": 0,
+        "typed": true,
+        "originalMain": true,
+        "onlyOne": true,
+        "unique": true,
+        "answer": {
+          "sum": 37,
+          "file": "chat-sum.txt",
+          "bytes": 2
+        },
+        "toolReceipt": {
+          "state": "completed",
+          "verified": true,
+          "output": "37\n",
+          "files": [
+            {
+              "name": "chat-sum.txt",
+              "bytes": 2
+            }
+          ]
+        },
+        "emptyToolArguments": true,
+        "jobs": 11
+      },
+      {
+        "sample": "刚才那组虚构样本的总和、成果文件名和文件大小分别是什么？只看上条任务回执，简短回答，不要重新运行。",
+        "status": "completed",
+        "callTypes": [],
+        "errors": 0,
+        "typed": true,
+        "originalMain": true,
+        "onlyOne": true,
+        "unique": true,
+        "answer": {
+          "sum": 37,
+          "file": "chat-sum.txt",
+          "bytes": 2
+        },
+        "jobs": 11
+      }
+    ],
+    "previousJobs": 10,
+    "jobsAfter": 11,
+    "verifiedBefore": 6,
+    "verifiedAfter": 7,
+    "allPreviousJobDigestsMatch": true,
+    "oldFileChecked": true,
+    "sameComputer": true,
+    "sameSettings": true,
+    "sameMainSession": true,
+    "sameLineage": true,
+    "sameToolInventory": true,
+    "installedTools": 2,
+    "sameImage": true,
+    "builtinsReportedByExistingManager": false,
+    "channelJobsUnchanged": 9,
+    "unchangedChannelTables": [
+      "bindings",
+      "counters",
+      "defaults",
+      "deliveries",
+      "messages",
+      "timeline"
+    ],
+    "result": {
+      "platform": "linux/arm64",
+      "matches": 1,
+      "current": "completed",
+      "calls": 1,
+      "attempts": 1,
+      "code": 0,
+      "passed": true,
+      "output": "37",
+      "files": [
+        {
+          "name": "chat-sum.txt",
+          "bytes": 2
+        }
+      ],
+      "sha256": "7a61b53701befdae0eeeffaecc73f14e20b537bb0f8b91ad7c2936dc63562b25",
+      "bytes": 2,
+      "content": "37",
+      "latencyMs": 3981,
+      "fileFetched": true,
+      "verifiedReceiptMatchesMessage": true,
+      "containerRecorded": true
+    },
+    "script": {
+      "sha256": "8c63d4f087733474f2715c5ad66667262c39043d0ec177de47b04c32d9ba5464",
+      "matchesRecordedHash": true,
+      "filesIn": 0,
+      "language": "Python 3",
+      "input": [
+        16,
+        29,
+        -8
+      ],
+      "sumAndAssert37": true,
+      "writeReadAssert": true,
+      "stdoutVerified": true
+    }
+  },
+  "validation": {
+    "status": "PASS",
+    "scope": "scripts/pnpm check, lint budget, package verification and daily native main submission",
+    "testFiles": 404,
+    "passed": 4735,
+    "failed": 0,
+    "skipped": 1,
+    "skippedCase": "local Antigravity",
+    "durationSeconds": 385.71,
+    "lintFiles": 1449,
+    "info": 41,
+    "warnings": 0,
+    "errors": 0,
+    "linksChecked": 2507,
+    "markdownFiles": 482,
+    "textFiles": 2525,
+    "gitDiffCheck": true,
+    "localeKeys": 3674,
+    "postChatInstalledProfileStillIdentical": true
+  },
+  "notVerified": [
+    "new build connected to real Feishu send",
+    "upgrading daily computer manager and image",
+    "Linux AMD64, Windows, VM, bare metal",
+    "physical disk exhaustion"
+  ],
+  "dockerCleanup": {
+    "verifiedBefore": 33,
+    "usedByContainers": false,
+    "retainedBefore": 2,
+    "removed": 33,
+    "retainedImages": 2,
+    "dailyServiceRunning": true,
+    "retainedVolumes": 3,
+    "identicalVolumeNames": true,
+    "globalPrune": false
+  },
+  "workspaceCleanup": {
+    "scope": "output/bot-body-feishu/.dsh-dev/",
+    "beforeKiB": 6048640,
+    "inUse": false,
+    "retainedInside": [],
+    "desktopManifestAndLockAgree": true,
+    "referencedOutside": [
+      {
+        "relativeToPrimaryWorktree": "output/desktop-packages/bot-computer-feishu/f32cb9c70fb59cd5/dsh-botgroup-0.9.1.tgz",
+        "sha256": "f32cb9c70fb59cd5611d4e38687c1f4b1abd06c4a15e7b47cf61fcdb6843ee31"
+      },
+      {
+        "relativeToPrimaryWorktree": "output/desktop-packages/bot-computer-feishu/xmanrui-dsh-im-5.16.1.tgz",
+        "sha256": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+      }
+    ],
+    "afterKiB": 0,
+    "remainingEntries": 0,
+    "removedUnreferencedBuildTrials": 2,
+    "menuArchivePreservedOutsideWorkspace": true,
+    "otherWorktreesTouched": false,
+    "verifiedReferencedPackages": true
+  }
+}

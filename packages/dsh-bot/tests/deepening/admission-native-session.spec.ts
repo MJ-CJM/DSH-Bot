@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { createUserMessage, markAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm';
 import { Session, SessionId, SessionLogOffset, type SessionHeader } from '@deepseek-ai/dsh-session';
 import { describe, expect, it, vi } from 'vitest';
-import { MemoryAdmission } from '../../src/host/memory/admission.js';
+import { BOT_NOT_ATTACHED, MemoryAdmission } from '../../src/host/memory/admission.js';
 import type { MemoryKernel } from '../../src/host/memory/op-log.js';
 import { fixture as nativeFixture, input } from './fixtures.js';
 import { v2Fixture } from './v2-fixtures.js';
@@ -198,6 +198,31 @@ describe('ordinary native session admission after a Bot memory has been forgotte
     expect(() => f.admission.assertToolAllowed({ agent: f.agent, callId: 'new-call', name: 'read' })).toThrow(/expired/);
     f.input(); await f.rejected();
   });
+});
+
+it('keeps a pending user input once and explains a detached Bot after the original memory domain closes', async () => {
+  const native = await nativeFixture(), memory = await v2Fixture();
+  try {
+    const bot = await native.harness.create(SessionId('retained-main'), { provider: 'dp-fixture', model: 'mock' });
+    const admission = new MemoryAdmission(native.ctx);
+    const old = memory.kernel;
+    admission.start(old);
+    admission.protect(bot);
+    await admission.close();
+    await memory.reopen();
+    expect(old.stopped).toBe(true);
+    const human = input('follow up after reload');
+    bot.followup(human);
+    await bot.whenIdle();
+    expect(bot.inbox.nextTurn.map(m => m.id)).toEqual([human.id]);
+    expect(bot.inbox.nextStep).toHaveLength(0);
+    expect(native.adapter.requests).toHaveLength(0);
+    const events = bot.session.snapshotEvents();
+    expect(events.filter(e => e.type === 'user/message')).toHaveLength(0);
+    const end = events.findLast(e => e.type === 'turn/end');
+    expect(JSON.stringify(end)).toContain(JSON.stringify(BOT_NOT_ATTACHED).slice(1, -1));
+    expect(old.blocked).toBe(true);
+  } finally { await native.close(); await memory.close(); }
 });
 
 it('keeps another live Bot guarded while an ordinary Agent sends after same-process Bot memory deletion', async () => {

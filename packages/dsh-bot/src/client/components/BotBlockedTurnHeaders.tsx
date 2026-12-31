@@ -33,9 +33,27 @@ export function redundantBackgroundTurn(turn: TurnLocation, previous: TurnLocati
     });
 }
 
+/** An idle Bot can get one empty native turn to keep its named row in Bots.
+ * Never suppress a different empty turn, a partial history or a real step. */
+export function emptyMainSetup(turn: TurnLocation, entries: readonly SessionEventLikeEntry[]) {
+  if (turn.turn !== 1 || turn.status !== 'closed' || turn.end?.data.reason.kind !== 'completed' ||
+    !turn.start || turn.steps.length) return false;
+  const wakeSeq = turn.start.seq - 1;
+  const wake = entries.find(({ event }) => event.seq === wakeSeq)?.event;
+  if (wake?.type !== 'agent/inbox/spliced' || wake.data.target !== 'next-turn' ||
+    wake.data.removedCount || wake.data.inserted.length !== 1) return false;
+  const message = wake.data.inserted[0];
+  const source: { kind: string; form?: unknown; summary?: unknown } | undefined = message?.source;
+  const label = source?.kind === 'dsh-bot-main-setup' ? 'Bot' :
+    source?.kind === 'dsh-bot-channel-setup' ? 'Messaging' : undefined;
+  return !!label && source?.form === 'notice' && source.summary === label &&
+    message?.content.length === 1 && message.content[0]?.type === 'text' && message.content[0].text === label;
+}
+
 /** The turn-tail seat supplies the actual viewed session, including a child shown in another pane. */
 export function BotBlockedTurnHeaders(props: Props) {
-  return props.turn.status === 'closed' && props.turn.end?.data.reason.kind === 'blocked'
+  return props.turn.status === 'closed' && (props.turn.end?.data.reason.kind === 'blocked' ||
+    (props.turn.turn === 1 && emptyMainSetup(props.turn, props.turnEvents?.getSnapshot().entries ?? [])))
     ? <BlockedHeader {...props} /> : null;
 }
 
@@ -51,6 +69,8 @@ function BlockedHeader({ sessionId, useSession, useSessions, useCatalog, useChat
   const previous = useChat(chat => chat.timeline.turns.get(turn.turn - 1));
   if (!owned) return null;
   const header = `[data-conversation-content][data-conversation-session="${CSS.escape(sessionId)}"] [data-chat-flow-kind="turn-process"][data-chat-turn="${turn.turn}"]`;
+  if (turn.end?.data.reason.kind === 'completed')
+    return address ? null : <style>{`${header} { display: none; }`}</style>;
   if (redundantBackgroundTurn(turn, previous, turnEvents?.getSnapshot().entries ?? [])) {
     return <style>{`${header} { display: none; }`}</style>;
   }

@@ -26,6 +26,17 @@ describe('activity display projection', () => {
     expect(relativeTime(60_000, 'zh', 180_000)).toBe(new Intl.RelativeTimeFormat('zh', { numeric: 'auto', style: 'short' }).format(-2, 'minute'));
     expect(relativeTime(0, 'en')).toBe('');
   });
+  it('recognizes only complete markers for supported engines in the activity list', () => {
+    for (const dictionary of [en.ui, zh.ui]) {
+      const t = ((key: keyof typeof en.ui, values?: { engine?: string }) =>
+        dictionary[key].replace('{engine}', values?.engine ?? '')) as PropsLocale<'dsh-bot'>['t'];
+      expect(previewText('[dsh-bot:chat:codex]', t)).toBe(t('activity.engineChat', { engine: 'Codex' }));
+      expect(previewText('[dsh-bot:chat:claude-code]', t)).toBe(t('activity.engineChat', { engine: 'Claude Code' }));
+      expect(previewText('[dsh-bot:chat:acp]', t)).toBe(t('activity.engineChat', { engine: 'ACP' }));
+      expect(previewText('[dsh-bot:chat:codex] more', t)).toBe('[dsh-bot:chat:codex] more');
+      expect(previewText('[dsh-bot:chat:constructor]', t)).toBe('[dsh-bot:chat:constructor]');
+    }
+  });
   it('uses authoritative Host membership and preset identity, enriched with sanitized activity and running state', () => {
     const summary = { id: 'current', displayTitle: 'Host title', updatedAt: 5, running: true, projectionValues: { agentPreset: 'custom/alpha-bot' } };
     const sessions = { ids: ['current', 'old', 'sub', 'archived', 'other'], byId: {

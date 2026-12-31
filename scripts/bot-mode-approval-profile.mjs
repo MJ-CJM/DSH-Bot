@@ -1,9 +1,9 @@
 // Independent local approval service. Replies are explicitly synthetic; no credentials or external model calls.
 import './deepening/network-guard.mjs';
 import assert from 'node:assert/strict';
-import { readFile, writeFile, stat } from 'node:fs/promises';
+import { readFile, writeFile, stat, rename, rm } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 const fixtureRequire = createRequire(new URL('../packages/dsh-bot/package.json', import.meta.url));
@@ -22,19 +22,36 @@ export function apply(ctx, config) {
   return ctx.effect(() => {
     let release, disposed = false;
     const calls = [], steps = new Map();
-    const save = (name, value) => writeFile(resolve(config.outputDir, `${name}.json`), JSON.stringify(value, null, 2));
-    let recording = false, recordAgain = false;
+    // A browser can read the receipt while several Bot workers are reporting.
+    // Publish complete snapshots in call order, never a truncated JSON document.
+    let writes = Promise.resolve();
+    const save = (name, value) => {
+      const file = resolve(config.outputDir, `${name}.json`);
+      const body = JSON.stringify(value, null, 2);
+      const next = writes.then(async () => {
+        const draft = `${file}.${randomUUID()}.tmp`;
+        try {
+          await writeFile(draft, body, { flag: 'wx' });
+          await rename(draft, file);
+        } catch (error) {
+          await rm(draft, { force: true });
+          throw error;
+        }
+      });
+      writes = next.catch(() => {});
+      return next;
+    };
+    let recording, recordAgain = false;
     const recordWorks = () => {
       recordAgain = true;
       if (recording || disposed) return;
-      recording = true;
-      void (async () => {
+      recording = (async () => {
         while (recordAgain && !disposed) {
           recordAgain = false;
           const view = await ctx.dshBots.supergroup?.catalog();
           await save('work-state', view ?? []);
         }
-      })().catch(error => save('observer-error', { error: String(error) })).finally(() => { recording = false; });
+      })().catch(error => save('observer-error', { error: String(error) })).finally(() => { recording = undefined; });
     };
     const offRecords = ctx.on('domain/changed', change => { if (change.domain === 'dsh_bot_supergroup') recordWorks(); });
     class LocalApprovalAdapter extends LlmAdapter {
@@ -155,6 +172,11 @@ export function apply(ctx, config) {
       recordWorks();
       if (!disposed) console.log(config.suite === 'native-bots-workspace' ? 'B4_WEB_READY' : 'BOT_MODE_APPROVAL_READY');
     })().catch(async error => { await save('fixture-error', { error: String(error), stack: error.stack }); console.log(config.suite === 'native-bots-workspace' ? 'B4_WEB_FAILED' : 'BOT_MODE_APPROVAL_FAILED'); });
-    return async () => { disposed = true; offRecords(); await running; release?.(); };
+    return async () => {
+      disposed = true;
+      offRecords();
+      try { await running; await recording; await writes; }
+      finally { release?.(); }
+    };
   }, 'independent bot-mode approval fixture');
 }

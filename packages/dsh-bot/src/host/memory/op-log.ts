@@ -55,9 +55,10 @@ export class MemoryKernel {
   get epoch(): number { return this.state.epoch; }
   get seq(): number { return this.state.seq; }
   get blocked(): boolean {
+    // A native Agent can outlive this generation of its Bot plugin.
+    if (this.frozen || this.stopped) return true;
     const jobs = this.domain.table('forget_jobs');
-    return this.frozen || this.stopped ||
-      [...this.domain.table('barriers').entries()].some(([id, b]) => b.state !== 'verified' && !this.contextRecovery(jobs.get(id))) ||
+    return [...this.domain.table('barriers').entries()].some(([id, b]) => b.state !== 'verified' && !this.contextRecovery(jobs.get(id))) ||
       [...jobs.entries()].some(([, job]) => job.phase !== 'verified' && !this.contextRecovery(job));
   }
   private contextRecovery(job: ForgetJob | undefined) {
