@@ -117,6 +117,11 @@ export async function mountClient(
         ? { kind: 'models', providers: [] } : input.action === 'ownedSkills'
           ? { kind: 'ownedSkills', readOnly: false, items: [] } : { kind: 'inspect', online: false, skillsAvailable: false, skills: [], tools: [], ownSkills: [], extraDirs: [] } })),
     } as never);
+    if (contribution?.package === 'dsh-bot/optional-v1') {
+      const releases = [ctx.provide('remote.dshBot.computer', remote.computer),
+        ctx.provide('remote.dshBot.channels', remote.channels)];
+      return async () => { for (const release of releases) await release(); };
+    }
     if (contribution?.package === 'dsh-bot/workspace') {
       const releases = [ctx.provide('remote.dshBot.workspace', remote.workspaceManagement),
         ctx.provide('remote.dshBot.referenceMemory', remote.referenceMemory)];

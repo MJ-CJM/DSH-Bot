@@ -1,4 +1,5 @@
 // From repository root: DSH_HOME="$PWD/.dsh-dev" node scripts/bot-work-review-ui.mjs [--baseline | --no-group | --forget-only]
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { copyFile, cp, mkdir, mkdtemp, readFile, symlink, writeFile } from 'node:fs/promises';
@@ -11,7 +12,7 @@ import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-
 
 assert.equal(process.env.DSH_HOME, resolve('.dsh-dev'));
 const version = execFileSync(resolve('scripts/dsh'), ['--version'], { encoding: 'utf8' }).trim();
-const cli = { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5', '0.4.0-rc.1': 'desktop040' }[version];
+const cli = desktop040Versions.includes(version) ? 'desktop040' : { '0.2.1-rc.2': 'rc2', '0.2.2-rc.5': 'rc5' }[version];
 assert.ok(cli, `Unexpected Host ${version}`);
 const baseline = process.argv.includes('--baseline');
 const pkg = resolve('packages/dsh-bot');

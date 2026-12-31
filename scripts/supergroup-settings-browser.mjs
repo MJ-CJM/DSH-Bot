@@ -5,7 +5,7 @@ import { copyFile, mkdir, readFile, readdir, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { webHost } from './deepening/b4-web-host.mjs';
-import { openSidebarSession } from './deepening/sidebar-session.mjs';
+import { openStoredSidebarSession } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
 const root = process.cwd(); assert.equal(process.env.DSH_HOME, resolve(root, '.dsh-dev'));
@@ -81,7 +81,8 @@ try {
   check('click disables and confirms saved false');
   check('disable starts zero model requests', (await read('calls')).length === 0);
   await shot(second.page, 'en-disabled-native-details');
-  await openSidebarSession(second.page, fixture.sessions['en-light-1360'], 'sgui-en-light-1360');
+  const { workspaces } = JSON.parse(await readFile(resolve(dir, 'storage/workspace.json'), 'utf8')).tables;
+  await openStoredSidebarSession(second.page, fixture.sessions['en-light-1360'], workspaces);
   await second.page.locator(`[data-conversation-content][data-conversation-session="${fixture.sessions['en-light-1360']}"]:visible`).waitFor();
   check('user returns to exact retained Bot main conversation');
   await second.context.close();

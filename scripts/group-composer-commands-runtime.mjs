@@ -30,8 +30,11 @@ const EXPECTED = ['file', 'memory', 'model', 'permission', 'export', 'feedback']
 try {
   const receipt = JSON.parse(await readFile(resolve(dir, 'composer.json'), 'utf8'));
   const native = receipt.rootCommands.map(row => row.name).sort();
-  check('the Host registers only the internal chat command and three public actions',
-    JSON.stringify(native) === JSON.stringify(['dsh-bot-chat-turn', 'export', 'feedback', 'permission']));
+  // Linked turns and ordinary main-chat turns both use internal display commands.
+  // Keep the separate, exact six-item owner menu assertion below.
+  check('the Host registers two internal display commands and three public actions',
+    JSON.stringify(native) === JSON.stringify(['dsh-bot-channel-turn', 'dsh-bot-chat-turn', 'export', 'feedback', 'permission'])
+      && receipt.rootCommands.filter(row => row.name.startsWith('dsh-bot-')).every(row => !row.input));
   check('scripted model only', receipt.realModelRequests === 0);
 
   const cache = join(homedir(), 'Library/Caches/ms-playwright');

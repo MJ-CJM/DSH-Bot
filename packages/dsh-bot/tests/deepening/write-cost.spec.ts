@@ -37,17 +37,38 @@ async function seed(kernel: MemoryKernel, count: number) {
 }
 
 const batchSize = 10;
-async function sampleBatch(kernel: MemoryKernel): Promise<number> {
+// In Linux guests threadCpuUsage can advance in ~1 ms ticks. A ten-write
+// sample can then report zero CPU for either history. Time identical batches
+// on independent replicas together, without widening the 500/5000 windows.
+const replicas = process.platform === 'linux' ? 8 : 1;
+
+async function histories(test: TestContext, size: number) {
+  const kernels: MemoryKernel[] = [];
+  for (let i = 0; i < replicas; i++) {
+    const kernel = await openKernel(test);
+    await seed(kernel, size);
+    kernels.push(kernel);
+  }
+  return kernels;
+}
+
+function prepareBatch(kernel: MemoryKernel) {
   // Prepare equal-size inputs outside the clock. Every proposal still uses its exact expected revision.
-  const inputs = Array.from({ length: batchSize }, (_, i) => {
+  return Array.from({ length: batchSize }, (_, i) => {
     const input = command({ kernel }, 'WRITE_COST');
     return { ...input, expectedRevision: input.expectedRevision + i,
       versions: input.versions.map(version => ({ ...version, commitSeq: version.commitSeq + i })) };
   });
+}
+
+async function sampleBatch(kernels: MemoryKernel[]): Promise<number> {
+  const batches = kernels.map(kernel => ({ kernel, inputs: prepareBatch(kernel) }));
   const start = threadCpuUsage();
-  for (const input of inputs) await kernel.commit(input);
+  for (const { kernel, inputs } of batches) {
+    for (const input of inputs) await kernel.commit(input);
+  }
   const { user, system } = threadCpuUsage(start);
-  return (user + system) / batchSize;
+  return (user + system) / (batchSize * kernels.length);
 }
 
 function median(samples: number[]): number {
@@ -56,10 +77,10 @@ function median(samples: number[]): number {
 }
 
 it('keeps the median CPU cost per kernel write at 5000 ops within twice the cost at 500 ops', async (test) => {
-  const small = await openKernel(test), large = await openKernel(test), early: number[] = [], late: number[] = [];
+  const early: number[] = [], late: number[] = [];
   // Fill the larger history first to warm the path before either sample. Real JSON durability is measured by H.
-  await seed(large, 5000);
-  await seed(small, 500);
+  const large = await histories(test, 5000);
+  const small = await histories(test, 500);
   for (let offset = 0; offset < 100; offset += batchSize) {
     if ((offset / batchSize) % 2 === 0) {
       early.push(await sampleBatch(small)); late.push(await sampleBatch(large));
@@ -70,16 +91,17 @@ it('keeps the median CPU cost per kernel write at 5000 ops within twice the cost
   const at500MedianCpuUs = median(early), at5000MedianCpuUs = median(late);
   const ratio = at5000MedianCpuUs / at500MedianCpuUs, dir = resolve('../../.dsh-dev/deepening/b5-rework-2');
   await mkdir(dir, { recursive: true });
-  const measurement = { early, late, batchSize,
-    at500MedianCpuUs, at5000MedianCpuUs, ratio, ops: { small: small.seq, large: large.seq },
+  const measurement = { early, late, batchSize, replicas,
+    at500MedianCpuUs, at5000MedianCpuUs, ratio, ops: { small: required(small[0]).seq, large: required(large[0]).seq },
     level: 'UNIT / thread CPU microseconds per write; public storage-domain with test-owned in-memory backend' };
   await writeFile(resolve(dir, 'write-regression.json'), JSON.stringify(measurement, null, 2));
   if (process.env.CI) console.info('Memory write CPU samples', JSON.stringify(measurement));
-  expect(small.seq).toBe(600);
-  expect(large.seq).toBe(5100);
+  for (const kernel of small) expect(kernel.seq).toBe(600);
+  for (const kernel of large) expect(kernel.seq).toBe(5100);
   expect(at500MedianCpuUs).toBeGreaterThan(0);
+  expect(at5000MedianCpuUs).toBeGreaterThan(0);
   expect(ratio).toBeLessThanOrEqual(2);
-});
+}, 20000);
 
 it('writes one payload then one op without traversing stored history or the versions projection', async (test) => {
   const writes = vi.fn(), kernel = await openKernel(test, writes);

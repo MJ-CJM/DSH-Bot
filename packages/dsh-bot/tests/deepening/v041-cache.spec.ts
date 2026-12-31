@@ -24,7 +24,7 @@ describe('current packed installation and native Node ESM guards (synthetic dama
   }, 60_000);
   afterAll(async () => { if (directory) await rm(directory, { recursive: true, force: true }); });
 
-  it.each(['fresh', 'mixed', 'missing-module', 'link-error', 'other-cache', 'legacy-schema-cache',
+  it.each(['fresh', 'same-version-filter', 'mixed', 'missing-module', 'link-error', 'other-cache', 'legacy-schema-cache',
     'replaced-entry', 'replaced-module', 'manifest-version', 'invalid-manifest', 'missing-manifest'])('%s', async mode => {
     const dir = await mkdtemp(resolve(directory, `${mode}-`));
     const { stdout } = await run(process.execPath,

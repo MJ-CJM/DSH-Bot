@@ -1,0 +1,358 @@
+{
+  "roles": [
+    {
+      "role": "service",
+      "container": "52e78ad55aa0235aaff542162396c3d788b665f592b19b235d5f51c35252517a",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4100:4100",
+      "mounts": [
+        [
+          "/vault",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "47b97d270c999fe32c32f96f688fc379272ba3a1af40b1d6e15dba7fa6f8a843",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "04bee33313a191c333640f77a78be10e7e8345217ef7d22af909e4b649371c35",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "2c2f845d4920f24bda6d2e34660e645a096ffde72458e19f0afbe5e2a412715e",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "ba1c53259e81a5045f143a3a233e67501a10b08cf1179419fbb248b3bf2fa5ec",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "38f7bf84fde478d59efe9091105862f0e92e844f04c51045a92e2f297656138d",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "8b6caef9f78a15440204cd215dc4d78b9b42acf67e8c4142284a3d0fd3afde70",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "f8024ca57c48209dc006d077e3b0ce6038cdc61e687a97099263d4dc317284f5",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "b5cf504390a739f3619c065b0bd1e6ab5f1c278f08c1771bf94b505124295375",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "9c414c7dee80b8213e12c21eea049071d69ed52cbd6c1751ece60dc258a2f699",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "dad11a6a0d34a13a7ef6d28e878760d15ed0ca38a7e7dd04ee420286fc47e864",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "601f2ed3daaab915d1426a6b1c0317b27d46dce6de0b2234f9a81c470b31c203",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "runner",
+      "container": "7b3c7ead6a8187ee6ab8af9560edf166d739a916509b29d5d25c4d92a48bf7c0",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "132a8ee98125e8629264c924e12afffe662a2a24907b1410567cb2061ad188eb",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "runner",
+      "container": "ebe414bcf463f9153b343c55b2214ad0af0b812015a0f11b7333fba6c9a632ad",
+      "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "service",
+      "container": "ebc662506ece3c5625ba19000a4a48c307d0eb0b289d4f86b24ecb28e12cf334",
+      "image": "sha256:cc208369374c3756e12a7eb23a9de4c4369e7ad3c805a0bf8b188c877cc42897",
+      "user": "4100:4100",
+      "mounts": [
+        [
+          "/vault",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "1e8a6403b6ef9e42d3b7d221506c3a8d27f5e4db4851cf40bd6d1164798e2129",
+      "image": "sha256:cc208369374c3756e12a7eb23a9de4c4369e7ad3c805a0bf8b188c877cc42897",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "service",
+      "container": "c2d863e6017996ee828e25aeb7c0d10b6399c428e0ff3577e9a72554f483f678",
+      "image": "sha256:8421a20d9678f1adb46d9a2aedbe1b8cf5b9058880e54305f0207019ff993ae4",
+      "user": "4100:4100",
+      "mounts": [
+        [
+          "/vault",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "556b96774da4e37e2fee8fabe1104dbaeb40ea59306df2b51c305e289bd619ff",
+      "image": "sha256:8421a20d9678f1adb46d9a2aedbe1b8cf5b9058880e54305f0207019ff993ae4",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "install",
+      "container": "03f99f6bb31f86598b4d4403910a98c33d726487e7e95a5133fbd2f605bbd251",
+      "image": "sha256:8421a20d9678f1adb46d9a2aedbe1b8cf5b9058880e54305f0207019ff993ae4",
+      "user": "4101:4101",
+      "mounts": [
+        [
+          "/tools",
+          true
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    },
+    {
+      "role": "verify",
+      "container": "e314d043d79505cf1dc6155e5f1dfb870b58ca61e4265dd4b8db6d3a2966fcc0",
+      "image": "sha256:8421a20d9678f1adb46d9a2aedbe1b8cf5b9058880e54305f0207019ff993ae4",
+      "user": "4102:4102",
+      "mounts": [
+        [
+          "/tools",
+          false
+        ]
+      ],
+      "network": "none",
+      "readOnly": true
+    }
+  ],
+  "faults": [
+    "policy",
+    "altered",
+    "offline",
+    "broken",
+    "full",
+    "cancel",
+    "incompatible-denied",
+    "incompatible-drift"
+  ],
+  "checks": [
+    "offline-verified-reuse",
+    "fixed-expected-value-and-one-step-budget",
+    "executable-from-original-read-only-volume",
+    "updated-runner-reused-tools-offline",
+    "rebuilt-in-new-volume-with-same-lock"
+  ],
+  "sources": [
+    "count",
+    "altered",
+    "offline",
+    "offline",
+    "broken",
+    "full",
+    "cancel",
+    "count",
+    "count"
+  ],
+  "initial": {
+    "id": "fd698b5e8e92e1e28123d4b50e69e464",
+    "packages": [
+      {
+        "kind": "cli",
+        "name": "count"
+      }
+    ],
+    "runtime": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268",
+    "source": "6271c5dcca39e8aae46e5295d58c5a08a5b88c78c99e9a3f229c61c0842625c9",
+    "downloadBytes": 73,
+    "versions": "count f35a18ecb36b6b1eb0a64fe0e245621a5a65ec7b92cf0afd36e68ae82ebf70d7",
+    "bytes": 8478,
+    "lock": "aa11469ab2ec56567d4db76bf58a7b71944faaa375cb9fbca1fafd439793f661",
+    "reason": "test",
+    "installed": 1798474872904,
+    "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372"
+  },
+  "image": "sha256:ad368a08f2f5661c3f4a25d0fcd05dee55f11a86d43e555e3af2dd7a06a53372",
+  "upgrades": [
+    {
+      "name": "runner.mjs",
+      "image": "sha256:cc208369374c3756e12a7eb23a9de4c4369e7ad3c805a0bf8b188c877cc42897",
+      "runtime": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268"
+    },
+    {
+      "name": "install.mjs",
+      "image": "sha256:8421a20d9678f1adb46d9a2aedbe1b8cf5b9058880e54305f0207019ff993ae4",
+      "runtime": "3972f758814e00183a1b7b7201bebc83a5755313c4b122b1e9f2d613da36577e"
+    }
+  ],
+  "success": true
+}

@@ -1,5 +1,30 @@
 # DSH API 核实记录
 
+## 2026-12-31 · 群会话重复初始化
+
+- 群首次创建需要真实的无模型回合。普通恢复时，`agentPresets.inspectCompositions(agent.ctx)` 读取当前 Agent 所在的原生预设版本及其活动模块。公开返回项为 `id`、`modules[].moduleName` 等。锁定的 `0.2.1-rc.2` 与日常 `0.4.0-rc.2` 都提供该接口。只接受唯一的群预设和该插件自己的群守卫。查询失败会回到原生一次性初始化许可流程。
+- 用首个建群操作、群创建时间、首个完整回合与最新回合、空收件箱、原生工作区归属和固定标题共同核对。已有独立执行目录且无需改名、修复或移动时，只核对持久化。刷盘后检查原生事件序号、Agent 实例和群状态。校验失败不会发布新入口。未增加群成员、模型权限或新的接收通道。见[回归用例](../packages/dsh-bot/tests/integration-groups.spec.ts)。
+
+## 2026-12-31 · 重载插件对原会话的影响
+
+- `sessionController.resolveAgent(id)` 可以返回仍由宿主管理的原生 Agent。插件更新后，不能假定该操作会重发 `agent/created`。在 `agents.get(id)` 仍指向该对象、本代 Bot 主会话身份一致但插件上下文已撤下时，引擎核对会作废预览并返回 `main-not-attached`。没有凭历史会话指针补授工具或写入权限。原生 `agentPresets.select` 仅用于首轮尚未开始的会话。见[桌面记录与条件复现](acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md)。
+- `sessionTitle.get(session)` 可读取已加载会话的当前标题和来源。只有 `source.kind === 'user'` 且标题完全匹配时复用该值，仍执行原生刷盘、核对会话身份并监听后续改名。自动命名、无来源或标题不一致仍通过 `sessionController.rename` 固定标题。冷会话的目录查询继续读取既有投影。
+
+## 2026-12-30 · 日常 DSH 0.4.0-rc.2 与群聊归类
+
+- 日常客户端从 `0.4.0-rc.1` 升到 `0.4.0-rc.2`。原包仅声明前者，新宿主在插件页明确显示「未运行」和版本不兼容。对照两个经签名校验的应用包，开发依赖中两版都能找到的 56 个 DSH 包的公开导出声明一致，其中包括全部 13 个 DSH peer。核对工作区、会话、会话持久化、会话控制器、Agent、子代理和子进程这 7 个包的 106 个 JavaScript 文件，内容相同。发布与本机引擎白名单仅增加这个确切版本，开发依赖保持原始锁定。通过版本检查后还需分别验证运行行为。
+- `workspaceRegistry.resolveBySession` 读取侧栏归属，`Workspace.createdAt` 是原生工作区登记时间。已有归属优先。对群会话，只有群根、建群操作 ID、群创建时间、首个创建回合与登记时间都相符才整理。通过已有的目录标记校验托管群，外部目录另做规范路径与项目隔离检查。创建和恢复均在无模型的初始化回合结束后处理，无需再开一个会话。
+- 继续用 `environments.get`、`mainDirectory`、`environment/change` 和原生日志读写租约保留私有环境。原生 `detachSession` 与 `attachSession` 分别落盘，单独记录待处理的会话，失败先尝试回挂。只有原工作区为空且目标归属完整时才注销登记。群删除只解除自己的会话关联。没有独立环境能力的旧宿主保留路径绑定行为。见[群聊回归](../packages/dsh-bot/tests/integration-groups.spec.ts)和[会话归类回归](../packages/dsh-bot/tests/bot-workspace-placement.spec.ts)。
+
+- **原生工作区与环境的关系**　日常 `0.4.0-rc.2` 上注销原工作区也会移除该工作区的环境登记。归类前先在原生会话中保留环境选择。复查移入 Bots 的 9 个群和其他转移会话时，原始目录与事件前缀未变。清理群之前记录原生登记身份，清理后校验原对象、环境以及剩余会话。用户改名或在同一路径重新登记时保留该工作区。见[实机数据](acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md)。
+- **Codex 核对和切换**　启动阶段超时向客户端返回 `codex-start-timeout`，与用户主动取消、配置变化区分。原引擎继续有效。通过既有错误码处理和本地化文案呈现，未增加 DSH 服务或权限。
+
+## 2026-12-30 · 新建 Bot 与多人群聊
+
+- 桌面 DSH `0.4.0-rc.1` 的目录查询继续使用 `@deepseek-ai/dsh-api-session-controller` 的 `SessionSummary`、`sessionController.list` 与 `projections`。列表只用于寻找旧版未绑定的根会话。已经绑定的主会话仍按原生 ID、Bot 创建时间、父子关系和有效预设核对。每次目录查询单独取列表，失败可以重读。显式打开不沿用先前的列表。
+- 只读查询已命名且没有激活的旧会话，验证通过后不再重复读取同一投影。写入绑定、改名、恢复、会话激活或打开时仍核对当前身份。用真实的原生会话存储和虚构数据测量。模拟停用预设、查询时激活和同 ID 重建的测试见 [主会话用例](../packages/dsh-bot/tests/main-session.spec.ts)。
+- Host 判断能否派发时，用插件内的 `presetStatus()` 读取当前模板和预设。用于界面的 `status()` 仍返回主会话状态。未增加 Remote 方法或权限。群里显示飞书标识只说明成员有绑定，群聊的访问授权与飞书收件规则独立。
+
 ## 2026-12-28 · 空项目首测的工具切换
 
 - 在 0.4.0-rc.1 桌面端，群模型选择器显示 DeepSeek-V4.1-Flash，本机该路由的原生 `request/context` 与 `assistant/message` 记录为 `deepseek-account/deepseek-flash`。界面名称和供应商标识要分别记录。其他安装以实际配置为准。
@@ -2748,6 +2773,8 @@ Host 按操作区分权限。带 chatId 的 Codex 主聊仍核对当前 Bot、�
 - `dsh_bot_groups.deletions` 的 `native` 字段区分待移出、已移出、原先已缺失。旧回执没有该字段，升级不追删历史会话。按上节相同的本机 JSONL v4 路径与独占锁规则移至受限恢复目录，核实源已消失后清除工作区关联、置顶和已有的归档标记。只处理根会话，保留成员的私聊、私有记忆和工作子会话。
 - 宿主仍持有会话时保留未完成回执，在 `session/disposed` 或下次启动重新核对。若发现身份、路径或文件变化，停止移出并保留待复核状态。宿主和群数据分开持久化，不能依靠任意一侧列表的消失判定完成。
 
+- 2026-12-30 补充运行验证。安装同一份 0.10.0 包后，DSH 0.4.0-rc.1 的 `sessionPersistence.stat` 能返回可核验的 JSONL 位置。普通群删除后，原始文件与恢复副本的字节数及摘要相同。0.2.1-rc.2 的 `location` 为 `undefined`。在运行中及冷启动后，owner 调用 `deleteGroup` 均得到 `recovery-needed`。原群和同名群、置顶、成员主聊、消息及私有记忆保留。旧宿主的拒绝检查与正常删除分别执行，后者不能在该组合上通过。[两版对照](acceptance/bot-computer-feishu-2026-12-28/evidence/group-regression.json)
+
 ## 2026-12-20 · 记忆来源、确认与配额复核
 
 - 原有 S01–S03 在只支持私有记忆的历史路径上运行。保留该路径的实际反例，增加 v2 的读、写、重开、时间边界和上下文检查。所有者明确创建的同一主体、事实键与限定条件下的共享更正，按生效时间替代本 Bot 的旧值。普通保存不会取得共享授权。
@@ -2772,3 +2799,89 @@ Host 按操作区分权限。带 chatId 的 Codex 主聊仍核对当前 Bot、�
 从本次子会话的 `assistant/message`、`tool/result` 配对核验写入者和命令结果。复测前后必须仍是同一份已失败的文件。Node 的 TAP 或 spec 报告可能把加载空文件记作通过一个测试文件，需同时检查具名用例、总数和退出结果。原生工具结果用于核验，群内仍只转交已授权发布的成员报告。
 
 本机 0.3.0-rc.5 的原生 bash 也可能在命令前加上当前群目录的 `cd … &&`。对受限的 `node --test` 使用同一套字面比对做执行前检查和回执归一化。只接受当前目录、同一个已绑定文件和前台调用。支持工作目录参数和安全的冗余目录前缀，不解释任意 Shell 表达式，也不重放群成员报告中的命令。
+
+## 2026-12-28 至 29 日 · Bot 的电脑与飞书
+
+此阶段开发包锁定 DSH `0.2.1-rc.2`、Cordis `4.0.5` 和 Schemastery `3.18.5`。当时的桌面安装另用 `0.4.0-rc.1`。这两个版本沿用主分支的兼容范围。其后新增的桌面版本和逐项运行结果见[验收记录](acceptance/bot-computer-feishu-2026-12-28/README.md)。
+
+### 主聊切换执行引擎时沿用 Bot 配置
+
+- 继续从公开服务 `workingDirectory.get(agent.session)` 读取当前主会话目录。主会话尚未加载且没有自定义工作目录时，Host 使用本插件的 `existingBotDirectories` 核对已有私有目录。切换面板不创建工作区、代理或目录。已选的项目优先，侧栏的 Bots 分组不参与路径解析。
+- [主聊服务](../packages/dsh-bot/src/host/external-dispatch/service.ts)沿用已注册的 Remote、Bot 串行队列和 DSH 存储域。[按 Bot 保存的表单选项](../packages/dsh-bot/src/host/external-dispatch/engine-defaults.ts)另存于同一域的 `external_engine_defaults`，按 Bot ID 和创建时间隔离。只有 `external_main_chats` 决定当前绑定，切回 DSH 后不会因为有表单记录而将新消息交给外部引擎。
+- `dispatchPage.engineDefaults` 仅用于启用外部执行的当前主聊，按引擎和 ACP 连接区分选择。Codex 客户端只能请求 `useSavedModel`。Host 核对来源、运行程序、模型限制，重新检查账号、项目、上下文和权限。账号变化由 `inspection.accountChanged` 提示。表单不携带密钥、原始账号、写权限或上次共享的材料。
+- 旧包没有表单记录时，仅匹配同一 Bot、主会话和当前记忆版本中已完成且具有时间线回执的对话。读取回执不改写历史。旧程序或模型已失效时由用户重新选择或核对，详见[交互与升级验收](acceptance/bot-computer-feishu-2026-12-28/engine-switch.md)。
+
+### Bots 下直接显示原生会话
+
+- [注册与目录核对](../packages/dsh-bot/src/host/registry.ts)使用 `workspaceRegistry.resolveByPath` 和 `create`。默认主会话仍以 `$DSH_HOME/dsh-bot/bots/<botId>/home` 为初始目录。宿主 `0.2.1-rc.2` 的工作区只允许相同 cwd 的会话加入，沿用独立工作区。用户指定的 `defaultCwd` 继续按项目目录解析。
+- `0.4.0-rc.1` 有公开的 `workspaceRegistry.environments.get / mainDirectory`、`defaultEnvironmentId` 和 `resolveBySession`。工作区 `attachSession` 允许会话初始目录与所属工作区主目录不同。先用 `detachSession` 释放原归属。两个动作分别持久化，因此[分组服务](../packages/dsh-bot/src/host/registry/bot-workspace.ts)用独立 Storage Domain `dsh_bot_workspace_placement` 记录正在移动的一条会话。只对核验为空的原登记调用 `workspaceRegistry.delete`，该接口保留目录和会话日志。通过能力检查兼容旧宿主，不导入私有实现。
+- `@deepseek-ai/dsh-session-environment` 在首轮执行时记录所属工作区环境，可能把其他环境目录加入写权限。[私有环境适配](../packages/dsh-bot/src/host/registry/private-environment.ts)检查最后一条公开事件 `environment/change`。只在原工作区仍拥有会话且没有记录时追加原本有效的私有环境 ID。热会话用 `Session.append` 和 `sessions.flush`，冷会话先 `sessionPersistence.open(id, 'read')`，需要写时以 `'write'` 独占重新读取和核验，再通过 `SessionSeq`、句柄 `append / flush / close` 持久化。记录不会变成对话内容。环境注销后，原始目录保留，没有新增可写目录。
+- `0.4.0-rc.1` 上首次打开完成归组后，若原生 `detachSession` 使当前主会话暂时没有归属，按私有目录查找时已没有原工作区。插件只在这次 Host 运行中保留已完成移动的原环境和目标 ID。再次打开时，逐项核对原主会话、私有目录、最后一条环境记录、空闲状态、未归档及目标唯一性，最多补回一次原归属。不会重建工作区、改写环境或在启动时推断失联会话。见[三位默认队友的实测](../packages/dsh-bot/tests/default-team-profile.mjs)。
+- 日常客户端已核验 14 个原主会话和 1 条普通空白会话。隔离宿主实跑旧包升级、重启、新建共 9 轮，`workingDirectory.get(session)` 命中各自的家目录，`sandboxPolicy.resolve({session}).additionalWritableRoots` 为空。客户端的普通和树形视图均可直接打开原会话。[验收明细](acceptance/bot-computer-feishu-2026-12-28/tools-and-workspaces.md)
+
+从旧版飞书只读窗口升级时，`workspaceRegistry.archiveSession` 会保留原工作区的会话登记。通道写完主会话标记并归档旧窗口后，再对原绑定尝试归组。只允许带有专用预设、原私有环境和完整标记的旧归档。逐个核对每个标记的键在同一主会话中都有成功的 `command/done`，并排除额外人类输入和工具调用。缺少证明则保留工作区。归组不向归档追加事件，也不解除归档。普通空会话可包含 DSH 的 `session/end-seed` 结束标记，仍排除种子会话和有内容的普通会话。
+
+### 工具准备阶段
+
+- 工具进度由插件现有 `dshBot.computer/request` 的结果返回。管理进程把可选的 `toolProgress` 放在旧版严格校验的 `view` 旁，Host 校验任务标识和准备状态后传给客户端。旧任务记录和镜像不需要迁移。
+
+### 主会话读取电脑状态并交办
+
+| DSH 公开接口 | 本轮核对 |
+| --- | --- |
+| `agent.ctx.systemPrompt.context`、`system-prompt/assemble` | [主会话上下文](../packages/dsh-bot/src/host/bot-computer/awareness.ts)只绑定当前主 Agent。异步组装期读取状态，同步提供器在准备与准入时复核 Bot 代际、绑定和状态是否有效。状态超时只说明未核实。`botComputer.presenceTimeoutMs` 默认 800 毫秒。不会在询问时启动电脑。 |
+| `agent/inbox/claimed`、`ctx.tools.register`、`tools.guard`、`defineTool` | [电脑工具](../packages/dsh-bot/src/host/bot-computer/chat.ts)在原生工具枚举前同步绑定状态，组装时根据在线情况筛选。未绑定时不向模型增加工具。只接受 `{}`，正文来自[当前人类消息](../packages/dsh-bot/src/host/external-dispatch/tool.ts)。不授予模型管理电脑、读取其他任务或改写输入的能力。卸载时注销并中止等待。 |
+| `agent.session.snapshotEvents()`、`message.source`、`message.id`、原生 `tool/call` 和 `tool/result` | 老通道创建主会话时曾写入仅设标题的空轮。保留原有流向限制，只在精确匹配空轮、已有成功标记、无其他来源或授权，且当前原生输入有 RPC 标识和相同消息摘要时，允许这条输入交给自己的电脑。重复调用复用同一任务。拒绝引用、他人指令、后台任务与嵌套工具。 |
+| 模型实际可见的工具 | [原生请求回归](../packages/dsh-bot/tests/memory-loop.spec.ts)检查首轮模型 HTTP 请求和注册表。[升级验证](../packages/dsh-bot/tests/computer-upgrade.mjs)使用原生工具运行时、模拟人类消息、可控模型和真实 Docker。签名桌面与真实模型的记录单列在[实机验收](acceptance/bot-computer-feishu-2026-12-28/computer.md)。 |
+
+在桌面 `0.4.0-rc.1` 实测，原生工具清单在异步 `system-prompt/assemble` 之前生成。只筛选该事件的返回值会使已暂停的电脑在模型请求中仍显示为可调用。[电脑服务](../packages/dsh-bot/src/host/bot-computer/service.ts)启动时只读核验已绑定且有模型的电脑，按实例和配置版本记录最近一次确认在线的结果。控制、配置与状态读取更新这一记录。主会话在 `agent/inbox/claimed` 时据此同步工具注册。迟到的旧版本回复不能覆盖新状态。清单只用于展示，执行仍需本轮在线核验、所有者授权和原始输入校验。若电脑在枚举后异常退出，清单可能滞后一轮，执行不能仅凭旧记录获准。详见[状态回归](../packages/dsh-bot/tests/computer-chat-availability.spec.ts)。
+
+电脑状态和交办继续复用原服务。新服务支持精简状态，兼容仍在运行的旧服务时仅在 Host 侧裁剪。只有获准的通道能看到与当前规则匹配的状态。主会话直接执行不会转发到 IM。电脑任务通过后仅返回状态、输出、文件名和大小，疑似含凭据的结果会省略。没有新增面向模型的管理 Remote。
+
+### 通道、电脑服务和客户端入口
+
+通过 `@deepseek-ai/dsh-llm` 包根导出的 `StreamChunk` 和 `BlockAssembler`，[受限响应校验](../packages/dsh-bot/src/host/common/scoped-output.ts)只放行完整的纯文本响应。原生 Agent 有时将流抛出的异常转成错误终态，调用方另外保存不含原文的错误类别。签名桌面用模拟适配器验证过 `finish.reason.kind = max-tokens`，该轮不执行脚本，即使已收到合法 JSON。下一次完整生成仍受原任务步数、租期和配额限制。
+
+| 公开接口 | 落点和实测约束 |
+| --- | --- |
+| `@deepseek-ai/dsh-typert-protocol` 的 `createTypertRemoteInfo`、`TypertRemoteService`、`@Remote` 和 `ctx.typert.register` | [独立描述符](../packages/dsh-bot/src/shared/channel-contract.ts)定义 `dshBot.computer/request` 和 `dshBot.channels` 下的 `request`、`sync`、`transcript`。[Host](../packages/dsh-bot/src/host/optional.ts)检查 `ctx.invocation.peer.principal.kind`，只让 owner 进入。两种请求均实测 guest 被拒。Client 按命名空间取 Remote，切 Bot 时按 ID 与创建时间隔离状态。 |
+| `@deepseek-ai/dsh-storage-domain` 的 `defineDomain`、`domainTable`、`ctx.storageDomain.open` 和 `Domain.close` | 电脑绑定和消息通道分别使用 `dsh_bot_computers`、`dsh_bot_feishu`。后者保留旧域名称，按平台、绑定代次、应用身份、权限和会话范围区分来源。另用 `defaults` 保存 Bot 默认目标，`timeline` 关联主会话。卸载时先关闭接收方、清理定时器和执行中的本地请求，再关存储。已受理的独立电脑任务由其服务管理。 |
+| `ctx.agents.create`、`agent.followup`、`agent.whenIdle`、`agent.session.snapshotEvents`、`handle.dispose` | [电脑服务](../packages/dsh-bot/computer/service.ts)通过包根入口组合 `dsh-llm`、`dsh-session`、`dsh-session-projection`、`dsh-system-prompt`、`dsh-tools`、`dsh-agent`、`dsh-agent-loop` 和 Cordis。`LlmAdapter.stream` 可能同时收到一条系统消息和一条用户消息。桌面模型转接只取单条任务，忽略默认系统消息，拒绝额外历史。容器内的 DSH 依赖随构建打包，不使用 testkit。 |
+| `agent/request`、`llm/stream`、`tools.restrict`、`tools.guard`、`BlockAssembler` | [受限生成](../packages/dsh-bot/src/host/common/scoped-generation.ts)的桌面 Agent 只保留状态标记。提交模型时替换为已核准的材料，不挂项目工具、私人会话和系统提示。检查实际提供方、模型及结束原因，拒收工具调用。隔离测试解压关闭后的会话档案，检查输入和回答没有进入原生持久会话。此项不覆盖模型提供方自己的日志。 |
+| `ctx.get('dshIm')` 返回的可选第三方服务 | [契约检查](../packages/dsh-bot/src/host/im/contract.ts)要求 `contractVersion` 和 `inboundVersion` 为 1。由 `listBots`、`describeBot` 查找支持 `exclusive-text-consumer` 和 `reply-text-checked` 的应用。实测 `@xmanrui/dsh-im@5.16.1` 的 `consumeInbound` 异步返回释放函数。用 `AbortSignal` 关闭旧代次。没有安装时返回缺失状态，不主动安装或请求账号。 |
+| `replyChecked` 与项目现有的 `ManagedOutlets.admit/dispatch` | [回信路径](../packages/dsh-bot/src/host/im/replies.ts)把一次发送权绑定至原路和本次文本。实测插件先读取原消息，再回复。在测试应用只有接收和发送权限时，原消息读取返回 `99991672`。补齐 `im:message:readonly` 后，私聊回复成功。发送后丢失回执只记待核实，不自动重发。 |
+
+桌面登录凭据仍由 DSH 与 IM 插件管理。独立模型路径支持无密钥的本机回环或 HTTPS 兼容服务。宿主只给本次桌面任务建立带校验和时限的本地 Unix socket，任务容器没有该套接字。Docker 资源由[独立管理进程](../packages/dsh-bot/computer/manager.ts)持有，安装器、校验器和执行器使用同一镜像上的不同用户和挂载。这里没有新增 DSH 工作地点或执行引擎。
+
+### 多条消息通道共用 Bot 主会话
+
+- [适配器注册](../packages/dsh-bot/src/host/im/platforms.ts)由 Host 提供受信任的平台描述、支持范围、文本上限、接收和回信服务。当前[飞书适配器](../packages/dsh-bot/src/host/im/feishu.ts)对接可选服务 `ctx.get('dshIm')`。同一平台的多个账号各自持有独占入站句柄。适配器未注册时不能仅凭客户端提交的平台名调用服务。
+- [主会话同步](../packages/dsh-bot/src/host/im/transcript.ts)复用现有 `mainSessions.open` 与 `boundSessionId`。通过 `ctx.agents.get` 或 `ctx.sessionController.resolveAgent` 取得对应 Agent，按 `sessionProjections.stateOf`、会话头、Bot 创建时间和当前绑定复核。首次增加记录时可从 `sessionController.list` 读取原生目录摘要并通知 `api-session/added`。后续使用 `api-session/activity` 和插件的 `recordActivity` 更新最近对话。
+- [主会话标记](../packages/dsh-bot/src/host/im/main-turn.ts)通过 `ctx.inject(['commands'], …)` 和 `scope.commands.register` 注册，由 `ctx.get('commands')?.execute` 调用。两版 Host 在同一调用中传入同一个 signal，内部临时授权还校验 Agent 和消息键。原生 `command/run` 和 `command/done` 只留下命令和不透明标记，`recordInput: false`。先查询 `agent.session.snapshotEvents()` 去重，写后等待 `ctx.sessions.flush`。这条操作不追加平台正文、不请求模型。
+- [主会话在侧栏的可见性](../packages/dsh-bot/src/host/main-presence.ts)使用 `agent.whenIdle()`、`agent.status`、`agent.inbox` 与 `agent.session.snapshotEvents()` 核验空闲且从未开始原生轮次的主会话。实测只有标题和 `command/done` 的会话仍可能被宿主归为「新会话」。用 `agent.followup` 发起一次内部标记，限该 Agent 的临时 `agent/pre-step` 在模型前消费，`agent/request` 阻止该轮出站。对同时到达的本地输入只移除精确命中的内部标记。用 `agent.ctx.effect` 注册，等待空闲后在 `finally` 释放。已有原生轮次时跳过初始化。
+- [原生聊天节点](../packages/dsh-bot/src/client/channel-transcript.tsx)通过 `uiConversation.events.register` 和 `conversation.chat.node` 映射主会话标记及旧版 `MessageSourceMap` 标记。主人使用 `dshBot.channels/transcript` 按主会话和键读取，每批最多 24 条。[接话输入](../packages/dsh-bot/src/client/channel-composer.tsx)使用 `conversation.input.dock` 和 `conversation.composer`。在原生输入框上方的既有 dock 或通道输入框顶部，二者之一挂载[发送目标菜单](../packages/dsh-bot/src/client/channel-destination.tsx)，不再单独注册页头发送入口。使用公开 `@deepseek-ai/dsh-client-ui-primitives` 的 `Menu`、`Button`、单人和多人图标，通过 `selectedId`、分组标签与 `footer` 复用宿主的勾选、键盘操作和弹层定位。有明确目标且无宿主待处理交互时使用同步输入框。切换到本地模式保留原生输入。注册和事件监听随 `ctx.effect` 或 React 卸载释放。
+- [桌面发送](../packages/dsh-bot/src/host/im/sync.ts)通过 `dshBot.channels/sync` 只接受当前主会话、服务端生成的目标令牌、请求号和纯文本。服务端查找真实的原始入站，按当前授权重新核验，调用同一 `replyChecked`。应用消息和桌面转发的回声均不能作为下次发送的锚点。
+- [历史预设](../packages/dsh-bot/src/host/im/transcript-guard.ts)只服务旧版索引。首轮写入主会话完成后，通过 `sessionPersistence.stat`、原生会话事件和旧预设核实没有额外用户操作，再调用 `workspaceRegistry.archiveSession`。旧版升级和再次打开同一份样本均未产生额外推理或消息。受控测试和真实应用的结果分别见[验收记录](acceptance/bot-computer-feishu-2026-12-28/README.md)。
+
+### 2026-12-30 · 群聊成员的通道标记与新建主会话
+
+- [只读通道摘要](../packages/dsh-bot/src/host/optional.ts)在既有 `dshBot.channels` 命名空间增加 `roster()`。Host 只允许 owner 调用。[汇总逻辑](../packages/dsh-bot/src/host/im/channels.ts)按当前 Bot 的 ID、创建时间和已注册平台匹配有效绑定。每行仅返回 `bot`、`platform`、本地化 `name` 与 `count`。不请求 IM 连接状态。多个绑定仍对应一个群成员。
+- [群聊状态](../packages/dsh-bot/src/client/groups-state.ts)从 `ctx.get('remote.dshBot.channels')` 按需读取，多个可见标记共享同一份结果，最后一个订阅取消时清空。读取失败或旧宿主没有该方法时不显示标记。群消息、成员记录、点名文本和执行目标均沿用原有接口。访客代答、转发内容和已移出的成员不显示当前绑定。
+- [新建主会话](../packages/dsh-bot/src/host/main-session.ts)通过已有的 Agent 与公开会话投影检查预设。签名桌面在首次归组期间可能将空白页恢复为普通预设。归组后重新核对绑定，只允许对同一代、空闲、无历史、无待处理输入的默认空白页恢复 Bot 预设。由这次精确创建的主会话在侧栏初始化一次，不要求 Bot 有引导流程。通道打开沿用原有通道初始化。已有历史、身份不符或正在执行的会话不参与恢复。
+- [消息投影](../packages/dsh-bot/src/host/im/transcript.ts)只在标记写入成功后记住已核验的 Agent 对象。下一条先匹配同一 Bot、当前绑定和仍存活的同一 Agent。对象被替换后再通过原主会话入口解析。瞬时写入失败时按原键串行重读并重试一次，持续失败沿用周期重试。已写入的 `command/done` 按精确键去重。显示重试不重新派发模型任务，也不重发平台消息。
+- [签名桌面与两版 Web 的运行验证](acceptance/bot-computer-feishu-2026-12-28/group-journey.md)使用隔离 profile。真实 SDK 连接回环飞书服务，模型为脚本回包。通过原生界面、Storage Domain 和落盘的会话事件三方对照身份、实际消息及接收范围。
+
+### 2026-12-30 · 引擎动态、冷启动和群聊历史
+
+- [外部引擎主聊](../packages/dsh-bot/src/host/external-dispatch/service.ts)的原生事件仅记录命令，已有的模型消息监听器看不到这次发言。Host 在接单后重新核对 Bot 代次、主会话和原 Agent，通过既有的 `recordActivity` 更新最近活动。会话仍一致才通知 `api-session/activity`。重复的 operation ID 不重复提交，动态登记失败也不会再提交推理。活动摘要只包含[引擎标记](../packages/dsh-bot/src/shared/main-chat-command.ts)，由[客户端](../packages/dsh-bot/src/client/activity-view.ts)显示本地化名称。没有复制输入、模型回复、目录或账号。
+- [群聊预设](../packages/dsh-bot/src/host/groups/roots.ts)在存储恢复前通过 `agentPresets.register` 注册，沿用群根守卫及 `ctx.effect` 生命周期。等存储就绪后读取团队名称。解决冷启动时桌面只请求一次预设列表，标题先显示内部 ID 的问题。
+- [群成员加入提示](../packages/dsh-bot/src/client/components/GroupTimeline.tsx)复用 `joinedAt` 和群消息时间。普通群存在更早消息时才解释可见范围。[执行详情](../packages/dsh-bot/src/client/components/GroupTurnExecution.tsx)用当前投递的 `contextTruncated` 提示可见范围或长度限制。这个字段不能区分具体原因。界面不会因此读取被省略的消息。
+- [群聊授权](../packages/dsh-bot/src/client/components/GroupEngineConsent.tsx)显示正在核对的成员和进度。各引擎仍在群目录内逐个核对，只读、写入、项目说明各自授权。取消全部可选成员后停止显示等待提示。这里没有增加远程权限或持久化授权。
+- [普通消息下的协作状态](../packages/dsh-bot/src/client/supergroup.tsx)复用[群目录的启动检查](../packages/dsh-bot/src/client/groups-state.ts)。同一批消息共同等待 `dshBot.automation/status` 离开 `starting`，最长等待一次默认轮询间隔。最后一个订阅读者离开就取消等待。[Host](../packages/dsh-bot/src/host/index.ts)在所有服务就绪时通过已有 `dshBot/watch` 通知已订阅的界面重读。若真实读取仍失败，用户可以在原提示处刷新，保留草稿。会话 ID、输入 ID 和群代次仍须匹配。
+
+### 2026-12-31 · 日常桌面重载与暂停输入
+
+- 真实桌面 `0.4.0-rc.2` 在同一进程内安装插件后，原生客户端仍可保留旧 Agent。调用 `sessionController.resolveAgent` 时，已有实例可能直接返回。已登记主会话 ID 只能证明归属，不能恢复上一代插件的存储读写和引擎权限。
+- [主会话](../packages/dsh-bot/src/host/main-session.ts)只在插件启动时用已有的 `ctx.agents.get` 记录已加载实例的弱引用。目录读取会核对同一实例、代次、主会话和预设。仅旧实例确实缺少本代运行绑定时才在 [Bot 状态](../packages/dsh-bot/src/shared/remote-contract.ts) 返回 `detached`。[输入区](../packages/dsh-bot/src/client/bot-main-guard.tsx)通过已有的 `conversation.composer` 槽显示恢复指引，原生待审批交互仍优先。冷会话、正确绑定的实例和后续新加载的实例不受这项检查影响。
+- [旧会话守卫](../packages/dsh-bot/src/host/memory/admission.ts)在关闭后拒绝继续使用失效上下文，保留本进程已领取的输入，且不访问已关闭的记忆域。原生 `agent/inbox/spliced` 实测记录到正常退出时移除一条暂停输入。因此不能承诺跨退出保留队列。请先复制待发文本，重启后核对原会话。插件不额外持久化私聊原文或自动重发。
+- [实机验收](acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md)单列原生退出和插件侧验证。未依赖 DSH 内部模块、私有进程状态或在运行中的 Agent 上重挂预设。

@@ -217,6 +217,17 @@ export class CodexThread {
   async open(cwd: string, model?: string, access: DispatchAccess = 'read-only', shutdown?: AbortSignal) {
     const deadline = AbortSignal.timeout(this.timeoutMs);
     const signal = shutdown ? AbortSignal.any([shutdown, deadline]) : deadline;
+    try {
+      await this.handshake(cwd, model, access, signal);
+      signal.throwIfAborted();
+    } catch (error) {
+      // Closing DSH or cancelling a group also aborts the request.
+      // Report a timeout only when our own deadline ended the handshake.
+      if (deadline.aborted && signal.reason === deadline.reason) throw new OperationError('codex-start-timeout');
+      throw error;
+    }
+  }
+  private async handshake(cwd: string, model: string | undefined, access: DispatchAccess, signal: AbortSignal) {
     await this.wire.request('initialize', { clientInfo: { name: 'dsh_bot', version: '1' } }, signal);
     this.wire.notify('initialized');
     this.email = await this.account(signal);

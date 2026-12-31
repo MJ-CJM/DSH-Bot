@@ -105,6 +105,13 @@ async function awaitEvidence(predicate) {
   throw new Error('Native workflow evidence timed out');
 }
 
+// A ticket whose revision changed while details loaded can also offer
+// "Refresh suggestions". The panel action must reload the complete list.
+function panelRefresh(panel, t) {
+  return panel.getByRole('button', { name: t['proactive.refresh'], exact: true })
+    .and(panel.locator(':scope > button'));
+}
+
 async function open(item) {
   const { lang, theme, width } = item;
   const t = translations[lang];
@@ -123,7 +130,7 @@ async function open(item) {
   await openBotWork(detail, t);
   await page.setViewportSize({ width, height: 950 });
   const panel = detail.locator('[data-proactive-suggestions]');
-  await panel.getByRole('button', { name: t['proactive.refresh'], exact: true }).waitFor();
+  await panelRefresh(panel, t).waitFor();
   return { page, context, panel, t };
 }
 
@@ -167,7 +174,7 @@ try {
     // opener. Check existence and availability together. Once loading
     // completes, only the requested action is left in the detail view.
     const opener = details.and(where.locator(':enabled'));
-    if (key !== 'proactive.refresh' && key !== 'proactive.openDetails' && await opener.count() === 1) await opener.click();
+    if (key !== 'proactive.openDetails' && await opener.count() === 1) await opener.click();
     await where.getByRole('button', { name: t[key], exact: true }).click();
   };
   const requestRework = async ticket => {
@@ -179,7 +186,7 @@ try {
   };
   const refresh = async (surface = {panel,page}) => {
     const latest = await awaitEvidence(value => value.work && value);
-    await click(surface.panel, 'proactive.refresh');
+    await panelRefresh(surface.panel, surface.t ?? t).click();
     for (const row of latest.work) await surface.page.waitForFunction(({id,revision}) => {
       const element = document.querySelector(`[data-proactive-ticket="${id}"]`);
       return element && Number(element.getAttribute('data-work-revision')) >= revision;

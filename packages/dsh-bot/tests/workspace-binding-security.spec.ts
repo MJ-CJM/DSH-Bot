@@ -977,6 +977,17 @@ describe('Workspace binding security, canonicalization, resilience, and lifecycl
         expect(setTitleManaged).toHaveBeenCalledExactlyOnceWith('Renamed Managed Group');
         expect(setTitleUser).not.toHaveBeenCalled();
 
+        // After the first native rename, a different folder title is a
+        // user choice. A sibling session also makes a workspace shared.
+        managedWs.title = 'My own folder';
+        await roots.rename({ ...gManaged, name: 'Later group title' });
+        expect(setTitleManaged).toHaveBeenCalledTimes(1);
+        managedWs.title = 'Later group title';
+        managedWs.sessionIds.push(SessionId('another-session'));
+        await roots.rename({ ...gManaged, name: 'Do not rename siblings' });
+        expect(setTitleManaged).toHaveBeenCalledTimes(1);
+        managedWs.sessionIds.pop();
+
         // Busy guard rejects setWorkingDirectory while a turn is active.
         await domain.table('turns').put('turn-active', {
           id: 'turn-active', operationId: 'op-t1', requestDigest: 'digest-t1', group: groupKey(gManaged), inputMessageId: 'in-1',

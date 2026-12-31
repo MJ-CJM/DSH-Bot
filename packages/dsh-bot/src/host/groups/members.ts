@@ -145,6 +145,7 @@ export class GroupMembers {
         const title = this.state.titles.get(h.agent.id) ?? g.name;
         const ready: GroupRecord = { ...g, name: title, state: 'ready', nextMemberId: this.state.members(g)[0]?.id };
         await this.state.putGroup(ready);
+        await this.roots.placement.place(ready, 'create');
         return ready;
       } catch {
         await this.state.putGroup({ ...g, state: 'recovery_needed' });

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Button, IconChevronDownOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { GroupRecord } from '../../shared/groups.js';
@@ -10,6 +10,7 @@ import { Modal } from './Modal.js';
 import styles from '../styles/groups.module.css';
 
 type Props = PropsLocale<'dsh-bot'> & {
+  memberBadge?(id: string): ReactNode;
   group: GroupRecord;
   members: MentionTarget[];
   bots: BotRecord[];
@@ -27,7 +28,7 @@ type Props = PropsLocale<'dsh-bot'> & {
 type Selection = { revision: number; subjectId?: string; ids: string[] };
 
 /** Selection is local to the draft. The persistent preference lives in group settings. */
-export function GroupReplyPicker({ group, members, bots, explicitIds, temporary, joint, explainReview, disabled, onChoose, jointDraft, subject, onInsert, t }: Props) {
+export function GroupReplyPicker({ memberBadge, group, members, bots, explicitIds, temporary, joint, explainReview, disabled, onChoose, jointDraft, subject, onInsert, t }: Props) {
   const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<Selection>();
   const selected = temporary?.kind === 'member' ? `bot:${temporary.memberId}` : temporary?.kind ?? 'default';
@@ -50,6 +51,7 @@ export function GroupReplyPicker({ group, members, bots, explicitIds, temporary,
       return { id: `bot:${member.id}`, label: <span className={styles.replyMember} data-reply-member={member.id} title={memberName(member.id)}>
         <BotAvatar bot={bot ?? { id: member.botId }} size={20} />
         <span>{member.name}</span>{duplicate(member) && <small>{member.botId}</small>}
+        {memberBadge?.(member.id)}
       </span> };
     }),
     { id: 'all', label: all },
@@ -80,13 +82,13 @@ export function GroupReplyPicker({ group, members, bots, explicitIds, temporary,
         <span className={styles.modelTriggerLabel}>{current}</span><IconChevronDownOutlineRegular size={14} />
       </Button>} />
   </span>
-    {selection && <MultipleRecipients revision={group.membershipRevision} selection={selection} onSelection={setSelection} members={members} bots={bots}
+    {selection && <MultipleRecipients memberBadge={memberBadge} revision={group.membershipRevision} selection={selection} onSelection={setSelection} members={members} bots={bots}
       disabled={disabled} subject={subject} explainReview={explainReview} jointDraft={jointDraft} onChoose={onChoose} onInsert={onInsert} t={t} />}
   </>;
 }
 
-function MultipleRecipients({ revision, selection, onSelection, members, bots, disabled, subject, explainReview, jointDraft, onChoose, onInsert, t }:
-  Pick<Props, 'members' | 'bots' | 'disabled' | 'subject' | 'explainReview' | 'jointDraft' | 'onChoose' | 'onInsert' | 't'> & {
+function MultipleRecipients({ memberBadge, revision, selection, onSelection, members, bots, disabled, subject, explainReview, jointDraft, onChoose, onInsert, t }:
+  Pick<Props, 'memberBadge' | 'members' | 'bots' | 'disabled' | 'subject' | 'explainReview' | 'jointDraft' | 'onChoose' | 'onInsert' | 't'> & {
     revision: number; selection: Selection; onSelection(value?: Selection): void;
   }) {
   const memberName = (id: string) => replyName(members, id, t);
@@ -107,7 +109,7 @@ function MultipleRecipients({ revision, selection, onSelection, members, bots, d
               onChange={event => onSelection({ ...selection, ids: event.target.checked
                 ? [...selection.ids, member.id] : selection.ids.filter(id => id !== member.id) })} />
             <BotAvatar bot={bots.find(bot => bot.id === member.botId) ?? { id: member.botId }} size={20} />
-            {memberName(member.id)}
+            {memberName(member.id)}{memberBadge?.(member.id)}
           </label>)}
         </fieldset>
         {stale && <p role="alert">{t('groups.replyPicker.stale')}</p>}

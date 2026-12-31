@@ -1,3 +1,4 @@
+import { readPresetStatus } from '../registry/snapshot.js';
 import { randomUUID } from 'node:crypto';
 import { teamMappingSchema, teamPreviewMappingSchema, teamRecipeSchema, type TeamPreview } from '../../shared/team-recipes.js';
 import { groupMemberEditOptionsSchema, type GroupKey } from '../../shared/groups.js';
@@ -57,7 +58,7 @@ export class TeamRecipes {
     const manual = parse(teamPreviewMappingSchema, mappings);
     if (new Set(manual.map(row => row.roleId)).size !== manual.length || manual.some(row => !recipe.roles.some(role => role.id === row.roleId))) throw new OperationError('invalid');
     const bots = await this.state.registry.list();
-    const statuses = await this.state.registry.status();
+    const statuses = await readPresetStatus(this.state.registry);
     const candidates = bots.filter(bot => statuses.some(status => status.id === bot.id && status.preset.state === 'ok'));
     const used = new Set<string>();
     const roles = recipe.roles.map(role => {

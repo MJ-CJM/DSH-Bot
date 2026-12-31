@@ -21,18 +21,23 @@ function receiptState(row: DispatchRow, t: Locale['t']) {
   return t(`timeline.${row.state}`);
 }
 
-export function RunStatus({ row, t }: Locale & { row: DispatchRow }) {
+export function TimedStatus({ stage, slowStage, startedAt, t }: Locale & { stage: string; slowStage?: string; startedAt?: number }) {
   const [now, setNow] = useState(Date.now);
-  const live = ['running', 'accepted', 'stopping'].includes(row.state);
   useEffect(() => {
-    if (!live) return;
+    if (startedAt === undefined) return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [live]);
+  }, [startedAt]);
+  const slow = slowStage && startedAt !== undefined && now - startedAt >= 15_000;
+  return <span><span role="status">{slow ? slowStage : stage}</span>{startedAt !== undefined && <span aria-hidden="true"> · {t('timeline.elapsed',
+    { seconds: Math.max(0, Math.floor((now - startedAt) / 1000)) })}</span>}</span>;
+}
+
+export function RunStatus({ row, t }: Locale & { row: DispatchRow }) {
+  const live = ['running', 'accepted', 'stopping'].includes(row.state);
   const stage = row.state === 'running' && row.progress ? t(`timeline.${row.progress}`) :
     receiptState(row, t);
-  return <span><span role="status">{stage}</span>{live && <span aria-hidden="true"> · {t('timeline.elapsed',
-    { seconds: Math.max(0, Math.floor((now - row.createdAt) / 1000)) })}</span>}</span>;
+  return <TimedStatus stage={stage} startedAt={live ? row.createdAt : undefined} t={t} />;
 }
 
 /** A terminal command event is separate from the reply and from ephemeral progress. */

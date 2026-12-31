@@ -1,3 +1,4 @@
+import { registerOptional } from './optional.js';
 import { onlyProactiveChanged, ProactiveLifecycle } from './proactive/lifecycle.js';
 import { registerMainChatTimelineCommand } from './external-dispatch/timeline.js';
 import { mountFollowUpEvents } from './proactive/follow-up-events.js';
@@ -9,6 +10,8 @@ import { MessagingSafety } from './messaging/safety.js';
 import { Messaging, messagingDomain } from './messaging/service.js';
 import { MessageStore } from './messaging/store.js';
 import { Groups, groupsDomain } from './groups/service.js';
+import { prepareGroupRoot } from './groups/roots.js';
+import { builtinTeam } from './registry/builtin-seed.js';
 import { ReferenceMemory, referenceMemoryDomain } from './reference-memory/service.js';
 import { WorkspaceManagement, workspaceDomain } from './workspace/service.js';
 import { WorkspaceRemote, ReferenceMemoryRemote, WORKSPACE_HOST } from './workspace/remote.js';
@@ -102,6 +105,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   new AutomationStatusRemote(ctx, () => structuredClone(status));
   ctx.effect(() => ctx.typert.register(TYPERT), 'dsh-bot: Host Remote contract');
   const registry = new DshBotRegistry(ctx, structuredClone(applied), () => ctx.loader.await());
+  const rootPreset = prepareGroupRoot(ctx, registry.config.seedExamples ? builtinTeam().map(bot => bot.name) : []);
   // The registry is reachable before main and group removal journals replay.
   let recoveryFinished!: () => void;
   registry.sessionRecovery = new Promise<void>(resolve => { recoveryFinished = resolve; });
@@ -110,6 +114,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
   if (registry.config.enableBotManageInStandard) registerStandardBotManage(ctx);
   let integrations: { close(): Promise<void> } | undefined;
   let collaboration: Collaboration | undefined;
+  let optionalServices: Awaited<ReturnType<typeof registerOptional>> | undefined;
   let groups: Groups | undefined;
   let town: TownService | undefined;
   let referenceMemory: ReferenceMemory | undefined;
@@ -246,6 +251,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         return () => collaboration?.close();
       }, 'dsh-bot: collaboration');
       if (!collaboration) throw new Error('Collaboration startup failed');
+      optionalServices = await registerOptional(ctx, registry);
       new CollaborationRemote(ctx, collaboration);
       new ImRemote(ctx);
       await ctx.effect(() => ctx.typert.register(COLLABORATION_HOST), 'dsh-bot: collaboration Remote');
@@ -255,7 +261,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         return () => groups?.close();
       }, 'dsh-bot: groups');
       if (!groups) throw new Error('Groups startup failed');
-      await groups.start();
+      await groups.start(rootPreset);
       recoveryFinished();
       ctx.effect(() => ctx.provide('dshBotGroups', groups as Groups), 'dsh-bot: groups service');
       await ctx.effect(async () => {
@@ -292,6 +298,9 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
         return async () => { await forget.runner.close(); registry.memoryForget = undefined; };
       }, 'dsh-bot: forgetting coordinator');
       status = { state: 'ready' };
+      // A restored Client may have subscribed before the group and work
+      // Remotes existed, and its bounded startup wait may already have elapsed.
+      registry.invalidate();
       ctx.logger.info('[dsh-bot] loaded');
     })
     .catch((error) => {
@@ -306,6 +315,7 @@ export function apply(ctx: Context, config: ReturnType<typeof Config>): void {
       await ready;
       const errors: unknown[] = [];
       for (const close of [
+        () => optionalServices?.close(),
         () => registry.onboarding?.close(),
         () => registry.shadow?.close(),
         () => registry.memoryForget?.runner.close(),

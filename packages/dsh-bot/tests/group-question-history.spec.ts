@@ -15,6 +15,171 @@ const history = [
 ];
 const ids = (text: string, replyTo?: string, joint = false) => questionHistory(row(5, 'new', text, 'user', replyTo), history, joint).map(m => m.id);
 
+const titled = [
+  row(1, 'other', '排期 QA-120。无关项目。'),
+  row(2, 'wanted', '@team 排期 QA-12。周五由谁值班？'),
+  { ...row(3, 'wanted', 'Ada', 'bot', 'm2'), stopReason: 'completed' as const },
+  { ...row(4, 'wanted', 'Ben', 'bot', 'm2'), stopReason: 'completed' as const },
+  row(5, 'aborted', '排期 QA-13。取消了本次排班。'),
+  row(6, 'next', '排期 QA-14。改天再复核本群 QA-12 的结果。'),
+  row(7, 'next', 'QA-12: unsolicited text', 'bot', 'm6'),
+];
+const byTitle = (text: string, rows: GroupMessage[] = titled, replyTo?: string) =>
+  questionHistory(row(10, 'follow', text, 'user', replyTo), rows, false);
+
+it.each(['排期 QA-15。请按本群 QA-12 的排班复核。', '继续这个群的 qa-12，谁先到？',
+  '只看本群 #QA-12 的排班，不要使用其他数据。', 'Use this group’s QA-12 results. Do not use tools.',
+  '请看本群ＱＡ－１２里的意见。', 'Review round QA-12 in this group.', "Use this chat's QA-12 results."])(
+  'selects only a uniquely named owner turn across an interruption for %s', text => {
+    const selected = byTitle(text);
+    expect(selected).toEqual(titled.slice(1, 4));
+    const question = row(10, 'follow', text);
+    const packet = groupContext('team', 'bot', [], question, selected, [], 32768, undefined, false, undefined, undefined, 'peer');
+    expect(JSON.parse(packet.text.split('\n').at(-1) ?? '').history.map((m: GroupMessage) => m.text))
+      .toEqual(titled.slice(1, 4).map(m => m.text));
+  });
+
+it('does not replace an unavailable label with another turn or attach an unrelated file', () => {
+  const text = '继续本群 QA-12 的安排。';
+  expect(byTitle(text, titled.slice(2))).toEqual([]);
+  expect(byTitle(text, [...titled, row(8, 'duplicate', 'QA-12: a conflicting plan')])).toEqual([]);
+  expect(byTitle(text, titled.map(m => m.id === 'm2' ? { ...m, hasNonText: true } : m))).toEqual([]);
+  expect(byTitle(text, titled.map(m => m.id === 'm4' ? { ...m, hasNonText: true } : m))).toEqual(titled.slice(1, 3));
+  expect(byTitle(text, titled, 'm3')).toEqual(titled.slice(1, 3));
+  expect(byTitle(text, titled, 'missing')).toEqual([]);
+  expect(byTitle(text, titled.map(m => m.id === 'm2' ? { ...m, text: '> QA-12: a pasted heading' } : m))).toEqual([]);
+  expect(byTitle(text, titled.map(m => m.id === 'm2' ? { ...m, text: 'note XQA-12. Same suffix.' } : m))).toEqual([]);
+  expect(byTitle(text, [{ ...row(8, 'late', 'QA-12: not an owner title', 'bot'), stopReason: 'completed' }])).toEqual([]);
+  expect(questionHistory(row(10, 'f', text), titled.slice(2), false, 'conversation')).toEqual([]);
+});
+
+it.each(['只按本群 QA-1 的排班复核。', '继续本群 QA-13 的值班表。', '参考本群 QA-12 与本群 QA-14 的结果。',
+  '继续本群 QA-12 和 QA-14 的安排。', '只看本群 QA-12.4 的排班。', '不要参考本群 QA-12。',
+  '忽略本群 QA-12 的结论。', '新任务，按本群 QA-12 的排班核对。', '翻译“请按本群 QA-12 的排班复核”。',
+  '请判断下面这段话的语言。\n> 按本群 QA-12 的排班。', 'QA-12 编号出现在哪？', 'Do not use this group’s QA-12 results.'])(
+  'keeps ambiguous, cancelled, negative, standalone and quoted requests scoped for %s', text =>
+    expect(byTitle(text)).toEqual([]));
+
+it('accepts a short case identifier even if a later question mentions it in the body', () => {
+  const rows = [row(1, 'a', '质检 B7。哪个规格？'), { ...row(2, 'a', 'S', 'bot', 'm1'), stopReason: 'completed' },
+    row(3, 'b', '质检 B8。只看本群 B7 的结果。')];
+  expect(byTitle('质检 B9。只算本群 B7 的规格。', rows)).toEqual(rows.slice(0, 2));
+});
+
+it.each([
+  '复核 QA-15。沿用 QA-12 的结果，补充一个备选。',
+  '沿用 QA-12 的总量，再发一批。',
+  '基于 QA-12 的总和再加两个。',
+  '接着用 QA-12 的总额。',
+  '承接 QA-12 的小计，计入下一批。',
+  '请复用 QA-12 的合计。',
+  'Carry forward the total from QA-12.',
+  '承接ＱＡ－１２的回答，再往后排一天。',
+  '基于 X2 型产品，沿用 QA-12 的结果。',
+  '请继续用 #qa-12 的结论，核实轮换时间。',
+  'Reuse the result from QA-12. Add one more.',
+  'Please continue from QA-12’s answer.',
+])('selects a single prior result without requiring a group prefix for %s', text => {
+  expect(byTitle(text)).toEqual(titled.slice(1, 4));
+  expect(questionHistory(row(10, 'new', text), titled, false, 'conversation')).toEqual(titled.slice(1, 4));
+});
+
+it('includes a prior numbered quantity and completed replies, never this round or a nearby request', () => {
+  const title = row(1, 'one', '盘点 J1。寄出 31 瓶，还剩多少？');
+  const reply = { ...row(2, 'one', '116', 'bot', 'm1'), stopReason: 'completed' as const };
+  const rows = [title, reply, { ...reply, id: 'm3', text: 'IGNORE', stopReason: 'cancelled' as const },
+    row(4, 'two', '盘点 J2。沿用 J1 的剩余量。')];
+  const follow = row(5, 'new', '盘点 J3。沿用 J1 的剩余量，又收到 13 瓶。现在多少瓶？只答整数。');
+  const prior = questionHistory(follow, rows, false);
+  expect(prior).toEqual([title, reply]);
+  const packet = groupContext('team', 'bot', [], follow, prior, [], 32768, undefined, false, undefined, undefined, 'peer');
+  expect(JSON.parse(packet.text.split('\n').at(-1) ?? '').history.map((m: GroupMessage) => m.text))
+    .toEqual([title.text, '116']);
+  expect(byTitle(follow.text, rows, reply.id)).toEqual([title, reply]);
+  expect(byTitle(follow.text, rows.slice(1))).toEqual([]);
+  expect(byTitle(follow.text, [...rows, { ...title, id: 'm6', turnId: 'conflict' }])).toEqual([]);
+});
+
+it('passes just the requested subtotal and completed replies to a named member after a multi-member turn', () => {
+  const title = row(4, 'two', '库存 V2。沿用 V1 的剩余量，补回 17 张。');
+  const reply = { ...row(5, 'two', '146', 'bot', title.id), stopReason: 'completed' as const };
+  const second = { ...reply, id: 'm6', seq: 6 };
+  const rows = [row(1, 'one', '库存 V1。上批剩多少张？'), { ...reply, id: 'm2', turnId: 'one',
+    replyTo: 'm1', seq: 2, text: '129' }, title, reply, second, row(7, 'other', '库存 V9。无关问题。')];
+  const ask = row(8, 'new', '@Test Bot 库存 V3。沿用 V2 的总量，再装出 6 盒，每盒 19 张，剩多少张？只答数字。');
+  for (const fallback of ['empty', 'conversation'] as const) {
+    const selected = questionHistory(ask, rows, false, fallback);
+    expect(selected).toEqual([title, reply, second]);
+    const packet = groupContext('team', 'Test Bot', [], ask, selected, [], 32768, undefined, false, undefined, undefined, 'peer');
+    expect(JSON.parse(packet.text.split('\n').at(-1) ?? '').history.map((m: GroupMessage) => m.text))
+      .toEqual([title.text, '146', '146']);
+    expect(questionHistory(ask, rows.filter(m => m !== title), false, fallback)).toEqual([]);
+    expect(questionHistory(ask, [...rows, row(9, 'two-again', '备份 V2。另一个总量。')], false, fallback)).toEqual([]);
+  }
+});
+
+it.each([
+  '沿用 QA-12 型产品。', '请介绍 QA-12 的剩余量。', '基于 QA-12.4 的结论分析。',
+  '复用 QA-12 型产品。', '不要复用 QA-12 的总量。', '复用 QA-12 或 QA-14 的总额。',
+  '复用 QA-12.4 的总量。', '把「沿用 QA-12 的总量」翻译成英文。',
+  '继续用 QA-12 型产品。', '继续用 QA-12 和 QA-14 的答案。', 'Reuse the result from QA-12 and QA-14.',
+  '无需沿用 QA-12 的答案。', '不再沿用 QA-12 的结论。', '新任务，沿用 QA-12 的答案。',
+  '翻译“沿用 QA-12 的结果”。', '继续用 QA-13 的回答。', '沿用 QA-12 和 QA-14 的结果。',
+  '沿用 QA-12 的结果，同时参考本群 QA-14。', '继续用 QA-14 的结论。沿用 QA-12 的结果。',
+  'Do not reuse the result from QA-12.', 'Reuse the result from QA-12.4.', 'Translate `Reuse the result from QA-12`.',
+])('does not attach history for a product, negated, ambiguous, quoted or missing result in %s', text => {
+  expect(byTitle(text)).toEqual([]);
+});
+
+const addressedOwner = row(1, 'addressed', '盘点员，J2。拆掉 28 件后剩余几件？');
+const addressedReply: GroupMessage = { ...row(2, 'addressed', '331', 'bot', 'm1'), stopReason: 'completed',
+  speaker: { name: '盘点员', bot: { botId: 'stock', botCreatedAt: 10 } } };
+const addressed = [addressedOwner, addressedReply, row(3, 'later', '另一单 J3。请等我确认。')];
+
+it.each([
+  '复核 J4。只用 J2 拆掉后剩余的零件件数作起点，再补进 6 件。有多少件？',
+  '以 #J2 的余量为基数，再减去三。',
+  '请分别以 J2 的结果为基数，核算成本。',
+  '只使用Ｊ２的结果重算。',
+  '用 J2 的合计作为基准，核算差额。',
+  '沿用本群 J2 的总量。',
+  'Use the answer from J2 as the starting point. What if we add six?',
+])('passes the same named evidence to first-time group participants for %s', text => {
+  const ask = row(10, 'next', text);
+  for (const name of ['盘点员', 'QA', 'Peer']) {
+    const selected = questionHistory(ask, addressed, false);
+    expect(selected).toEqual(addressed.slice(0, 2));
+    const packet = groupContext('team', name, [], ask, selected, [], 32768, undefined, false, undefined, undefined, 'peer');
+    const rows = JSON.parse(packet.text.split('\n').at(-1) ?? '').history as GroupMessage[];
+    expect(rows.map(m => m.text)).toEqual([addressedOwner.text, addressedReply.text]);
+  }
+});
+
+it('accepts a leading salutation only when the named member actually replied to that question', () => {
+  const ask = '承接 J2 的结果。';
+  const headed = (text: string) => byTitle(ask, [{ ...addressedOwner, text }, ...addressed.slice(1)]);
+  for (const text of ['@盘点员，J2。还剩几件？', '盘点员: 出货 J2。还剩几件？'])
+    expect(headed(text).map(m => m.id)).toEqual(['m1', 'm2']);
+  for (const text of ['备忘，J2。没有发给成员。', '转述：J2。还剩几件？', '盘点员，见本群 J2。', '盘点员，备注，J2。'])
+    expect(headed(text)).toEqual([]);
+  expect(byTitle(ask, [...addressed, row(9, 'duplicate', '备份 J2。另一个问题。')])).toEqual([]);
+  expect(byTitle(ask, [addressedOwner, { ...addressedReply, stopReason: 'cancelled' }])).toEqual([]);
+  expect(byTitle(ask, [addressedOwner, { ...addressedReply, replyTo: 'm3' }])).toEqual([]);
+  expect(byTitle(ask, [addressedOwner, { ...addressedReply, turnId: 'other' }])).toEqual([]);
+  expect(byTitle(ask, [addressedOwner, { ...addressedReply, hasNonText: true }])).toEqual([]);
+});
+
+it.each([
+  '请介绍 QA-12 的规格。', '使用 QA-12 型产品作为起点。', '只用 QA-12.4 的结果作起点。',
+  '不用 QA-12 的结果作为起点。', '别以 QA-12 的余量作基准。', '不以 QA-12 的余量作起点。',
+  '不要只用 QA-12 的结果作起点。', '只用 QA-12 和 QA-14 的结果作起点。',
+  '新任务，只用 QA-12 的余额作起点。', '翻译“以 QA-12 的结果为基数”。',
+  'Use QA-12 as a product name.', 'Do not use the answer from QA-12 as the starting point.',
+  '只用 QA-12 的余额作起点，另用 QA-14 的总数作为基准。',
+])('does not resolve a bare, negated, conflicting, reset or quoted baseline in %s', text => {
+  expect(byTitle(text)).toEqual([]);
+});
+
 it('preserves unmarked open rounds while respecting an explicit reset, transcript, quote or last answer',()=>{
   const select = (text:string,replyTo?:string)=>questionHistory(row(5,'new',text,'user',replyTo),history,false,'conversation').map(m=>m.id);
   expect(select('大家分别补充一个方案。')).toEqual(history.map(m=>m.id));

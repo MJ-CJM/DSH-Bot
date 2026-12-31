@@ -1,0 +1,28 @@
+{
+  "success": true,
+  "package": "dsh-botgroup",
+  "version": "0.9.1",
+  "host": "web",
+  "previousHost": "6ed815bd0126365b3dbd9466a1ea2dabc17c09c7c97ef8f7086669812cb27418",
+  "checks": [
+    "old-plugin-native-get-cross-check",
+    "identities-unchanged",
+    "optional-domains-byte-identical"
+  ],
+  "bots": [
+    {
+      "id": "alpha",
+      "createdAt": 1798474797941,
+      "name": "小测"
+    },
+    {
+      "id": "beta",
+      "createdAt": 1798474798063,
+      "name": "小林"
+    }
+  ],
+  "domains": [
+    "f5d91488da48d6b41205ab6d3b94b108cd9d92199dbc804b8a6f5ae0c7012bba",
+    "ae01ea9443e1d08d96b9ecc2b5475a24bf582cd9ccb1a20179b4c385d33f16ce"
+  ]
+}

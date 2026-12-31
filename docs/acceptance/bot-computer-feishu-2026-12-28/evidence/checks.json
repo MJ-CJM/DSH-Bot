@@ -1,0 +1,191 @@
+{
+  "branch": "codex/bot-body-feishu",
+  "base": "b31381fe133e0d67fcb3c46ec67af1069f6d441b",
+  "package": {
+    "name": "dsh-botgroup",
+    "version": "0.9.1",
+    "sha256": "e0cdba101832bd5908fdb81a2bd3788bec5d14a60008db95a5ca0c55080c823c",
+    "bytes": 5528355,
+    "gitHead": "b31381fe133e0d67fcb3c46ec67af1069f6d441b",
+    "dshPin": "0.2.1-rc.2",
+    "engines": {
+      "dsh": ">=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1"
+    },
+    "published": false
+  },
+  "integrity": {
+    "verifiedHostModules": 482,
+    "fullyMatchedInstalledFiles": 1492,
+    "matchingRebuildBytesByFile": 1491,
+    "metadataMatchesAfterJSONParsing": [
+      "package.json"
+    ]
+  },
+  "installations": [
+    {
+      "profile": "desktop",
+      "version": "0.9.1",
+      "files": 1480,
+      "artifactSha256": "d0136c7c95f7a6de52f8a2b8411d52f4c126e5d46ef5eae37ef9ad1dfb170357",
+      "status": "PASS",
+      "at": "2026-12-28T14:11:04.001Z"
+    },
+    {
+      "profile": "desktop",
+      "version": "0.9.1",
+      "files": 1480,
+      "artifactSha256": "f38e7c23b2aef20fed32a7604d37b1e782f77c0409eefe07ffe9fd546c1b17a4",
+      "status": "PASS",
+      "at": "2026-12-28T14:54:24.040Z"
+    },
+    {
+      "profile": "desktop",
+      "version": "0.9.1",
+      "files": 1489,
+      "artifactSha256": "b571d3d00970556f5365e1448250f5ffcdc7d344eb09cfcbed9b10240f06ce62",
+      "status": "PASS",
+      "at": "2026-12-28T15:17:07.231Z"
+    },
+    {
+      "profile": "desktop",
+      "version": "0.9.1",
+      "files": 1489,
+      "artifactSha256": "b4faa31c18489bbfd65eed18cdf41b469940af5a625c37efced38f9a8dbf9fe1",
+      "status": "PASS",
+      "at": "2026-12-28T15:44:53.039Z"
+    },
+    {
+      "profile": "desktop",
+      "version": "0.9.1",
+      "files": 1489,
+      "artifactSha256": "b2db64ed12fcf07ec46e979497435634df27b0541616860eb1f34a2e08d90ee3",
+      "status": "PASS",
+      "at": "2026-12-28T15:53:46.740Z"
+    },
+    {
+      "profile": "desktop",
+      "version": "0.9.1",
+      "files": 1489,
+      "artifactSha256": "acaf137509cd840e5e159433c60a07c755738ae14c9420da0a96c1aa877b3041",
+      "status": "PASS",
+      "at": "2026-12-28T16:10:00.453Z"
+    },
+    {
+      "profile": "desktop",
+      "version": "0.9.1",
+      "files": 1492,
+      "artifactSha256": "e0cdba101832bd5908fdb81a2bd3788bec5d14a60008db95a5ca0c55080c823c",
+      "status": "PASS",
+      "at": "2026-12-28T16:23:14.075Z"
+    }
+  ],
+  "runtime": {
+    "web": {
+      "passed": 12,
+      "report": "web.json"
+    },
+    "rc2": {
+      "passed": 12,
+      "report": "rc2.json"
+    },
+    "desktop": {
+      "passed": 17,
+      "report": "desktop.json"
+    },
+    "exit": {
+      "passed": 7,
+      "report": "exit.json"
+    },
+    "installer": {
+      "passed": 5,
+      "report": "installer.json"
+    },
+    "docker": {
+      "passed": 14,
+      "report": "docker.json"
+    },
+    "rollback": {
+      "passed": 3,
+      "report": "rollback.json"
+    }
+  },
+  "live": {
+    "sampleEvents": 15,
+    "tickets": 9,
+    "platformAccepted": 22,
+    "unknown": 1,
+    "evidence": "live.json"
+  },
+  "dependencyInstall": {
+    "command": "scripts/pnpm install --frozen-lockfile",
+    "version": "11.25.0",
+    "status": "PASS"
+  },
+  "checks": {
+    "command": "scripts/pnpm check",
+    "status": "PASS",
+    "testFiles": 399,
+    "passed": 4680,
+    "skipped": 1,
+    "failed": 0,
+    "skip": "tests/antigravity-engine.spec.ts (local engine opt-in)",
+    "durationSeconds": 393.99,
+    "build": true,
+    "typecheck": true,
+    "lint": true,
+    "lintWarnings": 0,
+    "lintInfos": 41,
+    "earlierRun": {
+      "status": "FAIL",
+      "suite": "tests/workspace-binding-regression.spec.ts",
+      "reason": "5000ms timeout",
+      "failed": 1,
+      "passed": 4679,
+      "skipped": 1,
+      "isolatedRerunPassed": 5,
+      "timeoutChanged": false
+    }
+  },
+  "targeted": {
+    "testFiles": 11,
+    "passed": 83,
+    "failed": 0
+  },
+  "priorBuilds": [
+    {
+      "testFiles": 396,
+      "passed": 4666,
+      "skipped": 1
+    },
+    {
+      "testFiles": 397,
+      "passed": 4670,
+      "skipped": 1
+    }
+  ],
+  "dockerCleanup": {
+    "testTagsRemoved": 35,
+    "skippedDueToUseOrChangedIdentity": 0,
+    "dailyComputerService": 1,
+    "dailyComputerVolumes": 3,
+    "dailyImageIntact": true,
+    "globalPrune": false
+  },
+  "workspaceCleanup": {
+    "scope": "output/bot-body-feishu/.dsh-dev/",
+    "beforeKiB": 9341064,
+    "afterKiB": 0,
+    "retainedInside": [],
+    "desktopManifestAndLockAgree": true,
+    "referencedOutside": [
+      {
+        "relativeToPrimaryWorktree": "output/desktop-packages/bot-computer-feishu/e0cdba101832bd59/dsh-botgroup-0.9.1.tgz",
+        "sha256": "e0cdba101832bd5908fdb81a2bd3788bec5d14a60008db95a5ca0c55080c823c"
+      },
+      {
+        "relativeToPrimaryWorktree": "output/desktop-packages/bot-computer-feishu/xmanrui-dsh-im-5.16.1.tgz",
+        "sha256": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+      }
+    ]
+  }
+}

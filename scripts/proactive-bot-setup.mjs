@@ -5,7 +5,7 @@ import { resolve, join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { scratch } from './proactive/worker.mjs';
 import { webHost } from './deepening/b4-web-host.mjs';
-import { openBotsPanel, openBotWork, openSidebarSession, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
+import { openBotsPanel, openBotWork, openStoredSidebarSession, selectBotDirectoryAction } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 const require = createRequire(resolve('packages/dsh-bot/package.json'));
 const { chromium } = require('playwright-core');
@@ -104,9 +104,14 @@ async function verifySetup(scoped) {
     // its avatar in the native Bots workspace, without taking over as main.
     await detail.locator(`[data-session-id="${warm.conversation.expected}"]`).waitFor();
     assert.equal(await detail.locator(`[data-session-id="${warm.conversation.historical}"]`).count(),0);
-    await openSidebarSession(page,warm.conversation.expected,'Setup verification');
+    // Both conversations can be direct children of Bots. Only the main
+    // conversation has a private workspace on older Hosts.
+    const { workspaces } = JSON.parse(await readFile(join(dir, 'storage/workspace.json'), 'utf8')).tables;
+    const mainOwner = await openStoredSidebarSession(page, warm.conversation.expected, workspaces);
     await page.locator(`[data-bot-session-leading][data-session-id="${warm.conversation.expected}"]`).waitFor();
-    await openSidebarSession(page,warm.conversation.historical,'Bots');
+    const historyOwner = await openStoredSidebarSession(page, warm.conversation.historical, workspaces);
+    assert.equal(historyOwner.title, 'Bots');
+    if (mainOwner !== historyOwner) assert.equal(mainOwner.title, 'Setup verification');
     await page.locator(`[data-bot-session-leading][data-session-id="${warm.conversation.historical}"]`).waitFor();
     assert.equal(warm.directExecution,false);assert.equal(warm.modelCalls,0);assert.ok(warm.githubReads>0);
     await page.reload();await page.setViewportSize({width:1360,height:950});await dismissFirstRunOverlays(page,()=>{},'setup-connected');await openWork();

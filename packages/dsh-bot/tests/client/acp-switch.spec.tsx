@@ -7,7 +7,11 @@ import { MainChatState, useMainChatState } from '../../src/client/main-chat-stat
 import type { DispatchOperation, DispatchPage } from '../../src/shared/external-dispatch.js';
 import { bot } from './helpers.js';
 
-async function renderSwitch(source: 'menu' | 'review', run: (mount: HTMLElement, requests: DispatchOperation[], store: MainChatState) => Promise<void>, empty = false) {
+async function renderSwitch(
+  source: 'menu' | 'review' | 'missing-directory',
+  run: (mount: HTMLElement, requests: DispatchOperation[], store: MainChatState, withdraw: () => void) => Promise<void>,
+  empty = false, model?: string,
+) {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const record = bot({ id: 'audit', name: 'Audit', workInstructions: 'WORK82', persona: { prefix: 'ROLE47' } });
   const entry: AcpChoice = {
@@ -15,14 +19,21 @@ async function renderSwitch(source: 'menu' | 'review', run: (mount: HTMLElement,
     live: { provider: 'fixture', endpoint: 'loopback', variable: 'TEST', models: [{ id: 'one', option: 'a' }, { id: 'two', option: 'b' }] },
   };
   const requests: DispatchOperation[] = [];
+  let available = true;
   const store = new MainChatState({
     watch: () => () => {}, allow: async () => {},
     request: async (_, op) => {
       requests.push(op);
       if (requests.length > 8) throw Error('Unexpected inspection loop');
+      if (source === 'missing-directory' && op.op === 'inspectChat' && op.directory === '/remembered')
+        throw Error('Directory no longer exists');
       return structuredClone({
-        rows: [], sessionId: 'main', acp: [entry], chatDirectory: '/example', features: { dynamicMemory: true },
-        preference: { id: 'old', engine: 'acp', connectionId: entry.id, runtimeFingerprint: 'a' },
+        rows: [], sessionId: 'main', acp: available ? [entry] : [], chatDirectory: '/example', features: { dynamicMemory: true },
+        preference: model ? undefined : { id: 'old', engine: 'acp', connectionId: entry.id, runtimeFingerprint: 'a' },
+        engineDefaults: model ? { directory: '/remembered', choices: [
+          { engine: 'acp', connectionId: 'acp:other', source: 'local', model: 'one' },
+          { engine: 'acp', connectionId: entry.id, source: 'local', model },
+        ] } : undefined,
         inspection: { inspectionId: 'test', runtime: { connectionId: entry.id }, model: 'one', account: 'fixture', directory: '/example',
           context: { memoryItems: 3, memoryChars: 800, memories: empty ? [] : [{ key: 'm', text: 'MEM96' }],
             history: [{ key: 'h', question: 'question', answer: 'answer' }] } },
@@ -40,7 +51,7 @@ async function renderSwitch(source: 'menu' | 'review', run: (mount: HTMLElement,
   const root = createRoot(mount);
   try {
     await act(async () => { root.render(<Harness />); });
-    await run(mount, requests, store);
+    await run(mount, requests, store, () => { available = false; });
   } finally {
     await act(async () => root.unmount());
     mount.remove();
@@ -88,3 +99,43 @@ it.each(['profile', 'history', 'cleared', 'no-candidates'])('retains one-turn co
       choice: { dynamic: true, oneTurn: true, history: mode === 'history' ? ['h'] : [], memories: [] },
     }]);
   }, mode === 'no-candidates'));
+
+it('lets the owner retry a missing ACP directory with the native session path, keeping the model', () =>
+  renderSwitch('missing-directory', async (mount, requests) => {
+    const retry = [...mount.querySelectorAll('button')].find(el => el.textContent === 'engine.useSessionDirectory');
+    if (!retry) throw Error('Missing retry');
+    await act(async () => retry.click());
+    expect(requests.filter(r => r.op === 'inspectChat')).toMatchObject([
+      { option: 'b', directory: '/remembered' }, { option: 'b', directory: '/example' },
+    ]);
+    expect(mount.textContent).not.toContain('acp.error');
+    expect(requests.some(r => r.op === 'openChat')).toBe(false);
+  }, false, 'two'));
+
+it('uses the remembered ACP model on its own connection with fresh option IDs and no outgoing materials', () =>
+  renderSwitch('menu', async (mount, requests, store, withdraw) => {
+    expect(requests.filter(r => r.op === 'inspectChat')).toMatchObject([{ directory: '/remembered', option: 'b' }]);
+    expect(mount.querySelector('select')?.value).toBe('b');
+    expect(mount.textContent).toContain('engine.reused');
+    expect([...mount.querySelectorAll('input[type=checkbox]:checked')]).toHaveLength(0);
+    const confirm = [...mount.querySelectorAll('button')].find(el => el.textContent === 'engine.product.confirm');
+    if (!confirm) throw Error('Missing confirm');
+    expect(confirm.disabled).toBe(false);
+    withdraw();
+    await act(async () => { await store.refresh(); });
+    expect(confirm.disabled).toBe(true);
+    expect(mount.textContent).toContain('acp.error');
+    expect(requests.filter(r => r.op === 'inspectChat')).toHaveLength(1);
+    expect(requests.some(r => r.op === 'openChat')).toBe(false);
+  }, false, 'two'));
+
+it('does not inspect a substitute model after a saved ACP model was removed', () =>
+  renderSwitch('menu', async (mount, requests) => {
+    expect(requests.every(op => op.op === 'list')).toBe(true);
+    expect(mount.textContent).toContain('engine.savedMissing');
+    const model = mount.querySelector('select');
+    if (!model) throw Error('Missing model menu');
+    expect(model.value).toBe('');
+    await act(async () => { model.value = 'a'; model.dispatchEvent(new Event('change', { bubbles: true })); });
+    expect(requests.filter(r => r.op === 'inspectChat')).toMatchObject([{ option: 'a' }]);
+  }, false, 'removed'));

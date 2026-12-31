@@ -149,13 +149,13 @@ export class GroupDeletionService {
     const id = key.groupId;
     const groups = this.state.table('groups');
     const group = groups.get(id);
-    const deletedGroupCwd = group?.cwd;
     if (group && (group.createdAt !== key.groupCreatedAt || group.revision !== receipt.revision ||
         group.rootSessionId !== receipt.rootSessionId || group.supergroup)) throw new OperationError('conflict');
     // The assignment purge uses the still-authoritative turn/delivery references. Clean
     // only their exact copies before removing those references, including on a retry.
     if (group && !await this.proactiveCopies(group, 'purge')) throw new OperationError('recovery-needed');
     const root = this.state.roots.get(id);
+    const unregister = group && await this.roots.placement.prepareUnregister(group);
     const confirmIdle = receipt.native && group ? await this.native.verifyBeforeRelease(receipt) : undefined;
     if (root) {
       if (root.agent.id !== receipt.rootSessionId) throw new OperationError('recovery-needed');
@@ -167,6 +167,7 @@ export class GroupDeletionService {
     // Remove the authoritative group before collecting dependents. A durable receipt
     // prevents create retries from recreating the same group during or after cleanup.
     await groups.delete(id);
+    await this.roots.placement.forget(receipt.rootSessionId);
     this.state.reasons.delete(id);
     this.state.titles.delete(receipt.rootSessionId);
     this.state.changed();
@@ -198,21 +199,10 @@ export class GroupDeletionService {
         catch { ctx.logger.warn('[dsh-bot] could not notify the native group list'); }
       }
     }
-    if (deletedGroupCwd && await this.state.registry.isManagedGroupDirectory?.(deletedGroupCwd).catch(() => false)) {
-      const stillReferenced = [...this.state.table('groups').entries()].some(([, row]) => row.cwd === deletedGroupCwd);
-      if (!stillReferenced) {
-        try {
-          const wsRegistry = this.state.ctx.get('workspaceRegistry');
-          const ws = await wsRegistry?.resolveByPath?.(deletedGroupCwd);
-          if (ws && typeof wsRegistry?.delete === 'function') {
-            const archived = new Set(wsRegistry.archivedSessionIds ?? []);
-            const hasActiveSession = ws.sessionIds.some(sessionId => sessionId !== receipt.rootSessionId && !archived.has(sessionId));
-            if (!hasActiveSession) await wsRegistry.delete(ws.id);
-          }
-        } catch {
-          /* Best-effort workspace registration cleanup; never removes files or blocks deletion. */
-        }
-      }
+    if (unregister && ![...groups.entries()].some(([, row]) => row.cwd === group?.cwd)) {
+      await unregister().catch(() => {
+        this.state.ctx.logger.warn('[dsh-bot] kept native workspace after group deletion');
+      });
     }
   }
 }

@@ -181,6 +181,24 @@ describe('blocked group worker inbox', () => {
   }));
 });
 describe('natural groups — real ToolRuntime and persistent JSON, native activation double', () => {
+  it('checks fresh presets on group creation and dispatch without opening the main chat directory', () => withIntegrations(async f => {
+    const s = await fixture(f);
+    try {
+      const presets = vi.fn(f.registry.status.bind(f.registry));
+      Object.assign(f.registry, { presetStatus: presets });
+      const full = vi.spyOn(f.registry, 'status').mockRejectedValue(new Error('Directory is unavailable'));
+      const g = await s.createGroup();
+      const before = presets.mock.calls.length;
+      expect(before).toBeGreaterThan(0);
+      await s.groups.send(groupKey(g), { operationId: 'preset-only', text: 'Check independently', expectedMembershipRevision: 1 });
+      const view = await s.settle(g);
+      expect(view.deliveries.map(d => d.state)).toEqual(['completed', 'completed']);
+      expect(presets.mock.calls.length).toBeGreaterThan(before);
+      expect(full).not.toHaveBeenCalled();
+      presets.mockResolvedValueOnce([]);
+      await expect(s.createGroup('missing-preset')).rejects.toMatchObject({ code: 'dsh-bot/unavailable' });
+    } finally { await s.close(); }
+  }));
   it('accepts plain text, routes replies exactly and rejects foreign references', () => withIntegrations(async f => {
     const s = await fixture(f);
     try {
@@ -699,8 +717,71 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       expect(v.turns).toMatchObject([{ state: 'idle', automaticExecutions: 0 }]);
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
+  it('passes a named group turn to a first-time peer without publishing it to a sibling group', () => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const group = await s.createGroup('addressed'), key = groupKey(group);
+      const first = need((await s.groups.view(key)).members[0]);
+      const name = need(f.bots.get(first.bot.botId)).name;
+      const text = name + '，P4。完成装车后剩余多少托盘？';
+      await s.groups.sendOwner(key, { operationId: 'single', text, memberIds: [first.id], expectedMembershipRevision: 1 });
+      await s.settle(group);
+      expect(s.calls).toHaveLength(1);
+      const follow = '盘点 P5。只用 P4 装车后剩余的托盘数作起点，再到货 8 托。现在有多少？';
+      for (const target of [group, await s.createGroup('sibling')]) {
+        const members = (await s.groups.view(groupKey(target))).members;
+        await s.groups.sendOwner(groupKey(target), { operationId: target === group ? 'both' : 'neither', text: follow,
+          memberIds: members.map(m => m.id), expectedMembershipRevision: 1 });
+        await s.settle(target);
+      }
+      expect(s.calls).toHaveLength(5);
+      for (const [index, { prompt }] of s.calls.slice(1).entries()) {
+        const packet = JSON.parse(need(prompt.split('\n').at(-1)));
+        expect(packet.question).toBe(follow);
+        expect(packet.history.map((m: { text: string }) => m.text)).toEqual(index < 2 ? [text, 'reply-1'] : []);
+      }
+    } finally { await s.close(); }
+  }));
+  it.each(['继续本群 B-37 的结果，两位各自复核。', '沿用 B-37 的结果，两位各自复核。'])(
+    'delivers only the named group turn to both peers after cancellation, never to a sibling group (%s)', follow => withIntegrations(async f => {
+    const s = await fixture(f, 30_000);
+    try {
+      Object.assign(f.registry, { list: async () => [...f.bots.values()] });
+      const g = await s.createGroup('first'), key = groupKey(g);
+      const all = async (group: GroupRecord, operationId: string, text: string) => {
+        const target = groupKey(group);
+        const memberIds = (await s.groups.view(target)).members.map(m => m.id);
+        return s.groups.sendOwner(target, { operationId, text, memberIds, expectedMembershipRevision: 1 });
+      };
+      const label = '复核单 B-37。上游计量单位是什么？';
+      await all(g, 'first-turn', label);
+      await s.settle(g);
+      expect(s.calls).toHaveLength(2);
+      s.setBehavior('hold');
+      const paused = await all(g, 'interruption', '无关的海报设计');
+      await vi.waitFor(() => expect(s.calls).toHaveLength(4));
+      const current = need((await s.groups.view(key)).turns.find(t => t.id === paused.id));
+      await s.groups.cancel(key, current.id, current.revision);
+      await s.settle(g);
+      s.setBehavior('success');
+      await all(g, 'follow', follow);
+      await s.settle(g);
+      const sibling = await s.createGroup('sibling');
+      await all(sibling, 'unavailable', follow);
+      await s.settle(sibling);
+      expect(s.calls).toHaveLength(8);
+      for (const [i, call] of s.calls.slice(4).entries()) {
+        const packet = JSON.parse(call.prompt.slice(call.prompt.lastIndexOf('\n') + 1));
+        expect(packet.question).toBe(follow);
+        expect(packet.history.map((m: { text: string }) => m.text).sort())
+          .toEqual(i < 2 ? [label, 'reply-1', 'reply-2'].sort() : []);
+      }
+    } finally { await s.close(); }
+  }));
   it('owner peer collaboration respects a denied group_message even when a member writes a handoff', () => withIntegrations(async f => {
-    const s = await fixture(f), scopes: Array<{ dispose(): void }> = [];
+    // The denied-tool assertion must run inside the worker, even with slow filesystem writes.
+    const s = await fixture(f, 30_000), scopes: Array<{ dispose(): void }> = [];
     try {
       Object.assign(f.registry, { list: async () => [...f.bots.values()] });
       need(f.bots.get('alpha')).tools.deny.push('group_message');
@@ -716,6 +797,7 @@ describe('natural groups — real ToolRuntime and persistent JSON, native activa
       const v = await s.settle(g);
       expect(s.calls.map(c => c.preset)).toEqual(['bot-alpha']);
       expect(v.deliveries).toHaveLength(1);
+      expect(v.deliveries[0]?.state).toBe('completed');
       expect(v.turns[0]?.automaticExecutions).toBe(0);
     } finally { await s.close(); for (const scope of scopes) scope.dispose(); }
   }));
@@ -1219,7 +1301,9 @@ describe('bounded independent natural work and exact supplements', () => {
 
 describe('supplement admission closes independently of result persistence', () => {
   it.each(['validation', 'flush', 'native-lock'] as const)('does not accept a supplement when result settles during %s', phase => withIntegrations(async f => {
-    const s = await fixture(f);
+    // This test controls both sides of a race. The fixture's one-second
+    // expiry must not become a third participant during durable writes.
+    const s = await fixture(f, 30_000);
     let release!: () => void, reached!: () => void, complete!: (result: SubagentResult) => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     const entered = new Promise<void>(resolve => { reached = resolve; });
@@ -1232,10 +1316,13 @@ describe('supplement admission closes independently of result persistence', () =
     });
     Object.assign(f.ctx.subagents, { prompt });
     try {
-      s.setOnStart(() => new Promise<SubagentResult>(resolve => { complete = resolve; }));
+      const started = new Promise<void>(ready => {
+        s.setOnStart(() => new Promise<SubagentResult>(resolve => { complete = resolve; ready(); }));
+      });
       const g = await s.createGroup(), key = groupKey(g), members = (await s.groups.view(key)).members;
       const turn = await s.groups.send(key, { operationId: `race-${phase}`, text: 'original work', memberIds: [need(members[0]).id], expectedMembershipRevision: 1 });
-      await vi.waitFor(() => expect(s.calls).toHaveLength(1));
+      await Promise.race([started, s.groups.waitForTurn(turn.id)]);
+      expect(s.calls).toHaveLength(1);
       const delivery = need((await s.groups.view(key)).deliveries[0]);
       if (phase === 'validation') {
         const status = f.registry.status.bind(f.registry);

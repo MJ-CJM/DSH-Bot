@@ -37,12 +37,18 @@ export function createGroupTrigger(sessionId: string, targets: () => MentionTarg
     async candidates(_session, request) {
       const query = fold(request.query);
       const label = everyoneLabel();
-      return [{ id: 'everyone', name: label, botId: 'everyone' }, ...targets()].filter(target => fold([target.name, target.botId, ...roleAliases(target.builtinRole)].join(' ')).includes(query)).map(target => ({
+      const roster = targets();
+      const showId = (target: MentionTarget) => target.botId !== target.name && (
+        !/^bot-[0-9a-f]{20}$/i.test(target.botId) ||
+        roster.some(other => other.id !== target.id && fold(other.name) === fold(target.name)) ||
+        (!!query && fold(target.botId).includes(query) && !fold(target.name).includes(query))
+      );
+      return [{ id: 'everyone', name: label, botId: 'everyone' }, ...roster].filter(target => fold([target.name, target.botId, ...roleAliases(target.builtinRole)].join(' ')).includes(query)).map(target => ({
         name: target.id,
         label: target.name,
         description: target.id === 'everyone'
           ? (fold(target.name) === 'everyone' ? undefined : '@everyone')
-          : (target.botId === target.name ? undefined : target.botId),
+          : (showId(target) ? target.botId : undefined),
         value: target.id,
       }));
     },

@@ -5,7 +5,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { Context } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
-import type {} from '@deepseek-ai/dsh-api-session-controller';
+import type { SessionSummary } from '@deepseek-ai/dsh-api-session-controller';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 import { SessionId, type SessionHeader } from '@deepseek-ai/dsh-session';
 import { defineDomain, domainTable, type Domain } from '@deepseek-ai/dsh-storage-domain';
@@ -20,8 +20,10 @@ import type { DshBotRegistry } from './registry.js';
 import { OperationError } from './common/operations.js';
 import { DshBotError } from './errors.js';
 import { blankBotPreparation, getBotBinding } from './bot-context.js';
+import { ensureMainVisible } from './main-presence.js';
 import { assertBotRoute } from './common/model-routes.js';
 import { NativeSessionRemoval } from './registry/native-session-removal.js';
+import { BotWorkspacePlacement } from './registry/bot-workspace.js';
 
 const bindingSchema = z.strictObject({ botId: z.string(), botCreatedAt: z.number(), sessionId: z.string(),
   writableDirectory: z.object({ path: z.string(), sessionCreatedAt: z.number(), directorySeq: z.number() }).optional(),
@@ -34,12 +36,16 @@ export const mainSessionDomain = defineDomain({
 export interface MainSession {
   sessionId: string;
 }
+// Owned by one directory request. Only the legacy candidate list is shared.
+// Binding, generation, current preset and title checks always run for each Bot.
+type DirectoryRead = { roots?: SessionSummary[] };
 const keyOf = (bot: BotRecord) => JSON.stringify([bot.id, bot.createdAt]);
 
 /** Normal resolution only selects by identity. Destructive actions require
  * the separate, owner-authorized registry removal path. */
 export class MainSessions {
   readonly removals: NativeSessionRemoval;
+  private readonly placement: BotWorkspacePlacement;
   private domain!: Domain<typeof mainSessionDomain>;
   private tail: Promise<unknown> = Promise.resolve();
   private stopped = false;
@@ -51,6 +57,7 @@ export class MainSessions {
   private readonly repairs = new Set<string>();
   private readonly joinChecked = new Set<string>();
   private readonly recoveryGuards = new WeakMap<Agent, () => void>();
+  private readonly retainedAtStart = new WeakSet<Agent>();
   private readonly workspaceBlanks = new Map<string, Promise<MainSession>>();
   /** Host-only immutable IDs, including retired Bot generations. No resolve or title writes during forget CAS. */
   boundSessionIds(): string[] {
@@ -82,6 +89,14 @@ export class MainSessions {
     const binding = getBotBinding(live);
     if (binding) return binding.botId === botId && binding.botCreatedAt === botCreatedAt;
     return true;
+  }
+  /** A cold main has no Agent. A newly constructed Agent may still be
+   * preparing its Bot context. Only warn about the exact instance which
+   * was already retained when this plugin started and still lacks a binding. */
+  isDetachedMain(botId: string, botCreatedAt: number, sessionId: string): boolean {
+    const agent = this.ctx.agents.get(SessionId(sessionId));
+    return !!agent && agent.session.id === sessionId && this.retainedAtStart.has(agent) &&
+      !getBotBinding(agent) && this.isBoundLiveMain(botId, botCreatedAt, agent);
   }
   releaseWritableDirectory(session: Agent['session']): void {
     const active = this.writableRoots.get(session);
@@ -298,6 +313,9 @@ export class MainSessions {
     private readonly ctx: Context,
     private readonly bots: DshBotRegistry,
   ) {
+    this.placement = new BotWorkspacePlacement(ctx, bots,
+      () => [...this.domain.table('bindings').entries()].map(([, row]) => row),
+      (id, bot) => this.eligible(id, bot, true));
     this.removals = new NativeSessionRemoval(ctx, bots, owner => {
       const table = this.domain.table('bindings');
       const key = JSON.stringify([owner.botId, owner.botCreatedAt]);
@@ -312,8 +330,17 @@ export class MainSessions {
   async start() {
     await this.ctx.effect(async () => {
       this.domain = await this.ctx.storageDomain.open(mainSessionDomain);
-      try { await this.removals.start(); }
+      try {
+        const agents = this.ctx.get('agents');
+        if (agents) for (const id of this.boundSessionIds()) {
+          const live = agents.get(SessionId(id));
+          if (live) this.retainedAtStart.add(live);
+        }
+        await this.removals.start();
+      }
       catch (error) { await this.domain.close(); throw error; }
+      try { await this.placement.start(); }
+      catch { this.ctx.logger.warn('[dsh-bot] sidebar grouping unavailable; original workspaces retained'); }
       return () => this.close();
     }, 'dsh-bot: main session store');
     this.ctx.effect(() => this.ctx.on('session/disposed', session => {
@@ -483,11 +510,18 @@ export class MainSessions {
     return restored && this.eligible(id, bot, true);
   }
   private async pin(bot: BotRecord, sessionId: string) {
-    if (this.pinned.get(sessionId)?.name === bot.name) return;
+    const pinned = this.pinned.get(sessionId);
+    if (pinned?.botId === bot.id && pinned.name === bot.name) return;
+    // A reload clears this map, even when DSH keeps the same live session.
+    // Reuse only an explicit native pin. An automatic title can still drift.
+    const live = this.ctx.sessions.get(SessionId(sessionId));
+    const logged = live && this.ctx.get('sessionTitle')?.get(live);
     this.naming.add(sessionId);
-    let result: Awaited<ReturnType<Context['sessionController']['rename']>>;
+    let title: string;
     try {
-      result = await this.ctx.sessionController.rename({ sessionId: sessionId as SessionId, title: bot.name });
+      title = logged?.source.kind === 'user' && logged.title === bot.name
+        ? logged.title
+        : (await this.ctx.sessionController.rename({ sessionId: SessionId(sessionId), title: bot.name })).title;
     } catch (error) {
       this.pinned.delete(sessionId);
       throw error;
@@ -495,14 +529,40 @@ export class MainSessions {
       this.naming.delete(sessionId);
     }
     // Native normalization folds whitespace; use its accepted value for the event guard.
-    this.pinned.set(sessionId, { botId: bot.id, name: bot.name, title: result.title });
+    this.pinned.set(sessionId, { botId: bot.id, name: bot.name, title });
     const session = this.ctx.sessions.get(sessionId as SessionId);
     if (!session || !(await this.ctx.sessions.flush(session))) {
       this.pinned.delete(sessionId);
       throw new DshBotError('bot/unavailable', 'Main title flush failed');
     }
   }
-  private async resolve(botId: string, create: boolean, expectedBotCreatedAt?: number): Promise<MainSession | undefined> {
+  // A newly opened template Bot also needs a non-reusable native main, even
+  // when it has no onboarding flow. Never wake a cold session, a previously
+  // saved blank, a running agent or an ordinary chat.
+  private async showNewMain(bot: BotRecord, id: string) {
+    const agent = this.ctx.agents.get(SessionId(id));
+    if (agent?.status !== 'idle' || agent.session.id !== id || !getBotBinding(agent)) return;
+    const check = () => {
+      const binding = getBotBinding(agent);
+      if (binding?.botId !== bot.id || binding.botCreatedAt !== bot.createdAt ||
+        !this.isBoundLiveMain(bot.id, bot.createdAt, agent) || !this.bots.botSnapshot(bot.id, bot.createdAt))
+        throw new DshBotError('bot/conflict', 'New main identity changed');
+    };
+    try {
+      if (await ensureMainVisible(agent, check, 'create')) await this.ctx.sessions.flush(agent.session);
+    } catch {
+      // A concurrent prompt wins. Opening the real conversation must still
+      // work on hosts that cannot initialize the sidebar without user input.
+    }
+    check();
+  }
+  private async migrationRoots() {
+    const { items } = await this.ctx.sessionController.list({}, new AbortController().signal);
+    return items.filter(row => !row.parentSessionId && row.origin !== 'subagent')
+      .sort((a, b) => b.updatedAt - a.updatedAt || a.sessionId.localeCompare(b.sessionId));
+  }
+  private async resolve(botId: string, create: boolean, expectedBotCreatedAt?: number,
+    origin: 'main' | 'channel' = 'main', read?: DirectoryRead): Promise<MainSession | undefined> {
     const bot = await this.bots.get(botId);
     if (expectedBotCreatedAt !== undefined && bot.createdAt !== expectedBotCreatedAt)
       throw new DshBotError('bot/conflict', 'Bot identity changed');
@@ -510,6 +570,7 @@ export class MainSessions {
     const table = this.domain.table('bindings');
     const saved = table.get(key);
     let binding = saved;
+    let createdHere = false;
     if (binding && !(await this.eligible(binding.sessionId, bot, true, !create)) &&
       !(create && expectedBotCreatedAt !== undefined && await this.restoreBlankDefault(binding.sessionId, bot))) {
       // Keep the durable pointer for explicit recovery and narrow native UI
@@ -520,11 +581,11 @@ export class MainSessions {
     }
     if (!binding) {
       // Migration runs only for an unmapped incarnation. A deleted main must not resurrect hidden legacy history.
-      const { items } = saved ? { items: [] } : await this.ctx.sessionController.list({}, new AbortController().signal);
-      const candidates = [...items]
-        .filter((row) => !row.parentSessionId && row.origin !== 'subagent')
-        .sort((a, b) => b.updatedAt - a.updatedAt || a.sessionId.localeCompare(b.sessionId));
-      for (const candidate of candidates) {
+      if (saved) return undefined;
+      // Resolution is serialized. A failed read leaves the batch empty for a retry.
+      const batch = read ?? {};
+      batch.roots ??= await this.migrationRoots();
+      for (const candidate of batch.roots) {
         const projected = candidate.projections?.values.agentPreset;
         if (projected !== undefined && projected !== `${this.bots.config.presetIdPrefix}${bot.id}`) continue;
         if (
@@ -549,6 +610,7 @@ export class MainSessions {
           agentPreset: presetId,
         });
         binding = { botId, botCreatedAt: bot.createdAt, sessionId: created.sessionId };
+        createdHere = true;
         const session = this.ctx.sessions.get(created.sessionId);
         if (!session || !(await this.ctx.sessions.flush(session)))
           throw new DshBotError('bot/unavailable', 'Main header flush failed');
@@ -561,6 +623,13 @@ export class MainSessions {
     // Recheck after async creation/migration. A same-id replacement never inherits it.
     const current = await this.bots.get(botId);
     if (current.createdAt !== bot.createdAt) throw new DshBotError('bot/conflict', 'Bot identity changed');
+    // The directory already checked the exact cold binding, preset and title above.
+    // No write or resume needs a second projection. Always recheck after a migration,
+    // rename or activation, and on every explicit open (even a cold one).
+    const pinned = this.pinned.get(binding.sessionId);
+    if (read && !create && saved && pinned?.botId === botId && pinned.name === current.name &&
+        !this.ctx.sessions.get(SessionId(binding.sessionId)) && !this.ctx.agents.get(SessionId(binding.sessionId)))
+      return { sessionId: binding.sessionId };
     await this.pin(current, binding.sessionId);
     // Desktop can select its default on a newly attached blank while the
     // binding and title are being persisted. Apply the same exact-open guard
@@ -570,7 +639,20 @@ export class MainSessions {
       throw new DshBotError('bot/conflict', 'Native main identity changed');
     if ((await this.bots.get(botId)).createdAt !== bot.createdAt)
       throw new DshBotError('bot/conflict', 'Bot identity changed');
-    if (create) await this.joinBotWorkspace(binding.sessionId, current);
+    if (create) {
+      await this.joinBotWorkspace(binding.sessionId, current);
+      await this.placement.place(current, binding.sessionId);
+      // Joining and regrouping are asynchronous. Desktop can claim an empty
+      // row for its default preset after the title check. Never hand that
+      // ordinary Agent to the caller as a Bot (its tools and memory differ).
+      const exact = expectedBotCreatedAt === current.createdAt;
+      const live = this.ctx.agents.get(SessionId(binding.sessionId));
+      if (live && !this.isBoundLiveMain(botId, current.createdAt, live) &&
+        !(exact && await this.restoreBlankDefault(binding.sessionId, current)))
+        throw new DshBotError('bot/conflict', 'Native main identity changed during workspace placement');
+      if (createdHere && exact && origin === 'main')
+        await this.showNewMain(current, binding.sessionId);
+    }
     return { sessionId: binding.sessionId };
   }
   /** Refuse an unrunnable Bot model before native creation. The Bot preset refuses it during Agent
@@ -596,7 +678,11 @@ export class MainSessions {
       const workspace = typeof registry.resolveByPath === 'function'
         ? await registry.resolveByPath(meta.cwd)
         : registry.list().find(entry => workspaceDirectory(registry,entry) === meta.cwd);
-      if (!workspace || meta.cwd !== workspaceDirectory(registry,workspace) || meta.createdAt < Date.parse(workspace.createdAt)) return;
+      if (!workspace || meta.cwd !== workspaceDirectory(registry,workspace)) {
+        await this.placement.rejoin(bot, sessionId);
+        return;
+      }
+      if (meta.createdAt < Date.parse(workspace.createdAt)) return;
       let authorized = false;
       if (typeof this.bots.matchesExistingWorkspace === 'function') {
         authorized = await this.bots.matchesExistingWorkspace(bot, meta.cwd);
@@ -611,8 +697,16 @@ export class MainSessions {
       this.ctx.logger.warn('[dsh-bot] Bot main could not join its workspace');
     }
   }
-  find(botId: string) {
-    return this.serialize(() => this.resolve(botId, false));
+  find(botId: string, read?: DirectoryRead) {
+    return this.serialize(() => this.resolve(botId, false, undefined, 'main', read));
+  }
+  /** A legacy channel archive can become safe to group after startup. Never create a new binding here. */
+  regroup(owner: BotKey, main: string) {
+    return this.serialize(async () => {
+      const bot = this.bots.botSnapshot(owner.botId, owner.botCreatedAt);
+      if (!this.stopped && bot && this.boundSessionId(owner.botId, owner.botCreatedAt) === main)
+        await this.placement.place(bot, main);
+    });
   }
   /** Native New can select the default preset on a blank Bot main. Keep that ID for its Bot
    * and give the ordinary conversation its own ID in the workspace that actually lists it. */
@@ -662,9 +756,9 @@ export class MainSessions {
     this.workspaceBlanks.set(key, resolve);
     return resolve;
   }
-  async open(botId: string, expectedBotCreatedAt?: number): Promise<MainSession> {
+  async open(botId: string, expectedBotCreatedAt?: number, origin: 'main' | 'channel' = 'main'): Promise<MainSession> {
     return this.serialize(async () => {
-      const result = await this.resolve(botId, true, expectedBotCreatedAt);
+      const result = await this.resolve(botId, true, expectedBotCreatedAt, origin);
       if (!result) throw new DshBotError('bot/unavailable', 'Main session unavailable');
       return result;
     });
@@ -696,6 +790,7 @@ export class MainSessions {
         // This serialized service is the sole binding writer. Recheck after every native await.
         await table.put(key, { botId, botCreatedAt: expectedBotCreatedAt, sessionId: created.sessionId });
       } catch (error) { this.pinned.delete(created.sessionId); throw error; }
+      await this.placement.place(current, created.sessionId);
       if (expectedSessionId) {
         const old = this.ctx.sessions.get(SessionId(expectedSessionId));
         if (old) this.releaseWritableDirectory(old);
@@ -720,6 +815,8 @@ export class MainSessions {
       this.naming.clear();
       this.repairs.clear();
       this.joinChecked.clear();
+      try { await this.placement.close(); }
+      catch (error) { errors.push(error); }
       try { await this.removals.close(); }
       catch (error) { errors.push(error); }
       try {

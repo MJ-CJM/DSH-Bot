@@ -1,3 +1,4 @@
+import { readPresetStatus } from '../registry/snapshot.js';
 import { reportsBlocker } from '../../shared/group-report.js';
 import { lstat, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -113,7 +114,7 @@ export class GroupTurnRunner {
     if (g.membershipRevision !== t.membershipRevision) throw new OperationError('conflict');
     const member = this.state.members(g).find(m => m.id === memberId && m.enabled && m.removedAt === undefined);
     if (!member) throw new OperationError('invalid');
-    const bot = await this.state.bot(member.bot), status = need((await this.state.registry.status()).find(s => s.id === bot.id));
+    const bot = await this.state.bot(member.bot), status = need((await readPresetStatus(this.state.registry)).find(s => s.id === bot.id));
     const permission=this.delegatedPermission(t,g,member,id.startsWith('verify:'));
     const row: GroupDelivery = { ...(permission?{codex:permission}:{}),id, turnId: t.id, memberId, ordinal: rows.length, bot: member.bot,
       botRevision: bot.updatedAt, presetId: status.presetId, triggerMessageId, returnMemberId, requestDigest,
@@ -667,7 +668,7 @@ export class GroupTurnRunner {
       }
       await checkStart(this.state,t,d);
       const bot = await this.state.bot(d.bot);
-      const status = (await this.state.registry.status()).find((s) => s.id === bot.id);
+      const status = (await readPresetStatus(this.state.registry)).find((s) => s.id === bot.id);
       if (bot.updatedAt !== d.botRevision || status?.presetId !== d.presetId || status.preset.state !== 'ok')
         throw new OperationError('conflict');
       const root = need(this.state.roots.get(g.id));

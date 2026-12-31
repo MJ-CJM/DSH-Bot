@@ -10,7 +10,7 @@ assert.equal(process.env.DSH_HOME, home); assert.deepEqual(process.argv.slice(2)
 const dir = resolve(home, 'groups-model', `${Date.now()}-${process.pid}`);
 await mkdir(dir, { recursive: true });
 const run = await runner(dir, 0, 'GROUP_MODEL');
-run.env.DSH_HOME = home;
+const profileHome = run.env.DSH_HOME;
 const save = (name, value) => writeFile(resolve(dir, `${name}.json`), JSON.stringify(value, null, 2));
 // Isolated native permission catalog for this probe; no Auto or full-access entry is selected.
 const fixtureConfig = [
@@ -25,14 +25,14 @@ try {
   const profile = `groups-model-${Date.now()}-${process.pid}`;
   phase = 'initialize'; await run.command(['--profile', profile, '--from-default-profile', 'web', '--dump-config'], 'initialize');
   phase = 'install'; await run.command(['plugin', '--profile', profile, 'add', artifactPath ?? resolve(root, 'packages/dsh-bot')], 'install');
-  if (artifactPath) { artifact = await auditArtifact(root, artifactPath, dir); await auditInstalled(home, profile, artifact); }
+  if (artifactPath) { artifact = await auditArtifact(root, artifactPath, dir); await auditInstalled(profileHome, profile, artifact); }
   const patch = mockProfilePatch(dir, 'packages/dsh-bot/tests/groups-model-profile.mjs', { outputDir: dir }, fixtureConfig);
-  await writeFile(resolve(home, 'profiles', profile, 'cordis.patch.yml'), patch);
+  await writeFile(resolve(profileHome, 'profiles', profile, 'cordis.patch.yml'), patch);
   phase = 'host'; await run.command(['--profile', profile, '--no-open', '--host', '127.0.0.1', '--port', '0'], 'host', true);
   const result = JSON.parse(await readFile(resolve(dir, 'result.json')));
   assert.equal(result.status, 'PASS');
   phase = 'cold-host';
-  await writeFile(resolve(home, 'profiles', profile, 'cordis.patch.yml'), mockProfilePatch(dir, 'packages/dsh-bot/tests/groups-model-profile.mjs', { outputDir: dir, cold: true }, fixtureConfig));
+  await writeFile(resolve(profileHome, 'profiles', profile, 'cordis.patch.yml'), mockProfilePatch(dir, 'packages/dsh-bot/tests/groups-model-profile.mjs', { outputDir: dir, cold: true }, fixtureConfig));
   await run.command(['--profile', profile, '--no-open', '--host', '127.0.0.1', '--port', '0'], 'cold-host', true);
   const cold = JSON.parse(await readFile(resolve(dir, 'cold-result.json'))); assert.equal(cold.status, 'PASS');
   await save('summary', { ...result, cold, artifact, cliVersion: version, referenceTag: 'dsh-v0.2.1-rc.2', dir });

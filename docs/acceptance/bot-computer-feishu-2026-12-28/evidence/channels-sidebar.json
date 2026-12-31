@@ -1,0 +1,218 @@
+{
+  "artifact": {
+    "version": "0.9.1",
+    "sha256": "ec7e09f0198466be1920705403f7366c3b17307cf7df51fe2bf852df9efc2e83",
+    "bytes": 5574561,
+    "files": 1507
+  },
+  "sample": "Isolated synthetic SDK fixtures on loopback, real dsh-im 5.16.1 and native DSH hosts, controlled model responses. No real conversation data or credentials.",
+  "runs": {
+    "desktop-0.4.0-rc.1-docker": {
+      "testedInstalledBundle": true,
+      "host": "desktop",
+      "success": true,
+      "checks": [
+        "Host-ready",
+        "desktop-zh-light-1280",
+        "desktop-computer-online",
+        "exclusive-consumer",
+        "Bot-settings-auto-select-only-account-pair-sync",
+        "DM-chat-automatic-task-dedup-progress",
+        "group-mention-topic-summary",
+        "truncated-draft-discarded-one-billed-regeneration",
+        "feishu-real-docker-install-fail-retry",
+        "feishu-cancel-running-container",
+        "cancel-reconciled-billed-calls",
+        "one-entry-in-recent",
+        "Bot-main-DM-and-group-topic-only-permitted-replies",
+        "DSH-to-DM-to-DSH-context-and-replies",
+        "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "two-same-name-apps-pair-independently-move-default-and-switch",
+        "same-nickname-and-binding-code-in-settings-picker-and-main",
+        "two-SDK-sockets-identical-sender-chat-message-ids-independent-reply-and-context",
+        "unlink-default-clears-it-and-keeps-other-live",
+        "unbind-no-fallback",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "one-Bot-main-no-replay-no-raw-text",
+        "desktop-model-bridge-no-tools-or-raw-session-content",
+        "redacted-native-sessions"
+      ],
+      "errors": [],
+      "issues": [],
+      "requests": 235,
+      "framesReceived": 21,
+      "routeReads": 21,
+      "redactedSessions": 14,
+      "replies": 21,
+      "hostInferenceCalls": 18,
+      "computer": {
+        "platform": "linux/arm64",
+        "testHash": "ea1473e2dd8696e5563c596f88447465643cca5ffcdbeb4fe5eda43632df278a",
+        "stopped": true
+      }
+    },
+    "desktop-exit-0.4.0-rc.1": {
+      "testedInstalledBundle": true,
+      "host": "desktop",
+      "success": true,
+      "checks": [
+        "Host-ready",
+        "desktop-zh-light-1280",
+        "desktop-computer-online",
+        "desktop-without-im",
+        "accepted-before-host-exit",
+        "first-model-after-desktop-and-host-exit",
+        "independent-install-fail-retry"
+      ],
+      "errors": [],
+      "issues": [],
+      "requests": 2,
+      "framesReceived": 0,
+      "routeReads": 0,
+      "redactedSessions": 0,
+      "replies": 0,
+      "hostInferenceCalls": 0,
+      "independentModelCalls": 2,
+      "computer": {
+        "desktopExitedAt": 1798481934601,
+        "platform": "linux/arm64",
+        "testHash": "ea1473e2dd8696e5563c596f88447465643cca5ffcdbeb4fe5eda43632df278a"
+      }
+    },
+    "web-0.4.0-rc.1": {
+      "testedInstalledBundle": true,
+      "host": "web",
+      "success": true,
+      "checks": [
+        "Host-ready",
+        "web-en-light-1260",
+        "web-zh-dark-980",
+        "exclusive-consumer",
+        "Bot-settings-auto-select-only-account-pair-sync",
+        "DM-chat-automatic-task-dedup-progress",
+        "group-mention-topic-summary",
+        "one-entry-in-recent",
+        "Bot-main-DM-and-group-topic-only-permitted-replies",
+        "DSH-to-DM-to-DSH-context-and-replies",
+        "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "two-same-name-apps-pair-independently-move-default-and-switch",
+        "same-nickname-and-binding-code-in-settings-picker-and-main",
+        "two-SDK-sockets-identical-sender-chat-message-ids-independent-reply-and-context",
+        "unlink-default-clears-it-and-keeps-other-live",
+        "unbind-no-fallback",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "one-Bot-main-no-replay-no-raw-text",
+        "redacted-native-sessions"
+      ],
+      "errors": [],
+      "issues": [],
+      "requests": 208,
+      "framesReceived": 18,
+      "routeReads": 17,
+      "redactedSessions": 12,
+      "replies": 17,
+      "hostInferenceCalls": 12
+    },
+    "web-0.2.1-rc.2": {
+      "testedInstalledBundle": true,
+      "host": "web",
+      "success": true,
+      "checks": [
+        "Host-ready",
+        "web-en-light-1260",
+        "web-zh-dark-980",
+        "exclusive-consumer",
+        "Bot-settings-auto-select-only-account-pair-sync",
+        "DM-chat-automatic-task-dedup-progress",
+        "group-mention-topic-summary",
+        "one-entry-in-recent",
+        "Bot-main-DM-and-group-topic-only-permitted-replies",
+        "DSH-to-DM-to-DSH-context-and-replies",
+        "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "two-same-name-apps-pair-independently-move-default-and-switch",
+        "same-nickname-and-binding-code-in-settings-picker-and-main",
+        "two-SDK-sockets-identical-sender-chat-message-ids-independent-reply-and-context",
+        "unlink-default-clears-it-and-keeps-other-live",
+        "unbind-no-fallback",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "one-Bot-main-no-replay-no-raw-text",
+        "redacted-native-sessions"
+      ],
+      "errors": [],
+      "issues": [],
+      "requests": 208,
+      "framesReceived": 18,
+      "routeReads": 17,
+      "redactedSessions": 12,
+      "replies": 17,
+      "hostInferenceCalls": 12
+    },
+    "reopen-0.4.0-rc.1": {
+      "testedInstalledBundle": true,
+      "host": "web",
+      "success": true,
+      "checks": [
+        "Host-ready",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "reopen-four-exchanges-no-sends",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "same-main-all-keys-once-archive-prior-no-repeat-inference"
+      ],
+      "errors": [],
+      "issues": [],
+      "requests": 6,
+      "framesReceived": 2,
+      "routeReads": 0,
+      "redactedSessions": 0,
+      "replies": 0,
+      "hostInferenceCalls": 0,
+      "existingInferenceCalls": 5
+    },
+    "upgrade-0.4.0-rc.1": {
+      "testedInstalledBundle": true,
+      "host": "web",
+      "success": true,
+      "checks": [
+        "Host-ready",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "reopen-four-exchanges-no-sends",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "same-main-all-keys-once-archive-prior-no-repeat-inference"
+      ],
+      "errors": [],
+      "issues": [],
+      "requests": 6,
+      "framesReceived": 2,
+      "routeReads": 0,
+      "redactedSessions": 0,
+      "replies": 0,
+      "hostInferenceCalls": 0,
+      "existingInferenceCalls": 5
+    },
+    "original-plugin-reopened": {
+      "success": true,
+      "checks": [
+        "old-plugin-native-get-cross-check",
+        "identities-unchanged",
+        "optional-domains-byte-identical"
+      ],
+      "version": "0.9.1",
+      "bots": [
+        {
+          "id": "alpha",
+          "createdAt": 1798481863072,
+          "name": "小测"
+        },
+        {
+          "id": "beta",
+          "createdAt": 1798481863321,
+          "name": "小林"
+        }
+      ]
+    }
+  },
+  "checks": 85
+}

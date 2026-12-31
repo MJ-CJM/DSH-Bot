@@ -48,6 +48,9 @@ jobs:
       # Unit/fixture checks use local doubles; no DSH CLI/profile or model key is required.
       - name: Build, test, typecheck and lint
         if: runner.os != 'Windows'
+        env:
+          # The full TypeScript program exceeds the macOS runner's 2 GiB heap.
+          NODE_OPTIONS: ${{ runner.os == 'macOS' && '--max-old-space-size=4096' || '' }}
         run: scripts/pnpm check
       # The full Host suite also checks Unix file modes and POSIX subprocesses.
       - name: Build, run client and Host contract tests, typecheck and lint on Windows

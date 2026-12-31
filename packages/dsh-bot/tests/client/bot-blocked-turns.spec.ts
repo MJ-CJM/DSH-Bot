@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client';
 import type { ConversationTimelineSnapshot } from '@deepseek-ai/dsh-client-ui-conversation/client';
-import { redundantBackgroundTurn, botTurnOwner } from '../../src/client/components/BotBlockedTurnHeaders.js';
+import { emptyMainSetup, redundantBackgroundTurn, botTurnOwner } from '../../src/client/components/BotBlockedTurnHeaders.js';
 
 it('coalesces only consecutive blocked background notices with a complete, zero-step history', () => {
   const samples = [
@@ -45,4 +45,23 @@ it('borrows only a verified direct parent and keeps other session scopes separat
   expect(botTurnOwner('child', row({ parentId: 'other' }), address('child', 'bot'))).toBeUndefined();
   expect(botTurnOwner('child', row({}), address('sibling', 'bot'))).toBeUndefined();
   expect(botTurnOwner('child', row({}), address('child', 'child'))).toBeUndefined();
+});
+
+it('recognizes only the completed empty initialization of a new main or a linked channel', () => {
+  const turn = { turn: 1, status: 'closed', start: { seq: 7 },
+    end: { data: { reason: { kind: 'completed' } } }, steps: [] };
+  const marker = (kind = 'dsh-bot-main-setup', summary = 'Bot') => ({
+    source: { kind, summary, form: 'notice' }, content: [{ type: 'text', text: summary }],
+  });
+  const check = (timeline = {}, inserted = [marker()], seq = 6) => emptyMainSetup(
+    { ...turn, ...timeline } as unknown as Parameters<typeof emptyMainSetup>[0],
+    [{ type: 'event', event: { type: 'agent/inbox/spliced', seq, data: { target: 'next-turn', inserted } } }] as unknown as SessionEventLikeEntry[]
+  );
+  expect(check()).toBe(true);
+  expect(check({}, [marker('dsh-bot-channel-setup', 'Messaging')])).toBe(true);
+  for (const changed of [{ status: 'running' }, { steps: [{}] }, { turn: 2 }, { start: undefined },
+    { end: { data: { reason: { kind: 'blocked' } } } }]) expect(check(changed)).toBe(false);
+  for (const input of [[], [marker('user')], [marker('dsh-bot-main-setup', 'unexpected')], [marker(), marker('user')]])
+    expect(check({}, input)).toBe(false);
+  expect(check({}, [marker()], 4)).toBe(false);
 });

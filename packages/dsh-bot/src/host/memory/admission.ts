@@ -370,6 +370,7 @@ export class MemoryAdmission {
       // queue drains. Restored inboxes may already have entries at attachment.
       let queued = false;
       const refreshQueue = () => {
+        if (admission.stopped || admission.kernel?.stopped) return;
         const pending = !!admission.kernel?.blocked && !agent.session.header.parentSession &&
           [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(m => m.source.kind === 'user');
         if (pending === queued) return;
@@ -380,6 +381,12 @@ export class MemoryAdmission {
       const offIdle = agent.ctx.on('agent/status', ({ status }) => { if (status === 'idle') refreshQueue(); });
       const offDiscard = agent.ctx.on('agent/inbox/discarded', refreshQueue);
       const offStep = agent.ctx.on('agent/pre-step', async (payload, next) => {
+        // A retained native Agent does not switch to the next plugin's
+        // storage or grants. Leave its claim queued for the original session.
+        if (payload.agent === agent && (admission.stopped || admission.kernel?.stopped)) {
+          inbox.restore(payload.messages);
+          throw new Error(BOT_NOT_ATTACHED);
+        }
         if (payload.agent === agent && admission.kernel?.settlingStop) await admission.kernel.settlingStop;
         if (payload.agent === agent && admission.kernel) {
           const writing = waitWorkspaceChildNotices(admission.kernel, agent);

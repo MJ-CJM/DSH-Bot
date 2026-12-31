@@ -1,3 +1,4 @@
+import type { ComputerMethods,ChannelMethods } from '../shared/channel-contract.js';
 import type { Context } from '@deepseek-ai/cordis';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { BotKey } from '../shared/integrations.js';
@@ -8,7 +9,15 @@ const unwrap = <T>(r: RemoteResult<T>): T => {
   if (!r.ok) throw r.error;
   return r.value;
 };
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    'remote.dshBot.computer'?: ComputerMethods;
+    'remote.dshBot.channels'?: ChannelMethods;
+  }
+}
 export interface WorkspaceActions {
+  computer?:ComputerMethods['request'];
+  channels?:ChannelMethods['request'];
   workspace(input: Parameters<WorkspaceMethods['request']>[0]): ReturnType<WorkspaceMethods['request']>;
   graph(input: Parameters<ReferenceMemoryMethods['request']>[0]): ReturnType<ReferenceMemoryMethods['request']>;
   createGraph(bot: BotKey): PollingCatalog<{ status?: GraphStatus }>;
@@ -32,6 +41,16 @@ export function createWorkspaceActions(
   return {
     workspace,
     graph,
+    async computer(input) {
+      const remote=ctx.get('remote.dshBot.computer');
+      if(!remote)throw new Error('Computer unavailable');
+      return remote.request(input);
+    },
+    async channels(input) {
+      const remote=ctx.get('remote.dshBot.channels');
+      if(!remote)throw new Error('Messaging unavailable');
+      return remote.request(input);
+    },
     ...(refreshBots ? { refreshBots } : {}),
     createGraph: (bot) =>
       createPollingCatalog(

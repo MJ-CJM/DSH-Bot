@@ -13,6 +13,7 @@ import css from '../styles/bot-panel.module.css?inline';
 import styles from '../styles/bot-panel.module.css';
 
 export interface DispatchActions {
+  computer?:import('../../shared/channel-contract.js').ComputerMethods['request'];
   workStatus?:import('../work-status.js').WorkActions;
   workQuery?(text:string):import('../../shared/work-status.js').WorkQuery|undefined;
   engines?(operation:import('../../shared/acp.js').AcpOperation):Promise<import('../../shared/acp.js').EngineDirectory>;

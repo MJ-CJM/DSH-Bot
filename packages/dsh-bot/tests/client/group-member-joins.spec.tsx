@@ -72,5 +72,15 @@ it.each(['en', 'zh'] as const)('%s join event uses real timestamp and exact Bot 
     expect(event?.querySelector('time')?.getAttribute('dateTime')).toBe(new Date(20).toISOString());
     expect(event?.querySelector('[data-bot-avatar]')?.textContent).toBe('🧪');
     expect(element.querySelectorAll('[data-group-member-joined]')).toHaveLength(1);
+    expect(element.textContent).toContain(t('groups.joinHistoryHint'));
+    const later = data.members[2];
+    if (!later) throw new Error('Missing later member');
+    data.members.push({ ...later, id: 'fourth', bot: { botId: 'other', botCreatedAt: 1 }, order: 3 });
+    await act(async () => root.render(<GroupMemberJoins view={data} message={message} position="before" bots={bots} t={t} />));
+    expect(element.querySelectorAll('[data-group-member-joined]')).toHaveLength(2);
+    expect(element.textContent?.split(t('groups.joinHistoryHint'))).toHaveLength(2);
+    data.messages = [message];
+    await act(async () => root.render(<GroupMemberJoins view={data} message={message} position="before" bots={bots} t={t} />));
+    expect(element.textContent).not.toContain(t('groups.joinHistoryHint'));
   } finally { await act(async () => root.unmount()); }
 });

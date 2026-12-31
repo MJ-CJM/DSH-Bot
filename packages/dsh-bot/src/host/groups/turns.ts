@@ -1,3 +1,4 @@
+import { readPresetStatus } from '../registry/snapshot.js';
 import { planSend, recheckSendPreview, sendPreview } from './send-plan.js';
 import { sendDigest } from './operation-receipt.js';
 import { promptGroupFollowup } from './worker-tool.js';
@@ -337,7 +338,7 @@ export class GroupTurns {
         // checks before the scheduler can start any worker or local tool.
         if (partner) await this.runner.enqueue(turn, partner.member.id, message.id,
           `group-handoff:${digest([turn.id, message.id, partner.member.id])}`);
-        const statuses = partner ? [] : await this.state.registry.status();
+        const statuses = partner ? [] : await readPresetStatus(this.state.registry);
         for (const [ordinal, m] of (partner ? [] : selected).entries()) {
           const bot = await this.state.bot(m.bot);
           if ((proactive && bot.updatedAt !== proactive.review.botRevisions[ordinal]) ||

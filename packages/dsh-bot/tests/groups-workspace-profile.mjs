@@ -92,19 +92,33 @@ export function apply(ctx, config) {
       assert.equal(beforeRoot.session.snapshotEvents().filter(e => e.type === 'turn/start').length, 1, 'Open repeated native setup');
       const botsWorkspace = await registry.ensureBotsWorkspace();
       assert.notEqual(group.cwd, botsWorkspace.path);
-      assert.notEqual(opened.workspaceId, botsWorkspace.workspaceId);
-      const mainDirectory = id => {
-        const workspace = ctx.workspaceRegistry.get(id);
-        return 'defaultEnvironmentId' in workspace
-          ? ctx.workspaceRegistry.environments.mainDirectory(workspace.defaultEnvironmentId)
-          : workspace.path;
+      const checkWorkspace = (record, link) => {
+        const owner = ctx.workspaceRegistry.get(link.workspaceId);
+        const rootSession = ctx.agents.get(record.rootSessionId).session;
+        assert.equal(rootSession.header.cwd, record.cwd);
+        assert.ok(owner.sessionIds.includes(record.rootSessionId));
+        if ('defaultEnvironmentId' in owner) {
+          assert.equal(owner.id, botsWorkspace.workspaceId);
+          const choice = rootSession.snapshotEvents().findLast(e => e.type === 'environment/change');
+          assert.ok(choice && choice.data.id !== owner.defaultEnvironmentId);
+          // Unregistering the old entry also retires its environment on 0.4.
+          // The pin stays in the log so the session keeps its own cwd and
+          // never receives the shared directory as an extra write root.
+          assert.equal(typeof choice.data.id, 'string');
+          assert.ok(choice.data.id.length > 0);
+          assert.equal(ctx.workspaceRegistry.environments.get(choice.data.id), undefined);
+          assert.equal(ctx.workspaceRegistry.list().some(ws => ws.defaultEnvironmentId === choice.data.id), false);
+          assert.equal(ctx.workspaceRegistry.list().filter(ws => ws.sessionIds.includes(record.rootSessionId)).length, 1);
+        } else {
+          assert.notEqual(owner.id, botsWorkspace.workspaceId);
+          assert.equal(owner.path, record.cwd);
+        }
       };
-      assert.equal(mainDirectory(opened.workspaceId), group.cwd);
-      assert.ok(ctx.workspaceRegistry.get(opened.workspaceId).sessionIds.includes(group.rootSessionId));
+      checkWorkspace(group, opened);
       const resolved = await ctx.sessionController.resolveAgent(opened.sessionId); assert.equal(resolved.agent, beforeRoot);
       await wait(async () => (await groups.view(key(group))).turns.find(t => t.id === turn.id)?.state === 'idle');
       const firstView = await groups.view(key(group)); assert.equal(firstView.messages.length, 3);
-      const legacyOpened = await invoke('open', { group: key(legacy) }); assert.equal(mainDirectory(legacyOpened.workspaceId), legacyCwd);
+      const legacyOpened = await invoke('open', { group: key(legacy) }); checkWorkspace(legacy, legacyOpened);
       await assert.rejects(() => invoke('open', { group: key(group), workspaceId: 'forged' }));
       await save('first-open', { group, legacy, opened, legacyOpened, firstView });
       await mark('dispose-first-owner'); await productFork.dispose(); productFork = undefined;
@@ -141,7 +155,9 @@ export function apply(ctx, config) {
       }
       assert.equal(adapter.calls.length, before); assert.equal(controller.session.snapshotEvents().some(e => e.type === 'assistant/message'), false);
       await save('final-view', finalView); await save('adapter', { count: adapter.calls.length, calls: adapter.calls, rootRequests: 0, realModelRequests: 0 });
-      await save('result', { status: 'PASS', newRootInDedicatedGroupWorkspace: true, emptyRootNativeNonblank: true, setupFabricatedUsers: 0, outerNativeContextSuppressed: true, legacyCwdAndWorkspaceRetained: true, repeatedOpenSameIds: true,
+      await save('result', { status: 'PASS', rootUnderBots: opened.workspaceId === botsWorkspace.workspaceId,
+        dedicatedGroupDirectory: true, emptyRootNativeNonblank: true, setupFabricatedUsers: 0,
+        outerNativeContextSuppressed: true, legacyCwdRetained: true, repeatedOpenSameIds: true,
         concurrentOpenSendCompleted: true, controllerFirstBorrowed: true, borrowedFileSendCompleted: true, archivedBorrowedNotDisposed: true,
         unloadBorrowedNotDisposed: true, unloadedNativeRootPromptBlocked: true, rootModelRequests: 0, syntheticModelRequests: adapter.calls.length, realModelRequests: 0 });
       console.log('GROUP_WORKSPACE_DONE');

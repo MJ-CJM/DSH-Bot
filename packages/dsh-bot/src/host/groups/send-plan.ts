@@ -1,3 +1,4 @@
+import { readPresetStatus } from '../registry/snapshot.js';
 import { engines } from './engines.js';
 import { explicitEngineTask, followsBot } from '../../shared/group-engine.js';
 import { isolated } from '../owned-skills/vault.js';
@@ -76,7 +77,7 @@ export async function planSend(
     if (!member || input.memberIds.some(id => id !== member.id)) throw new OperationError('guest-unavailable');
     if (!outlets(state.registry)) throw new OperationError('group-data-blocked');
     await state.validateMembers([bot]);
-    const status = need((await state.registry.status()).find(s => s.id === via.id));
+    const status = need((await readPresetStatus(state.registry)).find(s => s.id === via.id));
     guest.via = { bot, name: via.name, ...(via.builtinRole ? { builtinRole: via.builtinRole } : {}), memberId: member.id, botRevision: via.updatedAt, presetId: status.presetId };
   }
   if (guest && addressed?.kind === 'match' && !input.relayTopic && relayNeedsTopic(addressed.question)) throw new OperationError('relay-topic-required');

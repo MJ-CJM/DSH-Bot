@@ -1,0 +1,206 @@
+{
+  "platform": "darwin",
+  "started": 1798474934134,
+  "calls": [
+    {
+      "at": 1798474937648,
+      "task": "CSV samples"
+    },
+    {
+      "at": 1798474974834,
+      "task": "CSV samples",
+      "failed": 1
+    },
+    {
+      "at": 1798474977621,
+      "task": "isolation"
+    },
+    {
+      "at": 1798474979191,
+      "task": "npm"
+    },
+    {
+      "at": 1798474984011,
+      "task": "second-version"
+    },
+    {
+      "at": 1798475019938,
+      "task": "unpinned"
+    },
+    {
+      "at": 1798475029377,
+      "task": "pinned"
+    },
+    {
+      "at": 1798475031582,
+      "task": "pinned"
+    },
+    {
+      "at": 1798475032863,
+      "task": "bad"
+    },
+    {
+      "at": 1798475038693,
+      "task": "reuse"
+    },
+    {
+      "at": 1798475040898,
+      "task": "reuse"
+    },
+    {
+      "at": 1798475043502,
+      "task": "slow"
+    },
+    {
+      "at": 1798475044298,
+      "task": "slow"
+    }
+  ],
+  "outcomes": {
+    "sharedImage": {
+      "tagScopedToDataDirectory": true,
+      "image": "sha256:54643c83ecb9dbadd8eebccf21173c4a47b79fd49da7fa8c12b56d5f1190c976",
+      "platform": "linux/arm64",
+      "ms": 1970,
+      "bytes": 430769772
+    },
+    "failedReport": "46d38e684d3cf59a31c0784411afb89653f79f726740f00cf2615e65798ed279",
+    "offlineHost": {
+      "first": {
+        "id": "cafefeedcafefeedcafefeedcafefeed",
+        "source": "owner",
+        "prompt": "CSV samples",
+        "inputHash": "55c9467c11370a75265abb6575a6c6c027446d1807fb201b49d25acd9bb24eb4",
+        "state": "completed",
+        "created": 1798474936446,
+        "updated": 1798474976350,
+        "expires": 1798475176442,
+        "calls": 2,
+        "result": "2\n",
+        "attempts": [
+          {
+            "time": 1798474974809,
+            "container": "674f6b62a149a3459b0259cc918045a1ba5950404173452c8e1d6b52c3625c06",
+            "code": 1,
+            "stdout": "3\n",
+            "stderr": "",
+            "passed": false,
+            "scriptHash": "83deb34423212ef3407aaa266ec09bf3fa4a7ba70b157428a821bae65e440bc5",
+            "tools": "1a3791026128c2599fa034ea0befc827",
+            "artifacts": [
+              {
+                "name": "report.txt",
+                "bytes": 6,
+                "hash": "e4b4197239613e683718ae39608e341d23c4adb3b8fe9bf4df01f30ab0949b36"
+              },
+              {
+                "name": "tests.txt",
+                "bytes": 486,
+                "hash": "46d38e684d3cf59a31c0784411afb89653f79f726740f00cf2615e65798ed279"
+              }
+            ]
+          },
+          {
+            "time": 1798474976338,
+            "container": "4fb4e23b219e55c21e329a4ecd9177ad761f9ce93a6e1add8a213224e6585722",
+            "code": 0,
+            "stdout": "2\n",
+            "stderr": "",
+            "passed": true,
+            "scriptHash": "a4dcad72daf03371b59aab180434ce5939b98a760f47292fcef5c85fac14ac57",
+            "tools": "1a3791026128c2599fa034ea0befc827",
+            "artifacts": [
+              {
+                "name": "report.txt",
+                "bytes": 6,
+                "hash": "dfac7f26887aa1232bb9ba245f89b7872ba5fc03c5ad690052f0f3e3851311a3"
+              },
+              {
+                "name": "tests.txt",
+                "bytes": 98,
+                "hash": "e0a6ea218ea5d725ce7272da8d68d45a029e489423e03af6960c7bff0f7fe414"
+              }
+            ]
+          }
+        ],
+        "image": "sha256:54643c83ecb9dbadd8eebccf21173c4a47b79fd49da7fa8c12b56d5f1190c976",
+        "platform": "linux/arm64"
+      },
+      "tools": [
+        {
+          "id": "1a3791026128c2599fa034ea0befc827",
+          "packages": [
+            {
+              "kind": "python",
+              "name": "pytest",
+              "version": "8.3.5"
+            }
+          ],
+          "versions": "iniconfig==2.3.1\npackaging==26.4\npluggy==1.7.0\npytest==8.3.5",
+          "bytes": 26646608,
+          "installed": 1798474974369,
+          "lock": "4304f63e6367f1d23c9eaa4c6e413c92cd41ec5deeea77a8a88e32775e20e278",
+          "runtime": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268",
+          "source": "f44b4e83c1638ee5579141e117b1acf3dee3aaf2ab89d3b65b869b6ce255e038",
+          "downloadBytes": 1261577,
+          "reason": "CSV verification",
+          "image": "sha256:54643c83ecb9dbadd8eebccf21173c4a47b79fd49da7fa8c12b56d5f1190c976"
+        }
+      ],
+      "testsHash": "e0a6ea218ea5d725ce7272da8d68d45a029e489423e03af6960c7bff0f7fe414"
+    },
+    "identity": true,
+    "isolation": "930439e20c896d91ef64f918844124c239e188ed8127b4b7fbba5cd01e0215e0",
+    "npm": [
+      {
+        "id": "22560ca48c1fdbc82fc9cb01e9a1134e",
+        "packages": [
+          {
+            "kind": "npm",
+            "name": "is-number",
+            "version": "7.0.0"
+          }
+        ],
+        "versions": "is-number@7.0.0",
+        "bytes": 23106,
+        "installed": 1798474982283,
+        "lock": "d963a8c7cc1cd779022cbfda967ea0dc512b5592ea356d9b4caaa4672a5596e0",
+        "runtime": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268",
+        "source": "f44b4e83c1638ee5579141e117b1acf3dee3aaf2ab89d3b65b869b6ce255e038",
+        "downloadBytes": 2510263,
+        "reason": "CSV verification",
+        "image": "sha256:54643c83ecb9dbadd8eebccf21173c4a47b79fd49da7fa8c12b56d5f1190c976"
+      }
+    ],
+    "separateVersions": {
+      "first": "iniconfig==2.3.1\npackaging==26.4\npluggy==1.7.0\npytest==8.3.5",
+      "second": "iniconfig==2.3.1\npackaging==26.4\npluggy==1.7.0\npytest==8.3.4"
+    },
+    "pauseResume": true,
+    "unpinnedToExact": {
+      "version": "26.4",
+      "install": false,
+      "sameVolume": true,
+      "unchangedInventory": true,
+      "mismatch": "computer-installation-denied"
+    },
+    "badInstall": "computer-install",
+    "rebuild": {
+      "x": "2\n",
+      "y": "4\n",
+      "image": "sha256:54643c83ecb9dbadd8eebccf21173c4a47b79fd49da7fa8c12b56d5f1190c976",
+      "restored": "e0a6ea218ea5d725ce7272da8d68d45a029e489423e03af6960c7bff0f7fe414"
+    },
+    "stop": {
+      "cid": "3702b287af844e059279257daa08704e7dec5f979281d80f7b9d24d420f98716",
+      "attempts": 0
+    },
+    "lease": {
+      "state": "stopped",
+      "ms": 10232
+    },
+    "relink": true
+  },
+  "submitterExited": 1798474936465,
+  "finished": 1798475056368
+}

@@ -1,0 +1,1523 @@
+{
+  "status": "SUPERSEDED",
+  "artifact": {
+    "version": "0.10.0",
+    "sha256": "46a7ef9fd59497f4669454a955d0340a37d102fdc67d626252c330b45f1b2ce6",
+    "bytes": 5655822
+  },
+  "reason": "Node 24 + Docker, first npm install reproducibly failed while npm checked its own version.",
+  "source": {
+    "head": "b31381fe133e0d67fcb3c46ec67af1069f6d441b",
+    "workingTreeDirty": true,
+    "published": false
+  },
+  "live": {
+    "upgrade": {
+      "hostBefore": "0.4.0-rc.1",
+      "hostAfter": "0.4.0-rc.2",
+      "archiveBytes": 376415709,
+      "cacheSHA512Verified": true,
+      "signatureVerified": true,
+      "macOSAssessmentAccepted": true,
+      "samePublisher": true,
+      "method": "signed_official_cache_same_volume_exchange",
+      "appAndProfileBackup": true,
+      "coreBackupQuickCheck": true,
+      "sameDailyProfile": true,
+      "simultaneousWindows": 1,
+      "comparedPackages": {
+        "both": 56,
+        "exact": 56,
+        "unlistedInBoth": 4,
+        "peers": 13,
+        "matchedJsFiles": 106
+      },
+      "installedAt": "2026-12-30T22:53:13+08:00"
+    },
+    "imVersion": "5.16.1",
+    "install": {
+      "inPlace": true,
+      "verifiedFiles": 1534,
+      "pluginAt": "2026-12-31T01:31:41+08:00",
+      "sameWindowAtInstall": true,
+      "coldRestartOfOriginal": true,
+      "parallelDesktopInstances": 0,
+      "activeOperator": "one daily desktop",
+      "assistantTriggeredSideClient": false,
+      "usesOriginalApplicationAndProfile": true,
+      "pluginArchiveMatches": true,
+      "shutdownQueueWarningVisible": true
+    },
+    "restart": {
+      "verifiedBeforeEvents": 13926,
+      "sessions": 43,
+      "keptPrefix": true,
+      "addedEventTypesAfterReloadAndRestart": {
+        "session/title": 5,
+        "session/end-seed": 7,
+        "agent/inbox/spliced": 8,
+        "turn/start": 4,
+        "turn/end": 4
+      },
+      "beforeModelRequestsAdded": 0,
+      "userMessagesAdded": 0,
+      "legacyGroupsWithFallback": 2,
+      "oneRepeatedMainTitle": true,
+      "finalSelectedChecks": 57,
+      "activeAtReview": 0
+    },
+    "sidebar": {
+      "initial": {
+        "sha256": "19ccb76235c1aa31e46d7d4a4360b3af990e89a451aac6c7fcb35207ce6a969b",
+        "files": 1534,
+        "time": "2026-12-30T23:17:31+08:00",
+        "oldWorkspaces": 10,
+        "newWorkspaces": 3,
+        "groups": 9,
+        "mainSessions": 31,
+        "allBindings": 74,
+        "preservedMainEvents": 4636,
+        "directBot": 29,
+        "priorUnlisted": 1,
+        "priorProjectBased": 1,
+        "previouslyDirect": 37,
+        "direct": 46,
+        "automaticRegistrations": 7,
+        "moved": 9,
+        "blankSessions": 2,
+        "otherRoots": 2,
+        "identicalHeaders": 11,
+        "preservedEvents": 9013,
+        "reviewedEvents": 9069,
+        "verifiedWorkingDirectories": 11,
+        "removedEnvironmentRegistrations": 7,
+        "sessionEnvironmentPinsOnRemovedWorkspaces": 9,
+        "extraGrantedDirs": 0,
+        "retainedPermissions": true,
+        "originalSidebarOrder": true,
+        "otherProjectsUnchanged": true,
+        "restoredWithoutModel": true,
+        "archivedAndPinnedPreserved": true,
+        "newBot": {
+          "newBot": true,
+          "distinctMain": true,
+          "workspaceCount": 3,
+          "botsMembership": 47,
+          "reply": 99,
+          "startModel": "deepseek-flash",
+          "retainedAfterTimeout": true,
+          "existingGroupsUnchanged": true,
+          "privateCwd": true,
+          "pinnedEnvironment": true,
+          "mainLogCount": 26
+        },
+        "noCodexDispatchOnTimeout": true
+      },
+      "final": {
+        "groups": 11,
+        "allDirect": true,
+        "knownTitlesAreNotWorkspaceNames": true,
+        "activeSessionRegistrations": 51,
+        "verifiedGroups": [
+          "晨光复验组",
+          "晨光对照组",
+          "晨光联测组",
+          "霁光核算组",
+          "晨光回归组",
+          "晨光定航组"
+        ],
+        "originalProjects": 2,
+        "unchangedProjects": true,
+        "mainBindings": 34,
+        "directMain": 32,
+        "homes": 38
+      },
+      "registrationCount": 3,
+      "extraWorkspaceCreated": false
+    },
+    "freshBot": {
+      "name": "晨光回归",
+      "direct": true,
+      "initializationEvents": {
+        "session": 1,
+        "permission/preset": 1,
+        "sandbox/mode": 1,
+        "approval/policy": 1,
+        "session/title": 1,
+        "environment/change": 1,
+        "agent/inbox/spliced": 2,
+        "turn/start": 1,
+        "turn/end": 1,
+        "model/selection": 1
+      },
+      "initialUserMessages": 0,
+      "initialModelRequests": 0,
+      "firstAnswer": 147,
+      "firstEngine": "DeepSeek-V4.1-Flash",
+      "engineSwitch": {
+        "name": "晨光回归",
+        "engine": "Codex",
+        "source": "local",
+        "model": "gpt-6-astra",
+        "answers": [
+          124,
+          138,
+          185
+        ],
+        "selectedSharing": [
+          1,
+          null,
+          0
+        ],
+        "initialSwitchAndReuse": true,
+        "sameNativeMain": true,
+        "readOnly": true,
+        "privateDirectory": true,
+        "firstTwoSameThread": true,
+        "thirdFreshContext": true,
+        "verifiedBotDefaults": true,
+        "otherBotsDefaultsPreserved": true,
+        "activityPreviewNoPrivateText": true
+      }
+    },
+    "groups": {
+      "晨光回归组": {
+        "memberCount": 3,
+        "members": [
+          "晨光回归",
+          "DSH 小测",
+          "晨光复核"
+        ],
+        "turnList": [
+          {
+            "code": "Q1",
+            "build": "46a7ef9fd594",
+            "state": "idle",
+            "mode": "local-role",
+            "time": "2026-12-31T02:01:30+08:00",
+            "elapsedMs": 11340,
+            "deliveries": [
+              {
+                "bot": "晨光回归",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 10374,
+                "authorMatches": true,
+                "answer": "181"
+              }
+            ]
+          },
+          {
+            "code": "Q2",
+            "build": "46a7ef9fd594",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-31T02:02:03+08:00",
+            "elapsedMs": 10777,
+            "deliveries": [
+              {
+                "bot": "晨光回归",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 5928,
+                "authorMatches": true,
+                "answer": "214"
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 9701,
+                "authorMatches": true,
+                "answer": "214"
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 7548,
+                "authorMatches": true,
+                "answer": "241"
+              }
+            ],
+            "unexpected": [
+              {
+                "name": "晨光复核",
+                "expected": 214,
+                "actual": 241
+              }
+            ]
+          },
+          {
+            "code": "Q3",
+            "build": "46a7ef9fd594",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-31T02:03:10+08:00",
+            "elapsedMs": 6341,
+            "deliveries": [
+              {
+                "bot": "晨光回归",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 4919,
+                "authorMatches": true,
+                "answer": "214"
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2541,
+                "authorMatches": true,
+                "answer": "214"
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 1919,
+                "authorMatches": true,
+                "answer": "214"
+              }
+            ]
+          },
+          {
+            "code": "Q4",
+            "build": "46a7ef9fd594",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-31T02:03:55+08:00",
+            "elapsedMs": 2776,
+            "deliveries": [
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 1876,
+                "authorMatches": true,
+                "answer": "145"
+              }
+            ]
+          }
+        ],
+        "underBots": true,
+        "preservedDirectory": true
+      },
+      "晨光联测组": {
+        "memberCount": 5,
+        "members": [
+          "晨光核算",
+          "晨光复核",
+          "DSH 小测",
+          "晨光终验",
+          "晨光巡检"
+        ],
+        "turnList": [
+          {
+            "code": "W1",
+            "build": "46a7ef9fd594",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-31T01:48:36+08:00",
+            "elapsedMs": 31617,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 29635,
+                "authorMatches": true,
+                "answer": "193"
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2448,
+                "authorMatches": true,
+                "answer": "193"
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2210,
+                "authorMatches": true,
+                "answer": "193"
+              },
+              {
+                "bot": "晨光终验",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 30059,
+                "authorMatches": true,
+                "answer": "193"
+              },
+              {
+                "bot": "晨光巡检",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 25189,
+                "authorMatches": true,
+                "answer": "193"
+              }
+            ]
+          },
+          {
+            "code": "W2",
+            "build": "46a7ef9fd594",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-31T01:49:50+08:00",
+            "elapsedMs": 5088,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 4301,
+                "authorMatches": true,
+                "answer": "218"
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2556,
+                "authorMatches": true,
+                "answer": "218"
+              }
+            ]
+          },
+          {
+            "code": "W3",
+            "build": "46a7ef9fd594",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-31T01:50:47+08:00",
+            "elapsedMs": 4357,
+            "deliveries": [
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 1780,
+                "authorMatches": true,
+                "answer": "92"
+              }
+            ]
+          }
+        ],
+        "underBots": true,
+        "preservedDirectory": true
+      }
+    },
+    "groupHistoryForNativeRuns": [
+      {
+        "who": "晨光复核",
+        "code": "W1",
+        "answer": "193",
+        "calls": 1,
+        "histories": [
+          []
+        ]
+      },
+      {
+        "who": "DSH 小测",
+        "code": "W1",
+        "answer": "193",
+        "calls": 1,
+        "histories": [
+          []
+        ]
+      },
+      {
+        "who": "DSH 小测",
+        "code": "W2",
+        "answer": "218",
+        "calls": 1,
+        "histories": [
+          [
+            "W1",
+            "193",
+            "193",
+            "193",
+            "193",
+            "193"
+          ]
+        ]
+      },
+      {
+        "who": "DSH 小测",
+        "code": "W3",
+        "answer": "92",
+        "calls": 1,
+        "histories": [
+          [
+            "W2",
+            "218",
+            "218"
+          ]
+        ]
+      },
+      {
+        "who": "DSH 小测",
+        "code": "Q2",
+        "answer": "214",
+        "calls": 1,
+        "histories": [
+          [
+            "Q1",
+            "181"
+          ]
+        ]
+      },
+      {
+        "who": "晨光复核",
+        "code": "Q2",
+        "answer": "241",
+        "calls": 1,
+        "histories": [
+          [
+            "Q1",
+            "181"
+          ]
+        ]
+      },
+      {
+        "who": "DSH 小测",
+        "code": "Q3",
+        "answer": "214",
+        "calls": 1,
+        "histories": [
+          [
+            "Q1",
+            "181"
+          ]
+        ]
+      },
+      {
+        "who": "晨光复核",
+        "code": "Q3",
+        "answer": "214",
+        "calls": 1,
+        "histories": [
+          [
+            "Q1",
+            "181"
+          ]
+        ]
+      },
+      {
+        "who": "DSH 小测",
+        "code": "Q4",
+        "answer": "145",
+        "calls": 1,
+        "histories": [
+          [
+            "Q3",
+            "214"
+          ]
+        ]
+      }
+    ],
+    "matrix": {
+      "groups": 2,
+      "turns": 7,
+      "deliveries": 16,
+      "delivered": 16,
+      "Codex": 7,
+      "DSH": 9,
+      "exactAnswers": 15,
+      "correctedSeparately": "Q3",
+      "discrepancy": "Q2",
+      "referredOnly": "Q4",
+      "noMirrorToChannel": true
+    },
+    "channel": {
+      "privateThenGroup": {
+        "before": {
+          "messages": 65,
+          "deliveries": 106,
+          "timeline": 65,
+          "jobs": 28
+        },
+        "added": {
+          "messages": 7,
+          "deliveries": 11,
+          "timeline": 7,
+          "jobs": 2
+        },
+        "after": {
+          "messages": 72,
+          "deliveries": 117,
+          "timeline": 72,
+          "jobs": 30
+        },
+        "preservedExisting": true,
+        "verifiedControl": true,
+        "messages": [
+          {
+            "code": "U3",
+            "action": "chat",
+            "ticket": null,
+            "status": "done",
+            "calls": 1,
+            "receipts": [
+              {
+                "phase": "answer",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              }
+            ],
+            "sameMain": true,
+            "source": "Feishu",
+            "scope": "dm",
+            "time": "2026-12-31T01:51:44+08:00",
+            "verifiedAnswer": "90"
+          },
+          {
+            "code": "U4",
+            "action": "chat",
+            "ticket": null,
+            "status": "done",
+            "calls": 1,
+            "receipts": [
+              {
+                "phase": "desktop",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              },
+              {
+                "phase": "answer",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              }
+            ],
+            "sameMain": true,
+            "source": "DSH",
+            "scope": "dm",
+            "time": "2026-12-31T01:52:20+08:00",
+            "verifiedAnswer": "101"
+          },
+          {
+            "code": "U5",
+            "action": "computer",
+            "ticket": "T28",
+            "status": "done",
+            "calls": 2,
+            "receipts": [
+              {
+                "phase": "ack",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              },
+              {
+                "phase": "result",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              }
+            ],
+            "sameMain": true,
+            "source": "Feishu",
+            "scope": "dm",
+            "time": "2026-12-31T01:53:02+08:00",
+            "job": {
+              "result": 67,
+              "exit": 0,
+              "passed": true,
+              "outputs": 0,
+              "attempts": 1,
+              "calls": 1,
+              "sameImage": true,
+              "tool": "tabulate",
+              "version": "0.9.0",
+              "sameToolLayerAs": "T26"
+            },
+            "verifiedAnswer": "67"
+          },
+          {
+            "code": "U6",
+            "action": "computer",
+            "ticket": "T29",
+            "status": "done",
+            "calls": 3,
+            "receipts": [
+              {
+                "phase": "ack",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              },
+              {
+                "phase": "result",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              }
+            ],
+            "sameMain": true,
+            "source": "Feishu",
+            "scope": "dm",
+            "time": "2026-12-31T01:54:05+08:00",
+            "job": {
+              "result": 66,
+              "exit": 0,
+              "passed": true,
+              "outputs": 0,
+              "attempts": 1,
+              "calls": 2,
+              "sameImage": true,
+              "tool": "pytest",
+              "version": "8.3.5",
+              "sameToolLayerAs": "T27"
+            },
+            "verifiedAnswer": "66"
+          },
+          {
+            "code": "U8",
+            "action": "chat",
+            "ticket": null,
+            "status": "done",
+            "calls": 1,
+            "receipts": [
+              {
+                "phase": "answer",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              }
+            ],
+            "sameMain": true,
+            "source": "Feishu",
+            "scope": "group",
+            "time": "2026-12-31T01:56:26+08:00",
+            "verifiedAnswer": "111"
+          },
+          {
+            "code": "U9",
+            "action": "chat",
+            "ticket": null,
+            "status": "done",
+            "calls": 1,
+            "receipts": [
+              {
+                "phase": "desktop",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              },
+              {
+                "phase": "answer",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              }
+            ],
+            "sameMain": true,
+            "source": "DSH",
+            "scope": "group",
+            "time": "2026-12-31T01:56:51+08:00",
+            "verifiedAnswer": "136"
+          },
+          {
+            "code": "U10",
+            "action": "computer",
+            "ticket": null,
+            "status": "denied",
+            "calls": 1,
+            "receipts": [
+              {
+                "phase": "answer",
+                "state": "sent",
+                "matchedTextAndDestination": true
+              }
+            ],
+            "sameMain": true,
+            "source": "Feishu",
+            "scope": "group",
+            "time": "2026-12-31T01:57:35+08:00",
+            "noJob": true,
+            "verifiedAnswer": "已拦截"
+          }
+        ]
+      },
+      "unmentioned": {
+        "asOf": "2026-12-31T01:56:09+08:00",
+        "none": true,
+        "n": {
+          "messages": 69,
+          "deliveries": 113,
+          "timeline": 69,
+          "jobs": 30
+        }
+      },
+      "ignoredU7VerifiedAfterOtherGroupTraffic": true,
+      "groupComputerDeniedNoJob": true,
+      "restoredDefault": "dm",
+      "finalCounts": {
+        "messages": 72,
+        "deliveries": 117,
+        "timeline": 72,
+        "jobs": 31
+      },
+      "originalPolicyAndToolsUnchanged": true,
+      "desktopAndFeishuVisible": true
+    },
+    "computer": {
+      "engine": "Docker",
+      "platform": "linux/arm64",
+      "image": "sha256:a825215178db1f4f2d406645733fb579b1687f5fcc362c7806bdb6eeab885cce",
+      "baseTools": 47,
+      "existingTools": 4,
+      "native": {
+        "nativeOnly": true,
+        "forwarded": 0,
+        "confirmedChannelUnchanged": true,
+        "source": "owner",
+        "jobCalls": 1,
+        "attempts": 1,
+        "durationMs": 6896,
+        "verified": true,
+        "exitCode": 0,
+        "result": "70",
+        "artifact": {
+          "name": "o2-sum.txt",
+          "hash": "ff5a1ae012afa5d4c889c50ad427aaf545d31a4fac04ffc1c4d03d403ba4250a",
+          "bytes": 2
+        },
+        "scriptHash": "fb76d0efb206df41a2df307130b1b9d7bc6b52608681e3f7778f9fd1bc21b24c",
+        "readBack": true,
+        "promptHash": "b08d2fdfe4f7b7240736390fdb17b0b1a250734ba7b8d30a48a8ac289c0d626c"
+      },
+      "nativeChat": {
+        "matchedStatus": true,
+        "singleNativeTurn": true,
+        "modelCalls": 2,
+        "toolCalls": 1,
+        "tool": "bot_computer",
+        "argumentsEmpty": true,
+        "scriptVerified": true,
+        "outputAndNameMatched": true,
+        "actualPayloadOnly": true,
+        "fileVisible": true
+      },
+      "channel": {
+        "progressU6": [
+          [
+            23.34,
+            "planning",
+            null
+          ],
+          [
+            55.06,
+            "installing",
+            "verify"
+          ],
+          [
+            58.17,
+            "running",
+            null
+          ],
+          [
+            59.81,
+            "completed",
+            null
+          ]
+        ],
+        "scripts": [
+          {
+            "ticket": "T28",
+            "checks": [
+              "tabulate(rows",
+              "0.9.0",
+              "if parsed != {\"A\": 28, \"B\": 39}",
+              "sum(number for _, number in rows)",
+              "print(total)"
+            ],
+            "scriptSha256": "deb087c14167ee6ce8cd1b7eebd24132f5c2f2c8a59791cc045888fc7d11b0c2",
+            "elapsedMs": 21628,
+            "verified": true,
+            "output": 67
+          },
+          {
+            "ticket": "T29",
+            "checks": [
+              "test_sum()",
+              "test_max()",
+              "pytest 8.3.5",
+              "'pytest', '-q'",
+              "'2 passed' not in test_output",
+              "print(sum(DATA))"
+            ],
+            "scriptSha256": "cffc71bc035f06f12e00e2d08cb7cd02839dc6777eb34e0a432652966844782d",
+            "elapsedMs": 36875,
+            "verified": true,
+            "output": 66
+          }
+        ]
+      }
+    },
+    "priorBuilds": {
+      "firstTwo": {
+        "sha256": "c6aa29753ad4b2d6b8ea45fcd68700e130f293a260397b737dc2b4e6b9efaea5",
+        "files": 1528,
+        "im": [
+          {
+            "code": "U1",
+            "source": "DSH",
+            "destination": "self-test DM",
+            "sameMain": true,
+            "desktopAndFeishuObserved": true,
+            "answer": "89",
+            "receipts": [
+              {
+                "phase": "desktop",
+                "delivery": "sent",
+                "destinationAndTextVerified": true
+              },
+              {
+                "phase": "answer",
+                "delivery": "sent",
+                "destinationAndTextVerified": true
+              }
+            ],
+            "time": "2026-12-30T22:59:02+08:00"
+          },
+          {
+            "code": "U2",
+            "source": "Feishu",
+            "destination": "self-test DM",
+            "sameMain": true,
+            "desktopAndFeishuObserved": true,
+            "answer": "107",
+            "receipts": [
+              {
+                "phase": "answer",
+                "delivery": "sent",
+                "destinationAndTextVerified": true
+              }
+            ],
+            "time": "2026-12-30T22:59:55+08:00"
+          }
+        ],
+        "preexistingChannelMessages": 63,
+        "preexistingReceipts": 103,
+        "newMessages": 2,
+        "newReceipts": 3,
+        "unchangedComputerJobs": 28,
+        "unchangedRulesAndTools": true
+      },
+      "groupEntries": {
+        "晨光联测组": {
+          "memberCount": 5,
+          "members": [
+            "晨光核算",
+            "晨光复核",
+            "DSH 小测",
+            "晨光终验",
+            "晨光巡检"
+          ],
+          "turnList": [
+            {
+              "code": "V4",
+              "build": "c080d1bbea0e",
+              "state": "idle",
+              "mode": "explicit",
+              "time": "2026-12-31T01:20:31+08:00",
+              "elapsedMs": 13512,
+              "deliveries": [
+                {
+                  "bot": "晨光核算",
+                  "state": "completed",
+                  "engine": "Codex",
+                  "access": {
+                    "readOnly": true,
+                    "instructions": false
+                  },
+                  "elapsedMs": 11463,
+                  "authorMatches": true,
+                  "answer": "167"
+                },
+                {
+                  "bot": "晨光复核",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 2476,
+                  "authorMatches": true,
+                  "answer": "167"
+                },
+                {
+                  "bot": "DSH 小测",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 2235,
+                  "authorMatches": true,
+                  "answer": "167"
+                },
+                {
+                  "bot": "晨光终验",
+                  "state": "completed",
+                  "engine": "Codex",
+                  "access": {
+                    "readOnly": true,
+                    "instructions": false
+                  },
+                  "elapsedMs": 10027,
+                  "authorMatches": true,
+                  "answer": "167"
+                },
+                {
+                  "bot": "晨光巡检",
+                  "state": "completed",
+                  "engine": "Codex",
+                  "access": {
+                    "readOnly": true,
+                    "instructions": false
+                  },
+                  "elapsedMs": 9946,
+                  "authorMatches": true,
+                  "answer": "167"
+                }
+              ],
+              "outcome": "PASS"
+            },
+            {
+              "code": "V5",
+              "build": "c080d1bbea0e",
+              "state": "idle",
+              "mode": "explicit",
+              "time": "2026-12-31T01:21:30+08:00",
+              "elapsedMs": 7263,
+              "deliveries": [
+                {
+                  "bot": "晨光核算",
+                  "state": "completed",
+                  "engine": "Codex",
+                  "access": {
+                    "readOnly": true,
+                    "instructions": false
+                  },
+                  "elapsedMs": 6307,
+                  "authorMatches": true,
+                  "answer": "6"
+                },
+                {
+                  "bot": "DSH 小测",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 2747,
+                  "authorMatches": true,
+                  "answer": "6"
+                }
+              ],
+              "outcome": "PASS"
+            }
+          ],
+          "underBots": true,
+          "preservedDirectory": true
+        },
+        "晨光定航组": {
+          "memberCount": 3,
+          "members": [
+            "晨光定航",
+            "DSH 小测",
+            "晨光复核"
+          ],
+          "turnList": [
+            {
+              "code": "V1",
+              "build": "c2dba14a5f47",
+              "state": "idle",
+              "mode": "explicit",
+              "time": "2026-12-31T00:58:49+08:00",
+              "elapsedMs": 10577,
+              "deliveries": [
+                {
+                  "bot": "晨光定航",
+                  "state": "completed",
+                  "engine": "Codex",
+                  "access": {
+                    "readOnly": true,
+                    "instructions": false
+                  },
+                  "elapsedMs": 9522,
+                  "authorMatches": true,
+                  "answer": "129"
+                },
+                {
+                  "bot": "DSH 小测",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 2174,
+                  "authorMatches": true,
+                  "answer": "129"
+                },
+                {
+                  "bot": "晨光复核",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 2266,
+                  "authorMatches": true,
+                  "answer": "129"
+                }
+              ],
+              "outcome": "PASS"
+            },
+            {
+              "code": "V2",
+              "build": "c2dba14a5f47",
+              "state": "idle",
+              "mode": "explicit",
+              "time": "2026-12-31T00:59:47+08:00",
+              "elapsedMs": 5806,
+              "deliveries": [
+                {
+                  "bot": "晨光定航",
+                  "state": "completed",
+                  "engine": "Codex",
+                  "access": {
+                    "readOnly": true,
+                    "instructions": false
+                  },
+                  "elapsedMs": 5093,
+                  "authorMatches": true,
+                  "answer": "146"
+                },
+                {
+                  "bot": "DSH 小测",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 1736,
+                  "authorMatches": true,
+                  "answer": "146"
+                }
+              ],
+              "outcome": "PASS"
+            },
+            {
+              "code": "V3",
+              "build": "c2dba14a5f47",
+              "state": "idle",
+              "mode": "explicit",
+              "time": "2026-12-31T01:00:32+08:00",
+              "elapsedMs": 5124,
+              "deliveries": [
+                {
+                  "bot": "DSH 小测",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 4025,
+                  "authorMatches": true,
+                  "answer": "[已脱敏]"
+                }
+              ],
+              "outcome": "FAIL",
+              "firstFailure": "本轮未带入 V2 的总量",
+              "retestedBy": "V6"
+            },
+            {
+              "code": "V6",
+              "build": "c080d1bbea0e",
+              "state": "idle",
+              "mode": "explicit",
+              "time": "2026-12-31T01:19:02+08:00",
+              "elapsedMs": 2150,
+              "deliveries": [
+                {
+                  "bot": "DSH 小测",
+                  "state": "completed",
+                  "engine": "DSH",
+                  "elapsedMs": 1544,
+                  "authorMatches": true,
+                  "answer": "32"
+                }
+              ],
+              "outcome": "PASS"
+            }
+          ],
+          "underBots": true,
+          "preservedDirectory": true
+        }
+      },
+      "replay": {
+        "live": [
+          {
+            "id": "V1",
+            "messages": 0,
+            "values": []
+          },
+          {
+            "id": "V2",
+            "messages": 4,
+            "values": [
+              "129",
+              "129",
+              "129"
+            ]
+          },
+          {
+            "id": "V3",
+            "messages": 0,
+            "values": []
+          }
+        ],
+        "replay": [
+          {
+            "build": 17,
+            "rows": 0,
+            "values": [],
+            "negative": 5
+          },
+          {
+            "build": 19,
+            "rows": 3,
+            "values": [
+              "146",
+              "146"
+            ],
+            "negative": 5
+          }
+        ]
+      },
+      "newBot": {
+        "name": "晨光定航",
+        "engine": "Codex",
+        "source": "local",
+        "model": "gpt-6-astra",
+        "answers": [
+          95,
+          106,
+          128
+        ],
+        "selectedSharing": [
+          1,
+          null,
+          0
+        ],
+        "initialSwitchAndReuse": true,
+        "sameNativeMain": true,
+        "readOnly": true,
+        "privateDirectory": true,
+        "firstTwoSameThread": true,
+        "thirdFreshContext": true,
+        "verifiedBotDefaults": true,
+        "otherBotsDefaultsPreserved": true,
+        "activityPreviewNoPrivateText": true
+      },
+      "groupFixBuild": "c080d1bbea0e73eef871640a6c982c2ff9d30870711a7d6cdbbe404511eed6d7",
+      "oldBehavior": "c2dba14a5f4717a72bac26d2213df626164c855ea33bbfd7b9ceab7f7b494b77"
+    }
+  },
+  "computerRegression": {
+    "passedWithNode26": {
+      "pcRuntime": {
+        "passed": 18,
+        "sha256": "bdece6ba2b22980303c48470519fef465246aaa3c113c2a0115de6a84b0ed4d6"
+      },
+      "pcFault": {
+        "passed": 8,
+        "sha256": "9b0e6234c0e873c60059ecbf462c2b7a5e71f2b8cb77648fbc28799478cd2a70"
+      },
+      "pcUpgrade": {
+        "passed": 6,
+        "sha256": "bb64451664ce357367925edc86a42fa24f006456c8305aab75172519c9b0f9b8"
+      },
+      "pcSlow": {
+        "passed": 7,
+        "sha256": "e640e0251513100ec3701e364595c473b8bd25aeb856faae2580e450630c1e95"
+      }
+    },
+    "failedWithNode24": [
+      {
+        "stage": "pcMain9-R19PC",
+        "logSha256": "bfd227eaf1b5e516fb1e3bc3c775c1feb8597c7da3cd8721e6ff1e11b4f76773",
+        "kind": "unmodified package",
+        "node": "24.18.0"
+      },
+      {
+        "stage": "pcMain9-R19PC24B",
+        "logSha256": "26a77eac0773f40a4b9d84f8a8ab92eed6240b2839dd811f74428bbb54dca31b",
+        "kind": "unmodified package",
+        "node": "24.18.0"
+      },
+      {
+        "stage": "pcRuntime-NpmProbe24",
+        "logSha256": "649ce717b2c0e42ac3aaebadd9960297fa8ca21e5dfa0a494d0c7e9debefeb03",
+        "kind": "isolated synthetic probe",
+        "node": "24.18.0"
+      },
+      {
+        "stage": "pcRuntime-NpmTrace24",
+        "logSha256": "ab6d19471fb4828817097a6382a68ef413d4cec72af981e5aa53ec065896f34d",
+        "kind": "isolated synthetic probe",
+        "node": "24.18.0"
+      }
+    ],
+    "isolatedDockerTrace": [
+      [
+        "req",
+        "npm",
+        "/npm",
+        false
+      ],
+      [
+        "req",
+        "npm",
+        "/is-number",
+        false
+      ],
+      [
+        "body",
+        "/is-number",
+        9995
+      ],
+      [
+        "req",
+        "npm",
+        "/is-number/-/is-number-7.0.0.tgz",
+        false
+      ],
+      [
+        "body",
+        "/is-number/-/is-number-7.0.0.tgz",
+        3730
+      ],
+      [
+        "req",
+        null,
+        null,
+        true
+      ],
+      [
+        "done",
+        0,
+        1,
+        true
+      ],
+      [
+        "err",
+        "/npm",
+        "AbortError",
+        "This operation was aborted",
+        true
+      ]
+    ],
+    "testBeforeFix": {
+      "logSha256": "2fbc64d06e04aa4937a8a4ed8e4eb26429683aadf4b4f173843cadb07180a18e",
+      "outcome": "AbortError"
+    },
+    "testWithFixedSource": {
+      "logSha256": "15bcc6523980308cb734831d05ccb993514173df2e507da720600c2cf2d25b57",
+      "outcome": "PASS",
+      "fixture": "real npm + delayed registry response, offline reuse"
+    }
+  },
+  "local": [
+    {
+      "system": "macOS",
+      "processor": "arm64",
+      "node": "24.18.0",
+      "pnpm": "11.28.5",
+      "files": 409,
+      "testsPassed": 5013,
+      "total": 5013,
+      "skipped": 0,
+      "build": "PASS",
+      "typecheck": "PASS",
+      "lint": "PASS",
+      "lintWarnings": 0,
+      "infos": 41,
+      "identicalBuildTo": "46a7ef9fd59497f4669454a955d0340a37d102fdc67d626252c330b45f1b2ce6",
+      "releaseTests": 6,
+      "hostModules": 496,
+      "script": "scripts/pnpm check && diff -qr packages/dsh-bot/lib \"$DSH_BOT_FIXTURE_PACKAGE/lib\" && scripts/pnpm check:lint-budget && scripts/pnpm test:release && git diff --check",
+      "durationSeconds": 991.38,
+      "releaseSeconds": 2.32,
+      "logSha256": "4ac1472c254513d110d19264486f85ec355faa3f3166c3a413f25859bd3931e9"
+    },
+    {
+      "system": "macOS",
+      "processor": "arm64",
+      "node": "26.13.1",
+      "pnpm": "11.28.5",
+      "files": 409,
+      "testsPassed": 5013,
+      "total": 5013,
+      "skipped": 0,
+      "build": "PASS",
+      "typecheck": "PASS",
+      "lint": "PASS",
+      "lintWarnings": 0,
+      "infos": 41,
+      "identicalBuildTo": "46a7ef9fd59497f4669454a955d0340a37d102fdc67d626252c330b45f1b2ce6",
+      "releaseTests": 6,
+      "hostModules": 496,
+      "script": "scripts/pnpm check && diff -qr packages/dsh-bot/lib \"$DSH_BOT_FIXTURE_PACKAGE/lib\" && scripts/pnpm check:lint-budget && scripts/pnpm test:release && git diff --check",
+      "durationSeconds": 1023.68,
+      "releaseSeconds": 2.63,
+      "logSha256": "b7868d9dc3f24586d0af62b815b3b2aa2e3e2d28465c6fbca65bab7ea785314f"
+    },
+    {
+      "system": "Debian GNU/Linux 12",
+      "processor": "aarch64",
+      "emulated": false,
+      "node": "24.18.0",
+      "pnpm": "11.28.5",
+      "scripts": "scripts/pnpm",
+      "frozen": true,
+      "verifiedSources": true,
+      "networkAfterSetup": false,
+      "build": "PASS",
+      "lint": "PASS",
+      "typecheck": "PASS",
+      "files": 409,
+      "testsPassed": 4997,
+      "total": 5013,
+      "skipped": {
+        "tests/codex-probe.spec.ts": 12,
+        "tests/antigravity-engine.spec.ts": 1,
+        "tests/owned-skills.spec.ts": 1,
+        "tests/harmony-migration.spec.ts": 1,
+        "tests/home-volume.spec.ts": 1
+      },
+      "releaseTests": 6,
+      "tooling": {
+        "tests": 91,
+        "pass": 89,
+        "fail": 0,
+        "skipped": 2
+      },
+      "durationSeconds": 698.84,
+      "tgzSha256": "165ebcfeedd7ca41dc45d1e24f0f2e9bafaa5eeb48248859d706de96ce9bd9a6",
+      "macTgzSha256": "46a7ef9fd59497f4669454a955d0340a37d102fdc67d626252c330b45f1b2ce6",
+      "identicalUncompressedTarSha256": "d117c4364b84df7ef553a2d529ceab3433cdf04bf7e95dd865c0d51a115d5615",
+      "onlyGzipOSByteDiffers": [
+        19,
+        3
+      ],
+      "hostFiles": 496,
+      "setupLogSha256": "97be1dc537b6643ccfa2985bc5bcc25ab766ab224a182700c2a19c79f11aa852",
+      "logSha256": "6dd14ca4486ec7d9795b9eaabc774f4eab8c8f029ca7f18dcd1090fd08d295f3",
+      "nodeMaxOldSpaceMiB": 3072,
+      "memoryLimitMiB": 5120
+    }
+  ],
+  "selected": {
+    "workflowSelection": {
+      "platform": "macOS arm64",
+      "nativeWindows": false,
+      "communityTools": 6,
+      "node24": {
+        "suites": [
+          1442,
+          100,
+          7
+        ],
+        "sha256": "ef7237e2e15be0deb58ecd78226c27ea0ca78a092437f201dd86de11622f1ef7"
+      },
+      "node261": {
+        "suites": [
+          4
+        ],
+        "sha256": "cac27e7c52a55d1f5d409b3211e73bd6016fe2c5f52c11e507db26827fd06ab4"
+      }
+    },
+    "duplicateModules": {
+      "distinctIntentVersions": 3,
+      "cachedImportTrialsPerNode": 3,
+      "skipped": 0,
+      "loadedIndexAndClassified": true,
+      "olderModuleHashes": [
+        "59dd123afd4b45068fc2a26e8e79d52956bbf6ada64f5c41f64e06059deae6b2",
+        "7a8ec4f031664f630e1a796da0345569ecf1b0cc575ebcbd44d4be60c8897ca7",
+        "ba07958f94bc8d314fce35fd34ab8875f6f29f5d0ac1e86694bb1e364549f070"
+      ],
+      "sha256": "b548b5f8ba2dead52a35114760ff24a2069592650847e606d7634601af981132",
+      "otherRuns": "d66ba5a30cc00798dad880890b4fe4ec62225f9f69e13d87c563df9bfe646447"
+    },
+    "selected": {
+      "groupCaseCount": 142,
+      "focusedGroupDispatch": 15,
+      "computerAndFeishu": 143,
+      "supplementalGroupAndRegistry": 4,
+      "localReplayJ2": "0 to 4",
+      "guardBeforeFailed": 4,
+      "guardAfterPassed": 302,
+      "logHashes": [
+        "d8966910c0454205684010526a977c3e5289c5fcc99e282f4dc5e54b50bfe92a",
+        "c47be6bf3734ac8f58d598954ad26a8bc4904e337e7175aca501bb61cb06b3d6",
+        "a314d92a4bed7e8e6059d20e6e62766281e0483008d599ec8c83ee6c7c4e3a99",
+        "9e23953f1a70df3302b87cbd21bdf57b5e4d488fd92c5b0198a4f2138a07cbcc",
+        "33332dd7b7dd331500587cb2b9ea17b7c4d49757265af23c65fceb23350e8254"
+      ]
+    },
+    "fullTestCoverage": "The selected suites overlap with the full gates. Counts must not be added."
+  },
+  "tooling": {
+    "sha256": "46a7ef9fd59497f4669454a955d0340a37d102fdc67d626252c330b45f1b2ce6",
+    "offlineFrozenInstall": "PASS",
+    "tooling": 91,
+    "formattedTextFiles": 2581,
+    "links": 3285,
+    "documents": 496,
+    "hostModules": 496,
+    "packagedClient": "PASS",
+    "diffCheck": "PASS",
+    "cliLoopback": {
+      "artifact": "0.10.0",
+      "sha256": "46a7ef9fd59497f4669454a955d0340a37d102fdc67d626252c330b45f1b2ce6",
+      "version": "codex-cli 0.172.0",
+      "signedIn": false,
+      "rejectedUnsignedBinding": true,
+      "remoteProvider": false,
+      "provider": "127.0.0.1",
+      "apiKey": false,
+      "actualCliTurns": 2,
+      "sameEphemeralThread": true,
+      "sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "exits": [
+        {
+          "code": 0,
+          "signal": null
+        },
+        {
+          "code": 0,
+          "signal": null
+        }
+      ],
+      "errors": []
+    },
+    "selectiveRegression": 96,
+    "toolingLogSha256": "70e466725381bb00cd0916fe0fe47f0de4c5c570e5dabc1062b604311dec065d",
+    "loopbackLogSha256": "4f1d3fa1c1dd2444f394b76c897f203c8e627c2b55d417519ed2a21e738b9a45",
+    "suiteLogSha256": "a1ef98bb391b90a29ac88c302d02103c63a9338b7c9f8aa29ffafd14d82ddebf"
+  }
+}

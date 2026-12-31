@@ -43,7 +43,8 @@ async function fixture() {
   const agent = { id: 'clean', session: { header: {} } } as Agent;
   bindings.set(agent, alpha);
   const listeners = new Set<(name: string) => void>();
-  const ctx = { on: (_event: string, cb: (name: string) => void) => { listeners.add(cb); return () => listeners.delete(cb); }, get: (name: string) => name === 'subagents' ? native : { get: () => agent } } as unknown as Context;
+  const ctx = { on: (_event: string, cb: (name: string) => void) => { listeners.add(cb); return () => listeners.delete(cb); },
+    get: (name: string) => name === 'subagents' ? native : name === 'dshBotGroups' ? undefined : { get: () => agent } } as unknown as Context;
   const config = { externalDispatch: { enabled: true, maxTaskChars: 1024, resultPreviewChars: 32 }, memoryGrantTtlMs: 300000 };
   const registry = { memoryOutlets: ledger.flow, config, get: async () => bot, botSnapshot: () => bot,
     dispatchAccessSnapshot: () => new Map([[bot.id, bot]]),
@@ -315,6 +316,10 @@ describe('dispatch admission and recovery', () => {
 
 async function chatFixture(flushed = true) {
   const f = await fixture();
+  const recordActivity = vi.fn<DshBotRegistry['recordActivity']>(async () => {});
+  const emit = vi.fn();
+  Object.assign(f.registry, { recordActivity });
+  Object.assign(f.ctx, { emit });
   type Result = Awaited<ReturnType<thread.CodexThread['send']>>;
   let finish!: (result: Result) => void;
   const result = new Promise<Result>(resolve => { finish = resolve; });
@@ -357,13 +362,95 @@ async function chatFixture(flushed = true) {
       includeInstructions, access: 'workspace-write', expectedAccount: inspection.account, expectedModel: inspection.model,
       expectedBotRevision: f.bot.updatedAt, replaceChatId: previous?.id, restart })).chat);
   };
-  return { ...f, open, send, flush, threads, finish: () => finish({ state: 'completed', turnId: 'test-turn', output: 'fixture complete' }),
+  return { ...f, open, send, flush, threads, recordActivity, emit, finish: () => finish({ state: 'completed', turnId: 'test-turn', output: 'fixture complete' }),
     async close() {
       finish({ state: 'stopped', turnId: 'test-turn', output: '' });
       try { await f.close(); } finally { openThread.mockRestore(); provider.mockRestore(); }
     } };
 }
 describe('Codex owner main lifecycle', () => {
+  it.each(['inspectChat', 'openChat'] as const)('explains an unattached retained main after reload during %s without starting a thread', async stage => {
+    const f = await chatFixture();
+    try {
+      const request = { sessionId: 'clean', directory: f.directory };
+      const checked = stage === 'openChat'
+        ? required((await f.service.request(alpha, { op: 'inspectChat', ...request })).inspection)
+        : undefined;
+      const before = f.threads.length;
+      const resolveAgent = vi.fn(async () => ({ agent: f.agent }));
+      const get = f.ctx.get.bind(f.ctx);
+      Object.assign(f.ctx, { get: (key: Parameters<typeof get>[0]) => key === 'sessionController' ? { resolveAgent } : get(key) });
+      // The persisted binding is still valid. Only its old preset's runtime was disposed.
+      bindings.delete(f.agent);
+      const change = checked
+        ? f.service.request(alpha, { op: 'openChat', ...request, inspectionId: checked.inspectionId,
+          expectedAccount: checked.account, expectedModel: checked.model, expectedBotRevision: f.bot.updatedAt })
+        : f.service.request(alpha, { op: 'inspectChat', ...request });
+      await expect(change).rejects.toMatchObject({ code: 'dsh-bot/main-not-attached' });
+      expect(resolveAgent).toHaveBeenCalledWith('clean');
+      expect(f.threads).toHaveLength(before);
+      expect(f.send).not.toHaveBeenCalled();
+      expect(bindings.has(f.agent)).toBe(false);
+      expect((await f.list()).preference).toBeUndefined();
+      // A later native reattachment to the same Bot can use the original session.
+      bindings.set(f.agent, alpha);
+      expect((await f.open()).id).toBe(f.threads.at(-1)?.id);
+    } finally { await f.close(); }
+  });
+
+  it.each(['foreign', 'missing', 'replaced', 'moved'] as const)('keeps an unverified %s main unavailable after native resolution', async mode => {
+    const f = await chatFixture();
+    try {
+      bindings.delete(f.agent);
+      if (mode === 'foreign') bindings.set(f.agent, beta);
+      const resolveAgent = async () => {
+        if (mode === 'moved') f.moveMain();
+        if (mode === 'missing') return { error: 'missing' };
+        return { agent: mode === 'replaced' ? { ...f.agent } : f.agent };
+      };
+      const get = f.ctx.get.bind(f.ctx);
+      Object.assign(f.ctx, { get: (key: Parameters<typeof get>[0]) => key === 'sessionController' ? { resolveAgent } : get(key) });
+      await expect(f.service.request(alpha, { op: 'inspectChat', sessionId: 'clean', directory: f.directory }))
+        .rejects.toMatchObject({ code: 'dsh-bot/unavailable' });
+      expect(f.threads).toHaveLength(0);
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+
+  it('updates only the accepted main turn with a body-free activity, once per owner operation', async () => {
+    const f = await chatFixture();
+    try {
+      const chat = await f.open();
+      const op = { op: 'sendChat', sessionId: 'clean', operationId: randomUUID(), chatId: chat.id, text: 'private fixture' } as const;
+      expect(f.recordActivity).not.toHaveBeenCalled();
+      const page = await f.service.request(alpha, op);
+      await f.service.request(alpha, op);
+      const row = required(page.rows.find(v => v.operationId === op.operationId));
+      expect(f.recordActivity.mock.calls).toEqual([[{
+        sessionId: 'clean', botId: alpha.botId, expectedBotCreatedAt: alpha.botCreatedAt,
+        text: '[dsh-bot:chat:codex]', role: 'user', at: row.createdAt,
+      }]]);
+      expect(f.emit.mock.calls).toEqual([['api-session/activity', 'clean', row.createdAt]]);
+      f.finish();
+      await vi.waitFor(async () => expect((await f.list()).rows[0]?.state).toBe('completed'));
+      expect(f.recordActivity).toHaveBeenCalledOnce();
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
+  it('does not resend a main turn or report a model failure when the activity store is offline', async () => {
+    const f = await chatFixture();
+    try {
+      const chat = await f.open();
+      f.recordActivity.mockRejectedValueOnce(new Error('offline'));
+      const op = { op: 'sendChat', sessionId: 'clean', operationId: randomUUID(), chatId: chat.id, text: 'private fixture' } as const;
+      await f.service.request(alpha, op);
+      f.finish();
+      await vi.waitFor(async () => expect((await f.service.request(alpha, op)).rows[0]?.state).toBe('completed'));
+      expect(f.recordActivity).toHaveBeenCalledOnce();
+      expect(f.emit).not.toHaveBeenCalled();
+      expect(f.send).toHaveBeenCalledOnce();
+    } finally { await f.close(); }
+  });
   it('retains terminal command metadata on the matching main receipt only', async () => {
     const f = await chatFixture();
     try {
@@ -438,6 +525,7 @@ describe('Codex owner main lifecycle', () => {
       expect(page.rows[0]?.timelineCommandId).toBeUndefined();
       expect(f.flush).toHaveBeenCalledOnce();
       expect(f.send).not.toHaveBeenCalled();
+      expect(f.recordActivity).not.toHaveBeenCalled();
     } finally { await f.close(); }
   });
   it('restarts an unchanged thread only after an explicit fresh inspection and replacement', async () => {
@@ -497,6 +585,7 @@ describe('Codex owner main lifecycle', () => {
       const history = await f.service.request(alpha, { op: 'list', sessionId: 'clean' });
       expect(history.chat).toBeUndefined();
       expect(history.preference).toBeUndefined();
+      expect(history.engineDefaults).toBeUndefined();
       expect(history.rows).toHaveLength(2);
       expect(history.historical).toBe(true);
       expect(await f.service.historyOwner('clean', row.timelineCommandId)).toEqual(alpha);
@@ -1050,4 +1139,172 @@ it.each(['qwen','goose'] as const)('closes %s after a profile-only turn and rech
     expect((await f.service.request(alpha,save)).savedMemory).toBe(true);
     expect((await f.ledger.f.beta.list()).some(m=>m.content===save.content)).toBe(false);
   }finally{await f.close();bind.mockRestore();lookup.mockRestore();open.mockRestore()}
+});
+
+describe('Bot engine defaults', () => {
+  it('falls back to an existing private home for an idle owner only, without creating a session or a directory', async () => {
+    const f = await chatFixture();
+    try {
+      Object.assign(f.agent.session.header, { parentSession: 'other' });
+      const existing = vi.fn(async () => ({ home: f.directory, root: f.ledger.f.root }));
+      Object.assign(f.registry, { existingBotDirectories: existing });
+      expect((await f.list()).chatDirectory).toBe(f.directory);
+      expect(existing).toHaveBeenCalledWith(f.bot);
+      const group = { groupId: 'g', groupCreatedAt: 1, membershipRevision: 1, memberId: 'alpha' };
+      expect((await f.service.request(alpha, { op: 'list', group })).chatDirectory).toBeUndefined();
+      f.config.externalDispatch.enabled = false;
+      expect((await f.list()).chatDirectory).toBeUndefined();
+      f.config.externalDispatch.enabled = true;
+      f.bot.defaultCwd = join(f.directory, 'custom');
+      expect((await f.list()).chatDirectory).toBeUndefined();
+      expect(existing).toHaveBeenCalledOnce();
+      expect(thread.openCodexThread).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+
+  it('prefills from a pre-upgrade completed main turn only for this Bot, session, epoch and matching engine', async () => {
+    const f = await chatFixture();
+    try {
+      Object.assign(f.agent.session, { id: 'clean', surface: { nodes: [] }, snapshotEvents: () => [] });
+      const { domain, epoch } = f.ledger.f.kernel;
+      const table = domain.table('external_dispatches');
+      const row = {
+        bot: alpha, sessionId: 'clean', memoryEpoch: epoch, id: randomUUID(), chatId: randomUUID(), operationId: randomUUID(),
+        timelineCommandId: 'test', digest: '0'.repeat(64), createdAt: 1, directory: f.directory, state: 'completed' as const,
+        executor: 'codex' as const, generation: 'fixture:1', engineModel: 'fixture',
+      };
+      const op = { op: 'inspectChat', source: 'bundled', sessionId: 'clean', directory: f.directory,
+        useSavedModel: true, withContext: true } as const;
+      const group = { groupId: 'g', groupCreatedAt: 1, membershipRevision: 1, memberId: 'alpha' };
+      for (const patch of [{ memoryEpoch: epoch + 1 }, { chatId: undefined }, { operationId: undefined }, { group },
+        { sessionId: 'other' }, { state: 'failed' as const }, { generation: 'changed' }, { timelineCommandId: undefined },
+        { bot: { ...alpha, botCreatedAt: alpha.botCreatedAt + 1 } }]) {
+        await table.put(row.id, { ...row, ...patch });
+        expect((await f.list()).engineDefaults).toBeUndefined();
+        await expect(f.service.request(alpha, op)).rejects.toThrow('conflict');
+      }
+      expect(thread.openCodexThread).not.toHaveBeenCalled();
+      await table.put(row.id, row);
+      const page = await f.list();
+      expect(page.engineDefaults).toEqual({ directory: f.directory,
+        choices: [{ engine: 'codex', source: 'bundled', model: 'fixture', option: 'fixture:1' }] });
+      expect(page.preference).toBeUndefined();
+      await f.service.request(alpha, op);
+      expect(vi.mocked(thread.openCodexThread).mock.calls.at(-1)?.[3]).toBe('fixture');
+      expect([...domain.table('external_engine_defaults').keys()]).toHaveLength(0);
+      expect(f.send).not.toHaveBeenCalled();
+      // A pre-upgrade binding can remain after the process exited. Retiring it
+      // must not replace the verified model with an empty value.
+      await domain.table('external_main_chats').put('clean', {
+        bot: alpha, id: row.chatId, engine: row.executor, directory: f.directory, source: 'bundled', runtimeFingerprint: row.generation,
+      });
+      const closed = await f.service.request(alpha, { op: 'closeChat', sessionId: 'clean', chatId: row.chatId });
+      expect(closed.preference).toBeUndefined();
+      expect(closed.engineDefaults).toEqual(page.engineDefaults);
+      await table.delete(row.id);
+      expect((await f.list()).engineDefaults).toEqual(page.engineDefaults);
+    } finally { await f.close(); }
+  });
+
+  it('retains two confirmed choices through DSH and cold storage, with no active engine or grants', async () => {
+    const f = await chatFixture();
+    const lookup = vi.spyOn(ProductDirectory.prototype, 'get').mockImplementation(engine => engine === 'claude-code' ? {
+      engine, model: 'sonnet', mode: 'never', source: 'local', location: 'fixture', version: '1', generation: 'api-sonnet',
+      profile: { auth: 'api', identity: 'private-api-identity', key: () => 'never-persist', valid: () => true },
+      entry: { file: '/test', stamp: 'test', version: '1', valid: () => true },
+    } : undefined);
+    const localOpen = vi.spyOn(local, 'openAgent').mockImplementation(async () => ({
+      id: randomUUID(), email: 'private-account', model: 'sonnet', instructionSources: [], closed: false,
+      readLimits: async () => { throw Error('no limits'); }, validate: async () => {}, close: () => {},
+      waitForClose: async () => true, send: f.send,
+    }));
+    try {
+      Object.assign(f.agent.session, { id: 'clean', surface: { nodes: [] }, snapshotEvents: () => [] });
+      const first = await f.open(true);
+      const next = join(f.directory, 'chosen');
+      await mkdir(next);
+      const base = { sessionId: 'clean', directory: next, engine: 'claude-code', option: 'api-sonnet', source: 'local' } as const;
+      const preview = required((await f.service.request(alpha, { ...base, op: 'inspectChat', withContext: true })).inspection);
+      const op = {
+        ...base, op: 'openChat' as const, inspectionId: preview.inspectionId, expectedAccount: preview.account, expectedModel: preview.model,
+        expectedBotRevision: f.bot.updatedAt, replaceChatId: first.id, choice: { history: [], memories: [] },
+      };
+      await expect(f.service.request(alpha, { ...op, expectedModel: 'wrong' })).rejects.toThrow('conflict');
+      expect((await f.list()).engineDefaults?.directory).toBe(first.directory);
+      const second = await f.service.request(alpha, op);
+      expect(second.preference?.engine).toBe('claude-code');
+      const closed = await f.service.request(alpha, { op: 'closeChat', sessionId: 'clean', chatId: required(second.chat).id });
+      expect(closed.preference).toBeUndefined();
+      expect(closed.chat).toBeUndefined();
+      expect(closed.engineDefaults).toEqual({
+        directory: required(second.chat).directory,
+        choices: [
+          { engine: 'claude-code', source: 'local', option: 'api-sonnet', auth: 'api', model: 'sonnet' },
+          { engine: 'codex', source: 'bundled', option: 'fixture:1', model: 'fixture' },
+        ],
+      });
+      expect(JSON.stringify(closed.engineDefaults)).not.toMatch(/account|private|approve|write|memory|history|include|binding/i);
+      expect(f.start).not.toHaveBeenCalled();
+      expect(f.send).not.toHaveBeenCalled();
+      await f.service.close();
+      await f.ledger.reopen();
+      const rows = [...f.ledger.f.kernel.domain.table('external_engine_defaults').entries()];
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.[1].bot).toEqual(alpha);
+      expect(rows[0]?.[1].directory).toEqual(closed.engineDefaults?.directory);
+      expect(rows[0]?.[1].choices).toEqual(closed.engineDefaults?.choices);
+      expect(JSON.stringify(rows)).not.toMatch(/@example|private-account|never-persist|private-api-identity|workspace-write|PRIVATE_CANARY/);
+      expect([...f.ledger.f.kernel.domain.table('external_main_chats').entries()]).toEqual([]);
+    } finally { await f.close(); localOpen.mockRestore(); lookup.mockRestore(); }
+  });
+
+  it('passes the saved Codex model only to the checked executable and detects account changes', async () => {
+    const f = await chatFixture();
+    try {
+      Object.assign(f.agent.session, { id: 'clean', surface: { nodes: [] }, snapshotEvents: () => [] });
+      const first = await f.open();
+      await f.service.request(alpha, { op: 'closeChat', sessionId: 'clean', chatId: first.id });
+      const op = { op: 'inspectChat', source: 'bundled', sessionId: 'clean', directory: f.directory,
+        useSavedModel: true, withContext: true } as const;
+      const threadOpen = vi.mocked(thread.openCodexThread);
+      const prior = required(threadOpen.getMockImplementation());
+      threadOpen.mockImplementationOnce(async (...args) => Object.assign(await prior(...args), { email: 'different@example.invalid' }));
+      const changed = required((await f.service.request(alpha, op)).inspection);
+      expect(threadOpen.mock.calls.at(-1)?.[3]).toBe('fixture');
+      expect(changed.accountChanged).toBe(true);
+      await expect(f.service.request(alpha, { ...op, op: 'openChat', expectedAccount: changed.account, expectedModel: changed.model,
+        inspectionId: changed.inspectionId, expectedBotRevision: f.bot.updatedAt, choice: { history: [], memories: [] } })).rejects.toThrow('conflict');
+      const provider = vi.mocked(DispatchProviders.prototype.codexChat);
+      const original = required(provider('bundled'));
+      const count = threadOpen.mock.calls.length;
+      for (const runtime of [{ ...original, generation: 'new' }, { ...original, source: 'local' as const }, { ...original, model: 'pinned' }]) {
+        provider.mockReturnValue(runtime);
+        expect((await f.list()).engineDefaults?.choices[0]?.model).toBeUndefined();
+        await expect(f.service.request(alpha, op)).rejects.toThrow('conflict');
+      }
+      await expect(f.service.request(alpha, { ...op, engine: 'claude-code' })).rejects.toThrow('invalid');
+      expect(threadOpen.mock.calls.length).toBe(count);
+      expect((await f.list()).preference).toBeUndefined();
+      expect(f.send).not.toHaveBeenCalled();
+    } finally { await f.close(); }
+  });
+
+  it('imports the last active pre-upgrade binding only for its Bot generation, excluding disabled and group views', async () => {
+    const f = await chatFixture();
+    try {
+      const chat = await f.open();
+      const table = f.ledger.f.kernel.domain.table('external_engine_defaults');
+      for (const key of table.keys()) await table.delete(key);
+      expect((await f.list()).engineDefaults).toBeUndefined();
+      const closed = await f.service.request(alpha, { op: 'closeChat', sessionId: 'clean', chatId: chat.id });
+      expect(closed.engineDefaults?.choices[0]).toMatchObject({ engine: 'codex', source: 'bundled', model: 'fixture' });
+      f.config.externalDispatch.enabled = false;
+      expect((await f.list()).engineDefaults).toBeUndefined();
+      f.config.externalDispatch.enabled = true;
+      const group = { groupId: 'g', groupCreatedAt: 1, membershipRevision: 1, memberId: 'alpha' };
+      expect((await f.service.request(alpha, { op: 'list', group })).engineDefaults).toBeUndefined();
+      f.bot.createdAt++;
+      expect((await f.service.request({ ...alpha, botCreatedAt: f.bot.createdAt }, { op: 'list' })).engineDefaults).toBeUndefined();
+    } finally { await f.close(); }
+  });
 });

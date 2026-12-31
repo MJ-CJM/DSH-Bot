@@ -1,0 +1,135 @@
+{
+  "testedInstalledBundle": true,
+  "redactedSessions": 0,
+  "pcResult": {
+    "acceptedAt": 1798474870215,
+    "desktopExitedAt": 1798474870449,
+    "hostExitedAt": 1798474870450,
+    "graceMs": 5000,
+    "image": "sha256:15930a4d2c7fa09bc35478889a9ce8a61df78b38e4fc5824b3802b89e5034632",
+    "platform": "linux/arm64",
+    "first": {
+      "id": "b3752a51901e4625bcd7340fe0a81fbf",
+      "source": "owner",
+      "prompt": "桌面退出后检查 CSV 空行",
+      "inputHash": "a625db1379c2c7019081208719cbab32a7d343962d1eaea2f8e72e16a7f92c14",
+      "state": "completed",
+      "created": 1798474870184,
+      "updated": 1798474924542,
+      "expires": 1798475770183,
+      "calls": 2,
+      "result": "2\n",
+      "attempts": [
+        {
+          "time": 1798474923501,
+          "container": "481a610cd39511a0e9698bed14fd48c1232d397a7b0b6eeed6ba431203723df3",
+          "code": 1,
+          "stdout": "3\n",
+          "stderr": "",
+          "passed": false,
+          "scriptHash": "b06f4c05d4280fbeaf308ce5d04ab1ebb0628274620000bd984db627a862f627",
+          "tools": "75b9cf02219c4306d3ca8ca6ded6b4f0",
+          "artifacts": [
+            {
+              "name": "tests.txt",
+              "bytes": 488,
+              "hash": "b936b5c07d21fc9009c39bbcd26ffe840a5f112d5e05acd4d6b0d70ba7afbee3"
+            }
+          ]
+        },
+        {
+          "time": 1798474924540,
+          "container": "4fca1eaa5c9adab975dbd5aceb683a54b2e43bc9b755fe1aa0a545cd88aca355",
+          "code": 0,
+          "stdout": "2\n",
+          "stderr": "",
+          "passed": true,
+          "scriptHash": "6e1e177def23ff52a94fbf03b418434adb06cad692bf44e57d99c0d4a33009cb",
+          "tools": "75b9cf02219c4306d3ca8ca6ded6b4f0",
+          "artifacts": [
+            {
+              "name": "tests.txt",
+              "bytes": 98,
+              "hash": "ea1473e2dd8696e5563c596f88447465643cca5ffcdbeb4fe5eda43632df278a"
+            }
+          ]
+        }
+      ],
+      "image": "sha256:15930a4d2c7fa09bc35478889a9ce8a61df78b38e4fc5824b3802b89e5034632",
+      "platform": "linux/arm64"
+    },
+    "tools": [
+      {
+        "id": "75b9cf02219c4306d3ca8ca6ded6b4f0",
+        "packages": [
+          {
+            "kind": "python",
+            "name": "pytest",
+            "version": "8.3.5"
+          }
+        ],
+        "versions": "iniconfig==2.3.1\npackaging==26.4\npluggy==1.7.0\npytest==8.3.5",
+        "bytes": 26646608,
+        "installed": 1798474923188,
+        "lock": "4304f63e6367f1d23c9eaa4c6e413c92cd41ec5deeea77a8a88e32775e20e278",
+        "runtime": "ed40712ad98ea471fb722f7d88ebf716bc77a687de755924a7078c894158b268",
+        "source": "f44b4e83c1638ee5579141e117b1acf3dee3aaf2ab89d3b65b869b6ce255e038",
+        "downloadBytes": 1261577,
+        "reason": "Validate CSV rows using pytest",
+        "image": "sha256:15930a4d2c7fa09bc35478889a9ce8a61df78b38e4fc5824b3802b89e5034632"
+      }
+    ],
+    "testHash": "ea1473e2dd8696e5563c596f88447465643cca5ffcdbeb4fe5eda43632df278a"
+  },
+  "modelCalls": [
+    {
+      "time": 1798474875348,
+      "task": "桌面退出后检查 CSV 空行"
+    },
+    {
+      "time": 1798474923512,
+      "task": "桌面退出后检查 CSV 空行",
+      "feedback": 1
+    }
+  ],
+  "host": "desktop",
+  "success": true,
+  "checks": [
+    "Host-ready",
+    "desktop-zh-light-1280",
+    "desktop-computer-online",
+    "desktop-without-im",
+    "accepted-before-host-exit",
+    "first-model-after-desktop-and-host-exit",
+    "independent-install-fail-retry"
+  ],
+  "issues": [],
+  "screens": [
+    "zh-light-computer.png",
+    "zh-light-feishu.png",
+    "desktop-computer-online.png"
+  ],
+  "errors": [],
+  "requests": 2,
+  "framesReceived": 0,
+  "routeReads": 0,
+  "replies": [],
+  "journal": [
+    {
+      "transcriptGuestDenied": true,
+      "owner": [
+        {
+          "namespace": "dshBot.computer",
+          "state": "absent",
+          "guestDenied": true
+        },
+        {
+          "namespace": "dshBot.feishu",
+          "state": "missing",
+          "guestDenied": true
+        }
+      ],
+      "hostPid": 2740
+    }
+  ]
+}

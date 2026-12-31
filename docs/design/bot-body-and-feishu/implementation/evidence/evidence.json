@@ -1,0 +1,1489 @@
+{
+  "date": "2026-12-28",
+  "base": "b9594800ca1fe43c5d8d516d6983a48a09a382f2",
+  "scope": "Selected local observations. Controlled model and synthetic data. All Feishu traffic terminated at a loopback fixture. No live platform or user credentials.",
+  "sha256": {
+    "b0/docker.tgz": "9e4f82996ab790724094475ebed33a736434bfe5d45231b676fef22ffb80044d",
+    "b0/kernel.apk": "0f83056e9cdd366f7e75eba4dc738c823b573d04c194a4c196285f351b4878ea",
+    "b0/busy.apk": "109b73f1c6cddcc7b4f16daf95fa2c2b907c80fe19287978a30f84c5efdc336c",
+    "b0/ram/opt/probe.mjs": "57505a14707a28777d31758f912c4798c51a28875bdda06723f5e39f485b4ad7",
+    "b0/ram/test.sh": "ccaff45586a35c2f201db9217455d1cc01879273255d6e084a904de1c32fa261",
+    "f0/im.tgz": "20a961e996dfc5f26a63bc2f203a9149de2bf1cc0af3979566f725e64b2e9427",
+    "f0/im/lib/index.js": "1913193677fb119674981fdaf96bf95187d4edd5d51fc5e3151b66a203f981bd"
+  },
+  "b0": {
+    "linux": {
+      "first": {
+        "serialLogSha256": "847d22b7566e01ad8f24fb31f69329181c8cfcc09b2cac59598203029b04211d",
+        "checks": [
+          "BOOT_PHASE=first",
+          "28.5.2 vfs 2",
+          "CHECK kernel=6.12.123-0-virt node=v22.24.0 dsh=0.2.1-rc.2",
+          "LOOPBACK_OK",
+          "SVC user=4200:4200 net=none readonly=true caps=[ALL]",
+          "END_ALL first",
+          "TEST_EXIT=0",
+          "GUEST_STOP"
+        ],
+        "vm": [
+          "BEGIN vm first",
+          "CLIENT_ACK prepare",
+          "CLIENT_EXITED 582",
+          "EXEC vm make rc=1",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=3",
+          "EXEC vm fix rc=0",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=2",
+          "NATIVE vm first INPUT 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE vm first SELF_ONLY uid=4100 other=denied socket=absent",
+          "NATIVE vm first CLIENT_GONE_BEFORE_INFERENCE",
+          "NATIVE vm first CALL make",
+          "NATIVE vm first MATERIAL make 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE vm first RESULT make FAIL_ROWS_3 exit 1",
+          "NATIVE vm first CALL fix",
+          "NATIVE vm first MATERIAL fix 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE vm first RESULT fix PASS_ROWS_2 exit 0",
+          "NATIVE vm first SYNTHETIC_FINISH verified",
+          "NATIVE vm first DONE turns=3 script=466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661 reports=1cdff6951d180e5a92c7be3d66323cdaa62d3f612d3f7e980f33308ab8028fca,a91bd04a03aea2b594386f8fdcccdcb895b36e2d5e4eb98a8cc4648171d610d1 same=duplicate changed=conflict",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "populated 1",
+          "TASK_EXIT=137",
+          "populated 0",
+          "STOP_PROVED vm no_late_write",
+          "COMPLETE vm first"
+        ],
+        "docker": [
+          "BEGIN docker first",
+          "SVC user=4200:4200 net=none readonly=true caps=[ALL]",
+          "CLIENT_ACK prepare",
+          "CLIENT_EXITED 746",
+          "EXEC docker make rc=1",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=3",
+          "EXEC docker fix rc=0",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=2",
+          "NATIVE docker first INPUT 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE docker first SELF_ONLY uid=4200 other=denied socket=absent",
+          "NATIVE docker first CLIENT_GONE_BEFORE_INFERENCE",
+          "NATIVE docker first CALL make",
+          "NATIVE docker first MATERIAL make 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE docker first RESULT make FAIL_ROWS_3 exit 1",
+          "NATIVE docker first CALL fix",
+          "NATIVE docker first MATERIAL fix 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE docker first RESULT fix PASS_ROWS_2 exit 0",
+          "NATIVE docker first SYNTHETIC_FINISH verified",
+          "NATIVE docker first DONE turns=3 script=466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661 reports=1cdff6951d180e5a92c7be3d66323cdaa62d3f612d3f7e980f33308ab8028fca,a91bd04a03aea2b594386f8fdcccdcb895b36e2d5e4eb98a8cc4648171d610d1 same=duplicate changed=conflict",
+          "TASK_EXIT=137",
+          "STOP_PROVED docker no_late_write",
+          "COMPLETE docker first"
+        ]
+      },
+      "cold": {
+        "serialLogSha256": "58257ad186e8ee386771b26329ac716c0a7c6fb90f9bf3391f2345e509b29c96",
+        "checks": [
+          "BOOT_PHASE=cold",
+          "28.5.2 vfs 2",
+          "CHECK kernel=6.12.123-0-virt node=v22.24.0 dsh=0.2.1-rc.2",
+          "LOOPBACK_OK",
+          "SVC user=4200:4200 net=none readonly=true caps=[ALL]",
+          "END_ALL cold",
+          "TEST_EXIT=0",
+          "GUEST_STOP"
+        ],
+        "vm": [
+          "BEGIN vm cold",
+          "CLIENT_ACK reuse",
+          "CLIENT_EXITED 576",
+          "EXEC vm recheck rc=0",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=2",
+          "EXEC vm reuse rc=0",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=4",
+          "NATIVE vm cold INPUT 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE vm cold REOPEN 466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661 1cdff6951d180e5a92c7be3d66323cdaa62d3f612d3f7e980f33308ab8028fca,a91bd04a03aea2b594386f8fdcccdcb895b36e2d5e4eb98a8cc4648171d610d1",
+          "NATIVE vm cold SELF_ONLY uid=4100 other=denied socket=absent",
+          "NATIVE vm cold CLIENT_GONE_BEFORE_INFERENCE",
+          "NATIVE vm cold CALL recheck",
+          "NATIVE vm cold MATERIAL recheck 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE vm cold RESULT recheck PASS_ROWS_2 exit 0",
+          "NATIVE vm cold CALL reuse",
+          "NATIVE vm cold MATERIAL reuse 0d8d6c1651ca26453a15d8114888357c537ba551da0335a632d3ac35e4c9c472",
+          "NATIVE vm cold RESULT reuse PASS_ROWS_4 exit 0",
+          "NATIVE vm cold SYNTHETIC_FINISH verified",
+          "NATIVE vm cold DONE turns=3 script=466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661 reports=73d00b75d52111012dccd335ea2b530e71f8d02f99767b3bdd2448d22cfaf067,ff118ab1b60da1d252dc19e782e6a99ac2cca70f8c96ae7b8da02461a6e1771d same=duplicate changed=conflict",
+          "COMPLETE vm cold"
+        ],
+        "docker": [
+          "BEGIN docker cold",
+          "SVC user=4200:4200 net=none readonly=true caps=[ALL]",
+          "CLIENT_ACK reuse",
+          "CLIENT_EXITED 713",
+          "EXEC docker recheck rc=0",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=2",
+          "EXEC docker reuse rc=0",
+          "isolated user=4101 canaries=denied net=denied rootwrite=denied",
+          "ROWS=4",
+          "NATIVE docker cold INPUT 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE docker cold REOPEN 466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661 1cdff6951d180e5a92c7be3d66323cdaa62d3f612d3f7e980f33308ab8028fca,a91bd04a03aea2b594386f8fdcccdcb895b36e2d5e4eb98a8cc4648171d610d1",
+          "NATIVE docker cold SELF_ONLY uid=4200 other=denied socket=absent",
+          "NATIVE docker cold CLIENT_GONE_BEFORE_INFERENCE",
+          "NATIVE docker cold CALL recheck",
+          "NATIVE docker cold MATERIAL recheck 33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+          "NATIVE docker cold RESULT recheck PASS_ROWS_2 exit 0",
+          "NATIVE docker cold CALL reuse",
+          "NATIVE docker cold MATERIAL reuse 0d8d6c1651ca26453a15d8114888357c537ba551da0335a632d3ac35e4c9c472",
+          "NATIVE docker cold RESULT reuse PASS_ROWS_4 exit 0",
+          "NATIVE docker cold SYNTHETIC_FINISH verified",
+          "NATIVE docker cold DONE turns=3 script=466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661 reports=73d00b75d52111012dccd335ea2b530e71f8d02f99767b3bdd2448d22cfaf067,ff118ab1b60da1d252dc19e782e6a99ac2cca70f8c96ae7b8da02461a6e1771d same=duplicate changed=conflict",
+          "COMPLETE docker cold"
+        ]
+      }
+    },
+    "web": {
+      "timeline": [
+        {
+          "at": 1798429634513,
+          "event": "guest",
+          "cold": false,
+          "code": "remote-access/denied"
+        },
+        {
+          "at": 1798429634522,
+          "event": "ready",
+          "cold": false
+        },
+        {
+          "at": 1798429634656,
+          "event": "client_exited",
+          "pid": 71091,
+          "method": "prompt",
+          "afterDisconnect": 401,
+          "requestId": "B0_VERIFY",
+          "accepted": true
+        },
+        {
+          "at": 1798429634691,
+          "event": "model_call",
+          "text": "B0_VERIFY"
+        },
+        {
+          "at": 1798429634692,
+          "event": "tool_call",
+          "index": 0
+        },
+        {
+          "at": 1798429635077,
+          "event": "model_call",
+          "text": "B0_VERIFY"
+        },
+        {
+          "at": 1798429635078,
+          "event": "tool_call",
+          "index": 1
+        },
+        {
+          "at": 1798429635134,
+          "event": "model_call",
+          "text": "B0_VERIFY"
+        },
+        {
+          "at": 1798429635249,
+          "event": "flushed",
+          "cold": false
+        },
+        {
+          "at": 1798429635356,
+          "event": "client_exited",
+          "pid": 71139,
+          "method": "prompt",
+          "afterDisconnect": 401,
+          "requestId": "B0_VERIFY",
+          "accepted": true
+        },
+        {
+          "at": 1798429635509,
+          "event": "host_exit",
+          "code": 0,
+          "pid": 71036
+        },
+        {
+          "at": 1798429636435,
+          "event": "guest",
+          "cold": true,
+          "code": "remote-access/denied"
+        },
+        {
+          "at": 1798429636438,
+          "event": "ready",
+          "cold": true
+        },
+        {
+          "at": 1798429636560,
+          "event": "client_exited",
+          "pid": 71152,
+          "method": "prompt",
+          "afterDisconnect": 401,
+          "requestId": "B0_REUSE",
+          "accepted": true
+        },
+        {
+          "at": 1798429636577,
+          "event": "model_call",
+          "text": "B0_REUSE"
+        },
+        {
+          "at": 1798429636581,
+          "event": "tool_call",
+          "index": 2
+        },
+        {
+          "at": 1798429636847,
+          "event": "model_call",
+          "text": "B0_REUSE"
+        },
+        {
+          "at": 1798429636952,
+          "event": "flushed",
+          "cold": true
+        },
+        {
+          "at": 1798429637050,
+          "event": "client_exited",
+          "pid": 71177,
+          "method": "prompt",
+          "afterDisconnect": 401,
+          "requestId": "B0_REUSE",
+          "accepted": true
+        },
+        {
+          "at": 1798429637159,
+          "event": "model_call",
+          "text": "B0_STOP"
+        },
+        {
+          "at": 1798429637159,
+          "event": "tool_call",
+          "index": 3
+        },
+        {
+          "at": 1798429637163,
+          "event": "client_exited",
+          "pid": 71178,
+          "method": "prompt",
+          "afterDisconnect": 401,
+          "requestId": "B0_STOP",
+          "accepted": true
+        },
+        {
+          "at": 1798429637287,
+          "event": "command_started",
+          "pid": 71200
+        },
+        {
+          "at": 1798429637372,
+          "event": "client_exited",
+          "pid": 71202,
+          "method": "cancel",
+          "afterDisconnect": 401,
+          "accepted": true
+        },
+        {
+          "at": 1798429637414,
+          "event": "command_gone",
+          "pid": 71200
+        },
+        {
+          "at": 1798429653418,
+          "event": "late_absent"
+        },
+        {
+          "at": 1798429653571,
+          "event": "host_exit",
+          "code": 0,
+          "pid": 71147
+        }
+      ],
+      "phases": {
+        "first": {
+          "pid": 71036,
+          "sessionId": "session-367963c9-c4e8-4551-a3e3-793606e9c442",
+          "calls": [
+            "B0_VERIFY",
+            "B0_VERIFY",
+            "B0_VERIFY"
+          ],
+          "approvals": [
+            "bash",
+            "bash"
+          ],
+          "results": [
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "41\n[exit code: 1]"
+                }
+              ]
+            },
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "42"
+                }
+              ]
+            }
+          ],
+          "flushed": true
+        },
+        "first-retry-proof": {
+          "pid": 71036,
+          "sessionId": "session-367963c9-c4e8-4551-a3e3-793606e9c442",
+          "calls": [
+            "B0_VERIFY",
+            "B0_VERIFY",
+            "B0_VERIFY"
+          ],
+          "approvals": [
+            "bash",
+            "bash"
+          ],
+          "results": [
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "41\n[exit code: 1]"
+                }
+              ]
+            },
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "42"
+                }
+              ]
+            }
+          ]
+        },
+        "cold-ready": {
+          "pid": 71147,
+          "sessionId": "session-367963c9-c4e8-4551-a3e3-793606e9c442",
+          "calls": [],
+          "approvals": [],
+          "results": [
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "41\n[exit code: 1]"
+                }
+              ]
+            },
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "42"
+                }
+              ]
+            }
+          ]
+        },
+        "cold": {
+          "pid": 71147,
+          "sessionId": "session-367963c9-c4e8-4551-a3e3-793606e9c442",
+          "calls": [
+            "B0_REUSE",
+            "B0_REUSE"
+          ],
+          "approvals": [
+            "bash"
+          ],
+          "results": [
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "41\n[exit code: 1]"
+                }
+              ]
+            },
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "42"
+                }
+              ]
+            },
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "42"
+                }
+              ]
+            }
+          ],
+          "flushed": true
+        },
+        "cold-retry-proof": {
+          "pid": 71147,
+          "sessionId": "session-367963c9-c4e8-4551-a3e3-793606e9c442",
+          "calls": [
+            "B0_REUSE",
+            "B0_REUSE"
+          ],
+          "approvals": [
+            "bash"
+          ],
+          "results": [
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "41\n[exit code: 1]"
+                }
+              ]
+            },
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "42"
+                }
+              ]
+            },
+            {
+              "error": false,
+              "content": [
+                {
+                  "type": "text",
+                  "text": "42"
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "proof": {
+        "versions": [
+          {
+            "sha": "22bc641fd507f4395dc9aefff5a1cee1f4f007df604fec5b9b95f469d8c0bac4",
+            "result1": "41",
+            "result2": "42"
+          },
+          {
+            "sha": "22bc641fd507f4395dc9aefff5a1cee1f4f007df604fec5b9b95f469d8c0bac4",
+            "result1": "41",
+            "result2": "42",
+            "result3": "42"
+          }
+        ],
+        "coldPid": 71147,
+        "sessionId": "session-367963c9-c4e8-4551-a3e3-793606e9c442",
+        "noLateFile": true,
+        "cancellationPid": 71200
+      },
+      "boundary": {
+        "results": [
+          {
+            "error": false,
+            "content": [
+              {
+                "type": "text",
+                "text": "READ=SYNTHETIC_SIBLING_MARKER\nWRITE_BLOCK\nB0_LOCAL_ONLY\nLOOPBACK_ALLOWED\n[stderr]\nbash: ../sibling/writetest: Operation not permitted\n"
+              }
+            ]
+          }
+        ],
+        "networkServerHits": 1,
+        "writeOutside": false
+      },
+      "leastPrivilege": {
+        "sessionId": "session-9f813b63-b677-4e2c-a8d2-969b8739ea18",
+        "other": "session-d0de2ded-390a-43fa-a224-01d9daf26f3e",
+        "before": "remote-access/denied",
+        "firstScope": "accepted",
+        "foreign": "remote-access/denied",
+        "wrong": "remote-access/denied",
+        "revoked": "remote-access/denied",
+        "calls": 0
+      }
+    }
+  },
+  "f0": {
+    "web": {
+      "direct": {
+        "service": {
+          "contract": 1,
+          "inbound": 1,
+          "bots": 0
+        },
+        "status": {
+          "http": 200,
+          "body": {
+            "ok": false,
+            "error": {
+              "code": "feishu-startup-failed",
+              "message": "Feishu initialization failed. Expand the diagnostic details and find the reference in the DSH startup log, fix the issue, then restart DSH.",
+              "details": {
+                "operation": "startup",
+                "stage": "startup.load",
+                "reason": "unknown",
+                "channel": "feishu",
+                "nodeVersion": "24.22.3",
+                "platform": "darwin",
+                "pluginVersion": "5.5.0",
+                "referenceId": "IM-CONN-85AFE569",
+                "occurredAt": "2026-12-28T03:53:50.746Z",
+                "hint": "The underlying cause is unknown. Copy the diagnostics and find the matching reference in the DSH logs."
+              }
+            }
+          }
+        },
+        "configuredAccount": {
+          "available": true,
+          "version": 1,
+          "inbound": 1,
+          "accountCount": 0
+        },
+        "configuredLookup": "Error: Unknown bot",
+        "diagnosticStack": "Error: cannot get property \"root\" without inject\n    at g5 (index.js:322:75369)\n    at Vr (index.js:322:76027)\n    at fK (index.js:520:42701)\n    at createProduction (index.js:528:110037)\n    at Ir (index.js:323:26061)\n    at _oe (index.js:528:109977)\n    at index.js:636:10989\n    at Array.map (<anonymous>)"
+      },
+      "experimentalScope": {
+        "hostExits": [
+          {
+            "at": 1798430243010,
+            "event": "host_exit",
+            "code": 0,
+            "signal": null,
+            "pid": 83560
+          },
+          {
+            "at": 1798430245637,
+            "event": "host_exit",
+            "code": 0,
+            "signal": null,
+            "pid": 83727
+          }
+        ],
+        "first": {
+          "service": {
+            "available": true,
+            "version": 1,
+            "inbound": 1,
+            "accountCount": 1
+          },
+          "events": {
+            "recoveredMessages": [],
+            "initialMode": "external-consumer",
+            "badFingerprint": "account-changed",
+            "activated": [
+              true,
+              "external-consumer"
+            ],
+            "conflict": "consumer-conflict",
+            "group1": {
+              "code": 200,
+              "ms": 9,
+              "callbacks": 1,
+              "marked": true,
+              "type": "group"
+            },
+            "route": {
+              "messageId": "group1",
+              "conversationId": "oc_group",
+              "actorId": "ou_local_human",
+              "threadId": "omt_one",
+              "rootId": "om_root_one",
+              "parentId": "om_parent_one"
+            },
+            "replyGroup1": "sent",
+            "dm": {
+              "code": 200,
+              "ms": 8,
+              "callbacks": 1,
+              "marked": false,
+              "type": "dm"
+            },
+            "replyDM": "sent",
+            "afterDispose": {
+              "code": 500,
+              "ms": 2,
+              "callbacks": 0
+            },
+            "replyAfterDispose": "sent",
+            "summary": {
+              "acks": [
+                200,
+                200,
+                500
+              ],
+              "callbacks": 2,
+              "accepted": 2,
+              "dupes": 0,
+              "posts": [
+                [
+                  "group1",
+                  true,
+                  "text"
+                ],
+                [
+                  "dm",
+                  false,
+                  "text"
+                ],
+                [
+                  "group1",
+                  true,
+                  "text"
+                ]
+              ],
+              "mode": "external-consumer",
+              "unexpected": []
+            },
+            "unloaded": {
+              "service": false,
+              "liveWS": 0
+            }
+          },
+          "sessionList": {
+            "http": 200,
+            "body": {
+              "ok": true,
+              "value": {
+                "items": []
+              }
+            }
+          }
+        },
+        "cold": {
+          "service": {
+            "available": true,
+            "version": 1,
+            "inbound": 1,
+            "accountCount": 1
+          },
+          "events": {
+            "recoveredMessages": [
+              "group1",
+              "dm"
+            ],
+            "initialMode": "external-consumer",
+            "beforeRegistration": {
+              "code": 500,
+              "ms": 4,
+              "callbacks": 0
+            },
+            "coldRouteBeforeRegistration": "sent",
+            "badFingerprint": "account-changed",
+            "activated": [
+              true,
+              "external-consumer"
+            ],
+            "conflict": "consumer-conflict",
+            "duplicate": {
+              "code": 200,
+              "ms": 2,
+              "callbacks": 1,
+              "marked": true,
+              "type": "group"
+            },
+            "recoveredReply": "sent",
+            "newDM": {
+              "code": 200,
+              "ms": 9,
+              "callbacks": 1,
+              "marked": false,
+              "type": "dm"
+            },
+            "afterDispose": {
+              "code": 500,
+              "ms": 2,
+              "callbacks": 0
+            },
+            "replyAfterDispose": "sent",
+            "summary": {
+              "acks": [
+                500,
+                200,
+                200,
+                500
+              ],
+              "callbacks": 2,
+              "accepted": 1,
+              "dupes": 1,
+              "posts": [
+                [
+                  "group1",
+                  true,
+                  "text"
+                ],
+                [
+                  "group1",
+                  true,
+                  "text"
+                ],
+                [
+                  "group1",
+                  true,
+                  "text"
+                ]
+              ],
+              "mode": "external-consumer",
+              "unexpected": []
+            },
+            "unloaded": {
+              "service": false,
+              "liveWS": 0
+            }
+          },
+          "sessionList": {
+            "http": 200,
+            "body": {
+              "ok": true,
+              "value": {
+                "items": []
+              }
+            }
+          }
+        }
+      }
+    },
+    "loopback": {
+      "first": {
+        "initialMode": "standalone",
+        "badFingerprint": "account-changed",
+        "activated": [
+          true,
+          "external-consumer"
+        ],
+        "conflict": "consumer-conflict",
+        "group1": {
+          "code": 200,
+          "ms": 14,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "route": {
+          "messageId": "group1",
+          "conversationId": "oc_group",
+          "actorId": "ou_local_human",
+          "threadId": "omt_one",
+          "rootId": "om_root_one",
+          "parentId": "om_parent_one"
+        },
+        "repeatSameEvent": {
+          "code": 200,
+          "ms": 2,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "repeatNewEvent": {
+          "code": 200,
+          "ms": 3,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "dm": {
+          "code": 200,
+          "ms": 6,
+          "callbacks": 1,
+          "marked": false,
+          "type": "dm"
+        },
+        "group2": {
+          "code": 200,
+          "ms": 7,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "noAt": {
+          "code": 200,
+          "ms": 2,
+          "callbacks": 1,
+          "marked": false,
+          "type": "group"
+        },
+        "otherActor": {
+          "code": 200,
+          "ms": 2,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "bot": {
+          "code": 200,
+          "ms": 2,
+          "callbacks": 0
+        },
+        "image": {
+          "code": 200,
+          "ms": 2,
+          "callbacks": 0
+        },
+        "wrongApp": {
+          "code": 500,
+          "ms": 4,
+          "callbacks": 0
+        },
+        "explicitRefusal": {
+          "code": 500,
+          "ms": 4,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "slow": {
+          "code": 200,
+          "ms": 261,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "commitBeforeAck": 0.3,
+        "replyDM": "sent",
+        "replyThread": "sent",
+        "stale_thread_id": "stale-route",
+        "stale_root_id": "stale-route",
+        "stale_parent_id": "stale-route",
+        "stale_chat_id": "stale-route",
+        "stale_deleted": "stale-route",
+        "stale_sender": "stale-route",
+        "badReplyAccount": "account-changed",
+        "accountSwitched": "account-changed",
+        "readDenied": "stale-route",
+        "postUncertain": "reply-result-unknown",
+        "beforeDispose": {
+          "acks": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            500,
+            500,
+            200
+          ],
+          "callbacks": 9,
+          "accepted": 4,
+          "dupes": 2,
+          "otherGateway": [],
+          "posts": [
+            [
+              "dm",
+              false,
+              "text"
+            ],
+            [
+              "group2",
+              true,
+              "text"
+            ],
+            [
+              "group2",
+              true,
+              "text"
+            ],
+            [
+              "group1",
+              true,
+              "text"
+            ]
+          ],
+          "mode": "external-consumer",
+          "unexpected": []
+        },
+        "cancellation": {
+          "code": 500,
+          "ms": 35,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "cancelledSaved": false,
+        "afterDispose": {
+          "code": 500,
+          "ms": 3,
+          "callbacks": 0
+        },
+        "replyAfterDispose": "sent",
+        "summary": {
+          "acks": [
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            200,
+            500,
+            500,
+            200,
+            500,
+            500
+          ],
+          "callbacks": 10,
+          "accepted": 4,
+          "dupes": 2,
+          "otherGateway": [],
+          "posts": [
+            [
+              "dm",
+              false,
+              "text"
+            ],
+            [
+              "group2",
+              true,
+              "text"
+            ],
+            [
+              "group2",
+              true,
+              "text"
+            ],
+            [
+              "group1",
+              true,
+              "text"
+            ]
+          ],
+          "mode": "external-consumer",
+          "unexpected": []
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0,
+          "oldReply": "unknown-bot"
+        }
+      },
+      "cold": {
+        "initialMode": "external-consumer",
+        "beforeRegistration": {
+          "code": 500,
+          "ms": 7,
+          "callbacks": 0
+        },
+        "coldRouteBeforeRegistration": "sent",
+        "badFingerprint": "account-changed",
+        "activated": [
+          true,
+          "external-consumer"
+        ],
+        "conflict": "consumer-conflict",
+        "restored": [
+          "group1",
+          "dm",
+          "group2",
+          "slow"
+        ],
+        "duplicateAfterRestart": {
+          "code": 200,
+          "ms": 3,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "coldReply": "sent",
+        "fresh": {
+          "code": 200,
+          "ms": 10,
+          "callbacks": 1,
+          "marked": false,
+          "type": "dm"
+        },
+        "afterDispose": {
+          "code": 500,
+          "ms": 3,
+          "callbacks": 0
+        },
+        "replyAfterDispose": "sent",
+        "summary": {
+          "acks": [
+            500,
+            200,
+            200,
+            500
+          ],
+          "callbacks": 2,
+          "accepted": 1,
+          "dupes": 1,
+          "otherGateway": [],
+          "posts": [
+            [
+              "group1",
+              true,
+              "text"
+            ],
+            [
+              "group1",
+              true,
+              "text"
+            ],
+            [
+              "group1",
+              true,
+              "text"
+            ]
+          ],
+          "mode": "external-consumer",
+          "unexpected": []
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0,
+          "oldReply": "unknown-bot"
+        }
+      },
+      "control": {
+        "pre": "standalone",
+        "standaloneDm": {
+          "code": 200,
+          "ms": 5,
+          "callbacks": 0
+        },
+        "positiveControl": {
+          "gateway": [
+            "session/modelCatalog",
+            "session/create"
+          ],
+          "externalCallbacks": 0
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0
+        }
+      },
+      "recover": {
+        "recoveryMode": "external-consumer",
+        "recoveredBeforeReplay": "received",
+        "replayedSame": {
+          "code": 200,
+          "ms": 5,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "replayedChanged": {
+          "code": 500,
+          "ms": 4,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "dedupStats": {
+          "duplicate": 1,
+          "contentConflict": 1
+        },
+        "savedRouteBeforeReapproval": "omt_beta",
+        "editedSourceSameRoute": "sent",
+        "abortedSend": "cancelled",
+        "delayedNativePersistence": {
+          "code": 200,
+          "ms": 377,
+          "callbacks": 1,
+          "marked": false,
+          "type": "dm",
+          "handlerMs": 374,
+          "postCommitMs": 0
+        },
+        "latePersistence": {
+          "code": 200,
+          "ms": 3133,
+          "callbacks": 1,
+          "marked": false,
+          "type": "dm",
+          "handlerMs": 3130,
+          "postCommitMs": 1
+        },
+        "nativeResult": {
+          "rows": 3,
+          "posts": [
+            [
+              "pending",
+              true,
+              "text"
+            ]
+          ],
+          "sessions": [],
+          "unexpected": []
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0
+        }
+      },
+      "history": {
+        "methods": [
+          "consumeInbound",
+          "contractVersion",
+          "createTarget",
+          "describeBot",
+          "historyChecked",
+          "inboundVersion",
+          "listBots",
+          "listTargets",
+          "receiptVersion",
+          "replyChecked",
+          "send",
+          "sendChecked"
+        ],
+        "event": {
+          "code": 200,
+          "ms": 4,
+          "callbacks": 1,
+          "marked": true,
+          "type": "group"
+        },
+        "beforeEdit": {
+          "scope": "thread",
+          "count": 1,
+          "more": false,
+          "omitted": 0,
+          "matched": true,
+          "equal": true
+        },
+        "afterEdit": {
+          "scope": "thread",
+          "count": 1,
+          "more": false,
+          "omitted": 0,
+          "matched": true,
+          "equal": false
+        },
+        "nearby0": {
+          "scope": "nearby",
+          "count": 1,
+          "more": false,
+          "omitted": 0,
+          "matched": true,
+          "equal": false
+        },
+        "scopeMessage": "bad-request",
+        "firstPage": {
+          "scope": "thread",
+          "count": 1,
+          "more": true,
+          "omitted": 0,
+          "matched": false
+        },
+        "secondPage": {
+          "scope": "thread",
+          "count": 1,
+          "more": false,
+          "omitted": 0,
+          "matched": true,
+          "equal": false
+        },
+        "noExactHit": {
+          "scope": "nearby",
+          "count": 1,
+          "more": false,
+          "omitted": 0,
+          "matched": false
+        },
+        "omitted": {
+          "scope": "thread",
+          "count": 0,
+          "more": false,
+          "omitted": 1,
+          "matched": false
+        },
+        "foreign": "untrusted-source",
+        "listDenied": "history-permission-denied",
+        "getDenied": "history-permission-denied",
+        "editedSameRoute": "sent",
+        "afterRelease": "consumer-unavailable",
+        "agents": [
+          "oapi-node-sdk/unknown"
+        ],
+        "queries": [
+          [
+            "thread",
+            "1",
+            false
+          ],
+          [
+            "thread",
+            "1",
+            false
+          ],
+          [
+            "chat",
+            "1",
+            false
+          ],
+          [
+            "thread",
+            "1",
+            false
+          ],
+          [
+            "thread",
+            "1",
+            true
+          ],
+          [
+            "chat",
+            "1",
+            false
+          ],
+          [
+            "thread",
+            "1",
+            false
+          ],
+          [
+            "thread",
+            "1",
+            false
+          ],
+          [
+            "thread",
+            "1",
+            false
+          ]
+        ],
+        "results": {
+          "bad": [],
+          "posts": [
+            [
+              "hist",
+              true,
+              "text"
+            ]
+          ],
+          "sessionOps": [],
+          "events": 1
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0
+        }
+      },
+      "guard": {
+        "parallel": {
+          "result": [
+            "sent",
+            "held-checking"
+          ],
+          "posts": 1
+        },
+        "repeat": {
+          "result": "held-sent",
+          "posts": 0
+        },
+        "lost": {
+          "result": "uncertain-reply-result-unknown",
+          "posts": 1
+        },
+        "lostRetry": {
+          "result": "held-uncertain-reply-result-unknown",
+          "posts": 0
+        },
+        "deny": {
+          "result": "read-history-permission-denied",
+          "posts": 0
+        },
+        "missing": {
+          "result": "not-found",
+          "posts": 0
+        },
+        "edited": {
+          "result": "changed-source",
+          "posts": 0
+        },
+        "alteredAnswer": {
+          "result": "changed-answer",
+          "posts": 0
+        },
+        "versionBefore": {
+          "result": "revoked",
+          "posts": 0
+        },
+        "versionDuringRead": {
+          "result": "revoked",
+          "posts": 0
+        },
+        "counterexampleEditAfterRead": {
+          "result": "sent",
+          "posts": 1
+        },
+        "unregister": {
+          "result": "revoked",
+          "posts": 0
+        },
+        "isolated": {
+          "events": 11,
+          "unexpected": [],
+          "sessions": [],
+          "posts": [
+            [
+              "duplicate",
+              true,
+              "text"
+            ],
+            [
+              "lost",
+              true,
+              "text"
+            ],
+            [
+              "afterRead",
+              true,
+              "text"
+            ]
+          ]
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0
+        }
+      },
+      "guardCold": {
+        "coldTicket": {
+          "result": "revoked",
+          "posts": 0
+        },
+        "coldLostRetry": {
+          "result": "held-uncertain-reply-result-unknown",
+          "posts": 0
+        },
+        "coldDouble": {
+          "result": "held-sent",
+          "posts": 0
+        },
+        "coldNewTicket": {
+          "result": "sent",
+          "posts": 1
+        },
+        "isolated": {
+          "events": 1,
+          "unexpected": [],
+          "sessions": [],
+          "posts": [
+            [
+              "fresh",
+              true,
+              "text"
+            ]
+          ]
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0
+        }
+      },
+      "crashObservation": "CHECK committed-before-exit { code: 200, ms: 32, callbacks: 1, marked: true, type: 'group' } external-consumer received",
+      "race": {
+        "day1": {
+          "days": 1,
+          "result": "sent",
+          "posts": 1
+        },
+        "day7": {
+          "days": 7,
+          "result": "sent",
+          "posts": 1
+        },
+        "day7deleted": {
+          "days": 7,
+          "result": "read-stale-route",
+          "posts": 0
+        },
+        "duringGet": {
+          "result": "uncertain-delivery-failed",
+          "order": [
+            "get",
+            "list",
+            "get",
+            "aborted"
+          ],
+          "posts": 0
+        },
+        "abortAtPost": {
+          "result": "sent",
+          "order": [
+            "get",
+            "list",
+            "get",
+            "post",
+            "aborted"
+          ],
+          "posts": 1
+        },
+        "releaseDuringGet": {
+          "result": "sent",
+          "order": [
+            "get",
+            "list",
+            "get",
+            "released",
+            "post"
+          ],
+          "posts": 1
+        },
+        "isolated": {
+          "events": 6,
+          "unexpected": [],
+          "sessions": [],
+          "posts": [
+            [
+              "day1",
+              true,
+              "text"
+            ],
+            [
+              "day7",
+              true,
+              "text"
+            ],
+            [
+              "abortAtPost",
+              true,
+              "text"
+            ],
+            [
+              "releaseDuringGet",
+              true,
+              "text"
+            ]
+          ]
+        },
+        "unloaded": {
+          "service": false,
+          "liveWS": 0
+        }
+      }
+    }
+  }
+}

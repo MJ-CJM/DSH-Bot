@@ -1,0 +1,2244 @@
+{
+  "schema": 1,
+  "environment": {
+    "desktop": "DSH 0.4.0-rc.1",
+    "codex": "0.172.0",
+    "im": "5.16.1",
+    "tz": "Asia/Shanghai",
+    "currentBundle": "fc3e1c4b9a8147927802789a2093cb59b89469b907048763b293d20d4e46308b"
+  },
+  "scope": "Synthetic data on a real desktop with real models and Feishu. Daily builds identified by SHA-256 prefix. Delivery completion does not grade model answers.",
+  "groupStats": {
+    "rounds": 18,
+    "requested": 49,
+    "completed": 46,
+    "cancelled": 3,
+    "codex": 21
+  },
+  "deployments": [
+    {
+      "from": "b815f0aed2e0eda1fcb9b23b6cd5ee9f74e97c70ef9f4734c4c46a79d1b43d41",
+      "to": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+      "version": "0.10.0",
+      "checkedAt": "2026-12-30T07:51:49+08:00",
+      "IM": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "changes": 38,
+      "profileMetadataChanges": 4,
+      "packageFiles": 1525,
+      "verifiedBeforeAndAfter": {
+        "control": {
+          "turns": {
+            "idle": 296,
+            "cancelled": 8,
+            "partial": 33,
+            "completed": 81
+          },
+          "deliveries": {
+            "completed": 1096,
+            "cancelled": 21,
+            "skipped": 294,
+            "failed": 19
+          },
+          "IMmessages": {
+            "done": 26,
+            "stopped": 1,
+            "failed": 3
+          },
+          "IMsends": {
+            "unknown": 1,
+            "sent": 48
+          },
+          "jobs": {
+            "completed": 12,
+            "failed": 3,
+            "stopped": 1
+          }
+        },
+        "bots": 28,
+        "homes": 24,
+        "sessions": 24,
+        "baseTools": 47,
+        "tools": 4,
+        "groups": 6
+      },
+      "memoryProjectionRefresh": null,
+      "unchangedMemoryFiles": 20626,
+      "nativeSessionFiles": {
+        "unchanged": 1904,
+        "append": 7,
+        "total": 1911
+      }
+    },
+    {
+      "from": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+      "to": "28dccdf51419c2e0911edb1f2fca3939bef9ab976a56de346db2561f975d8baf",
+      "version": "0.10.0",
+      "checkedAt": "2026-12-30T09:42:47+08:00",
+      "IM": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "changes": 44,
+      "profileMetadataChanges": 4,
+      "packageFiles": 1525,
+      "verifiedBeforeAndAfter": {
+        "control": {
+          "turns": {
+            "idle": 298,
+            "cancelled": 8,
+            "partial": 33,
+            "completed": 81
+          },
+          "deliveries": {
+            "completed": 1099,
+            "cancelled": 21,
+            "skipped": 294,
+            "failed": 19
+          },
+          "IMmessages": {
+            "done": 26,
+            "stopped": 1,
+            "failed": 3
+          },
+          "IMsends": {
+            "unknown": 1,
+            "sent": 48
+          },
+          "jobs": {
+            "completed": 12,
+            "failed": 3,
+            "stopped": 1
+          }
+        },
+        "bots": 30,
+        "homes": 26,
+        "sessions": 26,
+        "baseTools": 47,
+        "tools": 4,
+        "groups": 7
+      },
+      "memoryProjectionRefresh": null,
+      "unchangedMemoryFiles": 20676,
+      "nativeSessionFiles": {
+        "unchanged": 1909,
+        "append": 7,
+        "total": 1916
+      }
+    },
+    {
+      "from": "28dccdf51419c2e0911edb1f2fca3939bef9ab976a56de346db2561f975d8baf",
+      "to": "d8fa350fb1d8f2d123ce9d83fbda303e0f35293802648946fb7a52b6db422ee1",
+      "version": "0.10.0",
+      "checkedAt": "2026-12-30T10:08:39+08:00",
+      "IM": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "changes": 3,
+      "profileMetadataChanges": 4,
+      "packageFiles": 1525,
+      "verifiedBeforeAndAfter": {
+        "control": {
+          "turns": {
+            "idle": 303,
+            "cancelled": 9,
+            "partial": 33,
+            "completed": 81
+          },
+          "deliveries": {
+            "completed": 1111,
+            "cancelled": 24,
+            "skipped": 294,
+            "failed": 19
+          },
+          "IMmessages": {
+            "done": 34,
+            "stopped": 1,
+            "failed": 3,
+            "denied": 1
+          },
+          "IMsends": {
+            "unknown": 1,
+            "sent": 61
+          },
+          "jobs": {
+            "completed": 14,
+            "failed": 3,
+            "stopped": 1
+          }
+        },
+        "bots": 30,
+        "homes": 26,
+        "sessions": 26,
+        "baseTools": 47,
+        "tools": 4,
+        "groups": 8
+      },
+      "memoryProjectionRefresh": {
+        "only": "projections/snapshot.json",
+        "field": "record.seq",
+        "before": 2332,
+        "after": 2363,
+        "highestOp": 2363,
+        "unchangedOperations": 2363,
+        "unchangedFiles": 20813
+      },
+      "unchangedMemoryFiles": 20813,
+      "nativeSessionFiles": {
+        "unchanged": 1928,
+        "append": 9,
+        "total": 1937
+      }
+    },
+    {
+      "from": "d8fa350fb1d8f2d123ce9d83fbda303e0f35293802648946fb7a52b6db422ee1",
+      "to": "eea0e66c4fd9cc054101f6ed099f64e19f7bbd7be37509ddf9f19ccb836d7857",
+      "version": "0.10.0",
+      "checkedAt": "2026-12-30T10:26:15+08:00",
+      "IM": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "changes": 11,
+      "profileMetadataChanges": 4,
+      "packageFiles": 1525,
+      "verifiedBeforeAndAfter": {
+        "control": {
+          "turns": {
+            "idle": 305,
+            "cancelled": 9,
+            "partial": 33,
+            "completed": 81
+          },
+          "deliveries": {
+            "completed": 1117,
+            "cancelled": 24,
+            "skipped": 294,
+            "failed": 19
+          },
+          "IMmessages": {
+            "done": 34,
+            "stopped": 1,
+            "failed": 3,
+            "denied": 1
+          },
+          "IMsends": {
+            "unknown": 1,
+            "sent": 61
+          },
+          "jobs": {
+            "completed": 14,
+            "failed": 3,
+            "stopped": 1
+          }
+        },
+        "bots": 31,
+        "homes": 27,
+        "sessions": 27,
+        "baseTools": 47,
+        "tools": 4,
+        "groups": 8
+      },
+      "memoryProjectionRefresh": {
+        "only": "projections/snapshot.json",
+        "field": "record.seq",
+        "before": 2363,
+        "after": 2373,
+        "highestOp": 2373,
+        "unchangedOperations": 2373,
+        "unchangedFiles": 20873,
+        "removedTransientContextCounters": 2,
+        "savedReceiptAnswers": [
+          "71",
+          "77"
+        ]
+      },
+      "unchangedMemoryFiles": 20873,
+      "nativeSessionFiles": {
+        "unchanged": 1934,
+        "append": 8,
+        "total": 1942
+      }
+    },
+    {
+      "from": "eea0e66c4fd9cc054101f6ed099f64e19f7bbd7be37509ddf9f19ccb836d7857",
+      "to": "772e42395f6e3a59fd170a4296a9d5c052ff4f6926ef2b5e488abeca25278104",
+      "version": "0.10.0",
+      "checkedAt": "2026-12-30T10:39:42+08:00",
+      "IM": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "changes": 4,
+      "profileMetadataChanges": 4,
+      "packageFiles": 1525,
+      "verifiedBeforeAndAfter": {
+        "control": {
+          "turns": {
+            "idle": 306,
+            "cancelled": 9,
+            "partial": 33,
+            "completed": 81
+          },
+          "deliveries": {
+            "completed": 1120,
+            "cancelled": 24,
+            "skipped": 294,
+            "failed": 19
+          },
+          "IMmessages": {
+            "done": 34,
+            "stopped": 1,
+            "failed": 3,
+            "denied": 1
+          },
+          "IMsends": {
+            "unknown": 1,
+            "sent": 61
+          },
+          "jobs": {
+            "completed": 14,
+            "failed": 3,
+            "stopped": 1
+          }
+        },
+        "bots": 32,
+        "homes": 28,
+        "sessions": 28,
+        "baseTools": 47,
+        "tools": 4,
+        "groups": 8
+      },
+      "memoryProjectionRefresh": {
+        "only": "projections/snapshot.json",
+        "field": "record.seq",
+        "before": 2373,
+        "after": 2379,
+        "highestOp": 2379,
+        "unchangedOperations": 2379,
+        "unchangedFiles": 20911,
+        "removedTransientContextCounters": 2,
+        "savedReceiptAnswers": [
+          "37|97|73",
+          "69"
+        ]
+      },
+      "unchangedMemoryFiles": 20911,
+      "nativeSessionFiles": {
+        "unchanged": 1936,
+        "append": 9,
+        "total": 1945
+      }
+    },
+    {
+      "from": "772e42395f6e3a59fd170a4296a9d5c052ff4f6926ef2b5e488abeca25278104",
+      "to": "8aa368922885608a95c2a0e27381c688649d2aca70a6492d3af7e78703d0b79a",
+      "version": "0.10.0",
+      "checkedAt": "2026-12-30T11:22:53+08:00",
+      "IM": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "changes": 10,
+      "profileMetadataChanges": 4,
+      "packageFiles": 1525,
+      "verifiedBeforeAndAfter": {
+        "control": {
+          "turns": {
+            "idle": 310,
+            "cancelled": 9,
+            "partial": 33,
+            "completed": 81
+          },
+          "deliveries": {
+            "completed": 1131,
+            "cancelled": 24,
+            "skipped": 294,
+            "failed": 19
+          },
+          "IMmessages": {
+            "done": 39,
+            "stopped": 1,
+            "failed": 3,
+            "denied": 1
+          },
+          "IMsends": {
+            "unknown": 1,
+            "sent": 69
+          },
+          "jobs": {
+            "completed": 16,
+            "failed": 3,
+            "stopped": 1
+          }
+        },
+        "bots": 33,
+        "homes": 29,
+        "sessions": 29,
+        "baseTools": 47,
+        "tools": 4,
+        "groups": 8
+      },
+      "memoryProjectionRefresh": {
+        "only": "projections/snapshot.json",
+        "field": "record.seq",
+        "before": 2379,
+        "after": 2398,
+        "highestOp": 2398,
+        "unchangedOperations": 2398,
+        "unchangedFiles": 21024,
+        "removedTransientContextCounters": 3
+      },
+      "unchangedMemoryFiles": 21024,
+      "nativeSessionFiles": {
+        "unchanged": 1949,
+        "append": 10,
+        "total": 1959
+      }
+    },
+    {
+      "from": "8aa368922885608a95c2a0e27381c688649d2aca70a6492d3af7e78703d0b79a",
+      "to": "fc3e1c4b9a8147927802789a2093cb59b89469b907048763b293d20d4e46308b",
+      "version": "0.10.0",
+      "checkedAt": "2026-12-30T11:32:44+08:00",
+      "IM": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "changes": 5,
+      "profileMetadataChanges": 4,
+      "packageFiles": 1525,
+      "verifiedBeforeAndAfter": {
+        "control": {
+          "turns": {
+            "idle": 311,
+            "cancelled": 9,
+            "partial": 33,
+            "completed": 81
+          },
+          "deliveries": {
+            "completed": 1135,
+            "cancelled": 24,
+            "skipped": 294,
+            "failed": 19
+          },
+          "IMmessages": {
+            "done": 39,
+            "stopped": 1,
+            "failed": 3,
+            "denied": 1
+          },
+          "IMsends": {
+            "unknown": 1,
+            "sent": 69
+          },
+          "jobs": {
+            "completed": 16,
+            "failed": 3,
+            "stopped": 1
+          }
+        },
+        "bots": 33,
+        "homes": 29,
+        "sessions": 29,
+        "baseTools": 47,
+        "tools": 4,
+        "groups": 8
+      },
+      "memoryProjectionRefresh": {
+        "only": "projections/snapshot.json",
+        "field": "record.seq",
+        "before": 2398,
+        "after": 2401,
+        "highestOp": 2401,
+        "unchangedOperations": 2401,
+        "unchangedFiles": 21053,
+        "removedTransientContextCounters": 1
+      },
+      "unchangedMemoryFiles": 21053,
+      "nativeSessionFiles": {
+        "unchanged": 1952,
+        "append": 9,
+        "total": 1961
+      }
+    }
+  ],
+  "desktop": {
+    "historicalBots": 28,
+    "previousMains": 24,
+    "originalIdsRetained": 24,
+    "workspaces": 9,
+    "newBots": 6,
+    "originalFeishuMain": true,
+    "native": {
+      "晨光核算": {
+        "answers": [
+          "42",
+          "35"
+        ],
+        "privateHome": true,
+        "workspace": "Bots",
+        "privateHomeAfterMs": 11841,
+        "sessionCount": 1,
+        "model": "deepseek-flash",
+        "turnEnds": [
+          "completed",
+          "completed",
+          "completed"
+        ],
+        "newGeneration": true,
+        "generation": {
+          "time": "2026-12-30T07:52:57+08:00",
+          "build": "1109bc193949"
+        },
+        "externalTurns": [
+          {
+            "time": "2026-12-30T07:54:25+08:00",
+            "build": "1109bc193949"
+          },
+          {
+            "time": "2026-12-30T07:54:59+08:00",
+            "build": "1109bc193949"
+          },
+          {
+            "time": "2026-12-30T07:57:24+08:00",
+            "build": "1109bc193949"
+          }
+        ]
+      },
+      "晨光复核": {
+        "answers": [
+          "未知"
+        ],
+        "privateHome": true,
+        "workspace": "Bots",
+        "privateHomeAfterMs": 10247,
+        "sessionCount": 1,
+        "model": "deepseek-flash",
+        "turnEnds": [
+          "completed",
+          "completed"
+        ],
+        "newGeneration": true,
+        "generation": {
+          "time": "2026-12-30T07:55:28+08:00",
+          "build": "1109bc193949"
+        },
+        "externalTurns": []
+      },
+      "晨光抽检": {
+        "answers": [
+          "28 + 15 = 43",
+          "43 - 8 = 35"
+        ],
+        "privateHome": true,
+        "workspace": "Bots",
+        "privateHomeAfterMs": 4740,
+        "sessionCount": 1,
+        "turnEnds": [
+          "completed",
+          "completed",
+          "completed"
+        ],
+        "newGeneration": true,
+        "generation": {
+          "time": "2026-12-30T10:11:46+08:00",
+          "build": "d8fa350fb1d8"
+        },
+        "externalTurns": [
+          {
+            "time": "2026-12-30T10:14:04+08:00",
+            "build": "d8fa350fb1d8"
+          },
+          {
+            "time": "2026-12-30T10:15:50+08:00",
+            "build": "d8fa350fb1d8"
+          }
+        ]
+      },
+      "晨光验读": {
+        "answers": [
+          "37",
+          "7",
+          "97"
+        ],
+        "privateHome": true,
+        "workspace": "Bots",
+        "privateHomeAfterMs": 5714,
+        "sessionCount": 1,
+        "turnEnds": [
+          "completed",
+          "completed",
+          "completed",
+          "completed"
+        ],
+        "newGeneration": true,
+        "generation": {
+          "time": "2026-12-30T10:27:45+08:00",
+          "build": "eea0e66c4fd9"
+        },
+        "externalTurns": [
+          {
+            "time": "2026-12-30T10:31:11+08:00",
+            "build": "eea0e66c4fd9"
+          },
+          {
+            "time": "2026-12-30T10:33:05+08:00",
+            "build": "eea0e66c4fd9"
+          },
+          {
+            "time": "2026-12-30T10:41:52+08:00",
+            "build": "772e42395f6e"
+          }
+        ]
+      },
+      "晨光终验": {
+        "answers": [
+          "118"
+        ],
+        "privateHome": true,
+        "workspace": "Bots",
+        "privateHomeAfterMs": 4946,
+        "sessionCount": 1,
+        "model": "deepseek-flash",
+        "turnEnds": [
+          "completed",
+          "completed"
+        ],
+        "newGeneration": true,
+        "generation": {
+          "time": "2026-12-30T10:55:34+08:00",
+          "build": "772e42395f6e"
+        },
+        "externalTurns": [
+          {
+            "time": "2026-12-30T10:57:43+08:00",
+            "build": "772e42395f6e"
+          },
+          {
+            "time": "2026-12-30T10:58:16+08:00",
+            "build": "772e42395f6e"
+          },
+          {
+            "time": "2026-12-30T11:25:05+08:00",
+            "build": "8aa368922885"
+          }
+        ]
+      },
+      "晨光巡检": {
+        "answers": [
+          "97"
+        ],
+        "privateHome": true,
+        "workspace": "Bots",
+        "privateHomeAfterMs": 4591,
+        "sessionCount": 1,
+        "model": "deepseek-flash",
+        "turnEnds": [
+          "completed",
+          "completed"
+        ],
+        "newGeneration": true,
+        "generation": {
+          "time": "2026-12-30T11:34:20+08:00",
+          "build": "fc3e1c4b9a81"
+        },
+        "externalTurns": [
+          {
+            "time": "2026-12-30T11:36:06+08:00",
+            "build": "fc3e1c4b9a81"
+          },
+          {
+            "time": "2026-12-30T11:36:31+08:00",
+            "build": "fc3e1c4b9a81"
+          }
+        ]
+      }
+    },
+    "groups": {
+      "晨光联测组": {
+        "memberCount": 5,
+        "turnList": [
+          {
+            "code": "G1",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 8936,
+            "deliveries": [
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 1095,
+                "answer": "27",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T08:03:52+08:00",
+            "build": "1109bc193949"
+          },
+          {
+            "code": "G2",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 37063,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 20743,
+                "answer": "41",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2207,
+                "answer": "41",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T08:05:02+08:00",
+            "build": "1109bc193949"
+          },
+          {
+            "code": "G3",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 12833,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 10953,
+                "answer": "57",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2989,
+                "answer": "57",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2417,
+                "answer": "57",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T09:43:25+08:00",
+            "build": "28dccdf51419"
+          },
+          {
+            "code": "G4",
+            "state": "cancelled",
+            "mode": "explicit",
+            "elapsedMs": 11254,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "cancelled",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 6695
+              },
+              {
+                "bot": "晨光复核",
+                "state": "cancelled",
+                "engine": "DSH",
+                "elapsedMs": 10199
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "cancelled",
+                "engine": "DSH",
+                "elapsedMs": 10186
+              }
+            ],
+            "time": "2026-12-30T09:43:53+08:00",
+            "build": "28dccdf51419"
+          },
+          {
+            "code": "G5",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 16253,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 15239,
+                "answer": "[已核对]",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2990,
+                "answer": "[已核对]",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2689,
+                "answer": "[已核对]",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T09:44:18+08:00",
+            "build": "28dccdf51419"
+          },
+          {
+            "code": "G6",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 42703,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 40883,
+                "answer": "48",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 4541,
+                "answer": "48",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 3823,
+                "answer": "48",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T10:09:54+08:00",
+            "build": "d8fa350fb1d8"
+          },
+          {
+            "code": "G7",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 7999,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 6559,
+                "answer": "42",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 3346,
+                "answer": "42",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2873,
+                "answer": "42",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T10:10:47+08:00",
+            "build": "d8fa350fb1d8"
+          },
+          {
+            "code": "G8",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 14068,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 12796,
+                "answer": "61",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 4712,
+                "answer": "61",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 5108,
+                "answer": "61",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T10:34:02+08:00",
+            "build": "eea0e66c4fd9"
+          },
+          {
+            "code": "G9",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 16714,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 15512,
+                "checkedFormula": "8×8+3=67, 3<8",
+                "answer": "[已核对]",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T10:50:23+08:00",
+            "build": "772e42395f6e"
+          },
+          {
+            "code": "G10",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 5889,
+            "deliveries": [
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2234,
+                "checkedFormula": "8×8+3=67, 3<8",
+                "answer": "[已核对]",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2270,
+                "checkedFormula": "8×8+3=67, 3<8",
+                "answer": "[已核对]",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T10:51:09+08:00",
+            "build": "772e42395f6e"
+          },
+          {
+            "code": "G11",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 38667,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 36747,
+                "omitted": true,
+                "answer": "[已核对]",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 8900,
+                "omitted": true,
+                "answer": "[已核对]",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 9294,
+                "omitted": true,
+                "answer": "[已核对]",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光终验",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 19495,
+                "omitted": true,
+                "answer": "[已核对]",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T11:01:02+08:00",
+            "build": "772e42395f6e"
+          },
+          {
+            "code": "G12",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 91362,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 66019,
+                "omitted": true,
+                "answer": "44",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 6004,
+                "omitted": true,
+                "answer": "44",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 6102,
+                "omitted": true,
+                "answer": "44",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光终验",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 88347,
+                "omitted": true,
+                "answer": "44",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T11:18:30+08:00",
+            "build": "772e42395f6e"
+          },
+          {
+            "code": "G13",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 37204,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 35486,
+                "omitted": true,
+                "answer": "37",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 4977,
+                "omitted": true,
+                "answer": "37",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 5470,
+                "omitted": true,
+                "answer": "37",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光终验",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 34774,
+                "omitted": true,
+                "answer": "37",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T11:27:07+08:00",
+            "build": "8aa368922885"
+          },
+          {
+            "code": "G14",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 23466,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 21858,
+                "omitted": true,
+                "answer": "186|9|6",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2490,
+                "omitted": true,
+                "answer": "186|9|6",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2539,
+                "omitted": true,
+                "answer": "186|9|6",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光终验",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 21289,
+                "omitted": true,
+                "answer": "186|9|6",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光巡检",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 15917,
+                "omitted": true,
+                "answer": "186|9|6",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T11:47:09+08:00",
+            "build": "fc3e1c4b9a81"
+          },
+          {
+            "code": "G15",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 5165,
+            "deliveries": [
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 3180,
+                "omitted": true,
+                "answer": "10",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光巡检",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 4149,
+                "omitted": true,
+                "answer": "10",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T11:48:27+08:00",
+            "build": "fc3e1c4b9a81"
+          }
+        ],
+        "nativeWorkspace": true
+      },
+      "晨光对照组": {
+        "memberCount": 2,
+        "turnList": [
+          {
+            "code": "K1",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 19147,
+            "deliveries": [
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2080,
+                "answer": "未知",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 18176,
+                "answer": "未知",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T09:54:57+08:00",
+            "build": "28dccdf51419"
+          },
+          {
+            "code": "K2",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 16213,
+            "deliveries": [
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 3248,
+                "answer": "34",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 15001,
+                "answer": "34",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T10:00:56+08:00",
+            "build": "28dccdf51419"
+          },
+          {
+            "code": "K3",
+            "state": "idle",
+            "mode": "explicit",
+            "elapsedMs": 5117,
+            "deliveries": [
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 1986,
+                "answer": "39",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 3912,
+                "answer": "39",
+                "authorMatches": true
+              }
+            ],
+            "time": "2026-12-30T10:01:26+08:00",
+            "build": "28dccdf51419"
+          }
+        ],
+        "nativeWorkspace": true
+      }
+    },
+    "workspacesBefore": 7,
+    "oldWorkspacesKept": true,
+    "workspaceCountWithoutNewGroups": 7,
+    "codex": {
+      "model": "gpt-6-astra",
+      "access": "read-only",
+      "source": "local",
+      "privateHome": true,
+      "nativeBotMainUnchanged": true,
+      "answers": [
+        "61",
+        "37",
+        "83"
+      ],
+      "shareCounts": [
+        2,
+        null,
+        0
+      ],
+      "firstTwoSameThread": true,
+      "thirdAfterNewSelection": true,
+      "settingKept": true
+    },
+    "channel": {
+      "beforeMessages": 30,
+      "beforeDeliveries": 49,
+      "oldStatesIntact": true,
+      "bindingsUnchanged": true,
+      "destinationUnchanged": true,
+      "newMessages": 19,
+      "newDeliveries": 29,
+      "allChannelDataEqual": false
+    },
+    "time": "2026-12-30T11:48:46+08:00",
+    "codexTests": {
+      "晨光抽检": {
+        "answers": [
+          "77",
+          "71"
+        ],
+        "shareCounts": [
+          2,
+          0
+        ],
+        "freshThreads": 2,
+        "sameMain": true,
+        "settingsKept": true,
+        "source": "local",
+        "access": "read-only",
+        "model": "gpt-6-astra",
+        "privateDirectory": true
+      },
+      "晨光验读": {
+        "answers": [
+          "37|97|73",
+          "69",
+          "23"
+        ],
+        "shareCounts": [
+          2,
+          0,
+          0
+        ],
+        "freshThreads": 3,
+        "sameMain": true,
+        "settingsKept": true,
+        "source": "local",
+        "access": "read-only",
+        "model": "gpt-6-astra",
+        "privateDirectory": true
+      },
+      "晨光终验": {
+        "answers": [
+          "24|1",
+          "9",
+          "81"
+        ],
+        "shareCounts": [
+          1,
+          null,
+          0
+        ],
+        "freshThreads": 2,
+        "sameMain": true,
+        "settingsKept": true,
+        "source": "local",
+        "access": "read-only",
+        "model": "gpt-6-astra",
+        "privateDirectory": true,
+        "recentActivity": {
+          "preview": "Codex 对话",
+          "owner": true,
+          "noExternalText": true
+        }
+      },
+      "晨光巡检": {
+        "answers": [
+          "21",
+          "58"
+        ],
+        "shareCounts": [
+          1,
+          null
+        ],
+        "freshThreads": 1,
+        "sameMain": true,
+        "settingsKept": true,
+        "source": "local",
+        "access": "read-only",
+        "model": "gpt-6-astra",
+        "privateDirectory": true,
+        "recentActivity": {
+          "preview": "Codex 对话",
+          "owner": true,
+          "noExternalText": true
+        }
+      }
+    },
+    "review": {
+      "quoteOriginal": true,
+      "priorReplyInContext": true,
+      "inOrder": true,
+      "delayMs": 255,
+      "finalAuthor": "DSH 小测"
+    },
+    "historyBoundary": {
+      "G11OmittedForAll": true,
+      "sharedEarlierReplies": 0,
+      "G12SharedAfterJoin": true,
+      "G13FollowupAfterRestart": true
+    },
+    "fiveMemberTrial": {
+      "members": 5,
+      "engines": {
+        "Codex": 3,
+        "Flash": 2
+      },
+      "G14Answers": 5,
+      "G15NamedAnswers": 2,
+      "G15Unselected": 3,
+      "channelMessagesBeforeAfter": [
+        49,
+        49
+      ],
+      "channelReceiptsBeforeAfter": [
+        78,
+        78
+      ]
+    }
+  },
+  "feishu": {
+    "markers": 49,
+    "missing": 0,
+    "duplicates": 0,
+    "localNew": 1,
+    "localCodes": [
+      "L1"
+    ],
+    "old": {
+      "messages": 30,
+      "deliveries": 49,
+      "timeline": 30
+    },
+    "oldPreserved": {
+      "messages": true,
+      "deliveries": true,
+      "timeline": true
+    },
+    "new": {
+      "messages": 19,
+      "deliveries": 29,
+      "timeline": 19
+    },
+    "initialRulesKept": true,
+    "originalDestination": true,
+    "newTestMessages": [
+      {
+        "code": "F1",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "63",
+        "time": "2026-12-30T09:45:48+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "F2",
+        "sender": "DSH",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "desktop",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "44",
+        "time": "2026-12-30T09:46:08+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "F3",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "91",
+        "time": "2026-12-30T09:46:33+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "F4",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "79",
+        "time": "2026-12-30T09:47:12+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "T1",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "computer",
+        "state": "done",
+        "ticket": "T16",
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "ack",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "result",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 2,
+        "job": {
+          "state": "completed",
+          "sameImage": true,
+          "attempts": 1,
+          "exit": 0,
+          "passed": true,
+          "files": [
+            {
+              "sha256": "bf10616fec5d3e2c7146a0101f64367b36121d87a62bc7ba6285cfb20fcb3a28",
+              "bytes": 12
+            }
+          ],
+          "toolsBound": true,
+          "reused": true,
+          "packages": [
+            {
+              "kind": "python",
+              "name": "pytest",
+              "version": "8.3.5"
+            }
+          ]
+        },
+        "verifiedAnswer": "8.3.5|99|18",
+        "time": "2026-12-30T09:47:30+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "T2",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "computer",
+        "state": "done",
+        "ticket": "T17",
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "ack",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "result",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 2,
+        "job": {
+          "state": "completed",
+          "sameImage": true,
+          "attempts": 1,
+          "exit": 0,
+          "passed": true,
+          "files": [
+            {
+              "sha256": "d8830a06c34ac5ea4671c35f836071e94c1f9ce17e1afd9b06aee81fe476b42e",
+              "bytes": 9
+            }
+          ],
+          "toolsBound": true,
+          "reused": true,
+          "packages": [
+            {
+              "kind": "python",
+              "name": "tabulate",
+              "version": "0.9.0"
+            }
+          ]
+        },
+        "verifiedAnswer": "0.9.0|46",
+        "time": "2026-12-30T09:48:12+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "H2",
+        "sender": "Feishu",
+        "scope": "group",
+        "currentRule": true,
+        "replyPolicy": "summary",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "紫盒中原有 63 枚硬币，取走 28 枚后还剩 35 枚。",
+        "time": "2026-12-30T09:52:10+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "H3",
+        "sender": "Feishu",
+        "scope": "group",
+        "currentRule": true,
+        "replyPolicy": "summary",
+        "action": "computer",
+        "state": "denied",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "这项操作未获授权，未执行。",
+        "time": "2026-12-30T09:52:36+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "H4",
+        "sender": "DSH",
+        "scope": "group",
+        "currentRule": true,
+        "replyPolicy": "summary",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "desktop",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "41",
+        "time": "2026-12-30T09:53:01+08:00",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "F5",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "66",
+        "time": "2026-12-30T10:43:07+08:00",
+        "build": "772e42395f6e"
+      },
+      {
+        "code": "F6",
+        "sender": "DSH",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "desktop",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "43",
+        "time": "2026-12-30T10:43:30+08:00",
+        "build": "772e42395f6e"
+      },
+      {
+        "code": "F7",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "51",
+        "time": "2026-12-30T10:43:53+08:00",
+        "build": "772e42395f6e"
+      },
+      {
+        "code": "T3",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "computer",
+        "state": "done",
+        "ticket": "T18",
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "ack",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "result",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 2,
+        "job": {
+          "state": "completed",
+          "sameImage": true,
+          "attempts": 1,
+          "exit": 0,
+          "passed": true,
+          "files": [
+            {
+              "sha256": "cdc4e04a660f2f454646bfd892d20f9491d91a0376bf41680b2d7c1a58cff4a3",
+              "bytes": 12
+            }
+          ],
+          "toolsBound": true,
+          "reused": true,
+          "packages": [
+            {
+              "kind": "python",
+              "name": "pytest",
+              "version": "8.3.5"
+            }
+          ]
+        },
+        "verifiedAnswer": "8.3.5|76|37",
+        "time": "2026-12-30T10:44:38+08:00",
+        "build": "772e42395f6e"
+      },
+      {
+        "code": "T4",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "computer",
+        "state": "done",
+        "ticket": "T19",
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "ack",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "result",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 2,
+        "job": {
+          "state": "completed",
+          "sameImage": true,
+          "attempts": 1,
+          "exit": 0,
+          "passed": true,
+          "files": [
+            {
+              "sha256": "e1c2bef4ae8b470a933932758e7b529b6eb029b68a4664cd3e8cb9243d7aba4e",
+              "bytes": 9
+            }
+          ],
+          "toolsBound": true,
+          "reused": true,
+          "packages": [
+            {
+              "kind": "python",
+              "name": "tabulate",
+              "version": "0.9.0"
+            }
+          ]
+        },
+        "verifiedAnswer": "0.9.0|67",
+        "time": "2026-12-30T10:45:24+08:00",
+        "build": "772e42395f6e"
+      },
+      {
+        "code": "F8",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "125",
+        "time": "2026-12-30T11:38:39+08:00",
+        "build": "fc3e1c4b9a81"
+      },
+      {
+        "code": "F9",
+        "sender": "DSH",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "desktop",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "89",
+        "time": "2026-12-30T11:39:07+08:00",
+        "build": "fc3e1c4b9a81"
+      },
+      {
+        "code": "F10",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "chat",
+        "state": "done",
+        "ticket": null,
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "answer",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 1,
+        "verifiedAnswer": "107",
+        "time": "2026-12-30T11:39:29+08:00",
+        "build": "fc3e1c4b9a81"
+      },
+      {
+        "code": "T5",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "computer",
+        "state": "done",
+        "ticket": "T20",
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "ack",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "result",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 2,
+        "job": {
+          "state": "completed",
+          "sameImage": true,
+          "attempts": 1,
+          "exit": 0,
+          "passed": true,
+          "files": [
+            {
+              "sha256": "0080fa9b3a31a9f09ecdf903f452bae13d1493d9f4add7ed487f8e941185f494",
+              "bytes": 12
+            }
+          ],
+          "toolsBound": true,
+          "reused": true,
+          "packages": [
+            {
+              "kind": "python",
+              "name": "pytest",
+              "version": "8.3.5"
+            }
+          ]
+        },
+        "verifiedAnswer": "8.3.5|95|16",
+        "time": "2026-12-30T11:40:19+08:00",
+        "build": "fc3e1c4b9a81"
+      },
+      {
+        "code": "T6",
+        "sender": "Feishu",
+        "scope": "dm",
+        "currentRule": true,
+        "replyPolicy": "text",
+        "action": "computer",
+        "state": "done",
+        "ticket": "T21",
+        "delivery": "sent",
+        "receipts": [
+          {
+            "phase": "ack",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          },
+          {
+            "phase": "result",
+            "state": "sent",
+            "matchedTextAndDestination": true
+          }
+        ],
+        "mappedToSameMain": true,
+        "calls": 2,
+        "job": {
+          "state": "completed",
+          "sameImage": true,
+          "attempts": 1,
+          "exit": 0,
+          "passed": true,
+          "files": [
+            {
+              "sha256": "5748a5fd5aa0f220c8318e694431808fd093efe21dde03f676b0b2f20937d9a5",
+              "bytes": 9
+            }
+          ],
+          "toolsBound": true,
+          "reused": true,
+          "packages": [
+            {
+              "kind": "python",
+              "name": "tabulate",
+              "version": "0.9.0"
+            }
+          ]
+        },
+        "verifiedAnswer": "0.9.0|81",
+        "time": "2026-12-30T11:41:26+08:00",
+        "build": "fc3e1c4b9a81"
+      }
+    ],
+    "unmatchedDeliveries": 0,
+    "scopeCount": 2,
+    "pcJobCount": 22,
+    "pcToolCount": 4,
+    "matchedTextAndDestination": 29
+  },
+  "computer": {
+    "historicalJobsPreserved": 16,
+    "imageAnd47BaseToolsKept": true,
+    "fourEnvironmentsUnchanged": true,
+    "settingsAndRulesKept": true,
+    "jobs": [
+      {
+        "code": "T1",
+        "attempts": 1,
+        "runtimeVersion": "pytest==8.3.5",
+        "reused": true,
+        "unchangedEnvironment": true,
+        "file": "dawn-1.txt",
+        "answer": "8.3.5|99|18",
+        "bytes": 12,
+        "fileSha256": "bf10616fec5d3e2c7146a0101f64367b36121d87a62bc7ba6285cfb20fcb3a28",
+        "scriptHashVerified": true,
+        "scriptSha256": "7d4d00e3395458fd95301ee5bc53db5fd89280fa8f433acada56bd4f74ea9ad6",
+        "stdoutMatches": true,
+        "stderrEmpty": true,
+        "exit": 0,
+        "ticket": "T16",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "T2",
+        "attempts": 1,
+        "runtimeVersion": "tabulate==0.9.0",
+        "reused": true,
+        "unchangedEnvironment": true,
+        "file": "dawn-2.txt",
+        "answer": "0.9.0|46",
+        "bytes": 9,
+        "fileSha256": "d8830a06c34ac5ea4671c35f836071e94c1f9ce17e1afd9b06aee81fe476b42e",
+        "scriptHashVerified": true,
+        "scriptSha256": "64caf9c4aa202e85f7719551348b8927fe32fe966a312aae20026389fa7d5727",
+        "stdoutMatches": true,
+        "stderrEmpty": true,
+        "exit": 0,
+        "ticket": "T17",
+        "build": "28dccdf51419"
+      },
+      {
+        "code": "T3",
+        "attempts": 1,
+        "runtimeVersion": "pytest==8.3.5",
+        "reused": true,
+        "unchangedEnvironment": true,
+        "file": "dawn-3.txt",
+        "answer": "8.3.5|76|37",
+        "bytes": 12,
+        "fileSha256": "cdc4e04a660f2f454646bfd892d20f9491d91a0376bf41680b2d7c1a58cff4a3",
+        "scriptHashVerified": true,
+        "scriptSha256": "7416a5cb9480b3bccd6d6c82460ef1dbce54ed39d9c68098d8dae0eafdd13e3d",
+        "stdoutMatches": true,
+        "stderrEmpty": true,
+        "exit": 0,
+        "ticket": "T18",
+        "build": "772e42395f6e"
+      },
+      {
+        "code": "T4",
+        "attempts": 1,
+        "runtimeVersion": "tabulate==0.9.0",
+        "reused": true,
+        "unchangedEnvironment": true,
+        "file": "dawn-4.txt",
+        "answer": "0.9.0|67",
+        "bytes": 9,
+        "fileSha256": "e1c2bef4ae8b470a933932758e7b529b6eb029b68a4664cd3e8cb9243d7aba4e",
+        "scriptHashVerified": true,
+        "scriptSha256": "201f530ea68eddc1434e75671fdf60ba084a8823362cdeecaf1498edc8ceea05",
+        "stdoutMatches": true,
+        "stderrEmpty": true,
+        "exit": 0,
+        "ticket": "T19",
+        "build": "772e42395f6e"
+      },
+      {
+        "code": "T5",
+        "attempts": 1,
+        "runtimeVersion": "pytest==8.3.5",
+        "reused": true,
+        "unchangedEnvironment": true,
+        "file": "dawn-5.txt",
+        "answer": "8.3.5|95|16",
+        "bytes": 12,
+        "fileSha256": "0080fa9b3a31a9f09ecdf903f452bae13d1493d9f4add7ed487f8e941185f494",
+        "scriptHashVerified": true,
+        "scriptSha256": "3ceb468a37f826219e149563e60b9af828562bf089af111e7dc9f59e7cd3257b",
+        "stdoutMatches": true,
+        "stderrEmpty": true,
+        "exit": 0,
+        "ticket": "T20",
+        "build": "fc3e1c4b9a81"
+      },
+      {
+        "code": "T6",
+        "attempts": 1,
+        "runtimeVersion": "tabulate==0.9.0",
+        "reused": true,
+        "unchangedEnvironment": true,
+        "file": "dawn-6.txt",
+        "answer": "0.9.0|81",
+        "bytes": 9,
+        "fileSha256": "5748a5fd5aa0f220c8318e694431808fd093efe21dde03f676b0b2f20937d9a5",
+        "scriptHashVerified": true,
+        "scriptSha256": "3b07c2ac5173c926ba76d109e014ebdc3aa5552dd009d7cc839996d4849a6beb",
+        "stdoutMatches": true,
+        "stderrEmpty": true,
+        "exit": 0,
+        "ticket": "T21",
+        "build": "fc3e1c4b9a81"
+      }
+    ]
+  }
+}

@@ -171,6 +171,7 @@ it('exposes the pending submission while preflight is in flight and clears it on
   Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
   const g = view();
   g.group.mode = 'natural';
+  g.messages = [];
   g.jointReply = true;
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -179,15 +180,19 @@ it('exposes the pending submission while preflight is in flight and clears it on
     previewSend: async () => { await gate; throw Error('offline'); } }, g);
   try {
     await writer.render();
+    const empty = () => writer.element.querySelector('[data-group-empty-conversation]');
+    expect(empty()?.textContent).toBe(t('groups.emptyConversation'));
     const draft = field(writer.element, t('groups.message'));
     await fill(draft, 'forecast');
     const submit = button(writer.element, t('groups.send'));
     await click(submit);
     const status = () => writer.element.querySelector('[data-group-submitting][role="status"]');
     expect(status()?.textContent).toBe(t('groups.submitting'));
+    expect(empty()).toBeNull();
     expect(submit.disabled).toBe(true);
     await act(async () => release());
     expect(status()).toBeNull();
+    expect(empty()?.textContent).toBe(t('groups.emptyConversation'));
     expect(draft.value).toBe('forecast');
     expect(send).not.toHaveBeenCalled();
   } finally { release(); await writer.close(); }

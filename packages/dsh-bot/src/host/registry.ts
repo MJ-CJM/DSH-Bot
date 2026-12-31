@@ -238,9 +238,10 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
       if (!mainSessions) return data;
       const bots = await this.list();
       const bySession = new Map(data.sessions.map(row => [row.sessionId, row]));
+      const read = {};
       const summaries = await Promise.all(bots.map(async bot => {
         let main: Awaited<ReturnType<typeof mainSessions.find>>;
-        try { main = await mainSessions.find(bot.id); }
+        try { main = await mainSessions.find(bot.id, read); }
         catch { return { botId: bot.id, lastActivityAt: 0, unreadCount: 0, mainSessionState: 'unavailable' as const }; }
         const row = main && bySession.get(main.sessionId);
         const latest = row?.botId === bot.id && (row.botCreatedAt === undefined || row.botCreatedAt === bot.createdAt) ? row : undefined;
@@ -355,21 +356,29 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     return this.enqueue(() => ({ presetIdPrefix: this.config.presetIdPrefix }));
   }
 
+  /** Host work admission checks the current preset and template, without migrating private chats. */
+  async presetStatus(): Promise<BotStatus[]> {
+    return this.enqueue(async () => this.withUnsavedRoles(await this.statusRows()));
+  }
+
   @Remote
   async status(): Promise<BotStatus[]> {
-    const rows = await this.enqueue(async () => this.withUnsavedRoles(await this.statusRows()));
+    const rows = await this.presetStatus();
     const mainSessions = this.mainSessions;
     if (!mainSessions) return rows;
+    const read = {};
     return Promise.all(
       rows.map(async (row) => {
         let boundMainSessionId: string | undefined;
         try {
           const bot = await this.get(row.id);
           boundMainSessionId = mainSessions.boundSessionId?.(row.id, bot.createdAt);
-          const main = await mainSessions.find(row.id);
+          const main = await mainSessions.find(row.id, read);
           if ((await this.get(row.id)).createdAt !== bot.createdAt) return { ...row, mainSessionState: 'unavailable' as const };
+          const detached = main && main.sessionId === boundMainSessionId &&
+            mainSessions.isDetachedMain?.(row.id, bot.createdAt, main.sessionId);
           return { ...row, ...(boundMainSessionId ? { boundMainSessionId } : {}),
-            ...(main ? { mainSessionId: main.sessionId, mainSessionState: 'ready' as const }
+            ...(main ? { mainSessionId: main.sessionId, mainSessionState: detached ? 'detached' as const : 'ready' as const }
               : boundMainSessionId ? { mainSessionState: 'unavailable' as const } : {}) };
         } catch {
           // One cold/unavailable main cannot erase the rest of the directory.
@@ -474,10 +483,20 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
     return this.enqueue(() => this.ensureWorkspace());
   }
 
+  /** Host-only. Validate the managed paths without creating a missing home or
+   * trusting a workspace name, a header path, or a caller-supplied directory. */
+  async existingBotDirectories(bot: BotRecord) {
+    if (bot.defaultCwd || !this.botSnapshot(bot.id, bot.createdAt)) return;
+    const home = await this.homes.existingDirectory(bot.id);
+    const root = await this.homes.existingRoot();
+    if (home && root && home !== root) return { home, root };
+  }
+
   /** Host-internal per-Bot workspace resolver for main sessions.
    * Uses the Bot's configured `defaultCwd` when set (validated and canonicalized, never created/modified);
    * otherwise binds to the Bot's own private home (`$DSH_HOME/dsh-bot/bots/<botId>/home`)
-   * with a dedicated native DSH Workspace entry so each Bot has an isolated cwd and sandbox root.
+   * The private registration establishes the native cwd and sandbox. On hosts
+   * that separate membership from cwd, MainSessions then groups the chat in Bots.
    */
   async ensureBotWorkspace(botId: string, expectedBotCreatedAt?: number): Promise<BotsWorkspace> {
     return this.enqueue(async () => {
@@ -513,6 +532,18 @@ export class DshBotRegistry extends RegistryMutations implements DshBotMethods {
   async ensureGroupWorkspace(groupId: string, groupName?: string): Promise<BotHome> {
     this.assertReady();
     return this.groupWorkspaces.ensure(groupId, groupName);
+  }
+
+  /** Read-only sidebar placement. Never create a missing home or grant the
+   * shared Bots directory as a group's execution environment. */
+  async existingGroupDirectories(id: string, cwd: string) {
+    const root = await this.homes.existingRoot();
+    if (!root || cwd === root) return;
+    const managed = await this.groupWorkspaces.existingDirectory(id);
+    if (managed) return managed === cwd ? { root, home: managed, managed: true } : undefined;
+    // A user-selected cwd still needs native proof of the original registration.
+    const home = await this.resolveUserCwd(cwd);
+    if (home === cwd) return { root, home, managed: false };
   }
 
   /** Host-internal validator returning the canonical realpath of a user-selected directory. */

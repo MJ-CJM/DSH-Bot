@@ -10,6 +10,19 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/main/CHANGELOG.md)
 
+## 0.10.0 · One Bot conversation across DSH and Feishu
+
+On desktop hosts that support workspace environments, open **Workspaces → Bots** and select a Bot directly. Bots assigned to a project stay in that project. The **Execution engine** menu remembers the project for this Bot and the last confirmed source and model for each engine. Check the connection and confirm. Choose write access and any materials to share separately.
+
+Both options below are off by default. Enable either one in the Bot’s settings.
+
+- **Message channels** connect a Feishu app through the optional `@xmanrui/dsh-im` plugin. Chat or assign tasks in Feishu and continue in the Bot’s main conversation in DSH. Pair and authorize each app separately. **Send to** selects a single destination. Two-way direct messages were tested on DSH `0.4.0-rc.1` and `0.4.0-rc.2` with IM `5.16.1`.
+- **Bot computer** runs programs, checks results and keeps files in local Docker storage. The initial build needs Docker, disk space and network access. Ask the Bot to “use your computer to run the tests” in chat. Project access, on-demand installs and requests from Feishu each follow their own permissions.
+
+**Which group members are linked to Feishu?** Look for **Linked to Feishu** when creating a group, viewing members, picking respondents or typing @. A count indicates multiple apps bound to one Bot. The Bot still occupies one seat. Its own replies show its current link. DSH keeps group messages in that group. To send a task to Feishu, choose a recipient in the Bot’s main conversation. Codex access to a group folder is authorized separately.
+
+Quit DSH and back up the profile and data before upgrading. To roll back, restore the full pre-upgrade copy and keep the Docker volumes.
+
 ## 0.9.1 · Verified retest results
 
 Choose **Leader coordinates** in the group header and enable supervised delivery. For an empty project, give the leader the requirements, runtime, interface, examples and permission to create companion files in one message. The leader chooses who does each task.
@@ -160,6 +173,8 @@ Native background tasks, result review, schedules, Bot messages, document snapsh
 
 ## Working directories and files
 
+**Bots in the sidebar** On DSH `0.4.0-rc.1` and `0.4.0-rc.2`, open **Workspaces → Bots** to go straight to a Bot chat or a group. Each group keeps its directory, files and permissions. Upgrades consolidate group entries when their origin can be verified. Existing projects, renamed workspaces, ordinary conversations and manually moved sessions stay in place. Older hosts that require matching session and workspace directories keep separate entries.
+
 New Bots and groups each get their own working directory. Members of a group work in its directory. You can also select an existing project when creating a group. Changing a Bot’s default affects new or reset sessions. Existing sessions keep their paths.
 
 **Folder and model** starts collapsed below the group composer. Select the current folder name next to the folder icon to change the working directory, set the **Group default model** or choose **Per-Bot models**. Enter `/model` to open the model menu directly. Changing folders grants no new write access.
@@ -197,7 +212,7 @@ Choose Claude Code, OpenCode, Codex or Antigravity for individual Bots. You can 
 
 ### Built-in connections for coding agents
 
-Direct local integration requires an **Apple silicon Mac** with DSH subagent `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5` or `0.4.0-rc.1`. Availability depends on program, account, model and permission checks. Program detection makes no model requests. External services may charge for use.
+Direct local integration requires an **Apple silicon Mac** with DSH subagent `0.3.0-rc.2`, `0.3.0-rc.3`, `0.3.0-rc.4`, `0.3.0-rc.5`, `0.4.0-rc.1` or `0.4.0-rc.2`. Availability depends on program, account, model and permission checks. Program detection makes no model requests. External services may charge for use.
 
 | Engine | Availability |
 | --- | --- |
@@ -300,7 +315,7 @@ Chat requires an available model and may incur charges. Follow-up and automatic 
 
 ## Installation and compatibility
 
-The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup). The plugin ID and data directory remain `dsh-bot`. Use the official web-app with a single copy of the plugin. The development baseline is DSH `0.2.1-rc.2`. The manifest declares `>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1`. Prereleases are subject to host installer checks. The added version is exactly `0.4.0-rc.1`. It does not cover other 0.4 releases or stable 0.3.
+The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup). The plugin ID and data directory remain `dsh-bot`. Use the official web-app with a single copy of the plugin. The development baseline is DSH `0.2.1-rc.2`. The manifest declares `>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2`. Prereleases are subject to host installer checks. The added versions are `0.4.0-rc.1` and `0.4.0-rc.2`. It does not cover other 0.4 releases or stable 0.3.
 
 ### Install or upgrade
 

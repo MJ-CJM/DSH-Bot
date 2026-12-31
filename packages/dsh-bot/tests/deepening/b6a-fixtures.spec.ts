@@ -24,18 +24,19 @@ describe('B6a fixture regressions (UNIT, not real Web/Host proof)', () => {
     await expect(work).rejects.toThrow('probe deadline during approval-request');
   });
   // Includes two cold Node starts and a deliberate 5s deadline; this is a process-lifecycle test.
-  it.each(['deadline', 'killed', 'failed', 'done'] as const)('persists the CLI child outcome: %s', async mode => {
+  it.each(['deadline', 'killed', 'failed', 'done', 'stuck-shutdown'] as const)('persists the CLI child outcome: %s', async mode => {
     const base = resolve('../../.dsh-dev/deepening'); await mkdir(base, { recursive: true });
     const dir = await mkdtemp(resolve(base, 'b6a-runner-unit-'));
     try {
       await mkdir(resolve(dir, 'scripts')); await mkdir(resolve(dir, 'receipts'));
       await writeFile(resolve(dir, 'scripts/dsh'), `#!${process.execPath}
 const { writeSync } = await import('node:fs');
-process.on('SIGTERM', () => process.exit(0));
+process.on('SIGTERM', () => { ${mode === 'stuck-shutdown' ? '' : 'process.exit(0);'} });
 // SIGKILL cannot flush asynchronous console pipe writes. Commit the phase bytes first.
 writeSync(1, 'DP_B6A_PHASE approval-request\\nhttp://127.0.0.1/?token=UNIT_SECRET\\n');
 ${mode === 'killed' ? "process.kill(process.pid, 'SIGKILL');" : ''}
-${mode === 'done' || mode === 'failed' ? `console.log('DP_B6A_${mode.toUpperCase()}');` : ''}
+${mode === 'failed' ? "console.log('DP_B6A_FAILED');"
+  : mode === 'done' || mode === 'stuck-shutdown' ? "console.log('DP_B6A_DONE');" : ''}
 setInterval(() => {}, 1000);
 `, { mode: 0o755 });
       const runnerUrl = new URL('../../../../scripts/deepening/b3-runner.mjs', import.meta.url).href;
@@ -48,10 +49,17 @@ setInterval(() => {}, 1000);
       const [receipt] = JSON.parse(await readFile(resolve(dir, 'commands.json'), 'utf8'));
       expect(receipt.pid).toBeGreaterThan(0); expect(receipt.lastPhase).toBe('approval-request');
       expect(receipt.durationMs).toBeGreaterThan(0);
-      expect(receipt.termination).toBe(mode === 'deadline' ? 'deadline' : mode === 'killed' ? 'exit' : 'fixture-marker');
-      expect(receipt.timedOut).toBe(mode === 'deadline');
-      expect(receipt.signal).toBe(mode === 'deadline' || mode === 'killed' ? 'SIGKILL' : null);
-      expect(receipt.code).toBe(mode === 'deadline' || mode === 'killed' ? null : 0);
+      const timedOut = mode === 'deadline' || mode === 'stuck-shutdown';
+      const killed = timedOut || mode === 'killed';
+      expect(receipt.termination).toBe(mode === 'deadline' ? 'deadline' : mode === 'killed' ? 'exit'
+        : mode === 'stuck-shutdown' ? 'shutdown-deadline' : 'fixture-marker');
+      expect(receipt.timedOut).toBe(timedOut);
+      expect(receipt.signal).toBe(killed ? 'SIGKILL' : null);
+      expect(receipt.code).toBe(killed ? null : 0);
+      if (mode === 'done' || mode === 'stuck-shutdown') {
+        expect(receipt.shutdownMs).toBe(1000);
+        expect(receipt.shutdownElapsedMs).toBeGreaterThanOrEqual(0);
+      }
       const log = await readFile(resolve(dir, 'host.log'), 'utf8');
       expect(log).toContain('token=[redacted]'); expect(log).not.toContain('UNIT_SECRET');
     } finally { await rm(dir, { recursive: true, force: true }); }

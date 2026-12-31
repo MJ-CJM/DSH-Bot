@@ -1,5 +1,7 @@
 import { realpath, stat } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
+import { GroupWorkspacePlacement } from './workspace-placement.js';
+import { workspaceDirectory } from '../registry/private-workspace.js';
 import { engines } from './engines.js';
 import { refreshPlan } from './task-plan.js';
 import { recoverRelayDecisions } from './relay-recovery.js';
@@ -17,6 +19,8 @@ import { OperationError, need, redactedErrorMetadata } from '../common/operation
 import { terminal } from './model.js';
 import type { GroupState, GroupRoot } from './state.js';
 
+const rootGuardModule = 'dsh-botgroup/group-root-guard';
+
 /** The native header shows this name verbatim. A desktop Host process may report an English
  * locale while the person works in Chinese, so the built-in team's own names, when present,
  * decide the language; the process locale is only the fallback. */
@@ -30,27 +34,38 @@ export function groupRootPresetDescription(locale = Intl.DateTimeFormat().resolv
   return groupRootLocale(locale, teamNames).ui['groups.presetDescription'];
 }
 
+/** The native header may request its preset list only once on cold start. Register
+ * the guarded mode before storage recovery, then use the persisted team locale
+ * for subsequent reads without replacing any live preset scopes. */
+export function prepareGroupRoot(ctx: Context, teamNames: readonly string[] = []) {
+  const fiber = ctx.plugin({
+    inject: ['agentPresets'],
+    async apply(owner: Context) {
+      await owner.effect(
+        () => owner.agentPresets.register({
+          id: GROUP_ROOT_PRESET,
+          get name() { return groupRootPresetName(undefined, teamNames); },
+          get description() { return groupRootPresetDescription(undefined, teamNames); },
+          plugins: [{ id: 'group-root-guard', name: rootGuardModule }],
+        }),
+        'dsh-bot: group root preset',
+      );
+    },
+  });
+  return {
+    ready(names: readonly string[]) { teamNames = names; return fiber.await(); },
+    dispose: () => fiber.dispose(),
+  };
+}
+
 export class GroupRoots {
-  constructor(private state: GroupState) {}
-  async start() {
+  readonly placement: GroupWorkspacePlacement;
+  constructor(private state: GroupState) { this.placement = new GroupWorkspacePlacement(state); }
+  async start(preset = prepareGroupRoot(this.state.ctx)) {
+    this.state.unregister = preset.dispose;
     const teamNames = (this.state.registry.directorySnapshot?.() ?? []).filter(bot => bot.aliases).map(bot => bot.name);
-    const fiber = this.state.ctx.plugin({
-      inject: ['agentPresets'],
-      async apply(owner: Context) {
-        await owner.effect(
-          () =>
-            owner.agentPresets.register({
-              id: GROUP_ROOT_PRESET,
-              name: groupRootPresetName(undefined, teamNames),
-              description: groupRootPresetDescription(undefined, teamNames),
-              plugins: [{ id: 'group-root-guard', name: 'dsh-botgroup/group-root-guard' }],
-            }),
-          'dsh-bot: group root preset',
-        );
-      },
-    });
-    this.state.unregister = () => fiber.dispose();
-    await fiber.await();
+    await preset.ready(teamNames);
+    await this.placement.start();
     for (const [, record] of this.state.table('groups').entries()) {
       let g = record;
       if (this.state.table('deletions').get(g.id)) continue;
@@ -148,12 +163,22 @@ export class GroupRoots {
       const result = await this.state.ctx.sessionController.rename({ sessionId: h.agent.id, title: g.name });
       check();
       if ('error' in result) throw new OperationError('unavailable');
+      const previousTitle = this.state.titles.get(h.agent.id);
       this.state.titles.set(h.agent.id, result.title);
       await this.flush(h);
       if (await this.state.registry.isManagedGroupDirectory?.(g.cwd).catch(() => false)) {
         try {
-          const ws = await this.state.ctx.get('workspaceRegistry')?.resolveByPath?.(g.cwd);
-          if (ws && typeof ws.setTitle === 'function' && ws.title !== result.title) await ws.setTitle(result.title);
+          const registry = this.state.ctx.get('workspaceRegistry');
+          const ws = await registry?.resolveByPath?.(g.cwd);
+          // A legacy path-only host can open a managed group before it
+          // publishes a previous session title. Never rename a shared
+          // registration, or infer ownership from a saved environment.
+          if (registry && ws && workspaceDirectory(registry, ws) === g.cwd &&
+            ws.sessionIds.length === 1 && ws.sessionIds[0] === h.agent.id) {
+            const legacyFirstTitle = !('defaultEnvironmentId' in ws) && previousTitle === undefined;
+            if ((legacyFirstTitle || ws.title === previousTitle || ws.title === g.name) &&
+              typeof ws.setTitle === 'function' && ws.title !== result.title) await ws.setTitle(result.title);
+          }
         } catch {
           /* Managed group workspace title sync is best-effort and never blocks group rename. */
         }
@@ -173,12 +198,36 @@ export class GroupRoots {
   }
   /** Register/attach through the public canonical-cwd workspace registry; never move a legacy cwd. */
   async workspace(g: GroupRecord, check: () => void = () => {}) {
+    const existing = this.placement.owner(g);
+    if (existing) return existing;
+    if (this.placement.pending(g)) throw new OperationError('recovery-needed');
     const workspace = await this.state.ctx.workspaceRegistry.create(g.cwd, g.name);
     check();
     await workspace.attachSession(g.rootSessionId as SessionId);
     check();
     if (!workspace.sessionIds.includes(g.rootSessionId as SessionId)) throw new OperationError('recovery-needed');
     return workspace;
+  }
+  // Existing group roots should not become the most recent conversation on
+  // every reload. This is read-only and cannot replace a setup/repair turn.
+  private canReuseSetup(g: GroupRecord, { agent }: GroupRoot) {
+    if (g.state !== 'ready' || g.archived || this.state.reasons.has(g.id) || this.state.table('deletions').get(g.id) ||
+        this.state.table('pending_renames').get(g.id) || this.state.table('groups').get(g.id)?.revision !== g.revision ||
+        agent.status !== 'idle' || agent.inbox.nextTurn.length || agent.inbox.nextStep.length ||
+        agent.ctx.get('dshBotGroupSetupPermit', false)) return false;
+    const title = this.state.ctx.get('sessionTitle')?.get(agent.session);
+    if (title?.source.kind !== 'user' || title.title !== g.name) return false;
+    // Inspect the live revision, not just the requested preset or its name.
+    try {
+      const joined = this.state.ctx.agentPresets.inspectCompositions?.(agent.ctx);
+      const active = joined?.[0];
+      if (joined?.length !== 1 || active?.id !== GROUP_ROOT_PRESET ||
+          active.modules.length !== 1 || active.modules[0]?.moduleName !== rootGuardModule) return false;
+    } catch {
+      // Missing diagnostics fall back to the native one-use setup permit.
+      return false;
+    }
+    return this.placement.alreadyGrouped(g, agent.session.snapshotEvents());
   }
   async initialize(g: GroupRecord, root: GroupRoot, operation: 'create' | 'restore' | 'open') {
     const message = createUserMessage({ source: { kind: 'dsh-bot-group-setup', group: { groupId: g.id, groupCreatedAt: g.createdAt }, operation, operationId: g.operationId },
@@ -189,9 +238,25 @@ export class GroupRoots {
         this.state.ctx.agents.get(g.rootSessionId as SessionId) === root.agent && this.valid(current, root.agent);
     };
     const check = () => { if (!valid()) throw new OperationError('recovery-needed'); };
+    if (operation === 'restore' && this.placement.supported()) {
+      await root.agent.whenIdle();
+      check();
+      if (this.canReuseSetup(g, root)) {
+        const { session } = root.agent;
+        const seq = session.seq;
+        await this.flush(root);
+        check();
+        if (session.seq !== seq || !this.canReuseSetup(g, root)) throw new OperationError('recovery-needed');
+        this.state.titles.set(session.id, g.name);
+        return;
+      }
+    }
     await runRootSetup(root.agent, message, valid, async () => {
       check(); await this.rename(g, check);
-      check(); await this.workspace(g, check);
+      // Never turn a recoverable detach or a native user removal into a
+      // fresh workspace on startup. Explicit open can restore membership.
+      check();
+      if (operation !== 'restore' || !this.placement.supported()) await this.workspace(g, check);
       check(); await this.flush(root); check();
     });
     // The callback's flush precedes turn/end. Persist the actual completed native lifecycle too.
@@ -488,6 +553,7 @@ export class GroupRoots {
       const g = await this.reconcilePendingRename(this.state.record(key));
       if (g.state !== 'ready') throw new OperationError('recovery-needed');
       await this.restore(g);
+      await this.placement.place(g);
       const workspace = await this.workspace(g);
       return { sessionId: g.rootSessionId, workspaceId: String(workspace.id) };
     });
@@ -498,6 +564,7 @@ export class GroupRoots {
       await this.sanitizeRestoredWorkingDirectory(g, root);
       this.state.roots.set(g.id, root);
       await this.initialize(g, root, 'restore');
+      await this.placement.place(g);
       if (this.state.reasons.get(g.id) !== 'recovery-needed') this.state.reasons.delete(g.id);
       return root;
     } catch {

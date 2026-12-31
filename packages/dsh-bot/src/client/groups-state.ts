@@ -1,3 +1,5 @@
+import type { ChannelRoster } from '../shared/channels.js';
+import { watchChannelRoutes } from './channel-refresh.js';
 import { sendScope } from '../shared/group-preview.js';
 import { SendPlanChanged, type DraftPreview } from './group-preflight.js';
 import { supergroupViewSchema, supergroupSendGroupResultSchema } from '../shared/supergroup.js';
@@ -58,6 +60,7 @@ export interface MemberEditPending {
   memberRoles?: Array<{ bot: import('../shared/identity.js').BotKey; role: string }>;
 }
 export interface GroupActions {
+  channelRoster?: PollingCatalog<{ rows: ChannelRoster }>;
   inspectEngine: GroupMethods['inspectEngine'];
   dispatch?: import('./components/ExternalDispatch.js').DispatchActions;
   /** Outstanding member writes survive modal navigation; released with the plugin session. */
@@ -102,7 +105,7 @@ export interface GroupActions {
 // Host publishes its startup status before opening the group store. Only
 // "starting" warrants a wait. A missing or failed status must never gate
 // access to a working group service, even if another subsystem failed.
-function waitForGroupStartup(ctx: Context, signal: AbortSignal): Promise<void> | undefined {
+export function waitForGroupStartup(ctx: Context, signal: AbortSignal): Promise<void> | undefined {
   const service = ctx.get('remote.dshBot.automation') as AutomationRemoteMethods<'dshBot.automation'> | undefined;
   if (!service || signal.aborted) return;
   return new Promise<void>(resolve => {
@@ -179,7 +182,32 @@ export function createGroupActions(ctx: Context, options: BotCatalogOptions): Gr
     publishRunRequest(turnId ? { sessionId: receipt.sessionId, turnId, requestId: ++runRequestSequence, ...(source && { source }) } : undefined);
     ctx.uiWorkspace.openSession(receipt.sessionId as SessionId);
   };
+  // One shared read while any picker or member list is visible. The optional
+  // channel service cannot block group creation, membership or delivery.
+  const channels = createPollingCatalog<{ rows: ChannelRoster }>(ctx, { rows: [] }, async () => {
+    const remote = ctx.get('remote.dshBot.channels');
+    const result = await remote?.roster?.();
+    return { rows: result?.ok ? result.value : [] };
+  }, { ...options, refreshOnMount: false });
+  let badges = 0;
+  ctx.effect(() => watchChannelRoutes(session => {
+    if (!session && badges) void channels.refresh();
+  }), 'dsh-bot: group channel changes');
   const result: GroupActions = {
+    channelRoster: {
+      ...channels,
+      subscribe(listener) {
+        badges++;
+        const unsubscribe = channels.subscribe(listener);
+        let active = true;
+        return () => {
+          if (!active) return;
+          active = false;
+          unsubscribe();
+          if (--badges === 0) channels.reset({ rows: [] });
+        };
+      },
+    },
     inspectEngine(group, scope) {
       const id = JSON.stringify([group.groupId, group.groupCreatedAt, scope]);
       const existing = inspections.get(id);

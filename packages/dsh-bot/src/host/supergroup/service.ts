@@ -19,7 +19,7 @@ import type { BotKey } from '../../shared/identity.js';
 import { hasCredential } from '../../shared/secrets.js';
 import { supergroupConfigureSchema, supergroupSendGroupInputSchema, supergroupWorkSchema, type LeaderDispatch, type SupergroupGroupInputReceipt, type SupergroupSendGroupInput, type SupergroupWork, type SupergroupWorkView } from '../../shared/supergroup.js';
 import type { DshBotRegistry } from '../registry.js';
-import { committedBot, isCommittedLiveMain } from '../registry/snapshot.js';
+import { committedBot, isCommittedLiveMain, readPresetStatus } from '../registry/snapshot.js';
 import type { Groups } from '../groups/service.js';
 import type { SupergroupAuthority, SupergroupExpertRequest } from '../groups/supergroup-admission.js';
 import { getBotBinding } from '../data-flow/agent-binding.js';
@@ -617,7 +617,7 @@ export class Supergroup {
     const ids = supergroupCandidateIds(owner.botId, bots, config);
     if (selected?.some(id => id === owner.botId || !ids.includes(id)))
       throw new OperationError('unavailable');
-    const status = await this.registry.status();
+    const status = await readPresetStatus(this.registry);
     return (selected ? [owner.botId, ...selected] : ids).map(id => {
       const bot = available.get(id);
       if (!bot || status.find(row => row.id === id)?.preset.state !== 'ok') throw new OperationError('unavailable');

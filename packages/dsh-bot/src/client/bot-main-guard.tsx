@@ -13,7 +13,7 @@ import styles from './styles/groups.module.css';
 import css from './styles/groups.module.css?inline';
 
 type SelectedBlank = WorkspaceBlank & { sessionId: SessionId };
-type UnavailableMain = { botId: string; blank?: SelectedBlank };
+type UnavailableMain = { botId: string; blank?: SelectedBlank; detached?: true };
 interface BlankResolution {
   blank: SelectedBlank;
   navigation: AbortSignal;
@@ -30,6 +30,8 @@ export function unavailableBotMain(
   if (!owner.sessionId || owner.pendingInteraction) return null;
   const entry = entries.find(({ status }) => status?.boundMainSessionId === owner.sessionId || status?.mainSessionId === owner.sessionId);
   const status = entry?.status;
+  if (entry && status?.mainSessionState === 'detached' && status.boundMainSessionId === owner.sessionId &&
+      status.mainSessionId === owner.sessionId) return { botId: entry.bot.id, detached: true };
   if (!status || (status.mainSessionState !== 'unavailable' && (!preset || preset === status.presetId))) return null;
   const botId = entry.bot.id;
   return activeBlank && status.boundMainSessionId === owner.sessionId
@@ -125,7 +127,8 @@ export function registerBotMainGuard(ctx: Context, catalog: BotCatalog, onDetail
     }, [botId, botCreatedAt, sessionId, checking, key]);
     return <section className={`${styles.panel} ${styles.workspace} ${styles.fallbackComposer}`} data-bot-main-unavailable={matched.botId}>
       <div className={styles.fallbackCard}>
-        <p role="status" className={styles.fallbackMessage}>{t(checking ? 'chat.checkingWorkspaceBlank' : 'chat.identityUnavailable')}</p>
+        <p role="status" className={styles.fallbackMessage}>{t(checking ? 'chat.checkingWorkspaceBlank' :
+          matched.detached ? 'chat.restartMain' : 'chat.identityUnavailable')}</p>
         <div className={styles.bar}>
           <Button variant="outline" size="sm" disabled={checking} onClick={() => { if (matched.blank) setChecked(undefined); else void catalog.refresh(); }}>{t('bots.refresh')}</Button>
           <Button variant="ghost" size="sm" onClick={() => onDetails(matched.botId)}>{t('chat.profile')}</Button>

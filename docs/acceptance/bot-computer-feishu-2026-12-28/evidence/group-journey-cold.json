@@ -1,0 +1,137 @@
+{
+  "subject": {
+    "package": "dsh-botgroup@0.10.0",
+    "sha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+    "bytes": 5630200,
+    "im": "@xmanrui/dsh-im@5.16.1"
+  },
+  "coverage": {
+    "isolated": true,
+    "realDsh": true,
+    "desktopProfile": "isolated",
+    "feishu": "localhost HTTP + WebSocket fixture",
+    "codex": "offline process fixture",
+    "models": "scripted",
+    "results": "afterRestart includes prior group deliveries and channel records. newPlatformReplies counts only the indicated run."
+  },
+  "runs": [
+    {
+      "host": "desktop",
+      "dsh": "0.4.0-rc.1",
+      "locale": "zh",
+      "appearance": "light",
+      "checks": {
+        "afterRestart": {
+          "assertions": 15,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 28,
+          "mains": 17,
+          "groups": 3,
+          "groupTurns": 11,
+          "deliveries": 32,
+          "completed": 30,
+          "cancelled": 2,
+          "groupCodex": 7,
+          "nativeRequests": 26,
+          "channelMessages": 9,
+          "channelRequests": 11,
+          "linkedMembers": 2,
+          "redactedSessions": 11,
+          "peak": 4,
+          "fullGroupSize": 16,
+          "newPlatformReplies": 6,
+          "issues": 0,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "host": "desktop",
+      "dsh": "0.4.0-rc.1",
+      "locale": "zh",
+      "appearance": "light",
+      "checks": {
+        "afterRestart": {
+          "assertions": 15,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 31,
+          "mains": 17,
+          "groups": 3,
+          "groupTurns": 11,
+          "deliveries": 32,
+          "completed": 30,
+          "cancelled": 2,
+          "groupCodex": 7,
+          "nativeRequests": 26,
+          "channelMessages": 9,
+          "channelRequests": 11,
+          "linkedMembers": 2,
+          "redactedSessions": 11,
+          "peak": 4,
+          "fullGroupSize": 16,
+          "newPlatformReplies": 6,
+          "issues": 0,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "host": "desktop",
+      "dsh": "0.4.0-rc.1",
+      "locale": "zh",
+      "appearance": "light",
+      "checks": {
+        "afterRestart": {
+          "assertions": 15,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 31,
+          "mains": 17,
+          "groups": 3,
+          "groupTurns": 11,
+          "deliveries": 32,
+          "completed": 30,
+          "cancelled": 2,
+          "groupCodex": 7,
+          "nativeRequests": 26,
+          "channelMessages": 9,
+          "channelRequests": 11,
+          "linkedMembers": 2,
+          "redactedSessions": 11,
+          "peak": 4,
+          "fullGroupSize": 16,
+          "newPlatformReplies": 6,
+          "issues": 0,
+          "errors": 0
+        }
+      }
+    }
+  ],
+  "assertions": {
+    "afterRestart": [
+      "Host-ready",
+      "channel-roster-owner-only",
+      "bound-Bot-visible-in-three-member-roster-with-same-generation",
+      "restart-quiet-history-intact-Codex-group-asks-for-read-access-again",
+      "SDK-reconnected-no-task-replay",
+      "restart-Feishu-history-Codex-source-model-and-workspace-reused-no-repeat",
+      "two-bindings-one-member-unlink-second-keeps-default-and-roster",
+      "remove-and-readd-linked-Bot-without-model-or-channel-activity",
+      "same-DM-and-topic-ids-two-Bots-two-apps-dedup-wrong-mention-ignored",
+      "continuation-returns-to-second-Bot-only-original-main-intact",
+      "two-linked-members-one-unlinked-correct-authors-and-badges-no-broadcast",
+      "sixteen-distinct-replies-no-seventeenth-member-no-broadcast-peak-4",
+      "main-ids-unchanged-no-broadcast",
+      "same-ids-distinct-generations-timelines-and-exact-peer-markers",
+      "verified-identity-grants-counts-local-and-channel-archives-redaction"
+    ]
+  }
+}

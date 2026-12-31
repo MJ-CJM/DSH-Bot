@@ -56,6 +56,7 @@ import { checkFileCall, checkPaths } from './owned-skills/paths.js';
 import { isolated } from './owned-skills/vault.js';
 import { rootInstructionNotice } from './memory/root-instructions.js';
 import { installLivePersona } from './live-persona.js';
+import { installComputerAwareness } from './bot-computer/awareness.js';
 import { createMemoryTools, MEMORY_TOOL_NAMES } from './memory/tools.js';
 import { retiredMemoryGuidance } from './memory/tool-guidance.js';
 import { BOT_MANAGE_TOOL_NAME, registerBotPresetManage } from './tools/bot-manage.js';
@@ -314,6 +315,7 @@ export function apply(ctx: Context, config: Config): void {
               }));
             } }));
           if (!groupChild && !child && !cleanTask) {
+            releases.push(installComputerAwareness(agent, ctx.dshBots, { botId, botCreatedAt: bot.createdAt }, memorySectionOrder));
             // DSH assembles context after claiming input but before logging it.
             // Keep only the decision, never a second copy of the prompt.
             let formatHint = '';

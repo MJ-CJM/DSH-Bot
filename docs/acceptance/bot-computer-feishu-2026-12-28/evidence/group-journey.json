@@ -1,0 +1,271 @@
+{
+  "subject": {
+    "package": "dsh-botgroup@0.10.0",
+    "sha256": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+    "bytes": 5630200,
+    "im": "@xmanrui/dsh-im@5.16.1"
+  },
+  "coverage": {
+    "isolated": true,
+    "realDsh": true,
+    "desktopProfile": "isolated",
+    "feishu": "localhost HTTP + WebSocket fixture",
+    "codex": "offline process fixture",
+    "models": "scripted",
+    "results": "afterRestart includes prior group deliveries and channel records. newPlatformReplies counts only the indicated run."
+  },
+  "runs": [
+    {
+      "host": "desktop",
+      "dsh": "0.4.0-rc.1",
+      "locale": "zh",
+      "appearance": "light",
+      "checks": {
+        "initial": {
+          "assertions": 18,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 7,
+          "mains": 3,
+          "groups": 2,
+          "groupTurns": 7,
+          "deliveries": 11,
+          "completed": 9,
+          "cancelled": 2,
+          "groupCodex": 4,
+          "nativeRequests": 8,
+          "channelMessages": 4,
+          "channelRequests": 6,
+          "redactedSessions": 6,
+          "newPlatformReplies": 7,
+          "issues": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "assertions": 11,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 22,
+          "mains": 17,
+          "groups": 3,
+          "groupTurns": 9,
+          "deliveries": 28,
+          "completed": 26,
+          "cancelled": 2,
+          "groupCodex": 6,
+          "nativeRequests": 23,
+          "channelMessages": 5,
+          "channelRequests": 7,
+          "redactedSessions": 7,
+          "peak": 4,
+          "fullGroupSize": 16,
+          "newPlatformReplies": 1,
+          "issues": 0,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "host": "web",
+      "dsh": "0.4.0-rc.1",
+      "locale": "en",
+      "appearance": "light",
+      "checks": {
+        "initial": {
+          "assertions": 18,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 7,
+          "mains": 3,
+          "groups": 2,
+          "groupTurns": 7,
+          "deliveries": 11,
+          "completed": 9,
+          "cancelled": 2,
+          "groupCodex": 4,
+          "nativeRequests": 8,
+          "channelMessages": 4,
+          "channelRequests": 6,
+          "redactedSessions": 6,
+          "newPlatformReplies": 7,
+          "issues": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "assertions": 11,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 24,
+          "mains": 17,
+          "groups": 3,
+          "groupTurns": 9,
+          "deliveries": 28,
+          "completed": 26,
+          "cancelled": 2,
+          "groupCodex": 6,
+          "nativeRequests": 23,
+          "channelMessages": 5,
+          "channelRequests": 7,
+          "redactedSessions": 7,
+          "peak": 4,
+          "fullGroupSize": 16,
+          "newPlatformReplies": 1,
+          "issues": 0,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "host": "web",
+      "dsh": "0.4.0-rc.1",
+      "locale": "zh",
+      "appearance": "dark",
+      "checks": {
+        "initial": {
+          "assertions": 18,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 8,
+          "mains": 3,
+          "groups": 2,
+          "groupTurns": 7,
+          "deliveries": 11,
+          "completed": 9,
+          "cancelled": 2,
+          "groupCodex": 4,
+          "nativeRequests": 8,
+          "channelMessages": 4,
+          "channelRequests": 6,
+          "redactedSessions": 6,
+          "newPlatformReplies": 7,
+          "issues": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "assertions": 11,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 25,
+          "mains": 17,
+          "groups": 3,
+          "groupTurns": 9,
+          "deliveries": 28,
+          "completed": 26,
+          "cancelled": 2,
+          "groupCodex": 6,
+          "nativeRequests": 23,
+          "channelMessages": 5,
+          "channelRequests": 7,
+          "redactedSessions": 7,
+          "peak": 4,
+          "fullGroupSize": 16,
+          "newPlatformReplies": 1,
+          "issues": 0,
+          "errors": 0
+        }
+      }
+    },
+    {
+      "host": "web",
+      "dsh": "0.2.1-rc.2",
+      "locale": "en",
+      "appearance": "light",
+      "checks": {
+        "initial": {
+          "assertions": 18,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 8,
+          "mains": 3,
+          "groups": 2,
+          "groupTurns": 7,
+          "deliveries": 11,
+          "completed": 9,
+          "cancelled": 2,
+          "groupCodex": 4,
+          "nativeRequests": 8,
+          "channelMessages": 4,
+          "channelRequests": 6,
+          "redactedSessions": 6,
+          "newPlatformReplies": 7,
+          "issues": 0,
+          "errors": 0
+        },
+        "afterRestart": {
+          "assertions": 11,
+          "hostExit": {
+            "code": 0,
+            "signal": null
+          },
+          "heartbeats": 23,
+          "mains": 17,
+          "groups": 3,
+          "groupTurns": 9,
+          "deliveries": 28,
+          "completed": 26,
+          "cancelled": 2,
+          "groupCodex": 6,
+          "nativeRequests": 23,
+          "channelMessages": 5,
+          "channelRequests": 7,
+          "redactedSessions": 7,
+          "peak": 4,
+          "fullGroupSize": 16,
+          "newPlatformReplies": 1,
+          "issues": 0,
+          "errors": 0
+        }
+      },
+      "olderHostDirectoryCheck": "create-three-bots-no-model-pinned-host-keeps-private-folders"
+    }
+  ],
+  "assertions": {
+    "initial": [
+      "Host-ready",
+      "channel-roster-owner-only",
+      "create-three-bots-no-model-three-mains-directly-under-Bots",
+      "empty-mains-named-and-visible-reopen-from-sidebar-and-Bot-directory",
+      "native-DSH-first-turn",
+      "switch-to-Codex-checked-directory-default-no-history-two-turns",
+      "linked-Bot-private-task-dedup-group-topic-skip-unmentioned-and-unapproved",
+      "DSH-Feishu-DM-DSH-same-main-switch-back-to-active-Codex-thread",
+      "bound-Bot-visible-in-three-member-roster-with-same-generation",
+      "mention-only-Feishu-linked-Codex-Bot-with-independent-group-consent",
+      "two-selected-separate-Codex-and-DSH-replies-third-silent",
+      "everyone-three-deliveries-one-reply-each",
+      "temporary-audience-clears-unlinked-member-can-reply-alone",
+      "cancel-one-then-round-next-turn-completes",
+      "shared-bot-two-DSH-groups-separate-histories-no-Feishu-outbound",
+      "main-ids-unchanged-no-broadcast",
+      "verified-identity-grants-counts-local-and-channel-archives-redaction",
+      "journey-ready-for-restart"
+    ],
+    "afterRestart": [
+      "Host-ready",
+      "channel-roster-owner-only",
+      "bound-Bot-visible-in-three-member-roster-with-same-generation",
+      "restart-quiet-history-intact-Codex-group-asks-for-read-access-again",
+      "SDK-reconnected-no-task-replay",
+      "restart-Feishu-history-Codex-source-model-and-workspace-reused-no-repeat",
+      "two-bindings-one-member-unlink-second-keeps-default-and-roster",
+      "remove-and-readd-linked-Bot-without-model-or-channel-activity",
+      "sixteen-distinct-replies-no-seventeenth-member-no-broadcast-peak-4",
+      "main-ids-unchanged-no-broadcast",
+      "verified-identity-grants-counts-local-and-channel-archives-redaction"
+    ]
+  }
+}

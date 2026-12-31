@@ -13,13 +13,14 @@ for (const file of [old, next]) assert.ok(file.startsWith(root + '/'));
 // Pin each published baseline to its corresponding target. Never derive
 // the expected candidate from the supplied filename or an unverified archive.
 const releases = new Map([
+  ['972dde00166e0e94682c05db1de5951840a27e8d394ba29ea3c70af144c1dbae', ['0.9.1', '0.10.0']],
   ['e35af4f8c03007057b73c1f012ac40a560ed27d172e0e5fc833e1276930f9d46', ['0.7.10', '0.8.0']],
   ['9d851953d1cfa5067b985e0f9f1d4eb2cc4bed298dbd6508fa5b7c95e1213bbd', ['0.9.0', '0.9.1']],
   ['24cee4907784a8375aa0c87011acabb589c678fc50130a70ee334f7b61573bef', ['0.8.2', '0.9.0']],
 ]);
 const hash = sha256(await readFile(old));
 const versions = releases.get(hash);
-assert.ok(versions, 'Expected the original 0.7.10, 0.8.2 or 0.9.0 release asset');
+assert.ok(versions, 'Expected a pinned original release asset for the upgrade test');
 const [previous, target] = versions;
 const run = await mkdtemp(join(home, 'upgrade-080-'));
 console.log(run);
@@ -64,7 +65,18 @@ async function boot(stage) {
     assert.equal(report.status, 'PASS');
     console.log(stage, report);
     return host.env;
-  } finally { await host.stop(); }
+  } finally {
+    await host.stop();
+    // Each boot reuses this profile. Keep the completed Host receipt outside
+    // it so the next boot or a full rollback cannot overwrite the evidence.
+    const commands = JSON.parse(await readFile(at('commands.json'), 'utf8'));
+    const last = commands.at(-1);
+    assert.equal(last?.label, 'host');
+    assert.equal(last.code, 0);
+    assert.equal(last.signal, null);
+    assert.equal(last.timedOut, false);
+    await writeFile(join(run, stage + '-commands.json'), JSON.stringify(commands, null, 2), { flag: 'wx' });
+  }
 }
 const env = await boot('seed');
 selectCli(targetCli);

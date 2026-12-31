@@ -401,7 +401,7 @@ export function useBotsPage({
             creationOperation.current ??= { id: crypto.randomUUID(), input: create,
               language: locale.startsWith('zh') ? 'zh' : 'en', chat };
             const operation = creationOperation.current;
-            const result = await onCreateForChat(operation.input, operation.id, operation.language);
+            const result = await onCreateForChat(operation.input, operation.id, operation.language, operation.chat && !!onStartExact);
             if (result) {
               if (result.id !== operation.input.id) throw new Error(t('errors.detailMissing'));
               created = result;
@@ -426,7 +426,10 @@ export function useBotsPage({
           created = { id, createdAt: match.bot.createdAt };
         }
         acceptedCreation.current = created;
-        if (!alive()) return;
+        if (!alive()) {
+          if (creationOperation.current?.chat && onStartExact) void onRefresh();
+          return;
+        }
         setCreationUnknown(false);
         setCreatedId(created.id);
       }
@@ -434,7 +437,13 @@ export function useBotsPage({
       if (!(creationOperation.current?.chat ?? chat)) {
         setToast({ text: t('chat.createdOnly', { name: creationOperation.current?.input.name ?? create.name }), error: false });
       } else if (owner.createdAt !== undefined && onStartExact) {
-        await onStartExact({ id: owner.id, createdAt: owner.createdAt }, lifetime.current?.signal);
+        try { await onStartExact({ id: owner.id, createdAt: owner.createdAt }, lifetime.current?.signal); }
+        catch (error) {
+          // The Bot already exists even if native navigation failed. Keep its exact
+          // generation for retry and make it available to the rest of the client.
+          void onRefresh();
+          throw error;
+        }
       } else await onStart(owner.id, lifetime.current?.signal);
       if (alive()) setDialog(undefined);
     } finally { busyRef.current = false; if (alive()) setBusy(false); }

@@ -33,6 +33,12 @@ async function mount(withRoute: boolean | 'blank-dsh' = false, delegated = true,
   let state = { draft: '', phase: 'plain', attachmentIds: [] };
   const inputListeners = new Set<() => void>(), changes = new Set<() => Promise<void>>();
   const calls: DispatchOperation[] = [];
+  let paused: { op: DispatchOperation['op']; wait: Promise<void> } | undefined;
+  const pause = (op: DispatchOperation['op']) => {
+    let resume!: () => void;
+    paused = { op, wait: new Promise<void>(resolve => { resume = resolve; }) };
+    return () => act(async () => { resume(); });
+  };
   const previews: string[] = [];
   let loseReply = false;
   type Refusal = 'lost' | 'invalid' | 'projection' | 'sign-in' | 'projected';
@@ -44,6 +50,7 @@ async function mount(withRoute: boolean | 'blank-dsh' = false, delegated = true,
     watch: fn => { changes.add(fn); return () => changes.delete(fn); },
     request: async (_, op) => {
       calls.push(op);
+      if (paused?.op === op.op) await paused.wait;
       if (op.op === 'closeChat') page = { ...page, preference: undefined, chat: undefined };
       if (op.op === 'refreshConnections') page = { ...page, chatAvailable: true };
       if (op.op === 'inspectChat') return { ...page, inspection: {
@@ -104,7 +111,7 @@ async function mount(withRoute: boolean | 'blank-dsh' = false, delegated = true,
   ctx.provide('conversation', { input: { for: () => ({ state: { getSnapshot: () => state, subscribe: (fn: () => void) => {
     inputListeners.add(fn); return () => inputListeners.delete(fn);
   }}, setDraft }) } } as never);
-  registerCodexMainChat(ctx, catalog, actions);
+  const reserve = registerCodexMainChat(ctx, catalog, actions);
   const el = document.createElement('div');
   document.body.appendChild(el);
   const root = createRoot(el);
@@ -130,9 +137,36 @@ async function mount(withRoute: boolean | 'blank-dsh' = false, delegated = true,
     await update();
   };
   const renderLeft = () => act(async () => { root.render(<LeftControl sessionId="main" t={k => k} />); });
-  return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, previews, select, snapshot, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
-    setDraft, input: () => requireValue(el.querySelector('textarea')) };
+  return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, previews, select, snapshot, reserve, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
+    pause, setDraft, input: () => requireValue(el.querySelector('textarea')) };
 }
+it('reserves only a freshly opened main while a warm catalog still omits the new Bot', async () => {
+  const app = await mount();
+  const session = { sessionId: 'new-main' };
+  expect(app.select(session)).toBeNull();
+  const done = app.reserve(session.sessionId);
+  expect(app.select(session)).toEqual({ id: 'new-main' });
+  expect(app.select({ ...session, pendingInteraction: {} })).toBeNull();
+  expect(app.select({ sessionId: 'ordinary' })).toBeNull();
+  expect(app.select({ sessionId: 'child' })).toBeNull();
+  done?.();
+  expect(app.select(session)).toBeNull();
+});
+it('keeps the initial input gated through overlapping opens and defers to the actual engine as soon as known', async () => {
+  const app = await mount('blank-dsh');
+  const session = { sessionId: 'main' };
+  const rows = app.snapshot.entries.splice(0);
+  const first = app.reserve('main'), second = app.reserve('main');
+  second?.();
+  expect(app.select(session)).toEqual({ id: 'main' });
+  app.snapshot.entries.push(...rows);
+  expect(app.select(session)).toBeNull();
+  first?.();
+  await act(async () => app.setDraft('newly created session'));
+  expect(readDraft(app.key)?.target).toBe('dsh');
+  await app.toggle('B');
+  expect(app.select(session)).toEqual({ id: 'main' });
+});
 it('releases a blank Bot session to DSH without a header and protects the native draft on engine changes', async () => {
   const app = await mount('blank-dsh');
   const session = { sessionId: 'main' };
@@ -507,6 +541,64 @@ it('cannot retry an unacknowledged quoted send without the original selection af
   expect(app.input().readOnly).toBe(false);
   expect(app.calls.filter(op => op.op === 'sendChat')).toHaveLength(1);
 });
+it('shows elapsed time while checking Codex and lets a dismissed inspection finish without switching or sharing', async () => {
+  const app = await mount();
+  const dialog = await menu(app, 'Codex');
+  await click(button(dialog, 'engine.restart'));
+  const resume = app.pause('inspectChat');
+  await click(button(dialog, 'engine.verify'));
+  expect(dialog.querySelector('footer [role="status"]')?.textContent).toBe('engine.product.checking');
+  expect(dialog.querySelector('footer')?.textContent).toContain('timeline.elapsed');
+  expect(button(dialog, 'actions.close').disabled).toBe(false);
+  await click(button(dialog, 'actions.close'));
+  expect(app.el.querySelector('dialog')).toBeNull();
+  await resume();
+  expect(app.el.querySelector('dialog')).toBeNull();
+  expect(app.calls.filter(op => op.op !== 'list').map(op => op.op)).toEqual(['inspectChat']);
+  const reopened = await menu(app, 'Codex');
+  expect(reopened.textContent).toContain('engine.keepChat');
+  expect(reopened.textContent).not.toContain('engine.connectionVerified');
+});
+it('explains a slow Codex start and resets the status when the dialog advances', async () => {
+  const app = await mount();
+  const dialog = await menu(app, 'Codex');
+  await click(button(dialog, 'engine.restart'));
+  vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] });
+  try {
+    const resume = app.pause('inspectChat');
+    await click(button(dialog, 'engine.verify'));
+    await act(async () => { vi.advanceTimersByTime(15000); });
+    expect(dialog.querySelector('footer [role="status"]')?.textContent).toBe('engine.codexStillChecking');
+    expect(button(dialog, 'actions.close').disabled).toBe(false);
+    await resume();
+    expect(dialog.textContent).not.toContain('engine.codexStillChecking');
+    const confirm = app.pause('openChat');
+    await click(button(dialog, 'engine.useCodex'));
+    expect(dialog.querySelector('footer [role="status"]')?.textContent).toBe('engine.switching');
+    await act(async () => { vi.advanceTimersByTime(15000); });
+    expect(dialog.querySelector('footer [role="status"]')?.textContent).toBe('engine.codexStillSwitching');
+    expect(button(dialog, 'actions.close').disabled).toBe(true);
+    await confirm();
+    expect(app.calls.filter(op => op.op === 'openChat')).toHaveLength(1);
+    expect(app.calls.some(op => op.op === 'sendChat')).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+it('distinguishes a confirmed switch from a connection check and blocks duplicate changes until it finishes', async () => {
+  const app = await mount();
+  const dialog = await menu(app, 'Codex');
+  await click(button(dialog, 'engine.restart'));
+  await click(button(dialog, 'engine.verify'));
+  const resume = app.pause('openChat');
+  const confirm = button(dialog, 'engine.useCodex');
+  await click(confirm);
+  expect(dialog.querySelector('footer [role="status"]')?.textContent).toBe('engine.switching');
+  expect(button(dialog, 'actions.close').disabled).toBe(true);
+  expect(confirm.disabled).toBe(true);
+  await click(confirm);
+  expect(app.calls.filter(op => op.op === 'openChat')).toHaveLength(1);
+  await resume();
+  expect(app.el.querySelector('dialog')).toBeNull();
+});
 it('shows the current connection without opening a new thread and resets permissions when changing project', async () => {
   const app = await mount();
   await app.patchChat({ access: 'workspace-write', includeRole: true, includeInstructions: true });
@@ -842,4 +934,203 @@ it('preserves declined ACP sections, model and fixed memory limits across reconn
   const op=app.calls.find(op=>op.op==='openChat');
   expect(op).toMatchObject({includeRole:false,includeInstructions:false,choice:{memories:['a']}});
   expect(op?.choice?.dynamic).toBeUndefined();
+});
+
+const dualCodex = [
+  { source: 'local' as const, version: '1', location: 'Local' },
+  { source: 'bundled' as const, version: '2', location: 'Extension' },
+];
+const claude = {
+  engine: 'claude-code' as const, status: 'ready' as const, login: 'api' as const,
+  project: true, write: true, group: true,
+  options: [
+    { auth: 'cli' as const, option: 'cli-sonnet', model: 'sonnet', preferred: true },
+    { auth: 'api' as const, option: 'api-haiku', model: 'haiku', preferred: true },
+    { auth: 'api' as const, option: 'api-sonnet', model: 'sonnet', preferred: false },
+  ],
+};
+const savedEngines = {
+  directory: '/last-project',
+  choices: [
+    { engine: 'claude-code' as const, source: 'local' as const, auth: 'api' as const, option: 'api-sonnet', model: 'sonnet' },
+    { engine: 'codex' as const, source: 'bundled' as const, model: 'fixture-codex', option: 'bundled-1' },
+  ],
+};
+const directoryField = (dialog: ParentNode) =>
+  requireValue(dialog.querySelector<HTMLInputElement>('input[id$="-directory"]'));
+
+it.each(['Codex', 'Claude Code'])('prefills the native chat directory for a first %s switch without a Bot override', async engine => {
+  const app = await mount(true, false);
+  await app.patch({ chat: undefined, preference: undefined, chatDirectory: '/my-session', runtimes: dualCodex, products: [claude] });
+  await app.renderLeft();
+  const dialog = await menu(app, engine);
+  expect(directoryField(dialog).value).toBe('/my-session');
+  await click(button(dialog, engine === 'Codex' ? 'engine.verify' : 'engine.product.inspect'));
+  expect(app.calls.find(op => op.op === 'inspectChat')).toMatchObject({ directory: '/my-session', access: 'read-only' });
+  expect(app.calls.some(op => op.op === 'openChat')).toBe(false);
+});
+
+it.each([
+  { engine: 'opencode', label: 'OpenCode', login: 'profile', model: 'deepseek/deepseek-v4-pro' },
+  { engine: 'antigravity', label: 'Antigravity', login: 'signedIn', model: 'gemini-3-pro' },
+] as const)('keeps the confirmed $label model ahead of a new default after returning to DSH', async ({ engine, label, login, model }) => {
+  const app = await mount(true, false);
+  await app.patch({
+    chat: undefined, preference: undefined, chatDirectory: '/native', runtimes: [],
+    products: [{ engine, status: 'ready', login, project: false, write: false, group: false, options: [
+      { auth: 'cli', model: 'default', option: 'first', preferred: true },
+      { auth: 'cli', model, option: 'confirmed', preferred: false },
+    ] }],
+    engineDefaults: { directory: '/saved', choices: [...savedEngines.choices,
+      { engine, source: 'local', auth: 'cli', option: 'confirmed', model },
+    ] },
+  });
+  await app.renderLeft();
+  const dialog = await menu(app, label);
+  expect(dialog.querySelector('[data-engine-reused]')?.textContent).toContain(model);
+  expect(dialog.querySelector('code')?.textContent).toBe('/saved');
+  expect(app.calls.every(op => op.op === 'list')).toBe(true);
+  await click(button(dialog, 'engine.product.inspect'));
+  expect(app.calls.filter(op => op.op === 'inspectChat')).toMatchObject([
+    { engine, source: 'local', option: 'confirmed', access: 'read-only', directory: '/saved' },
+  ]);
+  expect(app.calls.some(op => op.op === 'openChat')).toBe(false);
+});
+
+it('restores the exact Claude account and model with the active project but no prior grants or private choices', async () => {
+  const app = await mount();
+  await app.patchChat({ access: 'workspace-write', includeRole: true, includeInstructions: true });
+  await app.patch({ engineDefaults: savedEngines, products: [claude], runtimes: dualCodex, chatDirectory: '/native',
+    inspection: { account: 'test', model: 'sonnet', directory: '/project', sources: [], inspectionId: 'check',
+      context: { history: [{ key: 'h', question: 'old', answer: 'history' }], memories: [{ key: 'm', text: 'memory', scope: 'private' }],
+        skills: [], memoryItems: 1, memoryChars: 20, omitted: 0 } },
+  });
+  const dialog = await menu(app, 'Claude Code');
+  expect(dialog.querySelector('[data-engine-reused]')?.textContent).toContain('engine.product.api · sonnet');
+  expect(dialog.querySelector('code')?.textContent).toBe('/project');
+  expect(dialog.querySelector('input[id$="-directory"]')).toBeNull();
+  expect(app.calls.every(op => op.op === 'list')).toBe(true);
+  await click(button(dialog, 'engine.product.inspect'));
+  expect(app.calls.filter(op => op.op === 'inspectChat')).toMatchObject([
+    { engine: 'claude-code', source: 'local', option: 'api-sonnet', access: 'read-only', directory: '/project' },
+  ]);
+  await click(button(dialog, 'engine.product.confirm'));
+  expect(app.calls.find(op => op.op === 'openChat')).toMatchObject({
+    option: 'api-sonnet', directory: '/project', includeRole: false, includeInstructions: false, access: 'read-only',
+    choice: { history: [], memories: [] }, replaceChatId: 'A',
+  });
+});
+
+it('recovers the bundled Codex choice from DSH, surfaces identity drift and discards a changed preview', async () => {
+  const app = await mount(true, false);
+  await app.patch({ chat: undefined, preference: undefined, engineDefaults: savedEngines, chatDirectory: '/native',
+    products: [claude], runtimes: dualCodex, inspection: {
+      account: 'new', accountChanged: true, model: 'fixture-codex', directory: '/last-project', sources: [], inspectionId: 'review',
+    } });
+  await app.renderLeft();
+  const dialog = await menu(app, 'Codex');
+  expect(dialog.querySelector('[data-engine-reused]')?.textContent).toContain('engine.bundled · fixture-codex');
+  expect(dialog.querySelector('code')?.textContent).toBe('/last-project');
+  await click(button(dialog, 'engine.verify'));
+  expect(app.calls.find(op => op.op === 'inspectChat')).toMatchObject({ useSavedModel: true, source: 'bundled', directory: '/last-project' });
+  expect(dialog.textContent).toContain('engine.accountChanged');
+  await click(button(dialog, 'engine.editDefaults'));
+  expect(dialog.querySelector('select')?.value).toBe('saved');
+  await click(button(dialog, 'engine.useSessionDirectory'));
+  expect(directoryField(dialog).value).toBe('/native');
+  expect(dialog.textContent).not.toContain('engine.useCodex');
+  await fill(requireValue(dialog.querySelector('select')), 'default');
+  await click(button(dialog, 'engine.verify'));
+  expect(app.calls.filter(op => op.op === 'inspectChat').at(-1)?.useSavedModel).toBeUndefined();
+  await click(button(dialog, 'actions.cancel'));
+  expect(app.calls.some(op => op.op === 'openChat' || op.op === 'sendChat')).toBe(false);
+  const reopened = await menu(app, 'Codex');
+  expect(reopened.querySelector('code')?.textContent).toBe('/last-project');
+});
+
+it('does not let a local Claude session displace the saved Codex source', async () => {
+  const app = await mount();
+  await app.patch({ engineDefaults: savedEngines, products: [claude], runtimes: dualCodex,
+    preference: { engine: 'claude-code', runtimeFingerprint: 'api-sonnet', source: 'local', id: 'A',
+      directory: '/project', bot: { botId: 'researcher', botCreatedAt: 1 } } });
+  const dialog = await menu(app, 'Codex');
+  await click(button(dialog, 'engine.verify'));
+  expect(app.calls.find(op => op.op === 'inspectChat')).toMatchObject({ source: 'bundled', useSavedModel: true, access: 'read-only' });
+});
+
+it('requires a deliberate choice when the previous source disappears, even with an identically named model', async () => {
+  const app = await mount(true);
+  await app.patch({ chat: undefined, preference: undefined, engineDefaults: savedEngines, runtimes: dualCodex.slice(0, 1),
+    products: [{ ...claude, options: claude.options.slice(0, 1) }] });
+  await app.renderLeft();
+  const codex = await menu(app, 'Codex');
+  expect(button(codex, 'engine.verify').disabled).toBe(true);
+  expect(codex.textContent).toContain('engine.savedMissing');
+  await click(requireValue(codex.querySelector<HTMLInputElement>('input[type=radio]')));
+  expect(button(codex, 'engine.verify').disabled).toBe(false);
+  await click(button(codex, 'actions.cancel'));
+  const dialog = await menu(app, 'Claude Code');
+  expect(button(dialog, 'engine.product.inspect').disabled).toBe(true);
+  expect(dialog.textContent).toContain('engine.savedMissing');
+  const auth = requireValue(dialog.querySelector('select'));
+  expect(auth.value).toBe('');
+  await fill(auth, 'cli');
+  expect(button(dialog, 'engine.product.inspect').disabled).toBe(false);
+  await click(button(dialog, 'engine.product.inspect'));
+  expect(app.calls.filter(op => op.op === 'inspectChat')).toMatchObject([{ option: 'cli-sonnet' }]);
+});
+
+it('keeps the available account source when only its previous model is gone', async () => {
+  const app = await mount(true, false);
+  await app.patch({ chat: undefined, preference: undefined, engineDefaults: savedEngines,
+    products: [{ ...claude, options: claude.options.slice(0, 2) }] });
+  await app.renderLeft();
+  const dialog = await menu(app, 'Claude Code');
+  const [auth, model] = dialog.querySelectorAll('select');
+  expect(auth?.value).toBe('api');
+  expect(model?.value).toBe('');
+  expect(directoryField(dialog).value).toBe('/last-project');
+  expect(dialog.textContent).toContain('engine.savedModelMissing');
+  expect(button(dialog, 'engine.product.inspect').disabled).toBe(true);
+  expect(app.calls.some(op => op.op === 'inspectChat' || op.op === 'openChat')).toBe(false);
+  await fill(requireValue(model), 'api-haiku');
+  await click(button(dialog, 'engine.product.inspect'));
+  expect(app.calls.filter(op => op.op === 'inspectChat')).toMatchObject([{ option: 'api-haiku' }]);
+});
+
+it('retires a checked model on a background update and requires a fresh confirmation if it returns', async () => {
+  const app = await mount();
+  await app.patch({ products: [claude], engineDefaults: savedEngines });
+  const dialog = await menu(app, 'Claude Code');
+  await click(button(dialog, 'engine.product.inspect'));
+  expect(dialog.querySelector('[data-engine-checked]')).not.toBeNull();
+  await app.patch({ products: [{ ...claude, options: claude.options.map(o =>
+    o.option === 'api-sonnet' ? { ...o, option: 'changed-identity' } : o) }] });
+  expect(dialog.querySelector('[data-engine-checked]')).toBeNull();
+  expect(dialog.textContent).toContain('engine.savedChanged');
+  expect(dialog.querySelectorAll('select')[1]?.value).toBe('changed-identity');
+  await app.patch({ products: [claude] });
+  expect(dialog.textContent).not.toContain('engine.product.confirm');
+  await click(button(dialog, 'engine.product.inspect'));
+  expect(app.calls.filter(op => op.op === 'inspectChat')).toHaveLength(2);
+  expect(app.calls.some(op => op.op === 'openChat')).toBe(false);
+});
+
+it('lets the owner deliberately add shared context after reviewing a remembered connection', async () => {
+  const app = await mount();
+  await app.patch({ products: [claude], engineDefaults: savedEngines,
+    inspection: { account: 'test', model: 'sonnet', directory: '/project', sources: [], inspectionId: 'review',
+      context: { history: [{ key: 'h', question: 'private question', answer: 'answer' }], memories: [],
+        memoryItems: 1, memoryChars: 20, omitted: 0 } } });
+  const dialog = await menu(app, 'Claude Code');
+  await click(button(dialog, 'engine.product.inspect'));
+  expect(dialog.textContent).not.toContain('private question');
+  await click(button(dialog, 'engine.chooseContext'));
+  const role = requireValue([...dialog.querySelectorAll('label')].find(label => label.textContent === 'mainChat.role')?.querySelector('input'));
+  expect(role.checked).toBe(false);
+  await click(role);
+  await click(button(dialog, 'engine.product.confirm'));
+  expect(app.calls.find(op => op.op === 'openChat')).toMatchObject({
+    includeRole: true, includeInstructions: false, choice: { history: [], memories: [] },
+  });
 });

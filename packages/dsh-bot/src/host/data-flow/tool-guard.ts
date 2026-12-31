@@ -1,4 +1,6 @@
 import { ownsWorkerCapability, registerWorkerExternalCapabilities } from '../groups/worker-capabilities.js';
+import { computerTool, ownsComputerTool } from '../bot-computer/chat.js';
+import { currentSetup } from '../main-presence.js';
 import { ownsHarmonyTool } from '../extensions/harmony/harmony-tool.js';
 import { isAdmittedSupergroupInput } from '../supergroup/input-capability.js';
 import { graphCapability } from './graph-capability.js';
@@ -63,6 +65,8 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
         readers: 'shared', originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [],
       });
       for (const message of payload.messages) {
+        // This exact transient title notice is consumed before model admission.
+        if (currentSetup(agent, message)) continue;
         if (isWorkingDirectoryNotice(agent, message) || isWorkspaceJobNotice(agent, message) || workspaceChildNotice(flow.kernel, agent, message) || await isScopedCollaborationInput(agent, message)) continue;
         if (message.source.kind === 'user' && !agent.session.header.parentSession) {
           await flow.inherit(agent.session.id, { readers: [bot], originTrust: 'candidate',
@@ -91,6 +95,8 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
     }, { prepend: true });
     const guard = agent.ctx.tools.guard(exec => {
       if (exec.agent !== agent) return 'Wrong data-flow owner';
+      if (exec.name === computerTool) return exec.parent === undefined && ownsComputerTool(agent, exec.name)
+        ? undefined : 'A direct call to the original Bot Computer tool is required';
       if (exec.name === 'bot_dispatch_agent' && (exec.parent !== undefined || !ownsWorkerCapability(agent, exec.name)))
         return 'External delegation requires the original top-level Bot tool';
       if (exec.name === 'bot_message' && exec.parent !== undefined) return 'bot_message disabled inside run_code';
@@ -110,6 +116,7 @@ export function protectDataFlow(agent: Agent, bot: BotKey, registry: DshBotRegis
       if (exec.name === 'group_message' && (!isOwnedGroupTool(agent, exec.name) || exec.parent !== undefined))
         throw new Error('Group tool identity changed or unavailable');
       const value = await next();
+      if (ownsComputerTool(agent, exec.name)) return value;
       if (!local.has(exec.name) && !isOwnedGroupTool(agent, exec.name) && !ownsHarmonyTool(agent, exec.name) && !graphCapability(agent, exec.callId))
         await flow.inherit(agent.session.id, unknownLabel());
       return value;

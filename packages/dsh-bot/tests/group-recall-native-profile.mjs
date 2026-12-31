@@ -114,11 +114,12 @@ export async function product(ctx, config, counts, releases, signal) {
     assert.equal(adapter.calls.length, calls);
     assert.deepEqual(ctx.agents.list().map(agent => agent.session.id).sort(), agents);
   };
-  const desktop = ['0.2.2-rc.1', '0.4.0-rc.1'].includes(config.cliVersion);
+  const desktop040 = ['0.4.0-rc.1', '0.4.0-rc.2'].includes(config.cliVersion);
+  const desktop = config.cliVersion === '0.2.2-rc.1' || desktop040;
   // A 0.4 fork stays in the Bot's own workspace. Even with a valid quote it
   // cannot be a second main conversation. Check the precise refusal and that
   // the adapter received no request, separately from revoked-source checks.
-  const mainOnly = config.cliVersion === '0.4.0-rc.1';
+  const mainOnly = desktop040;
   const noRecallSideEffects = async run => {
     const before = { ...counts };
     const calls = adapter.calls.length;

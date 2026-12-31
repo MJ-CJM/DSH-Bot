@@ -101,7 +101,7 @@ describe('built bundle contract', () => {
       }, { timeout: 3000 });
       expect(await ctx.dshBotProactive.status()).toMatchObject({ state: 'disabled' });
       expect(registrations).toEqual(['dsh-bot/automation', 'dsh-bot', 'dsh-bot/proactive', 'dsh-bot/integrations', 'dsh-bot/messaging', 'dsh-bot/workspace',
-        'dsh-bot/collaboration', 'dsh-bot/supergroup', 'dsh-bot/groups', 'dsh-bot/town', 'dsh-bot/capabilities']);
+        'dsh-bot/optional-v1', 'dsh-bot/collaboration', 'dsh-bot/supergroup', 'dsh-bot/groups', 'dsh-bot/town', 'dsh-bot/capabilities']);
       if (nativeEnabled === 'corrupt-memory') expect(ctx.get('dshBotReferenceMemory')).toBeUndefined();
       if (nativeEnabled === 'corrupt-transfer') expect(ctx.get('dshBotWorkspace')).toBeUndefined();
       await fork.dispose();
@@ -208,6 +208,7 @@ describe('built bundle contract', () => {
     expect(Object.keys(en.tools).sort()).toEqual(Object.keys(zh.tools).sort());
     for (const dictionary of [en.tools, zh.tools]) {
       expect(Object.keys(dictionary).sort()).toEqual([
+        'bot_computer.description', 'bot_computer.only', 'bot_computer.unavailable',
         'bot_context.notAttached',
         'bot_delegate.accepted', 'bot_delegate.approval', 'bot_delegate.approvalOff', 'bot_delegate.continuationBlocked', 'bot_delegate.description', 'bot_delegate.guidance', 'bot_delegate.scopedGuidance', 'bot_delegate.selfGuidance',
         'bot_dispatch_agent.description', 'bot_dispatch_agent.project',
@@ -285,7 +286,7 @@ describe('built bundle contract', () => {
       $on: (event: string) => register(event === 'commands/change' ? 'commands.change' : 'schedule.changed'),
       async $mount(contribution: { package: string; descriptors: { namespace: string; method: string }[] }) {
         expect(['dsh-bot', 'dsh-bot/automation', 'dsh-bot/proactive', '@deepseek-ai/dsh-schedule', 'dsh-bot/integrations', 'dsh-bot/messaging', 'dsh-bot/workspace',
-          'dsh-bot/collaboration', 'dsh-bot/groups', 'dsh-bot/town', 'dsh-bot/supergroup', 'dsh-bot/capabilities', '@deepseek-ai/dsh-subagent', '@deepseek-ai/dsh-permission-presets']).toContain(contribution.package);
+          'dsh-bot/optional-v1', 'dsh-bot/collaboration', 'dsh-bot/groups', 'dsh-bot/town', 'dsh-bot/supergroup', 'dsh-bot/capabilities', '@deepseek-ai/dsh-subagent', '@deepseek-ai/dsh-permission-presets']).toContain(contribution.package);
         await Promise.resolve();
         const endpoints = contribution.descriptors.map((entry) => `${entry.namespace}/${entry.method}`);
         for (const endpoint of endpoints) { expect(activeEndpoints.has(endpoint)).toBe(false); activeEndpoints.add(endpoint); }
@@ -297,6 +298,7 @@ describe('built bundle contract', () => {
           contribution.package === 'dsh-bot/proactive' ? 'remote.proactive' :
           contribution.package === 'dsh-bot/automation' ? 'remote.automation' : contribution.package === 'dsh-bot/integrations' ?
           'remote.p34' : contribution.package === '@deepseek-ai/dsh-permission-presets' ? 'remote.permission' :
+          contribution.package === 'dsh-bot/optional-v1' ? 'remote.optional' :
           contribution.package === 'dsh-bot/capabilities' ? 'remote.capabilities' : contribution.package === '@deepseek-ai/dsh-subagent' ? 'remote.subagents' :
           contribution.package === 'dsh-bot/collaboration' ? 'remote.collaboration' : contribution.package === 'dsh-bot/groups' ?
           'remote.groups' : contribution.package === 'dsh-bot/town' ? 'remote.town' : contribution.package === 'dsh-bot/supergroup' ? 'remote.supergroup' :
@@ -339,19 +341,20 @@ describe('built bundle contract', () => {
       const fork = ctx.plugin(plugin);
       await fork.await();
       expect(fork.state).toBe(2);
-      expect(assembly?.events.entries().map(d => d.kind).sort() ?? []).toEqual(mode === 'native' ? ['bot-codex-dispatch', 'bot-work-status', 'dsh-bot-group', 'dsh-bot-main-turn', 'dsh-bot-message', 'dsh-bot-onboarding-notice', 'supergroup-work'] : []);
+      expect(assembly?.events.entries().map(d => d.kind).sort() ?? []).toEqual(mode === 'native' ? ['bot-codex-dispatch', 'bot-work-status', 'dsh-bot-channel-turn', 'dsh-bot-group', 'dsh-bot-main-turn', 'dsh-bot-message', 'dsh-bot-onboarding-notice', 'supergroup-work'] : []);
       const resources = [...(mode === 'missing-slot' ? [] : ['conversation.chat.turnTail']), ...(mode === 'native' ?
-        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
+        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-channel-turn', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
         // The group composer's '/' menu drops its cached native command catalog on change.
-        []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity', 'conversation.input.dock:dsh-bot-main-engine-route',
+        []), 'commands.change', 'conversation.composer', 'conversation.input.dock:dsh-bot-empty-identity', 'conversation.input.dock:dsh-bot-channel-route', 'conversation.input.dock:dsh-bot-main-engine-route',
         'conversation.input.left:dsh-bot-conversation-workspace', 'conversation.input.left:dsh-bot-main-engine', 'conversation.session.header.utilities', 'dictionaries', 'main:dsh-bot',
         'plugins.bundle.config:dsh-botgroup',
-        'remote.automation', 'remote.capabilities', 'remote.collaboration', 'remote.dshBot', 'remote.groups', 'remote.messaging', 'remote.p34', 'remote.permission', 'remote.proactive', 'remote.schedule', 'remote.subagents', 'remote.supergroup',
+        'remote.automation', 'remote.capabilities', 'remote.optional', 'remote.collaboration', 'remote.dshBot', 'remote.groups', 'remote.messaging', 'remote.p34', 'remote.permission', 'remote.proactive', 'remote.schedule', 'remote.subagents', 'remote.supergroup',
         'remote.town', 'remote.workspace', 'schedule.changed', 'shell.overlay',
         'sidebar.footer.action', 'sidebar.panellist', 'sidebar.session.row.hover', 'sidebar.session.row.leading'].sort();
       // No mode takes ownership of native navigation during initial loading.
       await vi.waitFor(() => expect([...active].sort()).toEqual(resources));
       expect(mountedEndpoints.sort()).toEqual([
+        'dshBot.computer/request', 'dshBot.channels/request', 'dshBot.channels/sync', 'dshBot.channels/transcript', 'dshBot.channels/roster',
         'permissionPresets/catalog', 'dshBot.capabilities/request', 'subagents/interruptByParent', 'subagents/prompt', 'dshBot.activity/list', 'dshBot.activity/markRead', 'dshBot.automation/status',
         'dshBotSupergroup/forSession', 'dshBotSupergroup/cancel', 'dshBotSupergroup/catalog', 'dshBotSupergroup/byGroup', 'dshBotSupergroup/sendGroupInput',
         'dshBotSupergroup/settings', 'dshBotSupergroup/configure',
@@ -397,12 +400,14 @@ describe('built bundle contract', () => {
       expect(assembly?.events.entries() ?? []).toEqual([]);
       // Failed optional renderer registration must also roll back its slot.
       const rolledBack = mode === 'registration-failure' ?
-        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
-        mode === 'missing-registry' ? ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
+        ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-channel-turn', 'conversation.chat.node:dsh-bot-group', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-message', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] :
+        mode === 'missing-registry' ? ['conversation.chat.node:bot-codex-dispatch', 'conversation.chat.node:bot-work-status', 'conversation.chat.node:dsh-bot-channel-turn', 'conversation.chat.node:dsh-bot-main-turn', 'conversation.chat.node:dsh-bot-onboarding-notice', 'conversation.chat.node:supergroup-work'] : [];
       expect(releases.sort()).toEqual([...resources, ...rolledBack,
-        // The unified engine adds a scoped input alongside execution, unavailable mains and existing Bot composers.
+        // Legacy markers, Feishu, scoped input, execution, unavailable mains and existing Bot composers.
+        'conversation.composer',
+        'conversation.composer',
         'conversation.composer', 'conversation.composer', 'conversation.composer', 'conversation.composer',
-        // Bot badge, first-chat guidance, previous Codex history and group badge own header slots.
+        // Bot badge, first-chat guidance, previous Codex history and group badge.
         'conversation.session.header.utilities', 'conversation.session.header.utilities', 'conversation.session.header.utilities',
         'sidebar.session.row.leading', 'sidebar.session.row.hover'].sort());
     } finally {

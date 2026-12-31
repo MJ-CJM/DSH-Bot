@@ -3,6 +3,11 @@ import type { BotKey } from '../../shared/identity.js';
 import type { BotRecord } from '../../shared/schema.js';
 import type { DshBotRegistry } from '../registry.js';
 
+/** Always recheck live presets at admission. Small registry adapters may only provide status(). */
+export function readPresetStatus(registry: Pick<DshBotRegistry, 'status'> & Partial<Pick<DshBotRegistry, 'presetStatus'>>) {
+  return registry.presetStatus?.() ?? registry.status();
+}
+
 /** Read a committed BotRecord by exact BotKey without entering DshBotRegistry.tail.
  * Real DshBotRegistry instances always provide botSnapshot/onboardingSnapshot;
  * only minimal unit-test doubles without snapshot helpers fall back to async get(). */

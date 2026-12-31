@@ -1,3 +1,4 @@
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -78,7 +79,7 @@ async function sessionLogHashes(path) {
 }
 
 const version = (await run(['--version'], 'version')).trim();
-assert.ok((artifact ? ['0.2.1-rc.2', '0.2.2-rc.1', '0.4.0-rc.1'] : ['0.2.1-rc.2']).includes(version), `Unexpected Host version: ${version}`);
+assert.ok((artifact ? ['0.2.1-rc.2', '0.2.2-rc.1', ...desktop040Versions] : ['0.2.1-rc.2']).includes(version), `Unexpected Host version: ${version}`);
 const profileFlags = ['--profile', profile];
 await run([...profileFlags, '--from-default-profile', 'web', '--dump-config'], 'initialize');
 const disabledIndex = join(dir, 'disabled-index.sqlite');

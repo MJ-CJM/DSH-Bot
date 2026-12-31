@@ -1,3 +1,4 @@
+import { desktop040Versions } from './deepening/desktop-runtime.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -21,7 +22,7 @@ process.env.DSH_BOT_DSH_BIN ??= '/Applications/DeepSeek Harness.app/Contents/Res
 const runtime = execFileSync(resolve('scripts/dsh'), ['--version'], {
   encoding: 'utf8', env: { PATH: process.env.PATH, DSH_HOME: resolve('.dsh-dev'), DSH_BOT_DSH_BIN: process.env.DSH_BOT_DSH_BIN },
 }).trim();
-assert.ok(['0.2.2-rc.5', '0.4.0-rc.1'].includes(runtime), 'Unsupported DSH runtime: ' + runtime);
+assert.ok(['0.2.2-rc.5', ...desktop040Versions].includes(runtime), 'Unsupported DSH runtime: ' + runtime);
 
 const dir = await scratch('group-expiry-' + runtime);
 console.log(dir);

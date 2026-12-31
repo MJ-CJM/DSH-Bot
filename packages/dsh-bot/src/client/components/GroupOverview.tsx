@@ -24,6 +24,7 @@ import { type GroupActivityFocus, guestQuestionStatus, groupMemberModel, groupTu
 import { groupFailureText } from '../group-failure.js';
 import { groupQuestionDraft } from '../group-recall.js';
 import { PageRestartContext, requiresRestart } from '../restart-required.js';
+import { GroupChannelBadge } from './GroupChannelBadge.js';
 import { BotAvatar } from './BotAvatar.js';
 import { GroupAvatar } from './GroupAvatar.js';
 import { GroupStatisticsBar } from './GroupStatistics.js';
@@ -169,6 +170,7 @@ export function GroupMembersList({ summary, actions, bots, onOpenBot, onEdit, op
             {bot && onOpenBot ? <button type="button" className={styles.compactMemberLink} title={navigationLabel} aria-label={navigationLabel} onClick={() => { void profile.open(bot); }}><strong className={styles.compactMemberLinkLabel}>{name}</strong><span className={styles.compactMemberArrow} aria-hidden="true">↗</span></button> : <strong className={styles.compactMemberName} title={name}>{name}</strong>}
             <span className={styles.compactMemberState} title={state}>{state}</span>
           </div>
+          {bot && <GroupChannelBadge bot={bot} source={actions.channelRoster} t={t} />}
           {assignedRole && <p className={styles.compactMemberAssignedRole} data-group-member-role={member.id} title={`${t('groups.collaboration.memberRoleBadge')}: ${assignedRole}`}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {description && description !== name && description !== bot?.id && !/^bot-[a-z0-9-]+$/i.test(description) && <p className={styles.compactMemberRole} title={description}>{description}</p>}
           <p className={styles.compactMemberModel} title={`${t('groups.model')}: ${modelText}${!route && model.selection ? ` · ${t(model.source)}` : ''}`} data-group-member-model-source={model.selection || bot ? model.source : undefined}>
@@ -746,6 +748,7 @@ export function GroupMembersView({ view, bots, actions, active = true, onOpenBot
             <strong className={styles.memberOverviewName}>{name}</strong>
             <span className={styles.memberOverviewState}><StateDot state={state} />{unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : t(status?.label ?? 'groups.idle')}</span>
           </div>
+          {active && bot && <GroupChannelBadge bot={bot} source={actions?.channelRoster} t={t} />}
           {assignedRole && <p className={styles.memberAssignedRole} data-group-member-role={member.id}>{t('groups.collaboration.memberRoleBadge')}: {assignedRole}</p>}
           {hasDescription && <p className={styles.memberOverviewDescription}>{description}</p>}
           <p className={styles.memberOverviewMeta}>

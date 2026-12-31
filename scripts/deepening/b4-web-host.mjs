@@ -25,8 +25,8 @@ export async function closeWebFixture(browser, host, timeoutMs = 30_000) {
 }
 
 /** Real DSH Web profile and shipped Client; all data and credentials paths are isolated under .dsh-dev. */
-export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig = [], { offline = true, mockRoute, localModelFixture = false, mockModel = true, artifactAudit, preserveProfile = false, compatArtifact, additionalBundles = [], seedProfile, nativeAccountHomes, hostTimeoutMs = 300000 } = {}) {
-  const root = process.cwd(), commands = [], children = new Set(), profile = 'b4-browser';
+export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig = [], { offline = true, mockRoute, localModelFixture = false, mockModel = true, artifactAudit, preserveProfile = false, compatArtifact, additionalBundles = [], seedProfile, nativeAccountHomes, hostTimeoutMs = 300000, hostShutdownMs = 30_000 } = {}) {
+  const root = process.cwd(), commands = [], profile = 'b4-browser';
   const env = { PATH: process.env.PATH, USER: nativeAccountHomes ? process.env.USER : 'synthetic', SHELL: process.env.SHELL,
     ...(process.env.DSH_BOT_DSH_BIN ? { DSH_BOT_DSH_BIN: process.env.DSH_BOT_DSH_BIN } : {}),
     ...(nativeAccountHomes && { CODEX_HOME: nativeAccountHomes.codex, ...(nativeAccountHomes.claude && { CLAUDE_CONFIG_DIR: nativeAccountHomes.claude }) }),
@@ -35,7 +35,7 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
     DSH_TELEMETRY_DISABLED: '1', pnpm_config_offline: String(offline),
     pnpm_config_store_dir: resolve(root, '.dsh-dev/pnpm-store'), pnpm_config_cache_dir: resolve(root, '.dsh-dev/pnpm-cache') };
   await mkdir(env.HOME, { recursive: true }); await mkdir(env.TMPDIR, { recursive: true });
-  let count = 0, startupMs, liveHost;
+  let count = 0, startupMs, finishHost;
   const server = createServer(async (req, res) => {
     if (req.url?.startsWith('/v1/') && mockRoute) {
       try { await mockRoute(req, res); }
@@ -63,20 +63,51 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
   async function command(args, label, live = false) {
     const started = Date.now();
     const child = spawn(resolve(root, 'scripts/dsh'), args, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'] });
-    children.add(child); let output = '', closed = false;
+    let output = '', closed = false, timedOut = false, spawnError;
     for (const stream of [child.stdout, child.stderr]) stream.on('data', b => { output += b; });
-    const done = new Promise((accept, reject) => {
-      child.on('error', reject); child.on('close', code => { children.delete(child); closed = true; accept(code); });
+    const done = new Promise(accept => {
+      child.on('error', error => { spawnError = error.code ?? 'child-error'; });
+      child.once('close', (code, signal) => {
+        closed = true;
+        clearTimeout(timer);
+        accept({ code, signal });
+      });
     });
-    const timer = setTimeout(() => child.kill('SIGKILL'), live ? hostTimeoutMs : 90000);
-    const save = async () => {
-      const code = await done; clearTimeout(timer);
-      await writeFile(resolve(dir, `${label}.log`), output.replace(/([?&]token=)[^\s&"'<>]+/g, '$1[redacted]'));
-      commands.push({ args, label, code, durationMs: Date.now() - started, startupMs: live ? startupMs : undefined }); return code;
+    const expire = () => {
+      timedOut = true;
+      child.kill('SIGKILL');
+      // A helper may keep an inherited pipe open after the CLI itself exits.
+      child.stdout.destroy();
+      child.stderr.destroy();
     };
-    if (!live) { assert.equal(await save(), 0, `See ${label}.log`); return; }
-    liveHost = { child, done };
-    child.once('close', () => { void save(); });
+    let timer = setTimeout(expire, live ? hostTimeoutMs : 90000);
+    const save = async (intentionalCrash = false, shutdownStart) => {
+      const { code, signal } = await done;
+      const receipt = { args, label, code, signal, timedOut, spawnError, durationMs: Date.now() - started,
+        ...(live && { startupMs, intentionalCrash, shutdownMs: Date.now() - shutdownStart }) };
+      await writeFile(resolve(dir, `${label}.log`), output.replace(/([?&]token=)[^\s&"'<>]+/g, '$1[redacted]'));
+      commands.push(receipt);
+      const expected = intentionalCrash ? code === null && signal === 'SIGKILL' : code === 0 && !signal;
+      assert.ok(expected && !timedOut && !spawnError,
+        `${live ? 'Host shutdown failed' : label + ' failed'}: code=${code}, signal=${signal}, timedOut=${timedOut}, error=${spawnError ?? 'none'}. See ${label}.log`);
+      return receipt;
+    };
+    if (!live) return save();
+    // One owner must finish writing host.log before the fixture can copy,
+    // rename or restore this directory. Only the explicit crash path accepts a kill.
+    let finishing;
+    finishHost = (crash = false) => {
+      if (finishing) return finishing;
+      const shutdownStart = Date.now();
+      clearTimeout(timer);
+      const intentionalCrash = crash && !closed && !timedOut && child.kill('SIGKILL');
+      if (!closed && !timedOut) {
+        timer = setTimeout(expire, hostShutdownMs);
+        if (!crash) child.kill('SIGTERM');
+      }
+      finishing = save(intentionalCrash, shutdownStart);
+      return finishing;
+    };
     const deadline = Date.now() + 60000;
     while (!closed && !/B4_WEB_(READY|FAILED)/.test(output) && Date.now() < deadline) await delay(50);
     startupMs = Date.now() - started;
@@ -84,13 +115,16 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
     const url = output.match(/dsh web: (http:\/\/127\.0\.0\.1:\d+\/\?token=[^\s]+)/)?.[1];
     assert.ok(url); return url;
   }
-  const stop = async () => {
-    for (const child of children) child.kill('SIGTERM');
-    for (let i = 0; children.size && i < 100; i++) await delay(50);
-    for (const child of children) child.kill('SIGKILL');
-    server.closeAllConnections(); await new Promise(accept => server.close(accept));
-    await writeFile(resolve(dir, 'commands.json'), JSON.stringify(commands, null, 2));
-  };
+  let stopping;
+  const stop = () => stopping ??= (async () => {
+    try { await finishHost?.(); }
+    finally {
+      const closed = new Promise(accept => server.close(accept));
+      server.closeAllConnections();
+      await closed;
+      await writeFile(resolve(dir, 'commands.json'), JSON.stringify(commands, null, 2));
+    }
+  })();
   try {
     if (seedProfile) {
       // Share unchanged dependency blocks on copy-on-write filesystems while keeping each profile independent.
@@ -137,8 +171,13 @@ export async function webHost(dir, suite, artifact, fixturePath, fixtureConfig =
     if (!preserveProfile) await writeFile(resolve(env.DSH_HOME, 'profiles', profile, 'cordis.patch.yml'), `${patch}\n`);
     const url = await command(['--profile', profile, '--no-open', '--host', '127.0.0.1', '--port', '0'], 'host', true);
     return { url, env, stop, startupMs, requests: () => count, async crash() {
-      liveHost.child.kill('SIGKILL');
-      await liveHost.done;
+      assert.ok(!stopping, 'Host is already stopped');
+      const receipt = await finishHost(true);
+      assert.ok(receipt.intentionalCrash, 'Host exited before the requested crash');
     } };
-  } catch (error) { await stop(); throw error; }
+  } catch (error) {
+    try { await stop(); }
+    catch (shutdownError) { throw new AggregateError([error, shutdownError], 'Host setup and shutdown failed'); }
+    throw error;
+  }
 }

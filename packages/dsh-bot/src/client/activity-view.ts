@@ -4,9 +4,17 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import { type ActivitySession, type BotActivity, isHiddenActivityPreview } from '../shared/activity.js';
 import type { BotCatalogEntry } from './state.js';
+import { channelActivity } from '../shared/channel-chat.js';
+import { mainChatActivity } from '../shared/main-chat-command.js';
+import { executor, executorNames } from '../shared/external-dispatch.js';
 import { createActivityPreview } from '../shared/activity-preview.js';
 
+const engineLabels = new Map(executor.options.map(id => [mainChatActivity(id), executorNames[id]]));
+
 export function previewText(preview: string | undefined, t: PropsLocale<'dsh-bot'>['t']): string {
+  if (preview === channelActivity) return t('channels.transcriptName');
+  const engine = preview && engineLabels.get(preview);
+  if (engine) return t('activity.engineChat', { engine });
   return isHiddenActivityPreview(preview) ? t('activity.hidden') : (preview ?? '');
 }
 

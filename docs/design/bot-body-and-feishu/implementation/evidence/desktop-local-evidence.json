@@ -1,0 +1,761 @@
+{
+  "run": "2026-12-28T12:59:23+08:00",
+  "gitBase": "b9594800ca1fe43c5d8d516d6983a48a09a382f2",
+  "scope": "Local Docker Desktop, controlled DSH AgentLoop and synthetic data. Only anonymous GET bot info reached the Feishu platform. All simulated messages and replies stayed on loopback. No personal account or production code used.",
+  "docker": {
+    "desktop": "4.103.0",
+    "cli": "29.10.2",
+    "server": "29.10.2",
+    "os": "linux",
+    "arch": "arm64",
+    "kernel": "7.0.14-linuxkit",
+    "dsh": "0.2.1-rc.2",
+    "probeSHA256": "f7915cc4e7d06a1030ca9dedfdc3ee937836b2a56664dc0e001430dcbc659b30",
+    "run": {
+      "run": "bb0fcb166cab2",
+      "digest": "node@sha256:83d923b3c7447fd998cbada9d918d67f64efc7375a104f4ce681f0e8cd496400",
+      "phases": {
+        "first": {
+          "workers": {
+            "make": {
+              "id": "db474b9d5ba6",
+              "uid": "4101:4500",
+              "mounts": [
+                [
+                  "/job",
+                  true
+                ]
+              ],
+              "net": "none",
+              "capDrop": [
+                "ALL"
+              ],
+              "ro": true,
+              "limits": [
+                1000000000,
+                234881024,
+                234881024,
+                32
+              ],
+              "security": [
+                "no-new-privileges"
+              ],
+              "observed": "ISOLATED\nrows=3 rc=1"
+            },
+            "fix": {
+              "id": "2f2cd143490f",
+              "uid": "4101:4500",
+              "mounts": [
+                [
+                  "/job",
+                  true
+                ]
+              ],
+              "net": "none",
+              "capDrop": [
+                "ALL"
+              ],
+              "ro": true,
+              "limits": [
+                1000000000,
+                234881024,
+                234881024,
+                32
+              ],
+              "security": [
+                "no-new-privileges"
+              ],
+              "observed": "ISOLATED\nrows=2 rc=0"
+            }
+          },
+          "service": {
+            "id": "a1cf3a6f3a0a",
+            "uid": "4100:4500",
+            "mounts": [
+              [
+                "/code",
+                false
+              ],
+              [
+                "/job-fix",
+                true
+              ],
+              [
+                "/job-make",
+                true
+              ],
+              [
+                "/vault",
+                true
+              ]
+            ],
+            "net": "none",
+            "capDrop": [
+              "ALL"
+            ],
+            "ro": true,
+            "limits": [
+              1000000000,
+              234881024,
+              234881024,
+              32
+            ],
+            "security": [
+              "no-new-privileges"
+            ]
+          },
+          "client": "positive accepted 18",
+          "afterCliMs": 1798433752583,
+          "events": [
+            {
+              "phase": "first",
+              "at": 1798433752105,
+              "event": "ready",
+              "uid": 4100,
+              "node": "v22.24.0",
+              "mem": "234881024",
+              "swap": "0",
+              "pids": "32"
+            },
+            {
+              "phase": "first",
+              "at": 1798433752557,
+              "event": "accepted",
+              "client": 18
+            },
+            {
+              "phase": "first",
+              "at": 1798433752578,
+              "event": "clientGone",
+              "client": 18,
+              "turns": 0
+            },
+            {
+              "phase": "first",
+              "at": 1798433752706,
+              "event": "model",
+              "n": 1
+            },
+            {
+              "phase": "first",
+              "at": 1798433752786,
+              "event": "verified-step",
+              "action": "make",
+              "rows": 3,
+              "rc": 1,
+              "status": "FAIL_ROWS_3",
+              "input": "33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+              "script": "a6cec2d88be72e7a8878b7b4d80011e3b2cae95d7c0ed33867f7b776b0ab2043"
+            },
+            {
+              "phase": "first",
+              "at": 1798433752790,
+              "event": "model",
+              "n": 2
+            },
+            {
+              "phase": "first",
+              "at": 1798433752831,
+              "event": "verified-step",
+              "action": "fix",
+              "rows": 2,
+              "rc": 0,
+              "status": "PASS_ROWS_2",
+              "input": "33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+              "script": "466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661"
+            },
+            {
+              "phase": "first",
+              "at": 1798433752832,
+              "event": "model",
+              "n": 3
+            },
+            {
+              "phase": "first",
+              "at": 1798433752835,
+              "event": "done",
+              "name": "count-first",
+              "state": "done",
+              "input": "33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+              "script": "466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661",
+              "reports": [
+                "2cadbbbaa8ee608bb3d24a0f2e2ea5fdccd642660702123ac0b135d3a4f3ef3f",
+                "e41b1aaed0a2fbbc0dfeeea20aaaa84dcf60b2133d966c3f6195922bbc94bdd5"
+              ],
+              "duplicate": true,
+              "conflict": true
+            }
+          ],
+          "stillAlive": true
+        },
+        "cold": {
+          "workers": {
+            "recheck": {
+              "id": "1eff7241e574",
+              "uid": "4101:4500",
+              "mounts": [
+                [
+                  "/job",
+                  true
+                ]
+              ],
+              "net": "none",
+              "capDrop": [
+                "ALL"
+              ],
+              "ro": true,
+              "limits": [
+                1000000000,
+                234881024,
+                234881024,
+                32
+              ],
+              "security": [
+                "no-new-privileges"
+              ],
+              "observed": "ISOLATED\nrows=2 rc=0"
+            },
+            "reuse": {
+              "id": "2218a46fdb1e",
+              "uid": "4101:4500",
+              "mounts": [
+                [
+                  "/job",
+                  true
+                ]
+              ],
+              "net": "none",
+              "capDrop": [
+                "ALL"
+              ],
+              "ro": true,
+              "limits": [
+                1000000000,
+                234881024,
+                234881024,
+                32
+              ],
+              "security": [
+                "no-new-privileges"
+              ],
+              "observed": "ISOLATED\nrows=4 rc=0"
+            }
+          },
+          "service": {
+            "id": "b929f7213af9",
+            "uid": "4100:4500",
+            "mounts": [
+              [
+                "/code",
+                false
+              ],
+              [
+                "/job-recheck",
+                true
+              ],
+              [
+                "/job-reuse",
+                true
+              ],
+              [
+                "/vault",
+                true
+              ]
+            ],
+            "net": "none",
+            "capDrop": [
+              "ALL"
+            ],
+            "ro": true,
+            "limits": [
+              1000000000,
+              234881024,
+              234881024,
+              32
+            ],
+            "security": [
+              "no-new-privileges"
+            ]
+          },
+          "client": "positive accepted 18",
+          "afterCliMs": 1798433753917,
+          "events": [
+            {
+              "phase": "cold",
+              "at": 1798433753461,
+              "event": "reopened",
+              "name": "count-first",
+              "state": "done",
+              "input": "33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+              "script": "466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661",
+              "reports": [
+                "2cadbbbaa8ee608bb3d24a0f2e2ea5fdccd642660702123ac0b135d3a4f3ef3f",
+                "e41b1aaed0a2fbbc0dfeeea20aaaa84dcf60b2133d966c3f6195922bbc94bdd5"
+              ]
+            },
+            {
+              "phase": "cold",
+              "at": 1798433753469,
+              "event": "ready",
+              "uid": 4100,
+              "node": "v22.24.0",
+              "mem": "234881024",
+              "swap": "0",
+              "pids": "32"
+            },
+            {
+              "phase": "cold",
+              "at": 1798433753902,
+              "event": "accepted",
+              "client": 18
+            },
+            {
+              "phase": "cold",
+              "at": 1798433753923,
+              "event": "clientGone",
+              "client": 18,
+              "turns": 0
+            },
+            {
+              "phase": "cold",
+              "at": 1798433754052,
+              "event": "model",
+              "n": 1
+            },
+            {
+              "phase": "cold",
+              "at": 1798433754133,
+              "event": "verified-step",
+              "action": "recheck",
+              "rows": 2,
+              "rc": 0,
+              "status": "PASS_ROWS_2",
+              "input": "33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+              "script": "466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661"
+            },
+            {
+              "phase": "cold",
+              "at": 1798433754135,
+              "event": "model",
+              "n": 2
+            },
+            {
+              "phase": "cold",
+              "at": 1798433754210,
+              "event": "verified-step",
+              "action": "reuse",
+              "rows": 4,
+              "rc": 0,
+              "status": "PASS_ROWS_4",
+              "input": "0d8d6c1651ca26453a15d8114888357c537ba551da0335a632d3ac35e4c9c472",
+              "script": "466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661"
+            },
+            {
+              "phase": "cold",
+              "at": 1798433754212,
+              "event": "model",
+              "n": 3
+            },
+            {
+              "phase": "cold",
+              "at": 1798433754214,
+              "event": "done",
+              "name": "count-cold",
+              "state": "done",
+              "input": "33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+              "script": "466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661",
+              "reports": [
+                "ef47ce9a52155d368ee7d6a86aca7eec3649d4b5daee9a2eadab79a11c70de89",
+                "fd7e6bebbdae1db2b9d38127a42919753abd24d05fb3168628e15f3448c8cd3f"
+              ],
+              "duplicate": true,
+              "conflict": true
+            }
+          ],
+          "stillAlive": true
+        }
+      },
+      "alpine": "3.25.1",
+      "stop": {
+        "id": "5f24704f3b31",
+        "uid": "4101:4500",
+        "mounts": [
+          [
+            "/job",
+            true
+          ]
+        ],
+        "net": "none",
+        "capDrop": [
+          "ALL"
+        ],
+        "ro": true,
+        "limits": [
+          1000000000,
+          234881024,
+          234881024,
+          32
+        ],
+        "security": [
+          "no-new-privileges"
+        ],
+        "exit": 137,
+        "observed": "no_late_write"
+      }
+    },
+    "restore": {
+      "checksums": {
+        "source.csv": "33260820fbaf4195023b91541c111fce237668efd25e32ea2a965c39df1d2ac8",
+        "next.csv": "0d8d6c1651ca26453a15d8114888357c537ba551da0335a632d3ac35e4c9c472",
+        "check.sh": "466021dfce58bf5797093858488545dceb8bd457929a3fed350585fa738d8661",
+        "v1.sh": "a6cec2d88be72e7a8878b7b4d80011e3b2cae95d7c0ed33867f7b776b0ab2043",
+        "make.json": "2cadbbbaa8ee608bb3d24a0f2e2ea5fdccd642660702123ac0b135d3a4f3ef3f",
+        "fix.json": "e41b1aaed0a2fbbc0dfeeea20aaaa84dcf60b2133d966c3f6195922bbc94bdd5",
+        "recheck.json": "ef47ce9a52155d368ee7d6a86aca7eec3649d4b5daee9a2eadab79a11c70de89",
+        "reuse.json": "fd7e6bebbdae1db2b9d38127a42919753abd24d05fb3168628e15f3448c8cd3f"
+      },
+      "copiedVolumeReadByTaskUid": "denied",
+      "limits": [
+        "100000 100000",
+        "234881024",
+        "0",
+        "32",
+        "CapEff:\t0000000000000000",
+        "NoNewPrivs:\t1",
+        "Seccomp:\t2"
+      ]
+    }
+  },
+  "feishu": {
+    "client": {
+      "feishuHandler": "Lark.app",
+      "running": 1,
+      "executable": "Feishu",
+      "launched": true,
+      "bundleId": "com.electron.lark",
+      "bundleShortVersion": "147.0.7727.149"
+    },
+    "anonymousBotInfo": {
+      "url": "https://open.feishu.cn/open-apis/bot/v3/info/",
+      "http": 400,
+      "tlsVerifyResult": 0,
+      "code": 99991661,
+      "msg": "Missing access token for authorization. Please make a request with token attached."
+    },
+    "emptyProfile": {
+      "host": "0.4.0-rc.1",
+      "hostNode": "24.22.3",
+      "platform": "darwin",
+      "package": "@xmanrui/dsh-im",
+      "registryLatest": "5.16.1",
+      "registryVersionsDeclaring04viaDshReleases": [],
+      "activation": "scripts/dsh --profile b0f0-local-im --no-open --host 127.0.0.1 --port 0, dsh.profile.bundles via original cordis.patch.yml",
+      "installation": "Integrity-checked npm tarballs. Isolated scripts/pnpm --ignore-workspace install --ignore-scripts, package symlink in profile node_modules.",
+      "runtime": "sandbox-exec, loopback only, isolated HOME, no credentials, no root injection, no messages",
+      "rpc": "POST /api/dsh-im/feishu, connection.status",
+      "rounds": [
+        "public service observer",
+        "restarted without observer, reversed order"
+      ],
+      "results": [
+        {
+          "version": "5.16.1",
+          "source": "https://registry.npmjs.org/@xmanrui/dsh-im/-/dsh-im-5.16.1.tgz",
+          "tarSHA256": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+          "registrySHA512Verified": true,
+          "entrySHA256": "3d6d4b229c7bea43a21ced43a3665afd562c6ecae8f043686ec675068332d63e",
+          "releaseMatrix": [
+            "0.2.0-rc.2",
+            "0.2.1-rc.2",
+            "0.2.2-rc.5",
+            "0.2.3-alpha.3"
+          ],
+          "observationRound1": {
+            "contractVersion": 1,
+            "inboundVersion": 1,
+            "accountCount": 0,
+            "providers": 0
+          },
+          "connectionStatus": {
+            "anonymousHttp": 401,
+            "http": 200,
+            "ok": true,
+            "schemaVersion": 2,
+            "state": "disconnected",
+            "configured": false,
+            "connected": false,
+            "health": "offline",
+            "totals": {
+              "configured": 0,
+              "connected": 0
+            },
+            "hostExit": 0
+          },
+          "round2IdenticalForFieldsShown": true
+        },
+        {
+          "version": "5.15.0",
+          "source": "https://registry.npmjs.org/@xmanrui/dsh-im/-/dsh-im-5.15.0.tgz",
+          "tarSHA256": "24da9815455d0a8e2520c43f9860420c2dc6ed4494d4dfeda6d23d769933be14",
+          "registrySHA512Verified": true,
+          "entrySHA256": "e2c7084816fffa4548b2ce4d49e9b5cef78140fe92215772115adf1f39f6fc81",
+          "releaseMatrix": [
+            "0.2.0-rc.2",
+            "0.2.1-rc.2",
+            "0.2.2-rc.5",
+            "0.2.3-alpha.3"
+          ],
+          "observationRound1": {
+            "contractVersion": 1,
+            "inboundVersion": 1,
+            "accountCount": 0,
+            "providers": 0
+          },
+          "connectionStatus": {
+            "anonymousHttp": 401,
+            "http": 200,
+            "ok": true,
+            "schemaVersion": 2,
+            "state": "disconnected",
+            "configured": false,
+            "connected": false,
+            "health": "offline",
+            "totals": {
+              "configured": 0,
+              "connected": 0
+            },
+            "hostExit": 0
+          },
+          "round2IdenticalForFieldsShown": true
+        },
+        {
+          "version": "5.5.0",
+          "source": "https://registry.npmjs.org/@xmanrui/dsh-im/-/dsh-im-5.5.0.tgz",
+          "tarSHA256": "83256f87ed96dd1291518d69df3ab0e98140cbfb2bb5f50360652998db1a4d9c",
+          "registrySHA512Verified": true,
+          "entrySHA256": "1913193677fb119674981fdaf96bf95187d4edd5d51fc5e3151b66a203f981bd",
+          "releaseMatrix": [
+            "0.2.0-rc.2",
+            "0.2.1-rc.2"
+          ],
+          "observationRound1": {
+            "contractVersion": 1,
+            "inboundVersion": 1,
+            "accountCount": 0,
+            "providers": 0
+          },
+          "connectionStatus": {
+            "anonymousHttp": 401,
+            "http": 200,
+            "ok": false,
+            "code": "feishu-startup-failed",
+            "stage": "startup.load",
+            "reason": "unknown",
+            "hostExit": 0
+          },
+          "round2IdenticalForFieldsShown": true
+        }
+      ]
+    },
+    "synthetic": [
+      {
+        "version": "5.15.0",
+        "posts": [
+          [
+            "group1",
+            true,
+            "text"
+          ],
+          [
+            "dm",
+            false,
+            "text"
+          ],
+          [
+            "group1",
+            true,
+            "text"
+          ],
+          [
+            "group1",
+            true,
+            "text"
+          ]
+        ],
+        "acks": [
+          200,
+          200,
+          500
+        ],
+        "extra": [],
+        "accountCount": 1,
+        "connected": true,
+        "conflict": "consumer-conflict",
+        "group": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "direct": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "replyGroup": "sent",
+        "replyDM": "sent",
+        "edited": "sent",
+        "aborted": "cancelled",
+        "inboundAfterRelease": {
+          "code": 500,
+          "callbacks": 0
+        },
+        "replyAfterRelease": "sent",
+        "wsCountAfterUnload": 0
+      },
+      {
+        "version": "5.16.1",
+        "posts": [
+          [
+            "group1",
+            true,
+            "text"
+          ],
+          [
+            "dm",
+            false,
+            "text"
+          ],
+          [
+            "group1",
+            true,
+            "text"
+          ],
+          [
+            "group1",
+            true,
+            "text"
+          ]
+        ],
+        "acks": [
+          200,
+          200,
+          500
+        ],
+        "extra": [],
+        "accountCount": 1,
+        "connected": true,
+        "conflict": "consumer-conflict",
+        "group": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "direct": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "replyGroup": "sent",
+        "replyDM": "sent",
+        "edited": "sent",
+        "aborted": "cancelled",
+        "inboundAfterRelease": {
+          "code": 500,
+          "callbacks": 0
+        },
+        "replyAfterRelease": "sent",
+        "wsCountAfterUnload": 0
+      }
+    ],
+    "pending": {
+      "first": {
+        "version": "5.16.1",
+        "posts": [],
+        "acks": [
+          200
+        ],
+        "extra": [],
+        "accountCount": 1,
+        "connected": true,
+        "conflict": "consumer-conflict",
+        "persisted": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "found": true,
+        "wsCountAfterUnload": 0
+      },
+      "newHost": {
+        "version": "5.16.1",
+        "posts": [
+          [
+            "pending",
+            true,
+            "text"
+          ],
+          [
+            "pending",
+            true,
+            "text"
+          ],
+          [
+            "group1",
+            true,
+            "text"
+          ],
+          [
+            "dm",
+            false,
+            "text"
+          ],
+          [
+            "group1",
+            true,
+            "text"
+          ],
+          [
+            "untouched",
+            true,
+            "text"
+          ]
+        ],
+        "acks": [
+          500,
+          200,
+          200,
+          200,
+          500
+        ],
+        "extra": [],
+        "accountCount": 1,
+        "fingerprintStillMatches": true,
+        "unboundReceive": {
+          "code": 500,
+          "callbacks": 0
+        },
+        "unboundReply": "sent",
+        "connected": true,
+        "conflict": "consumer-conflict",
+        "reopenedReply": "sent",
+        "group": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "direct": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "replyGroup": "sent",
+        "replyDM": "sent",
+        "edited": "sent",
+        "aborted": "cancelled",
+        "unsent": {
+          "code": 200,
+          "callbacks": 1
+        },
+        "inboundAfterRelease": {
+          "code": 500,
+          "callbacks": 0
+        },
+        "replyAfterRelease": "sent",
+        "wsCountAfterUnload": 0
+      }
+    }
+  }
+}

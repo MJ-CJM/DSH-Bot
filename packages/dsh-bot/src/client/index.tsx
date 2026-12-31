@@ -8,6 +8,8 @@ import { invalidateMainChats, mainChatState, onReceiptInvalidated, watchMainChat
 import { insertNativeQuote } from './main-chat-handoff.js';
 import { dispatchOwner } from './model-catalog-state.js';
 import { registerCodexMainChat } from './codex-main-chat.js';
+import { registerChannelComposer } from './channel-composer.js';
+import { registerChannelTranscript } from './channel-transcript.js';
 import { registerMainChatTimeline } from './main-chat-timeline.js';
 import { registerDispatchChatCard } from './dispatch-chat.js';
 import {createFeedbackActions} from "./proactive/feedback-api.js";
@@ -33,6 +35,7 @@ import { createWorkspaceActions } from './workspace-state.js';
 import type { GroupKey, GroupSummary } from '../shared/groups.js';
 import { GROUPS_REMOTE } from '../shared/groups-contract.js';
 import { createGroupActions } from './groups-state.js';
+import { OPTIONAL_REMOTE } from '../shared/channel-contract.js';
 import { TOWN_REMOTE } from '../shared/town-contract.js';
 import { createTownActions } from './town-state.js';
 import { createGroupRecallBinding } from './group-recall.js';
@@ -152,6 +155,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const t = ctx.locale.bind(namespace);
   await ctx.effect(async () => await ctx.remote.$mount(MESSAGING_REMOTE), 'dsh-bot: messaging Remote');
   await ctx.effect(async () => await ctx.remote.$mount(CAPABILITIES_REMOTE), 'dsh-bot: capabilities Remote');
+  await ctx.effect(async () => await ctx.remote.$mount(OPTIONAL_REMOTE), 'dsh-bot: computer and messaging Remotes');
   await ctx.effect(async () => await ctx.remote.$mount(TOWN_REMOTE), 'dsh-bot: town Remote');
   const models = createModelCatalog(ctx, config);
   const catalog = createBotCatalog(ctx, config);
@@ -300,27 +304,33 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
     if (active && !sessions.list.getSnapshot().byId[sessionId]) await sessions.refresh();
     const cached = sessions.list.getSnapshot().byId[sessionId]?.projectionValues?.agentPreset;
     const status = catalog.getSnapshot().entries.find(({ bot }) => bot.id === id && bot.createdAt === createdAt)?.status;
-    if (active && (status?.mainSessionState === 'unavailable' || cached && cached !== status?.presetId)) {
+    if (active && (!status || status.mainSessionState === 'unavailable' || cached && cached !== status.presetId)) {
       await Promise.all([sessions.refreshProjections(sessionId), catalog.refresh()]);
     }
     return main;
   };
+  let reserveMain: ReturnType<typeof registerCodexMainChat> | undefined;
   const startBot = async (id: string, signal?: AbortSignal, beforeOpen?: (id: SessionId) => void, operationId?: string, expectedBotCreatedAt?: number) => {
     if (!active || signal?.aborted) return;
     const navigation = ctx.layout.beginNavigation();
     const { sessionId } = expectedBotCreatedAt === undefined ? unwrap(await remote().openConversation(id)) : await openExactMain(id, expectedBotCreatedAt);
     if (!active || signal?.aborted || navigation.aborted) return;
     beforeOpen?.(sessionId as SessionId);
-    ctx.uiWorkspace.openSession(sessionId as SessionId);
-    if (operationId && active) {
-      // A model failure must leave the native conversation open and editable.
-      // Status is read by FirstChatHint; only navigation failures reject create.
-      const intent = { botId: id, operationId, sessionId };
-      void remote().startOnboarding(intent).then(unwrap).then(() => {
-        if (active) onboardingTransport.clear(intent);
-      }, () => { if (active) onboardingTransport.failed(intent); });
+    const release = reserveMain?.(sessionId);
+    try {
+      ctx.uiWorkspace.openSession(sessionId as SessionId);
+      if (operationId && active) {
+        // A model failure must leave the native conversation open and editable.
+        // Status is read by FirstChatHint; only navigation failures reject create.
+        const intent = { botId: id, operationId, sessionId };
+        void remote().startOnboarding(intent).then(unwrap).then(() => {
+          if (active) onboardingTransport.clear(intent);
+        }, () => { if (active) onboardingTransport.failed(intent); });
+      }
+      if (active) await refresh();
+    } finally {
+      release?.();
     }
-    if (active) await refresh();
   };
   const startExact = (bot: Pick<BotRecord, 'id' | 'createdAt'>, signal?: AbortSignal) => startBot(bot.id, signal, undefined, undefined, bot.createdAt);
   // Compatibility for existing injected callers: every launch resolves the same Host-owned main.
@@ -485,6 +495,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
       integrations.catalog.setPollIntervalMs(interval);
       collaboration.im.setPollIntervalMs(interval);
       groups.catalog.setPollIntervalMs(interval);
+      groups.channelRoster?.setPollIntervalMs(interval);
       town.catalog.setPollIntervalMs(interval);
       models.catalog.setPollIntervalMs(interval);
       for (const memory of memories) memory.setPollIntervalMs(interval);
@@ -499,9 +510,11 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
         if (!catalog.getSnapshot().entries.some(entry => matchesCreation(input, entry.bot))) throw error;
       }
     },
-    onCreateForChat: async (bot, operationId, language) => {
+    onCreateForChat: async (bot, operationId, language, openNext) => {
       const created = unwrap(await remote().createForChat({ bot, operationId, language }));
-      await refresh();
+      // The exact open checks the new identity, then refreshes all three lists.
+      // Do not scan every old conversation before even requesting that main.
+      if (!openNext) await refresh();
       return { id: created.id, createdAt: created.createdAt };
     },
     onStartCreated: (id, operationId, signal) => startBot(id, signal, undefined, operationId),
@@ -631,6 +644,7 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   const materialsWorkspace: NonNullable<BotsPageInjected['materialsWorkspace']> = {
     dispatch: {
       workStatus,
+      computer:management.computer,
       workQuery:text=>resolveWork(text,catalog.getSnapshot().entries.map(e=>e.bot)),
       request: (owner, op) => requestDispatch(ctx, owner, op),
       engines: async op=>{
@@ -684,9 +698,12 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
   if (materialsWorkspace.dispatch) {
     registerWorkCards(ctx,catalog,workStatus);
     registerDispatchChatCard(ctx, catalog, materialsWorkspace.dispatch);
-    registerCodexMainChat(ctx, catalog, materialsWorkspace.dispatch);
+    reserveMain = registerCodexMainChat(ctx, catalog, materialsWorkspace.dispatch);
     registerMainChatTimeline(ctx, catalog, materialsWorkspace.dispatch);
   }
+  registerChannelTranscript(ctx);
+  registerChannelComposer(ctx, catalog, (id, botCreatedAt, channelId) =>
+    showBotPage(id, { botCreatedAt, section: 'channels', channelId }));
   const botPanel = registerBotPanel(ctx, {
     pendingWork: page.pendingWork,
     hooks: { catalog },

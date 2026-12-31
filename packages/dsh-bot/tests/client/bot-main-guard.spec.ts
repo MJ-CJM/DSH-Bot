@@ -19,6 +19,17 @@ it('pauses only a persisted Bot main with missing identity and leaves native app
   expect(check('held-main', 'standard')).toEqual({ botId: 'alpha-bot' });
 });
 
+it('keeps the exact detached main readable and pauses sending without intercepting approvals', () => {
+  const entry: BotCatalogEntry = { bot: bot(), status: { id: 'alpha-bot', presetId: 'bot-alpha-bot',
+    preset: { state: 'ok' }, mainSessionId: 'held-main', boundMainSessionId: 'held-main', mainSessionState: 'detached' } };
+  const current = { sessionId: 'held-main' as never, pendingInteraction: undefined };
+  expect(unavailableBotMain(current, [entry], 'bot-alpha-bot', true)).toEqual({ botId: 'alpha-bot', detached: true });
+  expect(unavailableBotMain({ ...current, pendingInteraction: { kind: 'approval' } as never }, [entry])).toBeNull();
+  expect(unavailableBotMain({ ...current, sessionId: 'other' as never }, [entry])).toBeNull();
+  required(entry.status).mainSessionState = 'ready';
+  expect(unavailableBotMain(current, [entry], 'bot-alpha-bot')).toBeNull();
+});
+
 it('points another conversation in a Bot mode to that Bot main conversation (#92 one entry)', () => {
   const entry: BotCatalogEntry = { bot: bot(), status: { id: 'alpha-bot', presetId: 'bot-alpha-bot',
     preset: { state: 'ok' }, mainSessionId: 'main', boundMainSessionId: 'main', mainSessionState: 'ready' } };

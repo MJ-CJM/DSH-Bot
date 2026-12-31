@@ -6,12 +6,32 @@ import { bindScopeParent, createScope, scopeChainOf, scopeOf, scopeTarget } from
 import { SessionId } from '@deepseek-ai/dsh-session';
 import * as rootGuard from '../src/host/groups/root-guard.js';
 import { ROOT_MODE_UNAVAILABLE, executeRootSetup } from '../src/host/groups/root-guard.js';
-import { groupRootPresetDescription } from '../src/host/groups/roots.js';
+import { groupRootPresetDescription, prepareGroupRoot } from '../src/host/groups/roots.js';
 import { OperationError } from '../src/host/common/operations.js';
 import { GROUP_ROOT_PRESET, GROUP_ROOT_SESSION_PREFIX } from '../src/shared/groups.js';
 import { withIntegrations } from './integration-support.js';
 import en from '../locale/en.json' with { type: 'json' };
 import zh from '../locale/zh.json' with { type: 'json' };
+
+it('provides the native header label before group recovery and refines the locale without a second registration', async () => {
+  const ctx = new Context();
+  const unregister = vi.fn(async () => {});
+  const register = vi.fn(async (_definition: { id: string; name: string; description: string }) => unregister);
+  ctx.provide('agentPresets', { register } as never);
+  try {
+    const preset = prepareGroupRoot(ctx, ['总管']);
+    await ctx.fiber.await();
+    const definition = register.mock.calls[0]?.[0];
+    expect(definition?.id).toBe(GROUP_ROOT_PRESET);
+    expect(definition?.name).toBe(zh.ui['groups.presetName']);
+    await preset.ready(['Chief']);
+    expect(register).toHaveBeenCalledTimes(1);
+    expect(definition?.name).toBe(en.ui['groups.presetName']);
+    expect(definition?.description).toBe(en.ui['groups.presetDescription']);
+    await preset.dispose();
+  } finally { await ctx.fiber.dispose(); }
+  expect(unregister).toHaveBeenCalledTimes(1);
+});
 
 describe('group root setup permit', () => {
   it('requires exact Agent, id, complete message and live permit, then consumes once before work', () => withIntegrations(async f => {

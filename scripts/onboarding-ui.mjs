@@ -7,7 +7,7 @@ import { resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import { closeWebFixture, webHost } from './deepening/b4-web-host.mjs';
-import { openSidebarSession, openBotsPanel, reviewDshDraft } from './deepening/sidebar-session.mjs';
+import { openStoredSidebarSession, openBotsPanel, reviewDshDraft } from './deepening/sidebar-session.mjs';
 import { dismissFirstRunOverlays, installOverlayHandler } from '../packages/dsh-bot/scripts/screenshot-support.ts';
 
 assert.deepEqual(process.argv.slice(2), ['--mock-only']);
@@ -69,11 +69,14 @@ try {
       check(`${state}: theme tokens reflect ${theme}`, rgb?.length === 3 && (theme === 'dark' ? rgb.reduce((a,b) => a+b,0) < 384 : rgb.reduce((a,b) => a+b,0) > 384));
       const file = `${id}-${state}.png`; await page.screenshot({ path: resolve(dir, file), fullPage: true }); screenshots.push({ file, state, colors });
     };
-    const openNative = async (sessionId, workspace) => {
+    const workspaces = async () => JSON.parse(await readFile(resolve(dir, 'storage/workspace.json'), 'utf8')).tables.workspaces;
+    const openNative = async (sessionId, title) => {
       await page.setViewportSize({ width: 1360, height: 1000 });
       // DSH 0.4 starts with inactive workspaces collapsed. Expand only
       // the matching fixture workspace, then verify the exact session ID.
-      await openSidebarSession(page, sessionId, workspace);
+      const owner = await openStoredSidebarSession(page, sessionId, await workspaces());
+      if (sessionId === fixture.group.rootSessionId) assert.equal(owner.title, title);
+      else assert.ok(owner.title === 'Bots' || owner.title === title, 'preserve the private or shared Bot entry');
       await page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]:visible`).waitFor();
       await page.setViewportSize({ width, height: 1000 });
     };
@@ -87,7 +90,10 @@ try {
       await installOverlayHandler(page, () => {}); await page.goto(host.url, { waitUntil: 'domcontentloaded' });
       // Wait for the native session list and startup overlays to settle before
       // testing a single click from the directory into an existing empty Bot.
-      await page.getByRole('treeitem', { name:'Empty Whale', exact:true }).waitFor();
+      const emptyOwners = Object.entries(await workspaces()).filter(([, row]) => row.sessionIds.includes(fixture.sessions['v063-empty-whale']));
+      assert.equal(emptyOwners.length, 1);
+      const ownerKey = JSON.stringify(`workspace:${emptyOwners[0][0]}`);
+      await page.locator(`[role="treeitem"][data-row-key=${ownerKey}]:visible`).waitFor();
       await dismissFirstRunOverlays(page, () => {}, 'onboarding-ui');
       await openBotsPanel(page, t['bots.title']);
       let bots = page.locator('[data-bots-page]:visible');
@@ -96,7 +102,7 @@ try {
       await bots.locator('[data-bots-list="bots"] [data-directory-id="v063-empty-whale"] [data-directory-chat]').click();
       const blank = fixture.sessions['v063-empty-whale'];
       await page.locator(`[data-conversation-content][data-conversation-session="${blank}"]:visible`).waitFor();
-      await page.locator('[data-bot-composer-identity] [data-bot-avatar]').waitFor();
+      await page.locator('[data-bot-composer-identity="v063-empty-whale"] [data-bot-avatar]').waitFor();
       check('empty Bot has its own avatar above the native composer');
       const empty = await probe(blank, 'empty-main'); check('empty native conversation has no model requests', empty.requests === 0 && empty.inputs.length === 0);
       await page.setViewportSize({ width, height: 1000 }); await shot('empty-bot-avatar');
@@ -196,9 +202,19 @@ try {
         create.getByRole('button', { name: t['chat.createAndChat'], exact: true }).click()]);
       const creation = await response.json(); check('dedicated native createForChat succeeds', creation.result?.ok === true);
       await create.waitFor({ state: 'hidden' });
-      const chat = page.locator('[data-conversation-content][data-conversation-session]:visible'); await chat.waitFor();
-      const sessionId = await chat.getAttribute('data-conversation-session'); assert.ok(sessionId);
-      const generate = chat.getByRole('button', { name:t['onboarding.generate'], exact:true });
+      const bot = creation.result.value;
+      assert.equal(bot.name, name);
+      const binding = await until(async () => {
+        const table = JSON.parse(await readFile(resolve(dir, 'storage/dsh_bot_main_session.json'), 'utf8')).tables.bindings;
+        const rows = Object.values(table).filter(row => row.botId === bot.id && row.botCreatedAt === bot.createdAt);
+        if (rows.length) { assert.equal(rows.length, 1); return rows[0]; }
+      });
+      const { sessionId } = binding;
+      const chat = page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]:visible`);
+      await chat.waitFor();
+      // DSH can place the hint in the session header outside the conversation body.
+      const hint = page.locator(`[data-bot-first-chat="${bot.id}"]:visible`);
+      const generate = hint.getByRole('button', { name:t['onboarding.generate'], exact:true });
       await generate.waitFor();
       const unprompted = await probe(sessionId, 'before-intro');
       check('creation spends no model credits until the user opts in',

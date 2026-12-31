@@ -188,6 +188,63 @@ describe('MainChatEngine Codex diagnostics', () => {
     );
   });
 
+  it.each([
+    ['inspectChat', 'codex-start-timeout', 'engine.codexStartTimeout'],
+    ['openChat', 'codex-start-timeout', 'engine.codexStartTimeout'],
+    ['inspectChat', 'main-not-attached', 'engine.mainNotAttached'],
+    ['openChat', 'main-not-attached', 'engine.mainNotAttached'],
+  ] as const)('offers a fresh check after %s fails with %s without reusing consent or submitting', async (stage, code, message) => {
+    await renderDialog(
+      { chatAvailable: true, runtimes: [{ source: 'local', version: '0.172.0', location: '…/bin/codex' }],
+        products: [{ engine: 'claude-code', status: 'missing', project: false, write: false, group: false }] },
+      (op, current) => {
+        if (op.op === stage) throw Object.assign(new Error('Private detail'), { code: `dsh-bot/${code}` });
+        if (op.op === 'inspectChat') return { ...current, inspection: {
+          account: 'demo', model: 'test', directory: op.directory, sources: [], inspectionId: 'checked',
+        } };
+        return current;
+      },
+      async (mount, calls, store, closed) => {
+        await act(async () => { findButton(mount, 'Codex')[0]?.click(); });
+        await act(async () => { findButton(mount, 'engine.verify')[0]?.click(); });
+        if (stage === 'openChat') await act(async () => { findButton(mount, 'engine.useCodex')[0]?.click(); });
+        expect(mount.textContent).toContain(message);
+        expect(mount.textContent).not.toContain('Private detail');
+        expect(mount.textContent).not.toContain('engine.bindError');
+        expect(findButton(mount, 'engine.verify')[0]?.disabled).toBe(false);
+        expect(findButton(mount, 'engine.useCodex')).toHaveLength(0);
+        expect(calls.filter(op => op.op === stage)).toHaveLength(1);
+        expect(calls.some(op => op.op === 'sendChat')).toBe(false);
+        expect(store.get().page?.preference).toBeUndefined();
+        expect(closed()).toBe(false);
+      },
+    );
+  });
+
+  it.each([
+    [false, undefined, 'engine.mainNotAttached'],
+    [false, 'dsh-bot/codex-sign-in-required', 'engine.codexSignInRequired'],
+    [true, undefined, 'engine.bindError'],
+  ] as const)('uses the main connection status for a failed inspection with online=%s code=%s', async (online, code, label) => {
+    await renderDialog(
+      { online, chatAvailable: true, runtimes: [{ source: 'local', version: '0.172.0', location: '…/bin/codex' }] },
+      (op, current) => {
+        if (op.op === 'inspectChat') throw Object.assign(new Error('Private detail'), { code });
+        return current;
+      },
+      async (mount, calls, store, closed) => {
+        await act(async () => { findButton(mount, 'Codex')[0]?.click(); });
+        await act(async () => { findButton(mount, 'engine.verify')[0]?.click(); });
+        expect(mount.textContent).toContain(label);
+        expect(mount.textContent).not.toContain('Private detail');
+        expect(calls.filter(op => op.op === 'inspectChat')).toHaveLength(1);
+        expect(calls.some(op => op.op === 'sendChat' || op.op === 'openChat')).toBe(false);
+        expect(store.get().page?.preference).toBeUndefined();
+        expect(closed()).toBe(false);
+      },
+    );
+  });
+
   it('keeps the login error visible when the CLI itself is available', async () => {
     await renderDialog(
       { chatAvailable: true, runtimes: [{ source: 'local', version: '0.172.0', location: '…/bin/codex' }],

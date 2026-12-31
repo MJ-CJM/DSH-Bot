@@ -3,6 +3,7 @@ import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import type { DispatchPage } from '../../shared/external-dispatch.js';
 import type { MainChatState } from '../main-chat-state.js';
+import { acpSelection, engineDirectory } from '../engine-defaults.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { Modal } from './Modal.js';
 import { HistorySelection } from './HistorySelection.js';
@@ -36,11 +37,11 @@ export function AcpSwitch({
 }) {
   const [previous] = useState(page?.preference?.id);
   const [revision] = useState(bot.updatedAt);
-  const [directory] = useState(page?.chatDirectory ?? bot.defaultCwd ?? page?.preference?.directory);
+  const [directory, setDirectory] = useState(() => engineDirectory(page, bot.defaultCwd));
+  const sessionDirectory = page?.chatDirectory || bot.defaultCwd;
   const [preview, setPreview] = useState<DispatchPage['inspection']>();
-  const previousModel = page?.preference?.connectionId === entry.id
-    ? entry.live?.models.find(m => m.option === page.preference?.runtimeFingerprint) : undefined;
-  const [option, setOption] = useState(previousModel?.option ?? entry.option);
+  const [initial] = useState(() => acpSelection(page, entry));
+  const [option, setOption] = useState(initial.option);
   const live = !!entry.live;
   const dynamic = live && page?.features?.dynamicMemory !== false;
   const [oneTurn, setOneTurn] = useState(false);
@@ -48,19 +49,25 @@ export function AcpSwitch({
   const context = preview?.context;
   const selectedSize = context?.memories.reduce((n, m) =>
     n + (memories.includes(m.key) ? [...m.text].length : 0), 0) ?? 0;
-  const [role, setRole] = useState(!!entry.live && !page?.preference?.roleDisabled && !!bot.persona.prefix);
-  const [work, setWork] = useState(!!entry.live && !page?.preference?.instructionsDisabled && !!bot.workInstructions);
+  const reuse = !!page?.engineDefaults && (!page.chat || page.preference?.connectionId !== entry.id);
+  const [role, setRole] = useState(!reuse && !!entry.live && !page?.preference?.roleDisabled && !!bot.persona.prefix);
+  const [work, setWork] = useState(!reuse && !!entry.live && !page?.preference?.instructionsDisabled && !!bot.workInstructions);
   const [history, setHistory] = useState<string[]>([]);
   const [failed, fail] = useState(false);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const invalid = previous !== page?.preference?.id || revision !== bot.updatedAt;
+  const offered = page?.acp?.find(c => c.id === entry.id);
+  const withdrawn = offered?.state !== 'ready' ||
+    (!!option && (offered.live ? !offered.live.models.some(m => m.option === option) : offered.option !== option));
+  const invalid = previous !== page?.preference?.id || revision !== bot.updatedAt || withdrawn;
+  const selectedModel = entry.live ? entry.live.models.find(m => m.option === option)?.id : entry.model;
   useEffect(() => {
     let active = true;
     fail(false);
     setPreview(undefined);
     setMemories([]);
     setHistory([]);
+    if (!option || invalid) return;
     const inspect = async () => {
       if (!directory) throw Error();
       const result = await store.request({
@@ -81,7 +88,7 @@ export function AcpSwitch({
     return () => {
       active = false;
     };
-  }, [entry.id, live, option, store, directory, sessionId]);
+  }, [entry.id, live, option, store, directory, sessionId, invalid]);
   async function apply() {
     if (!preview || invalid || lock.current) return;
     lock.current = true;
@@ -122,8 +129,9 @@ export function AcpSwitch({
     >
       <div className={styles.dialogBody}>
         <strong>
-          {entry.name} · {preview?.model ?? entry.model ?? t('acp.unknown')}
+          {entry.name} · {preview?.model ?? selectedModel ?? t('acp.unknown')}
         </strong>
+        {initial.restored && initial.option === option && <p className={styles.sectionNote}>{t('engine.reused')}</p>}
         <p>{t('acp.review')}</p>
         {!entry.live && !entry.profileOnly ? (
           <p>{t('acp.limit')}</p>
@@ -138,12 +146,13 @@ export function AcpSwitch({
                 <select
                   className={styles.engineSelect}
                   value={option}
-                  disabled={busy || !preview}
+                  disabled={busy || (!!option && !preview && !failed)}
                   onChange={(e) => {
                     setPreview(undefined);
                     setOption(e.target.value);
                   }}
                 >
+                  {!option && <option value="" disabled>{t('engine.pickModel')}</option>}
                   {entry.live.models.map((m, i) => (
                     <option key={m.option} value={m.option}>
                       {i === 0 ? `${t('engine.product.default')} · ` : ''}
@@ -218,7 +227,16 @@ export function AcpSwitch({
         {invalid || failed ? (
           <p role="alert">{t('acp.error')}</p>
         ) : (
-          !preview && <p role="status">{t('bots.loading')}</p>
+          !option ? <p role="status">{t('engine.savedMissing')}</p> : !preview && <p role="status">{t('bots.loading')}</p>
+        )}
+        {failed && !invalid && sessionDirectory && sessionDirectory !== directory && (
+          <Button variant="outline" size="sm" title={sessionDirectory} disabled={busy} onClick={() => {
+            setPreview(undefined);
+            setRole(false);
+            setWork(false);
+            setOneTurn(false);
+            setDirectory(sessionDirectory);
+          }}>{t('engine.useSessionDirectory')}</Button>
         )}
         <Button variant="primary" disabled={invalid || !preview || busy || failed} onClick={() => void apply()}>
           {t('engine.product.confirm')}

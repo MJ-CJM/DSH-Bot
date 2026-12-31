@@ -1,4 +1,4 @@
-import { directEngineHost, resolveProgramTarget, verifyProgram, type LocalProgram } from './local-program.js';
+import { directEngineHost, previousEngineHost, resolveProgramTarget, verifyProgram, type LocalProgram } from './local-program.js';
 import { ProductDirectory } from './products.js';
 import type { ConnectorDiagnostic, Executor } from '../../shared/external-dispatch.js';
 import { OPERATION_CODES } from '../../shared/operation-errors.js';
@@ -127,7 +127,7 @@ export class CodexRuntimeResolver {
       const fingerprint = (release: string | undefined) => [kind,version,digest([release,model,kind,stamp])].join(':');
       // A desktop upgrade changes the Host component even for the same verified
       // local binary. Only group inspection may use this to request fresh consent.
-      const previousHost = host === '0.4.0-rc.1' ? '0.3.0-rc.5' : host === '0.3.0-rc.5' ? '0.3.0-rc.4' : host === '0.3.0-rc.4' ? '0.3.0-rc.3' : undefined;
+      const previousHost = previousEngineHost(host);
       const previousHostFingerprint = kind === 'local' && previousHost ? fingerprint(previousHost) : undefined;
       next.set(kind,{ entry, version, generation:fingerprint(host), previousHostFingerprint, source:kind, location, model, mode:'never' });
     };

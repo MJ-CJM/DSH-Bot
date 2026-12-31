@@ -112,7 +112,14 @@ try {
   const main = page.locator(`[data-conversation-content][data-conversation-session="${sessionId}"]:visible`);
   const editor = main.locator('[contenteditable="true"]:visible').first();
   await editor.waitFor();
-  check('directory opens original untouched main with its Bot identity', await main.locator(`[data-bot-composer-identity="${botId}"]`).isVisible());
+  // Exact creation pins the untouched main to the sidebar without a model
+  // request. DSH now places its identity in the native conversation header.
+  const name = initial.createdBots.find(bot => bot.id === botId).name;
+  const identity = page.getByRole('banner').locator(`[data-bot-conversation-badge="${botId}"]`);
+  await identity.locator('[data-bot-avatar]').waitFor();
+  check('directory opens original untouched main with its Bot identity', await main.isVisible() &&
+    await identity.count() === 1 && await identity.getAttribute('aria-label') === t['badge.open'].replace('{name}', name) &&
+    (await identity.innerText()).trim().endsWith(name) && await main.locator('[data-bot-composer-identity]').count() === 0);
   check('directory navigation makes zero model calls', (await read('calls')).length === 0);
   await editor.fill('布局审批验收');
   await editor.press('Enter');

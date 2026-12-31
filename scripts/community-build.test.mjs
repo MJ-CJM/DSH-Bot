@@ -91,7 +91,8 @@ posixTest('Dev profile separates exact rc.2 from explicit rc.3 compatibility evi
   assert.match(await readFile(`${directory}/.dsh-dev/calls`, 'utf8'), /^plugin --profile dev add /);
   assert.equal(invoke(['--compatible'], { ...env, MOCK_VERSION: '0.3.0' }).status, 1);
   assert.equal(invoke(['--compatible'], { ...env, MOCK_VERSION: '0.4.0-rc.1' }).status, 0);
-  assert.equal(invoke(['--compatible'], { ...env, MOCK_VERSION: '0.4.0-rc.2' }).status, 1);
+  assert.equal(invoke(['--compatible'], { ...env, MOCK_VERSION: '0.4.0-rc.2' }).status, 0);
+  assert.equal(invoke(['--compatible'], { ...env, MOCK_VERSION: '0.4.0-rc.3' }).status, 1);
   assert.equal(invoke(['--compatible'], { ...env, MOCK_VERSION: '0.4.0' }).status, 1);
   const exact = invoke([], { ...env, MOCK_VERSION: '0.2.1-rc.2' });
   assert.equal(exact.status, 0, exact.stderr);
@@ -104,7 +105,7 @@ test('Tarball verification accepts complete bytes and rejects corrupt payloads o
   const source = `${directory}/packages/dsh-bot`;
   const hostSource = "export const DSH_BOT_MODULE_VERSION = '1.2.3';\n";
   const files = {
-    'package.json': JSON.stringify({ name: 'dsh-botgroup', version: '1.2.3', engines: { dsh: '>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1' }, exports: {}, dsh: {}, dependencies: { fixture: '1.0.0' } }),
+    'package.json': JSON.stringify({ name: 'dsh-botgroup', version: '1.2.3', engines: { dsh: '>=0.2.1-rc.2 <0.3.0 || 0.4.0-rc.1 || 0.4.0-rc.2' }, exports: {}, dsh: {}, dependencies: { fixture: '1.0.0' } }),
     'lib/index.js': "export const VERSION = '1.2.3';\n",
     'lib/index.d.ts': 'export declare const VERSION: string;\n',
     'lib/client.js': 'window.__ModuleLoader__.load({});\n',

@@ -151,6 +151,90 @@ it('keeps native peer replies, hides their completed card, and preserves the con
   } finally { await f.close(); }
 });
 
+function provideStartup(ctx: Context, status: () => unknown) {
+  ctx.provide('remote.dshBot.automation', { status } as unknown as import('../../src/shared/automation-contract.js').AutomationRemoteMethods<'dshBot.automation'>);
+}
+
+it('shares one startup check across restored messages and coalesces pushes before the work service exists', async () => {
+  const f = await fixture();
+  vi.useFakeTimers();
+  let ready = false;
+  const status = vi.fn(async () => ({ ok: true, value: { state: ready ? 'ready' : 'starting' } }));
+  provideStartup(f.ctx, status);
+  f.remote.forSession.mockImplementation(async () => {
+    if (!ready) throw new Error('work remote not mounted yet');
+    return { ok: true, value: null };
+  });
+  const a = f.bridge.source('origin', 'one'), b = f.bridge.source('origin', 'two');
+  const first = a.subscribe(vi.fn()), second = b.subscribe(vi.fn());
+  try {
+    void a.refresh(); void b.refresh();
+    await vi.advanceTimersByTimeAsync(2900);
+    expect(a.getSnapshot().failed).toBeUndefined();
+    expect(b.getSnapshot().failed).toBeUndefined();
+    expect(f.remote.forSession).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledTimes(3);
+    ready = true;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(f.remote.forSession).toHaveBeenCalledTimes(2);
+    expect(a.getSnapshot()).toEqual({ value: null });
+    expect(b.getSnapshot()).toEqual({ value: null });
+    await a.refresh();
+    expect(status).toHaveBeenCalledTimes(4);
+    expect(f.remote.forSession).toHaveBeenCalledTimes(3);
+    expect(f.remote.cancel).not.toHaveBeenCalled();
+  } finally { first(); second(); vi.useRealTimers(); await f.close(); }
+});
+
+it('cancels a pending startup read with its last listener and never refreshes the old page', async () => {
+  const f = await fixture();
+  vi.useFakeTimers();
+  const status = vi.fn(async () => ({ ok: true, value: { state: 'starting' } }));
+  provideStartup(f.ctx, status);
+  try {
+    const off = f.bridge.source('origin', 'one').subscribe(vi.fn());
+    await vi.advanceTimersByTimeAsync(20);
+    off();
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(f.remote.forSession).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledTimes(1);
+    status.mockResolvedValue({ ok: true, value: { state: 'ready' } });
+    const next = f.bridge.source('origin', 'input').subscribe(vi.fn());
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.remote.forSession).toHaveBeenCalledExactlyOnceWith({ sessionId: 'origin', messageId: 'input' });
+    } finally { next(); }
+  } finally { vi.useRealTimers(); await f.close(); }
+});
+
+it('uses the real work service if the optional startup probe is unresponsive', async () => {
+  const f = await fixture();
+  vi.useFakeTimers();
+  provideStartup(f.ctx, () => new Promise(() => {}));
+  const source = f.bridge.source('origin', 'input');
+  const off = source.subscribe(vi.fn());
+  try {
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(f.remote.forSession).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1100);
+    expect(source.getSnapshot().value?.work.id).toBe('work-1');
+    expect(f.remote.forSession).toHaveBeenCalledTimes(1);
+  } finally { off(); vi.useRealTimers(); await f.close(); }
+});
+
+it('can refresh an unavailable projection in place without touching the draft or retrying a mutation', async () => {
+  const f = await fixture('zh');
+  try {
+    await f.navigate('other-session');
+    await vi.waitFor(() => expect(f.element.textContent).toContain(f.t('supergroup.unavailable')));
+    f.remote.forSession.mockResolvedValueOnce({ ok: true, value: null });
+    await click(button(f.element, f.t('bots.refresh')));
+    await vi.waitFor(() => expect(f.element.textContent).not.toContain(f.t('supergroup.unavailable')));
+    expect(f.element.querySelector('textarea')?.value).toBe('Keep native draft');
+    expect(f.remote.cancel).not.toHaveBeenCalled();
+  } finally { await f.close(); }
+});
+
 it('retries unavailable initial projections only twice and stops after unsubscribe', async () => {
   const f = await fixture();
   vi.useFakeTimers();

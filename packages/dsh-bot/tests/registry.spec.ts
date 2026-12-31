@@ -12,6 +12,24 @@ import { BotHomes, HomeCleanupRecovery } from '../lib/host/home.js';
 import { withFacility, } from './fixtures/registry.js';
 
 describe('DshBotRegistry with JSON storage and a preset service double', () => {
+  it('keeps preset checks independent of private chat lookup and scopes migration reads to one catalog', async () => withFacility(async ({ start }) => {
+    const { registry } = await start();
+    await registry.create({ id: 'alpha', name: 'Alpha' });
+    await registry.create({ id: 'beta', name: 'Beta' });
+    const find = vi.fn(async (_id: string, _read?: object) => undefined);
+    registry.mainSessions = { find } as unknown as NonNullable<typeof registry.mainSessions>;
+    expect((await registry.presetStatus()).map(row => row.preset.state)).toEqual(['ok', 'ok']);
+    expect(find).not.toHaveBeenCalled();
+    await registry.status();
+    await registry.listActivity();
+    const reads = find.mock.calls.map(([, read]) => read);
+    expect(reads).toHaveLength(4);
+    expect(reads[0]).toBeDefined();
+    expect(reads[0]).toBe(reads[1]);
+    expect(reads[2]).toBeDefined();
+    expect(reads[2]).toBe(reads[3]);
+    expect(reads[0]).not.toBe(reads[2]);
+  }));
   it('keeps edited AGENTS.md instructions across other settings and restart, and rejects stale or oversized saves', async () => withFacility(async ({ start }) => {
     const { registry, stop } = await start();
     const original = await registry.create({ id: 'alpha', name: 'Alpha' });
@@ -55,6 +73,21 @@ describe('DshBotRegistry with JSON storage and a preset service double', () => {
     expect(status.find(row => row.id === 'alpha')).toMatchObject({ boundMainSessionId: 'kept-alpha-main', mainSessionState: 'unavailable' });
     expect(status.find(row => row.id === 'alpha')?.mainSessionId).toBeUndefined();
     expect(status.find(row => row.id === 'beta')).toMatchObject({ boundMainSessionId: 'beta-main', mainSessionId: 'beta-main', mainSessionState: 'ready' });
+  }));
+  it('exposes a retained main as detached without losing its original address', async () => withFacility(async ({ start }) => {
+    const { registry } = await start();
+    const alpha = await registry.create({ id: 'alpha', name: 'Alpha' });
+    const isDetachedMain = vi.fn(() => true);
+    registry.mainSessions = {
+      boundSessionId: () => 'same-main',
+      find: async () => ({ sessionId: 'same-main' }),
+      isDetachedMain,
+    } as unknown as NonNullable<typeof registry.mainSessions>;
+    const status = () => registry.status().then(rows => rows.find(row => row.id === alpha.id));
+    expect(await status()).toMatchObject({ boundMainSessionId: 'same-main', mainSessionId: 'same-main', mainSessionState: 'detached' });
+    expect(isDetachedMain).toHaveBeenCalledWith(alpha.id, alpha.createdAt, 'same-main');
+    isDetachedMain.mockReturnValue(false);
+    expect(await status()).toMatchObject({ mainSessionId: 'same-main', mainSessionState: 'ready' });
   }));
   it('passes exact-generation opens to the Host guard while legacy opens keep their original single argument', async () => withFacility(async ({ start }) => {
     const { registry } = await start();

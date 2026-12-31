@@ -1,0 +1,55 @@
+{
+  "date": "2026-12-28",
+  "host": "macOS ARM64 / Docker Desktop",
+  "engine": "29.10.2",
+  "platform": "linux/arm64",
+  "base": {
+    "reference": "node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202",
+    "armManifest": "sha256:d7c0d0e26a08caae4633b9be54935402065f0fa12746fbeabc4ce59a2e19c365",
+    "digestSource": "docker buildx imagetools inspect --raw, SHA-256 verified against parent manifest and FROM",
+    "compressedLayerBytes": [
+      28154115,
+      3311,
+      51210605,
+      1712995,
+      446
+    ],
+    "compressedLayerBytesTotal": 81081472,
+    "pull": "Downloaded newer image"
+  },
+  "initialBuildProbe": {
+    "snapshot": "Debian bookworm 20261218T000000Z",
+    "packages": [
+      "ca-certificates",
+      "python3",
+      "python3-venv"
+    ],
+    "metadataSeconds": 11.1,
+    "aptStepSeconds": 74.0,
+    "aptReportedIndex": "8841 kB",
+    "aptReportedPackages": "13.4 MB",
+    "aptEstimatedExtraDisk": "42.3 MB",
+    "entireColdBuildSeconds": null,
+    "wireBytes": null,
+    "netDiskGrowthBytes": null
+  },
+  "validatedBuild": {
+    "source": "docker.json outcomes.sharedImage",
+    "recipeSha256": "4afba37bcc7a3709828617052089e030daea0270015bf17465a2e791185620be",
+    "bundleManifestSha256": "21369221c79f5196743b93f83b7a0ae9282a9863c1a08974f5acdc22fdcd9344",
+    "bundleFileSha256": {
+      "image/service.mjs": "b3da77b8b2d417ad0e5e8a26f4f3199b339601e5bfaee5b4ee93bd1cceb79ff1",
+      "image/install.mjs": "3b6bc8c530324f5aa24ff5d99f3682078cca6b4b65adf77bda3219c0df294561",
+      "image/runner.mjs": "aedcc46c50c8c7807b12264fca76fac9592a977ed72650c376048e89c34881f4",
+      "manager.mjs": "6b7d1c682ec26738a9b67d63c85574605738cffc95e0c540251a9d9e5ab6e3f5",
+      "image/llm.json": "2d8cd26e593aa192457ae85ade4703c528a8c4f6d81ebaf8c7fa8f6e67a2ef6b",
+      "image/Dockerfile": "a6f155f7f410f67aca20649743af050f8aaf03875e2e174b6008b7b4da05e37a"
+    },
+    "id": "sha256:54643c83ecb9dbadd8eebccf21173c4a47b79fd49da7fa8c12b56d5f1190c976",
+    "dockerInspectSizeBytes": 430769772,
+    "sharedWithinDataDirectory": true,
+    "scopedImageTag": true,
+    "sharedImageTestMsWithLayerCache": 1970
+  },
+  "note": "The initial download probe and the final two-Bot run are separate measurements. The compressed layers, apt figures and Docker image Size overlap and must not be added."
+}

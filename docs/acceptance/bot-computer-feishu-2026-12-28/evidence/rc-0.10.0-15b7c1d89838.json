@@ -1,0 +1,1217 @@
+{
+  "source": {
+    "base": "b31381fe133e0d67fcb3c46ec67af1069f6d441b",
+    "branch": "codex/bot-body-feishu",
+    "uncommitted": true,
+    "published": false
+  },
+  "artifact": {
+    "before": "8accf2e7374ceca5dd1761038c8dad7c0a0f0c5528f37d4fb2d6eea3c00b2be3",
+    "sha256": "15b7c1d89838b6db9384b2f036aaa7f0f81bb812dabadd4a2c6b78cb33d0ffb4",
+    "files": 1528,
+    "bytes": 5642927,
+    "unchanged": 1525,
+    "changed": [
+      "lib/host/groups/question-history.js",
+      "lib/host/groups/question-history.js.map",
+      "lib/module-manifest.json"
+    ],
+    "checkedHostModules": 494,
+    "unchangedClient": true,
+    "unchangedManager": true,
+    "unchangedImage": true,
+    "unchangedChannelTransport": true,
+    "unchangedChannel": true,
+    "packageName": "dsh-botgroup",
+    "version": "0.10.0",
+    "alias": "dsh-bot.tgz",
+    "sameLicenseAndMetadata": true,
+    "registryChecks": "unchanged",
+    "sourceLicense": "MIT",
+    "verifiedInstalledCopy": true,
+    "desktopReferencesMatched": 4,
+    "installedAtCheck": "2026-12-30T17:42:06+08:00",
+    "sameClientAndHost": true,
+    "contrastedWith": "8accf2e7374ceca5dd1761038c8dad7c0a0f0c5528f37d4fb2d6eea3c00b2be3",
+    "installedFiles": 1528,
+    "controlSnapshotMatched": true,
+    "existingBots": 35,
+    "unchangedMains": 31,
+    "unchangedGroups": 9,
+    "sameComputerManager": true,
+    "unchangedOtherProfileDependencies": true,
+    "im": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+    "otherProfilesTouched": false,
+    "priorBackupCounts": {
+      "storages": 23395,
+      "sessions": 3972,
+      "desktop": 11465
+    }
+  },
+  "earlier": {
+    "sha256": "fc3e1c4b9a8147927802789a2093cb59b89469b907048763b293d20d4e46308b",
+    "report": "rc-0.10.0-fc3e1c4b9a81.json",
+    "reportSha256": "c3de35a6e2e8f706dee75592944116929007daee138da86cf868add0b95dd8a2",
+    "standaloneModelEndpointAndDesktop": "FAIL, ended after T3 before T4. Adjusted path-specific call-count assertion, validated replay and service-level Docker coverage independently. No additional DSH process started."
+  },
+  "verificationScope": {
+    "daily": "host and client already running",
+    "newDshInstancesAfterInstruction": 0,
+    "dailyColdStartOfThisDigest": "NOT_RUN",
+    "originalInstallPrompt": "Native installation completed and recommended a restart. Dialog dismissed. No restart requested. Input history at J3 verified live code change.",
+    "imEngine": "dsh-im 5.16.1",
+    "desktop": "0.4.0-rc.1",
+    "originalFeishuAppCount": 1,
+    "unverified": [
+      "Native Windows",
+      "remote CI",
+      "second real Feishu app",
+      "Claude Code live connection",
+      "native Feishu reaction for inbound consumer"
+    ]
+  },
+  "channel": {
+    "before": {
+      "candidate": "fc3e1c4b9a8147927802789a2093cb59b89469b907048763b293d20d4e46308b",
+      "observedAt": "2026-12-30T16:46:20+08:00",
+      "before": {
+        "messages": 49,
+        "deliveries": 78,
+        "timeline": 49,
+        "jobs": 22
+      },
+      "added": {
+        "messages": 4,
+        "deliveries": 7,
+        "timeline": 4,
+        "jobs": 2
+      },
+      "after": {
+        "messages": 53,
+        "deliveries": 85,
+        "timeline": 53,
+        "jobs": 24
+      },
+      "verifiedUnchanged": true,
+      "messages": [
+        {
+          "test": "C1",
+          "action": "computer",
+          "ticket": "T22",
+          "status": "stopped",
+          "calls": 2,
+          "receipts": [
+            {
+              "phase": "ack",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "Feishu",
+          "scope": "dm",
+          "time": "2026-12-30T16:40:28+08:00",
+          "job": {
+            "state": "stopped",
+            "attempts": 0,
+            "calls": 1,
+            "sameImage": true,
+            "stoppedWithoutResult": true,
+            "outputs": 0
+          }
+        },
+        {
+          "test": "Stop",
+          "action": "cancel",
+          "ticket": null,
+          "status": "done",
+          "calls": 0,
+          "receipts": [
+            {
+              "phase": "control",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "Feishu",
+          "scope": "dm",
+          "time": "2026-12-30T16:40:58+08:00"
+        },
+        {
+          "test": "C2",
+          "action": "computer",
+          "ticket": null,
+          "status": "denied",
+          "calls": 1,
+          "receipts": [
+            {
+              "phase": "desktop",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "answer",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "DSH",
+          "scope": "dm",
+          "time": "2026-12-30T16:41:25+08:00"
+        },
+        {
+          "test": "C3",
+          "action": "computer",
+          "ticket": "T23",
+          "status": "done",
+          "calls": 2,
+          "receipts": [
+            {
+              "phase": "desktop",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "ack",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "result",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "DSH",
+          "scope": "dm",
+          "time": "2026-12-30T16:41:47+08:00",
+          "job": {
+            "state": "completed",
+            "attempts": 1,
+            "calls": 1,
+            "sameImage": true,
+            "result": 74,
+            "exit": 0,
+            "passed": true,
+            "outputs": 0
+          }
+        }
+      ],
+      "observations": [
+        {
+          "observed": "2026-12-30T16:40:29+08:00",
+          "view": {
+            "ticket": null,
+            "state": "planning",
+            "delivery": "none",
+            "job": null,
+            "calls": null
+          }
+        },
+        {
+          "observed": "2026-12-30T16:40:30+08:00",
+          "view": {
+            "ticket": "T22",
+            "state": "queued",
+            "delivery": "none",
+            "job": null,
+            "calls": null
+          }
+        },
+        {
+          "observed": "2026-12-30T16:40:31+08:00",
+          "view": {
+            "ticket": "T22",
+            "state": "queued",
+            "delivery": "sending",
+            "job": null,
+            "calls": null
+          }
+        },
+        {
+          "observed": "2026-12-30T16:40:33+08:00",
+          "view": {
+            "ticket": "T22",
+            "state": "running",
+            "delivery": "sent",
+            "job": "queued",
+            "calls": 0
+          }
+        },
+        {
+          "observed": "2026-12-30T16:40:33+08:00",
+          "view": {
+            "ticket": "T22",
+            "state": "running",
+            "delivery": "sent",
+            "job": "planning",
+            "calls": 1
+          }
+        },
+        {
+          "observed": "2026-12-30T16:40:38+08:00",
+          "view": {
+            "ticket": "T22",
+            "state": "running",
+            "delivery": "sent",
+            "job": "running",
+            "calls": 1
+          }
+        },
+        {
+          "observed": "2026-12-30T16:40:58+08:00",
+          "view": {
+            "ticket": "T22",
+            "state": "stopping",
+            "delivery": "sent",
+            "job": "stopping",
+            "calls": 1
+          }
+        },
+        {
+          "observed": "2026-12-30T16:41:00+08:00",
+          "view": {
+            "ticket": "T22",
+            "state": "stopped",
+            "delivery": "sent",
+            "job": "stopped",
+            "calls": 1
+          }
+        }
+      ],
+      "lateCompletionAfter90s": false,
+      "notes": [
+        "C2 classified as computer, denied before job creation due to a no-install constraint.",
+        "C3 repeated the same calculation without the constraint."
+      ]
+    },
+    "afterNoInstallFix": {
+      "candidate": "8accf2e7374ceca5dd1761038c8dad7c0a0f0c5528f37d4fb2d6eea3c00b2be3",
+      "observedAt": "2026-12-30T17:19:44+08:00",
+      "before": {
+        "messages": 53,
+        "deliveries": 85,
+        "timeline": 53,
+        "jobs": 24
+      },
+      "added": {
+        "messages": 2,
+        "deliveries": 5,
+        "timeline": 2,
+        "jobs": 2
+      },
+      "after": {
+        "messages": 55,
+        "deliveries": 90,
+        "timeline": 55,
+        "jobs": 26
+      },
+      "verifiedUnchanged": true,
+      "messages": [
+        {
+          "test": "C4",
+          "action": "computer",
+          "ticket": "T24",
+          "status": "done",
+          "calls": 2,
+          "receipts": [
+            {
+              "phase": "desktop",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "ack",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "result",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "DSH",
+          "scope": "dm",
+          "time": "2026-12-30T17:18:56+08:00",
+          "job": {
+            "state": "completed",
+            "attempts": 1,
+            "calls": 1,
+            "sameImage": true,
+            "result": 74,
+            "exit": 0,
+            "passed": true,
+            "outputs": 0
+          }
+        },
+        {
+          "test": "C5",
+          "action": "computer",
+          "ticket": "T25",
+          "status": "done",
+          "calls": 2,
+          "receipts": [
+            {
+              "phase": "ack",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "result",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "Feishu",
+          "scope": "dm",
+          "time": "2026-12-30T17:19:26+08:00",
+          "job": {
+            "state": "completed",
+            "attempts": 1,
+            "calls": 1,
+            "sameImage": true,
+            "result": 74,
+            "exit": 0,
+            "passed": true,
+            "outputs": 0
+          }
+        }
+      ]
+    },
+    "private": {
+      "candidate": "15b7c1d89838b6db9384b2f036aaa7f0f81bb812dabadd4a2c6b78cb33d0ffb4",
+      "observedAt": "2026-12-30T17:50:41+08:00",
+      "before": {
+        "messages": 55,
+        "deliveries": 90,
+        "timeline": 55,
+        "jobs": 26
+      },
+      "added": {
+        "messages": 5,
+        "deliveries": 9,
+        "timeline": 5,
+        "jobs": 2
+      },
+      "after": {
+        "messages": 60,
+        "deliveries": 99,
+        "timeline": 60,
+        "jobs": 28
+      },
+      "verifiedUnchanged": true,
+      "messages": [
+        {
+          "test": "C6",
+          "action": "computer",
+          "ticket": "T26",
+          "status": "done",
+          "calls": 2,
+          "receipts": [
+            {
+              "phase": "ack",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "result",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "Feishu",
+          "scope": "dm",
+          "time": "2026-12-30T17:47:42+08:00",
+          "job": {
+            "state": "completed",
+            "attempts": 1,
+            "calls": 1,
+            "sameImage": true,
+            "result": 67,
+            "exit": 0,
+            "passed": true,
+            "outputs": 1,
+            "reused": "tabulate==0.9.0",
+            "earlierSameEnvironment": "T21",
+            "installedBeforeTask": true,
+            "unchangedToolInventory": true
+          }
+        },
+        {
+          "test": "C7",
+          "action": "computer",
+          "ticket": "T27",
+          "status": "done",
+          "calls": 2,
+          "receipts": [
+            {
+              "phase": "desktop",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "ack",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "result",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "DSH",
+          "scope": "dm",
+          "time": "2026-12-30T17:48:39+08:00",
+          "job": {
+            "state": "completed",
+            "attempts": 1,
+            "calls": 1,
+            "sameImage": true,
+            "result": 66,
+            "exit": 0,
+            "passed": true,
+            "outputs": 1,
+            "reused": "pytest==8.3.5",
+            "earlierSameEnvironment": "T20",
+            "installedBeforeTask": true,
+            "unchangedToolInventory": true
+          }
+        },
+        {
+          "test": "F11",
+          "action": "chat",
+          "ticket": null,
+          "status": "done",
+          "calls": 1,
+          "receipts": [
+            {
+              "phase": "answer",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "Feishu",
+          "scope": "dm",
+          "time": "2026-12-30T17:49:32+08:00",
+          "answer": 148
+        },
+        {
+          "test": "F12",
+          "action": "chat",
+          "ticket": null,
+          "status": "done",
+          "calls": 1,
+          "receipts": [
+            {
+              "phase": "desktop",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "answer",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "DSH",
+          "scope": "dm",
+          "time": "2026-12-30T17:49:51+08:00",
+          "answer": 109
+        },
+        {
+          "test": "F13",
+          "action": "chat",
+          "ticket": null,
+          "status": "done",
+          "calls": 1,
+          "receipts": [
+            {
+              "phase": "answer",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "source": "Feishu",
+          "scope": "dm",
+          "time": "2026-12-30T17:50:12+08:00",
+          "answer": 126
+        }
+      ],
+      "observedBothClients": true,
+      "tasksDuringGroup": 0,
+      "originLabelVerified": true,
+      "ackDuringWork": true
+    },
+    "group": {
+      "candidate": "15b7c1d89838b6db9384b2f036aaa7f0f81bb812dabadd4a2c6b78cb33d0ffb4",
+      "observedAt": "2026-12-30T17:55:22+08:00",
+      "added": {
+        "messages": 3,
+        "timeline": 3,
+        "jobs": 0,
+        "deliveries": 4
+      },
+      "before": {
+        "messages": 60,
+        "timeline": 60,
+        "jobs": 28,
+        "deliveries": 99
+      },
+      "after": {
+        "messages": 63,
+        "timeline": 63,
+        "jobs": 28,
+        "deliveries": 103
+      },
+      "messages": [
+        {
+          "test": "H6",
+          "source": "Feishu",
+          "scope": "group",
+          "action": "chat",
+          "status": "done",
+          "answer": "55",
+          "receipts": [
+            {
+              "phase": "answer",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "hasTicket": false,
+          "createdJob": false,
+          "calls": 1,
+          "time": "2026-12-30T17:52:52+08:00"
+        },
+        {
+          "test": "H7",
+          "source": "Feishu",
+          "scope": "group",
+          "action": "computer",
+          "status": "denied",
+          "answer": "这项操作未获授权，未执行。",
+          "receipts": [
+            {
+              "phase": "answer",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "hasTicket": false,
+          "createdJob": false,
+          "calls": 1,
+          "time": "2026-12-30T17:53:22+08:00"
+        },
+        {
+          "test": "H8",
+          "source": "DSH",
+          "scope": "group",
+          "action": "chat",
+          "status": "done",
+          "answer": "37",
+          "receipts": [
+            {
+              "phase": "desktop",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            },
+            {
+              "phase": "answer",
+              "delivery": "sent",
+              "destinationAndTextVerified": true
+            }
+          ],
+          "sameMain": true,
+          "hasTicket": false,
+          "createdJob": false,
+          "calls": 1,
+          "time": "2026-12-30T17:54:25+08:00"
+        }
+      ],
+      "withoutMention": {
+        "observedFrom": "2026-12-30T17:51:37+08:00",
+        "checkedAt": "2026-12-30T17:52:45+08:00",
+        "allPrivateAndGroupRecordsUnchanged": true,
+        "counts": {
+          "messages": 60,
+          "deliveries": 99,
+          "timeline": 60,
+          "jobs": 28
+        }
+      },
+      "sameMemberAndGroup": true,
+      "noComputerAccessInGroup": true,
+      "previousPrivateTargetRestored": true,
+      "privateStayedAt126": true
+    }
+  },
+  "groups": {
+    "before": {
+      "candidate": "8accf2e7374ceca5dd1761038c8dad7c0a0f0c5528f37d4fb2d6eea3c00b2be3",
+      "group": "晨光复验组",
+      "participantCount": 3,
+      "turns": [
+        {
+          "code": "J1",
+          "state": "idle",
+          "mode": "explicit",
+          "time": "2026-12-30T17:27:16+08:00",
+          "elapsedMs": 12579,
+          "deliveries": [
+            {
+              "bot": "晨光复验",
+              "state": "completed",
+              "engine": "Codex",
+              "access": {
+                "readOnly": true,
+                "instructions": false
+              },
+              "elapsedMs": 11537,
+              "answer": "116",
+              "authorMatches": true
+            },
+            {
+              "bot": "DSH 小测",
+              "state": "completed",
+              "engine": "DSH",
+              "elapsedMs": 2127,
+              "answer": "116",
+              "authorMatches": true
+            },
+            {
+              "bot": "晨光复核",
+              "state": "completed",
+              "engine": "DSH",
+              "elapsedMs": 2151,
+              "answer": "116",
+              "authorMatches": true
+            }
+          ],
+          "build": "8accf2e7374c"
+        },
+        {
+          "code": "J2",
+          "state": "idle",
+          "mode": "explicit",
+          "time": "2026-12-30T17:29:38+08:00",
+          "elapsedMs": 4841,
+          "deliveries": [
+            {
+              "bot": "晨光复验",
+              "state": "completed",
+              "engine": "Codex",
+              "access": {
+                "readOnly": true,
+                "instructions": false
+              },
+              "elapsedMs": 4010,
+              "answer": "129",
+              "authorMatches": true
+            },
+            {
+              "bot": "DSH 小测",
+              "state": "completed",
+              "engine": "DSH",
+              "elapsedMs": 1575,
+              "answer": "无法确定：材料未提供 J1 的剩余瓶数。",
+              "authorMatches": true
+            }
+          ],
+          "build": "8accf2e7374c"
+        }
+      ],
+      "passed": [
+        "J1",
+        "J2-delivery"
+      ],
+      "failed": [
+        "J2-context"
+      ],
+      "correct": 4,
+      "received": 5,
+      "expected": 5,
+      "feishuBoundMemberAppearsOnce": true,
+      "unchangedPrivateChannel": true
+    },
+    "current": {
+      "candidate": "15b7c1d89838b6db9384b2f036aaa7f0f81bb812dabadd4a2c6b78cb33d0ffb4",
+      "dailyWindow": true,
+      "groups": {
+        "晨光联测组": [
+          {
+            "code": "G16",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-30T17:44:42+08:00",
+            "elapsedMs": 21756,
+            "deliveries": [
+              {
+                "bot": "晨光核算",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 20679,
+                "omitted": true,
+                "answer": "187",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光复核",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 4252,
+                "omitted": true,
+                "answer": "187",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 3957,
+                "omitted": true,
+                "answer": "187",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光终验",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 20535,
+                "omitted": true,
+                "answer": "187",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光巡检",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 15175,
+                "omitted": true,
+                "answer": "187",
+                "authorMatches": true
+              }
+            ],
+            "build": "15b7c1d89838"
+          },
+          {
+            "code": "G17",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-30T17:45:20+08:00",
+            "elapsedMs": 4567,
+            "deliveries": [
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2070,
+                "omitted": true,
+                "answer": "24",
+                "authorMatches": true
+              },
+              {
+                "bot": "晨光巡检",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 3571,
+                "omitted": true,
+                "answer": "24",
+                "authorMatches": true
+              }
+            ],
+            "build": "15b7c1d89838"
+          },
+          {
+            "code": "G18",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-30T17:45:39+08:00",
+            "elapsedMs": 2723,
+            "deliveries": [
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 2089,
+                "omitted": true,
+                "answer": "未知",
+                "authorMatches": true
+              }
+            ],
+            "build": "15b7c1d89838"
+          }
+        ],
+        "晨光复验组": [
+          {
+            "code": "J3",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-30T17:43:09+08:00",
+            "elapsedMs": 11147,
+            "deliveries": [
+              {
+                "bot": "晨光复验",
+                "state": "completed",
+                "engine": "Codex",
+                "access": {
+                  "readOnly": true,
+                  "instructions": false
+                },
+                "elapsedMs": 10266,
+                "answer": "129",
+                "authorMatches": true
+              },
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 1574,
+                "answer": "129",
+                "authorMatches": true
+              }
+            ],
+            "build": "15b7c1d89838"
+          },
+          {
+            "code": "J4",
+            "state": "idle",
+            "mode": "explicit",
+            "time": "2026-12-30T17:43:36+08:00",
+            "elapsedMs": 1887,
+            "deliveries": [
+              {
+                "bot": "DSH 小测",
+                "state": "completed",
+                "engine": "DSH",
+                "elapsedMs": 1515,
+                "answer": "120",
+                "authorMatches": true
+              }
+            ],
+            "build": "15b7c1d89838"
+          }
+        ]
+      },
+      "delivered": 11,
+      "correct": 11,
+      "otherGroupHistoryAbsent": true,
+      "onlyNamedMembers": true,
+      "privateChannelUnchanged": {
+        "messages": 55,
+        "timeline": 55,
+        "jobs": 26,
+        "deliveries": 90
+      },
+      "previousGroupResultsPreserved": 20,
+      "groupSizes": {
+        "晨光联测组": 5,
+        "晨光对照组": 2,
+        "晨光复验组": 3
+      },
+      "previousMains": 24,
+      "newBots": 7,
+      "sameFeishuMain": true,
+      "privateWorkspaceIdentityVerified": true,
+      "promptHistory": {
+        "G16": {
+          "member": "DSH 小测",
+          "build": "15b7c1d89838",
+          "matches": 1,
+          "history": [],
+          "historyGapFromRoster": true
+        },
+        "G17": {
+          "member": "DSH 小测",
+          "build": "15b7c1d89838",
+          "matches": 1,
+          "history": [
+            "G16",
+            "187",
+            "187",
+            "187",
+            "187",
+            "187"
+          ],
+          "historyGapFromRoster": true
+        },
+        "G18": {
+          "member": "DSH 小测",
+          "build": "15b7c1d89838",
+          "matches": 1,
+          "history": [],
+          "historyGapFromRoster": true
+        },
+        "J1": {
+          "member": "DSH 小测",
+          "build": "8accf2e7374c",
+          "matches": 1,
+          "history": [],
+          "historyGapFromRoster": false
+        },
+        "J2": {
+          "member": "DSH 小测",
+          "build": "8accf2e7374c",
+          "matches": 1,
+          "history": [],
+          "historyGapFromRoster": false
+        },
+        "J3": {
+          "member": "DSH 小测",
+          "build": "15b7c1d89838",
+          "matches": 1,
+          "history": [
+            "J1",
+            "116",
+            "116",
+            "116"
+          ],
+          "historyGapFromRoster": false
+        },
+        "J4": {
+          "member": "DSH 小测",
+          "build": "15b7c1d89838",
+          "matches": 1,
+          "history": [
+            "J3",
+            "129",
+            "129"
+          ],
+          "historyGapFromRoster": false
+        }
+      }
+    }
+  },
+  "creationAndSwitch": {
+    "candidate": "8accf2e7374ceca5dd1761038c8dad7c0a0f0c5528f37d4fb2d6eea3c00b2be3",
+    "name": "晨光复验",
+    "native": {
+      "answers": [
+        "81"
+      ],
+      "privateHome": true,
+      "workspace": "Bots",
+      "privateHomeAfterMs": 9678,
+      "sessionCount": 1,
+      "model": "deepseek-flash",
+      "turnEnds": [
+        "completed",
+        "completed"
+      ],
+      "newGeneration": true
+    },
+    "source": "local",
+    "selectedSharing": [
+      1,
+      null,
+      0
+    ],
+    "engine": "Codex",
+    "model": "gpt-6-astra",
+    "answers": [
+      55,
+      69,
+      93
+    ],
+    "initialSwitchAndReuse": true,
+    "sameNativeMain": true,
+    "readOnly": true,
+    "privateDirectory": true,
+    "firstTwoSameThread": true,
+    "thirdFreshContext": true,
+    "verifiedBotDefaults": true,
+    "otherBotsDefaultsPreserved": true,
+    "activityPreviewNoPrivateText": true
+  },
+  "cumulative": {
+    "nativeMainMarkers": {
+      "total": 63,
+      "different": 63,
+      "missing": 0,
+      "unknown": 0
+    },
+    "singleMain": true,
+    "olderStateRetained": true,
+    "messagesTotal": 63,
+    "allReceiptStates": {
+      "unknown": 1,
+      "sent": 102
+    },
+    "executions": {
+      "completed": 23,
+      "stopped": 2,
+      "failed": 3
+    },
+    "cumulative": {
+      "newMessages": 33,
+      "verifiedReceipts": 54
+    },
+    "totalGroups": 9,
+    "totalBots": 35,
+    "totalMains": 31,
+    "workspaces": 10,
+    "totalGroupCycles": 25,
+    "groupOperations": 65,
+    "groupReplied": 62,
+    "cancelledAsRequested": 3,
+    "checkedAt": "2026-12-30T17:56:33+08:00"
+  },
+  "desktop": {
+    "priorInstall": {
+      "before": "fc3e1c4b9a8147927802789a2093cb59b89469b907048763b293d20d4e46308b",
+      "sha256": "8accf2e7374ceca5dd1761038c8dad7c0a0f0c5528f37d4fb2d6eea3c00b2be3",
+      "files": 1528,
+      "bytes": 5642396,
+      "unchanged": 1513,
+      "changed": [
+        "lib/host/bot-computer/assignment.d.ts",
+        "lib/host/bot-computer/assignment.js",
+        "lib/host/bot-computer/assignment.js.map",
+        "lib/host/bot-computer/chat.js",
+        "lib/host/bot-computer/chat.js.map",
+        "lib/host/bot-computer/intent.d.ts",
+        "lib/host/bot-computer/intent.js",
+        "lib/host/bot-computer/intent.js.map",
+        "lib/host/bot-computer/service.js",
+        "lib/host/bot-computer/service.js.map",
+        "lib/host/im/policy.js",
+        "lib/host/im/policy.js.map",
+        "lib/index.js",
+        "lib/index.js.map",
+        "lib/module-manifest.json"
+      ],
+      "checkedHostModules": 494,
+      "unchangedClient": true,
+      "unchangedManager": true,
+      "unchangedImage": true,
+      "unchangedChannelTransport": true,
+      "unchangedChannel": false,
+      "packageName": "dsh-botgroup",
+      "version": "0.10.0",
+      "alias": "dsh-bot.tgz",
+      "sameLicenseAndMetadata": true,
+      "registryChecks": "unchanged",
+      "sourceLicense": "MIT",
+      "verifiedInstalledCopy": true,
+      "desktopReferencesMatched": 4,
+      "installedAtCheck": "2026-12-30T17:18:17+08:00",
+      "sameClientAndHost": true,
+      "contrastedWith": "fc3e1c4b9a8147927802789a2093cb59b89469b907048763b293d20d4e46308b",
+      "installedFiles": 1528,
+      "controlSnapshotMatched": true,
+      "existingBots": 34,
+      "unchangedMains": 30,
+      "unchangedGroups": 8,
+      "sameComputerManager": true,
+      "unchangedOtherProfileDependencies": true,
+      "im": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f",
+      "otherProfilesTouched": false,
+      "priorBackupCounts": {
+        "storages": 23321,
+        "sessions": 3954,
+        "desktop": 11457
+      }
+    },
+    "storeMetadataRepair": {
+      "regression": "ERR_PNPM_UNEXPECTED_STORE",
+      "legacyRecordStale": true,
+      "stagedOnCopy": true,
+      "verifiedArchiveFiles": 1525,
+      "dependencyAndLockComparison": "same except target path and integrity",
+      "otherPackagesByteIdentical": true,
+      "changedWorkspaceStateOnly": true,
+      "packageManager": "11.28.5",
+      "globalConfigModified": false,
+      "beforeStorePresent": false,
+      "runLog": "09b54d691a63d26c28f7e05783843d3f7511ae92ed570eb06548073c6b3edf36",
+      "time": "2026-12-30T16:55:59+08:00",
+      "backupMatches": true,
+      "before": "7baee47f39b6f8760a9b02aea29e2f3b964f0674fde46e017dc00f238029747b",
+      "after": "56a3f6b2be05e29bb69a087ab13ad4e1828fa6891dcd04f8ad345fb09ec5f6b6",
+      "changed": [
+        "node_modules/.modules.yaml"
+      ],
+      "field": "storeDir"
+    },
+    "pluginOrderRestored": {
+      "when": "2026-12-30T17:16:57+08:00",
+      "at": 7,
+      "desired": 5,
+      "before": "939302f5ffe2f67ba3551cad173a4cf9f3ff9ef7601ecc68afe649c6ad21a5a3",
+      "restored": "00f414d8f3fb77c2015dfbb703f878b7e5abedc9006d5cec8fd8f9ba329b2b71",
+      "identicalOthers": true
+    },
+    "discardedCandidate": {
+      "sha256": "8145e63ab052b1b72bcf6525a46842e6edbd082f7ebed0898193a1cb60b81304",
+      "state": "NOT_ACTIVE",
+      "twoRollbacks": true,
+      "context": "A missing export in a retained same-version module reproduced the link failure outside DSH. The app did not expose its original link error."
+    }
+  },
+  "targeted": {
+    "replay11": {
+      "sha256": "c47be6bf3734ac8f58d598954ad26a8bc4904e337e7175aca501bb61cb06b3d6",
+      "status": "PASS"
+    },
+    "layers10": {
+      "sha256": "eb5f309797385aa1a1487f362c0cfc492e4ef92954c1da5c12268cbb2e2d8d40",
+      "status": "PASS"
+    },
+    "groupGates11": {
+      "sha256": "054669c271d1fbbb3877fbd897528c757225d65813be2c5bc7a8597c09090fff",
+      "status": "PASS"
+    },
+    "focus10": {
+      "sha256": "0afb7e5e59826249bcb1c1d7c739e7f8e0c6282e0a8981b3053e8cd9e309e5f0",
+      "status": "PASS"
+    },
+    "historyReplay": {
+      "n24": [
+        0,
+        4
+      ],
+      "n26": [
+        0,
+        4
+      ]
+    },
+    "targeted": {
+      "history": 130,
+      "groupAndRegistry": 15,
+      "computerFeishuCache": 143,
+      "repeatedGroupAndRegistry": 4
+    },
+    "typecheck": "PASS",
+    "warnings": 0,
+    "infos": 41
+  }
+}

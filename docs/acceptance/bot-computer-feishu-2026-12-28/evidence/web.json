@@ -1,0 +1,111 @@
+{
+  "testedInstalledBundle": true,
+  "redactedSessions": 5,
+  "modelCalls": [],
+  "host": "web",
+  "success": true,
+  "checks": [
+    "Host-ready",
+    "web-en-light-1260",
+    "web-zh-dark-980",
+    "exclusive-consumer",
+    "DM-chat-automatic-task-dedup-progress",
+    "group-mention-topic-summary",
+    "recent-list-separate-native-rows",
+    "owner-native-DM-messages-ack-reply-status",
+    "owner-native-separate-group-topic-only-sent-summary",
+    "unbind-no-fallback",
+    "two-no-model-native-timelines-no-raw-text",
+    "redacted-native-sessions"
+  ],
+  "issues": [],
+  "screens": [
+    "en-light-computer.png",
+    "en-light-feishu.png",
+    "zh-dark-computer.png",
+    "zh-dark-feishu.png",
+    "zh-feishu-bound.png",
+    "zh-feishu-recent.png",
+    "zh-feishu-direct.png",
+    "zh-feishu-topic.png"
+  ],
+  "errors": [],
+  "requests": 98,
+  "framesReceived": 11,
+  "routeReads": 6,
+  "replies": [
+    {
+      "text": "你好，已收到。",
+      "thread": false
+    },
+    {
+      "text": "已接下 T1，完成后发在这里。要取消，请说「停止 T1」。",
+      "thread": false
+    },
+    {
+      "text": "T1 已完成\n1. 登录成功\n2. 退出后不可访问",
+      "thread": false
+    },
+    {
+      "text": "T1 已完成\n1. 登录成功\n2. 退出后不可访问",
+      "thread": false
+    },
+    {
+      "text": "已接下 T2，完成后发在这里。要取消，请说「停止 T2」。",
+      "thread": true
+    },
+    {
+      "text": "T2 已完成，已生成 18 字的结果。",
+      "thread": true
+    }
+  ],
+  "journal": [
+    {
+      "transcriptGuestDenied": true,
+      "owner": [
+        {
+          "namespace": "dshBot.computer",
+          "state": "absent",
+          "guestDenied": true
+        },
+        {
+          "namespace": "dshBot.feishu",
+          "state": "off",
+          "guestDenied": true
+        }
+      ],
+      "im": 1,
+      "hostPid": 2490
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 0,
+      "tools": 0
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 1,
+      "tools": 0
+    },
+    {
+      "plan": false,
+      "actor": "小测",
+      "history": 1,
+      "tools": 0
+    },
+    {
+      "plan": true,
+      "actor": "小测",
+      "history": 0,
+      "tools": 0
+    },
+    {
+      "plan": false,
+      "actor": "小测",
+      "history": 0,
+      "tools": 0
+    }
+  ]
+}

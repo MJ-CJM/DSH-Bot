@@ -1,4 +1,5 @@
 
+import { readPresetStatus } from '../registry/snapshot.js';
 import en from '../../../locale/en.json' with { type: 'json' };
 import zh from '../../../locale/zh.json' with { type: 'json' };
 import { outlets } from '../data-flow/tool-guard.js';
@@ -241,7 +242,7 @@ export class MessagingRouting extends MessagingDelivery {
           if (this.stopped || !this.store.config.messagingEnabled || this.provenance(agent).userMessageId !== provenance.userMessageId ||
               !this.registry.directorySnapshot().some(entry => entry.id === to.botId)) throw new OperationError('approval-denied');
         };
-        if ((await this.registry.status()).find(row => row.id === to.botId)?.preset.state !== 'ok')
+        if ((await readPresetStatus(this.registry)).find(row => row.id === to.botId)?.preset.state !== 'ok')
           throw new OperationError('unavailable');
         recheck();
         await need(flow).inherit(sourceSession, { readers: [from, to], originTrust: 'candidate', sourceVersions: [], restrictions: [], grants: [] });

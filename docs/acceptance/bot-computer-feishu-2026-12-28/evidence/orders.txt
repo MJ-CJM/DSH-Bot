@@ -1,0 +1,6 @@
+| Order   |   Amount |
+|:--------|---------:|
+| Order 1 |       16 |
+| Order 2 |       23 |
+| Order 3 |       47 |
+| Total   |       86 |

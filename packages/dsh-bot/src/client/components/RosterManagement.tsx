@@ -8,6 +8,7 @@ import { hasOperationCode } from '../../shared/operation-errors.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { unwrapGroup, type GroupActions } from '../groups-state.js';
 import { formatList } from '../format.js';
+import { GroupChannelBadge } from './GroupChannelBadge.js';
 import { BotAvatar } from './BotAvatar.js';
 import { SettingsDrafts, useSettingsDraft, useSettingsLeave, useSettingsNavigation } from './SettingsNavigation.js';
 import type { GroupMethods } from '../../shared/groups-contract.js';
@@ -261,6 +262,7 @@ function RosterEditorCore({ variant, initial, actions, bots, onClose, onCancel, 
           <BotAvatar size={32} bot={bot ?? { id: key.botId, avatar: speaker?.avatar, avatarColor: speaker?.avatarColor, avatarVariant: speaker?.avatarVariant }} />
           <div className={styles.identity}>
             <strong>{name(key)}</strong>
+            {bot && <GroupChannelBadge bot={bot} source={actions.channelRoster} t={t} />}
             <span>{pendingAdd ? t('groups.roster.pendingAdd') : !selected ? t('groups.roster.pendingRemove') : unavailable ? t('groups.unavailable') : !member.enabled ? t('navigation.memberDisabled') : t('groups.ready')}</span>
             {selected && <input
               type="text"
@@ -303,7 +305,7 @@ function RosterEditorCore({ variant, initial, actions, bots, onClose, onCancel, 
       <h3>{t('groups.addMembers')}</h3>
       <SearchField className={styles.search} label={t('groups.roster.search')} clearLabel={t('detail.clearSearch')} value={query} disabled={locked || !!blocked} onChange={setQuery} />
       <ul className={styles.list}>{candidates.map(bot => <li className={styles.row} key={`${bot.id}:${bot.createdAt}`}>
-        <BotAvatar bot={bot} size={32} /><div className={styles.identity}><strong>{bot.name}</strong>{bots.some(other => (other.id !== bot.id || other.createdAt !== bot.createdAt) && other.name === bot.name) && <span>{bot.id}</span>}</div>
+        <BotAvatar bot={bot} size={32} /><div className={styles.identity}><strong>{bot.name}</strong><GroupChannelBadge bot={bot} source={actions.channelRoster} t={t} />{bots.some(other => (other.id !== bot.id || other.createdAt !== bot.createdAt) && other.name === bot.name) && <span>{bot.id}</span>}</div>
         <Button size="sm" variant="ghost" disabled={locked || !!blocked || target.length >= limit || current.length > limit} onClick={() => change([...target, { botId: bot.id, botCreatedAt: bot.createdAt }])}>{t('groups.roster.add')}</Button>
       </li>)}</ul>
       {!candidates.length && <p>{t('groups.roster.noCandidates')}</p>}

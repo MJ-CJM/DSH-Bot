@@ -1,0 +1,438 @@
+{
+  "control": {
+    "package": "1109bc193949a46d60d7b70aea96bc29c1eaf5dd66186f8672cc216b68d7a806",
+    "raw": [
+      {
+        "list": [
+          208,
+          337
+        ],
+        "status": [
+          1235,
+          1578
+        ],
+        "activity": [
+          1214,
+          1506
+        ],
+        "groups-list": [
+          1,
+          1
+        ],
+        "groups-view": [
+          2,
+          2
+        ],
+        "create": [
+          67,
+          54
+        ],
+        "refresh": [
+          3274,
+          4257
+        ],
+        "open": [
+          3993,
+          868
+        ],
+        "refresh-after": [
+          2684,
+          3154
+        ],
+        "send-one": [
+          3369,
+          4557
+        ],
+        "send-three": [
+          15961,
+          9837
+        ],
+        "ten-reads": [
+          32392,
+          38856
+        ]
+      },
+      {
+        "list": [
+          410,
+          451
+        ],
+        "status": [
+          2904,
+          2918
+        ],
+        "activity": [
+          1511,
+          1859
+        ],
+        "groups-list": [
+          1,
+          2
+        ],
+        "groups-view": [
+          4,
+          4
+        ],
+        "create": [
+          74,
+          74
+        ],
+        "refresh": [
+          3003,
+          4226
+        ],
+        "open": [
+          1541,
+          595
+        ],
+        "refresh-after": [
+          3169,
+          4168
+        ],
+        "send-one": [
+          5426,
+          6448
+        ],
+        "send-three": [
+          8754,
+          9620
+        ],
+        "ten-reads": [
+          24544,
+          34011
+        ]
+      },
+      {
+        "list": [
+          254,
+          434
+        ],
+        "status": [
+          1343,
+          1900
+        ],
+        "activity": [
+          1197,
+          1748
+        ],
+        "groups-list": [
+          1,
+          1
+        ],
+        "groups-view": [
+          2,
+          3
+        ],
+        "create": [
+          46,
+          53
+        ],
+        "refresh": [
+          3214,
+          4053
+        ],
+        "open": [
+          1202,
+          643
+        ],
+        "refresh-after": [
+          2639,
+          3593
+        ],
+        "send-one": [
+          5987,
+          6613
+        ],
+        "send-three": [
+          10607,
+          12517
+        ],
+        "ten-reads": [
+          33042,
+          38561
+        ]
+      }
+    ],
+    "median": {
+      "list": [
+        254,
+        434
+      ],
+      "status": [
+        1343,
+        1900
+      ],
+      "activity": [
+        1214,
+        1748
+      ],
+      "groups-list": [
+        1,
+        1
+      ],
+      "groups-view": [
+        2,
+        3
+      ],
+      "create": [
+        67,
+        54
+      ],
+      "refresh": [
+        3214,
+        4226
+      ],
+      "open": [
+        1541,
+        643
+      ],
+      "refresh-after": [
+        2684,
+        3593
+      ],
+      "send-one": [
+        5426,
+        6448
+      ],
+      "send-three": [
+        10607,
+        9837
+      ],
+      "ten-reads": [
+        32392,
+        38561
+      ]
+    }
+  },
+  "live": {
+    "package": "26f82e5ed5742519064c7affdf8ae2052d47b4ce1f6774386fc7ff1a681cf70d",
+    "raw": [
+      {
+        "list": [
+          259,
+          435
+        ],
+        "status": [
+          1160,
+          1257
+        ],
+        "activity": [
+          1344,
+          1419
+        ],
+        "groups-list": [
+          1,
+          1
+        ],
+        "groups-view": [
+          4,
+          4
+        ],
+        "create": [
+          729,
+          116
+        ],
+        "refresh": [
+          2398,
+          2713
+        ],
+        "open": [
+          720,
+          564
+        ],
+        "refresh-after": [
+          1946,
+          2324
+        ],
+        "send-one": [
+          435,
+          276
+        ],
+        "send-three": [
+          812,
+          629
+        ],
+        "ten-reads": [
+          12952,
+          16820
+        ]
+      },
+      {
+        "list": [
+          207,
+          397
+        ],
+        "status": [
+          1209,
+          1220
+        ],
+        "activity": [
+          755,
+          820
+        ],
+        "groups-list": [
+          1,
+          1
+        ],
+        "groups-view": [
+          3,
+          4
+        ],
+        "create": [
+          53,
+          57
+        ],
+        "refresh": [
+          1396,
+          1960
+        ],
+        "open": [
+          2475,
+          646
+        ],
+        "refresh-after": [
+          1151,
+          1477
+        ],
+        "send-one": [
+          507,
+          438
+        ],
+        "send-three": [
+          1008,
+          577
+        ],
+        "ten-reads": [
+          15180,
+          18151
+        ]
+      },
+      {
+        "list": [
+          225,
+          399
+        ],
+        "status": [
+          681,
+          826
+        ],
+        "activity": [
+          987,
+          1018
+        ],
+        "groups-list": [
+          1,
+          1
+        ],
+        "groups-view": [
+          4,
+          5
+        ],
+        "create": [
+          161,
+          183
+        ],
+        "refresh": [
+          3199,
+          3124
+        ],
+        "open": [
+          917,
+          540
+        ],
+        "refresh-after": [
+          1647,
+          1973
+        ],
+        "send-one": [
+          1611,
+          312
+        ],
+        "send-three": [
+          1222,
+          709
+        ],
+        "ten-reads": [
+          16399,
+          19505
+        ]
+      }
+    ],
+    "median": {
+      "list": [
+        225,
+        399
+      ],
+      "status": [
+        1160,
+        1220
+      ],
+      "activity": [
+        987,
+        1018
+      ],
+      "groups-list": [
+        1,
+        1
+      ],
+      "groups-view": [
+        4,
+        4
+      ],
+      "create": [
+        161,
+        116
+      ],
+      "refresh": [
+        2398,
+        2713
+      ],
+      "open": [
+        917,
+        564
+      ],
+      "refresh-after": [
+        1647,
+        1973
+      ],
+      "send-one": [
+        507,
+        312
+      ],
+      "send-three": [
+        1008,
+        629
+      ],
+      "ten-reads": [
+        15180,
+        18151
+      ]
+    }
+  },
+  "changes": {
+    "send-one": [
+      90.7,
+      95.2
+    ],
+    "send-three": [
+      90.5,
+      93.6
+    ],
+    "ten-reads": [
+      53.1,
+      52.9
+    ]
+  },
+  "conditions": {
+    "host": "0.4.0-rc.1",
+    "botCountBeforeCreate": 29,
+    "logs": 1911,
+    "roots": 54,
+    "groups": 6,
+    "calls": "fixture",
+    "model": "synthetic",
+    "sampleCountPerPackage": 3,
+    "order": "ABABAB, A = live",
+    "unit": "[wall_ms,cpu_ms]"
+  }
+}

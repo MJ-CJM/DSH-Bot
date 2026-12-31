@@ -1,0 +1,272 @@
+{
+  "date": "2026-12-29",
+  "host": "0.4.0-rc.1",
+  "plugin": "dsh-botgroup@0.9.1",
+  "platform": "darwin-arm64",
+  "installation": {
+    "profile": "desktop",
+    "version": "0.9.1",
+    "files": 1516,
+    "artifactSha256": "c31e6d50478ea85fe587f03bdb77cdfd93db3707df1f17f02efa671ec4d9d5a3",
+    "status": "PASS",
+    "at": "2026-12-29T06:46:34+00:00",
+    "imUnchanged": true,
+    "managerRefreshed": true,
+    "originalStored": true,
+    "appSignatureUnchanged": true,
+    "profileCheckedCold": true,
+    "imageInputsUntouched": true,
+    "filesAfterLaunch": 12859,
+    "postLaunchDiff": 0,
+    "artifactBytes": 5600364,
+    "updatedPluginFiles": 18,
+    "metadataFiles": 4,
+    "otherDependencyChanges": 0,
+    "imArtifactSha256": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+  },
+  "dailyDesktop": {
+    "input": {
+      "jobs": 14,
+      "volumes": 4,
+      "tools": 3
+    },
+    "output": {
+      "jobs": 16,
+      "volumes": 5,
+      "tools": 4
+    },
+    "idle": true,
+    "image": "sha256:a825215178db1f4f2d406645733fb579b1687f5fcc362c7806bdb6eeab885cce",
+    "unchangedImage": true,
+    "version": 10,
+    "baseCommands": 47,
+    "originalJobsUnchanged": true,
+    "originalToolsUnchanged": true,
+    "oldVolumesPreserved": true,
+    "feishuAccessUnchanged": true,
+    "unchangedChannelReceipts": 30,
+    "channelsIdle": true,
+    "liveProgressCleared": true,
+    "workspaceRowsUnchanged": true,
+    "allBotMainIdsUnchanged": true,
+    "storageRows": 20,
+    "numberOfBotHomes": 13,
+    "workspaceRoot": 1,
+    "before": {
+      "allVisible": true,
+      "expanded": true,
+      "expectedPrivateWorkspaces": 13,
+      "outside": 0,
+      "target": 1,
+      "verified": true
+    },
+    "after": {
+      "allVisible": true,
+      "expanded": true,
+      "expectedPrivateWorkspaces": 13,
+      "outside": 0,
+      "target": 1,
+      "verified": true
+    },
+    "results": [
+      {
+        "tool": "tabulate",
+        "resolved": "0.9.0",
+        "inputVersion": "0.9.0",
+        "source": "owner",
+        "channelMessage": false,
+        "modelCalls": 1,
+        "attempts": 1,
+        "verified": true,
+        "exit": 0,
+        "stdout": "0.9.0|86",
+        "stderrBytes": 0,
+        "taskMs": 33325,
+        "scriptHashMatches": true,
+        "artifactHashMatches": true,
+        "artifact": {
+          "name": "orders.txt",
+          "sha256": "1ba24339a0d4fa99087fed16c5527a65120b554842ecdcb13343e463fff2f14f",
+          "bytes": 137
+        },
+        "visual": [
+          {
+            "elapsedMs": 624,
+            "status": "排队中"
+          },
+          {
+            "elapsedMs": 1636,
+            "status": "准备任务"
+          },
+          {
+            "elapsedMs": 18347,
+            "status": "正在安装工具"
+          },
+          {
+            "elapsedMs": 33090,
+            "status": "运行中"
+          },
+          {
+            "elapsedMs": 35601,
+            "status": "已验证"
+          }
+        ],
+        "observedPreparationMs": 14743,
+        "hostPhase": "install",
+        "docker": [
+          {
+            "role": "install",
+            "mode": "rw",
+            "target": "/tools",
+            "exit": 0,
+            "destroyed": true
+          },
+          {
+            "role": "verify",
+            "mode": "ro",
+            "target": "/tools",
+            "exit": 0,
+            "destroyed": true
+          },
+          {
+            "role": "runner",
+            "mode": "ro",
+            "target": "/tools",
+            "exit": 0,
+            "destroyed": true
+          }
+        ],
+        "runnerMatches": true,
+        "compatibleAtStart": false,
+        "matchedExistingSet": false,
+        "sameVolumeAsBefore": false,
+        "toolBytes": 22632860,
+        "previousSuccessfulChannelUsesOnThisVolume": 0,
+        "downloadBytesThisTime": 116246,
+        "observation": "desktop AX labels for the matching task, Bot Computer status, job and artifact readback, Docker events and mounts"
+      },
+      {
+        "tool": "pytest",
+        "resolved": "8.3.5",
+        "inputVersion": null,
+        "source": "owner",
+        "channelMessage": false,
+        "modelCalls": 1,
+        "attempts": 1,
+        "verified": true,
+        "exit": 0,
+        "stdout": "8.3.5|96",
+        "stderrBytes": 0,
+        "taskMs": 19093,
+        "scriptHashMatches": true,
+        "artifactHashMatches": true,
+        "artifact": {
+          "name": "checked.txt",
+          "sha256": "0963524f9842b042b7db56a497f72c53a80905c58f15b78a6fa24a070a7199d1",
+          "bytes": 9
+        },
+        "visual": [
+          {
+            "elapsedMs": 103,
+            "status": "排队中"
+          },
+          {
+            "elapsedMs": 1586,
+            "status": "准备任务"
+          },
+          {
+            "elapsedMs": 17398,
+            "status": "正在校验已有工具"
+          },
+          {
+            "elapsedMs": 18655,
+            "status": "运行中"
+          },
+          {
+            "elapsedMs": 21212,
+            "status": "已验证"
+          }
+        ],
+        "observedPreparationMs": 1257,
+        "hostPhase": "verify",
+        "docker": [
+          {
+            "role": "verify",
+            "mode": "ro",
+            "target": "/tools",
+            "exit": 0,
+            "destroyed": true
+          },
+          {
+            "role": "runner",
+            "mode": "ro",
+            "target": "/tools",
+            "exit": 0,
+            "destroyed": true
+          }
+        ],
+        "runnerMatches": true,
+        "compatibleAtStart": true,
+        "matchedExistingSet": true,
+        "sameVolumeAsBefore": true,
+        "toolBytes": 26646608,
+        "previousSuccessfulChannelUsesOnThisVolume": 2,
+        "downloadBytesThisTime": 0,
+        "observation": "desktop AX labels for the matching task, Bot Computer status, job and artifact readback, Docker events and mounts"
+      }
+    ]
+  },
+  "isolatedWorkspaceTests": {
+    "checks": [
+      "Host-ready",
+      "zh-existing",
+      "zh-after-creation",
+      "zh-after-reload",
+      "en-existing",
+      "en-after-creation",
+      "en-after-reload"
+    ],
+    "issues": [],
+    "withProject": {
+      "checks": [
+        "Host-ready",
+        "new-home-while-collapsed",
+        "distinct-sibling-explicit-project",
+        "external-project-after-reload",
+        "canonical-home-and-project-bindings"
+      ],
+      "explicitBots": 2,
+      "projects": 1,
+      "defaultBots": 3,
+      "uniqueBotMains": 5
+    },
+    "collapsedStayedClosed": true,
+    "reloaded": true,
+    "nativeGroupBy": "workspace-tree"
+  },
+  "simulatedProgressUI": {
+    "source": "ComputerPanel with synthetic responses in an isolated DSH Web page using the installed theme. Not desktop activity.",
+    "languages": [
+      "en",
+      "zh"
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "widthsPx": [
+      640,
+      330
+    ],
+    "longTitleAt330px": true,
+    "phases": [
+      "install",
+      "verify",
+      "legacy"
+    ],
+    "cases": 36,
+    "layoutPassed": 36,
+    "pageErrors": 0
+  },
+  "scope": "First deployment only. The tree experiment still showed a folder for each Bot. Superseded by workspace-direct.json for grouping."
+}

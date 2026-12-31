@@ -1,0 +1,215 @@
+{
+  "checkedAt": "2026-12-28T18:41:22.465Z",
+  "scope": "Private single-user Feishu integration, daily signed desktop, original Bot with Docker. Only the synthetic samples from this run are summarized. No app keys, message handles or account IDs.",
+  "desktop": {
+    "app": "0.4.0-rc.1",
+    "bot": "0.9.1",
+    "im": "5.16.1",
+    "sha256": "1c200156302457ed7fab10ecea230e27dd64c7a2a8a3760110f1874022061113",
+    "filesVerifiedNow": 1507,
+    "hostModules": 487,
+    "bytes": 5575232,
+    "signedApplicationUnmodified": true,
+    "otherPackagesUnchanged": 221,
+    "otherFilesCompared": 8946
+  },
+  "checks": {
+    "status": "PASS",
+    "files": 403,
+    "passed": 4699,
+    "skipped": 1,
+    "skip": "Local Antigravity opt-in",
+    "failed": 0,
+    "seconds": 400.47,
+    "lintFiles": 1443,
+    "warnings": 0,
+    "infos": 42,
+    "hostScenarios": 87,
+    "channelCases": 59,
+    "computerSocketCases": 3,
+    "docs": {
+      "markdown": 479,
+      "links": 2399,
+      "whitespaceFiles": 2513,
+      "gitDiffCheck": true,
+      "sanitizedDocumentScanPassed": true,
+      "finalLinks": 2400
+    }
+  },
+  "main": {
+    "sameInitialIdAndCreationTime": true,
+    "activeMains": 1,
+    "originalMessages": 17,
+    "archivedIndexesInPrivateBackup": 2,
+    "oldIndexHashesVerified": true,
+    "oldRowsUnderWorkspace": 0,
+    "atFirstRestart": 20,
+    "atManagerUpdate": 23,
+    "retainedMessages": 24,
+    "uniqueNativeMarkers": 24,
+    "groupMessages": 1,
+    "desktopToOwnerDM": 5,
+    "defaultDirectRouteVerified": true,
+    "channelTextInNativeEvents": false,
+    "emptyInitTurns": 1,
+    "setupModelSteps": 0,
+    "titledAndReopenedViaWorkspace": true
+  },
+  "verifiedPlatformReceipts": 15,
+  "exchanges": [
+    {
+      "source": "DSH",
+      "action": "chat",
+      "state": "done",
+      "calls": 1,
+      "verifiedPhases": [
+        "desktop",
+        "answer"
+      ]
+    },
+    {
+      "source": "Feishu",
+      "action": "chat",
+      "state": "done",
+      "calls": 1,
+      "verifiedPhases": [
+        "answer"
+      ]
+    },
+    {
+      "source": "DSH",
+      "action": "task",
+      "ticket": "T10",
+      "state": "done",
+      "calls": 2,
+      "verifiedPhases": [
+        "desktop",
+        "ack",
+        "result"
+      ]
+    },
+    {
+      "source": "DSH",
+      "action": "status",
+      "state": "done",
+      "calls": 0,
+      "verifiedPhases": [
+        "desktop",
+        "control"
+      ]
+    },
+    {
+      "source": "Feishu",
+      "action": "chat",
+      "state": "done",
+      "calls": 1,
+      "verifiedPhases": [
+        "answer"
+      ]
+    },
+    {
+      "source": "DSH",
+      "action": "computer",
+      "ticket": "T11",
+      "state": "failed",
+      "calls": 2,
+      "verifiedPhases": [
+        "desktop",
+        "ack",
+        "result"
+      ]
+    },
+    {
+      "source": "DSH",
+      "action": "computer",
+      "ticket": "T12",
+      "state": "done",
+      "calls": 2,
+      "verifiedPhases": [
+        "desktop",
+        "ack",
+        "result"
+      ]
+    }
+  ],
+  "socketMove": {
+    "before": "ok",
+    "originalAfterMove": "ENOENT",
+    "patchedAfterMove": "ok",
+    "longUsesComputerDirectory": true
+  },
+  "managerMigration": {
+    "previousIdle": true,
+    "priorWorkingDirectory": "archived-profile",
+    "stableWorkingDirectory": "private-computer-directory",
+    "oldJobsVerified": 9,
+    "priorToolRecordsVerified": 2,
+    "priorVolumesVerified": 3,
+    "identityAndComputerSettingsUnchanged": true,
+    "computerRevisionUnchanged": true,
+    "priorFailurePreserved": true,
+    "serviceRunning": true
+  },
+  "computer": {
+    "issueBeforeUpgrade": "T11 failed before the first script execution; old manager had inherited the relocated plugin directory. No automatic resend.",
+    "explicitSameInputRetest": "T12",
+    "scriptCalls": 1,
+    "exit": 0,
+    "attempts": 1,
+    "stdout": "39",
+    "file": "channel-check.txt",
+    "bytes": 3,
+    "readbackSha256": "eedb85ab90d324a555a45560d75c88cecf23721990c3b6353697d707e6465c74",
+    "hashMatched": true,
+    "knownPreviousJobs": 9,
+    "previousToolSets": 2,
+    "volumes": 3,
+    "ownerSettingsUnchanged": true,
+    "installedAdditionalTools": false,
+    "serviceOnline": true
+  },
+  "notTested": [
+    "Two live production Feishu applications",
+    "Other real messaging providers",
+    "Local Antigravity",
+    "Hard power loss on each durable write"
+  ],
+  "discardedUnusedStaging": {
+    "neverInstalled": true,
+    "desktopReferences": 0,
+    "backupReferences": 0,
+    "candidatesRemoved": 1
+  },
+  "activeServiceStderr": {
+    "privateDesktopBackup": true,
+    "bytesAtMove": 0,
+    "sameInode": true,
+    "noServiceInterruption": true
+  },
+  "dockerCleanup": {
+    "testTagsRemoved": 8,
+    "dailyImageTagsRetained": 2,
+    "dailyServiceCount": 1,
+    "dailyVolumeCount": 3,
+    "globalPrune": false
+  },
+  "workspaceCleanup": {
+    "scope": "output/bot-body-feishu/.dsh-dev/",
+    "beforeKiB": 4975420,
+    "inUse": false,
+    "retainedInside": [],
+    "desktopManifestAndLockAgree": true,
+    "referencedOutside": [
+      {
+        "relativeToPrimaryWorktree": "output/desktop-packages/bot-computer-feishu/1c200156302457ed/dsh-botgroup-0.9.1.tgz",
+        "sha256": "1c200156302457ed7fab10ecea230e27dd64c7a2a8a3760110f1874022061113"
+      },
+      {
+        "relativeToPrimaryWorktree": "output/desktop-packages/bot-computer-feishu/xmanrui-dsh-im-5.16.1.tgz",
+        "sha256": "36696e7cce19e9c3d0e4a6e6061cdd4f6933c5169028fcbacfe79b431d66028f"
+      }
+    ],
+    "afterKiB": 0,
+    "verifiedReferencedPackages": true
+  }
+}

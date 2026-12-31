@@ -144,3 +144,29 @@
   .skillGrid { grid-template-columns: minmax(0,1fr); gap: 10px; }
   .skillList { max-height: 180px; }
 }
+.services {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 10px;
+  padding-block: 14px 0;
+  max-width: 58rem;
+}
+.services button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid var(--dsw-alias-border-l3);
+  background: var(--dsw-alias-bg-layer-1);
+  cursor: pointer;
+  font: inherit;
+  text-align: start;
+  color: var(--dsw-alias-label-primary);
+}
+.services button:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.services button:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); }
+.services strong { display: block; font-size: 14px; font-weight: 600; }
+.services small { display: block; margin-top: 4px; color: var(--dsw-alias-label-secondary); font-size: 12px; }
+.services svg { flex: none; color: var(--dsw-alias-label-secondary); }

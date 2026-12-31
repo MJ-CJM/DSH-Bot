@@ -1,0 +1,168 @@
+/* Keep destination controls inside the host's conversation column in both modes. */
+.composer,
+.dock {
+  box-sizing: border-box;
+  width: min(calc(100% - 2 * var(--dsh-composer-side-clearance, 16px)), var(--dsh-composer-card-max-width, 712px));
+  margin-inline: auto;
+}
+.composer {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 16px;
+  color: var(--dsw-alias-label-primary);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.composer:focus-within {
+  border-color: var(--dsw-alias-state-business-primary);
+}
+.dock,
+.top,
+.bottom {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.dock {
+  min-width: 0;
+  padding: 0 0 6px;
+}
+.anchor,
+.destination {
+  max-width: 100%;
+  min-width: 0;
+}
+.destination.destination {
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-primary);
+}
+.code,
+.prefix,
+.destination svg {
+  flex: none;
+  color: var(--dsw-alias-label-secondary);
+}
+.code {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.current {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* An open sidebar can leave only a fraction of the window for the composer. */
+.top {
+  container-type: inline-size;
+}
+@container (max-width: 360px) {
+  .top .anchor,
+  .top .destination {
+    width: 100%;
+  }
+  .top .destination {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 0 4px;
+    height: auto;
+    padding: 3px 6px;
+    text-align: start;
+  }
+  .top .destination svg {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .top .current {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+  }
+}
+.menu.menu {
+  width: min(19rem, calc(100vw - 32px));
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.choice {
+  display: grid;
+  gap: 1px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.context {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.choice small {
+  font-size: 12px;
+  line-height: 17px;
+  color: var(--dsw-alias-label-secondary);
+}
+.name {
+  display: flex;
+  align-items: center;
+  gap: 4px 8px;
+  flex-wrap: wrap;
+}
+.badge {
+  font-size: 11px;
+  color: var(--dsw-alias-state-business-primary);
+}
+.hint {
+  overflow-wrap: anywhere;
+}
+.top[data-channel-target="group"] .hint,
+.top[data-channel-target="topic"] .hint {
+  color: var(--dsw-alias-state-warn-label);
+}
+.destination:focus-visible,
+.composer button:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary);
+  outline-offset: 2px;
+}
+.composer textarea {
+  box-sizing: border-box;
+  width: 100%;
+  color: inherit;
+  padding: 4px;
+  border: none;
+  background: transparent;
+  font: inherit;
+  line-height: 1.55;
+  font-size: 14px;
+  resize: vertical;
+  min-height: 48px;
+  max-height: 30vh;
+  outline: none;
+}
+.composer textarea::placeholder {
+  color: var(--dsw-alias-label-caption);
+}
+.bottom {
+  justify-content: space-between;
+}
+.bottom > div {
+  flex: 1 1 10rem;
+  overflow-wrap: anywhere;
+}
+.bottom > div button {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: var(--dsw-alias-state-business-primary);
+  cursor: pointer;
+}

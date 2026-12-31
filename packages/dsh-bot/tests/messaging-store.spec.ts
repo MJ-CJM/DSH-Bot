@@ -344,6 +344,33 @@ describe('B02 real JSON outbox', () => {
         await s.close();
       }
     }));
+  it('does not rewrite current message indexes on recovery and still repairs stale ones', () =>
+    withIntegrations(async (f) => {
+      const s = await fixture(f);
+      try {
+        await s.store.accept(row());
+        const threads = s.domain.table('threads');
+        const dedupe = s.domain.table('dedupe');
+        const thread = threads.get('m1');
+        if (!thread) throw Error('missing thread');
+        const threadWrites = vi.spyOn(threads, 'put');
+        const dedupeWrites = vi.spyOn(dedupe, 'put');
+        await s.store.reconcile();
+        expect(threadWrites).not.toHaveBeenCalled();
+        expect(dedupeWrites).not.toHaveBeenCalled();
+        await threads.put('m1', { ...thread, closed: true });
+        await dedupe.delete('m1');
+        threadWrites.mockClear();
+        await s.store.reconcile();
+        expect(threads.get('m1')).toEqual({ ...thread, revision: thread.revision + 1 });
+        expect(dedupe.get('m1')?.messageId).toBe('m1');
+        await s.store.reconcile();
+        expect(threadWrites).toHaveBeenCalledTimes(1);
+        expect(dedupeWrites).toHaveBeenCalledTimes(1);
+      } finally {
+        await s.close();
+      }
+    }));
   it('repairs failed derived indexes from authoritative intent without accepting another message', () =>
     withIntegrations(async (f) => {
       const s = await fixture(f);
@@ -416,7 +443,15 @@ describe('B02 real JSON outbox', () => {
         expect(s.store.get('m1')?.envelope.content).toBeUndefined();
         expect(s.store.get('m1')?.nativeInput).toBeUndefined();
         expect(s.domain.table('dedupe').get('m1')).toBeDefined();
+        const compacted = structuredClone(s.store.get('m1'));
+        expect(compacted?.retainedAt).toBe(5000);
+        s.clock.at += 1000;
+        await s.store.compact();
+        expect(s.store.get('m1')).toEqual(compacted);
         await s.reopen();
+        s.clock.at += 1000;
+        await s.store.compact();
+        expect(s.store.get('m1')).toEqual(compacted);
         expect((await s.store.accept(row())).envelope.content).toBeUndefined();
       } finally {
         await s.close();
