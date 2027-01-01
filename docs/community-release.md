@@ -1,8 +1,8 @@
 # 社区发布与候选准备
 
-从 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 核对当前可下载的版本。0.10.0 的升级基线为 npm 0.9.1 原包。升级顺序、权限与兼容性见 [0.10.0 版本说明](releases/v0.10.0.md)，复现步骤见[测试指南](testing.md)。
+从 [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) 和 [npm latest](https://www.npmjs.com/package/dsh-botgroup) 核对当前可下载的版本。0.10.1 的升级基线为 npm 0.10.0 原包。升级顺序、权限与兼容性见 [0.10.1 版本说明](releases/v0.10.1.md)，复现步骤见[测试指南](testing.md)。
 
-0.10.0 的[来源清单](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/release.json)记录了合并提交、源码树和跨平台构建差异。[下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/PUBLICATION_VERIFICATION.json)包含 GitHub 固定版本与 latest 各 6 个附件，以及 npm 固定版本和 latest 的核对结果。回查旧版时请使用固定版本地址，latest 会随新版本变化。
+0.10.1 的[来源清单](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.1/release.json)记录了合并提交、源码树和跨平台构建差异。[下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.1/PUBLICATION_VERIFICATION.json)包含 GitHub 固定版本与 latest 各 6 个附件，以及 npm 固定版本和 latest 的核对结果。回查旧版时请使用固定版本地址，latest 会随新版本变化。
 
 ## 本地检查与唯一候选
 
@@ -16,7 +16,7 @@ scripts/pnpm check:format
 scripts/pnpm check
 ```
 
-[0.10.1 候选版](releases/v0.10.1.md)保留 0.10.0 公开原包作为升级基线。给每次构建单独创建目录。安装、升级、回退和发布准备都使用同一份候选。
+[0.10.1](releases/v0.10.1.md) 使用 0.10.0 公开原包作为升级基线。给每次构建单独创建目录。安装、升级、回退和发布准备都使用同一份候选。
 
 ```sh
 mkdir -p "$PWD/dist"

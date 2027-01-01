@@ -1,10 +1,12 @@
 # Bot 的电脑与飞书接入 · 验收记录
 
-**[0.10.1 候选版验收](release-0.10.1.md)** · [首次接入飞书和切回 DSH 的问答引用](channel-onboarding.md) · [版本说明](../../releases/v0.10.1.md)
+**[0.10.1 正式版](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.1)** · [npm](https://www.npmjs.com/package/dsh-botgroup/v/0.10.1) · [下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.1/PUBLICATION_VERIFICATION.json) · [验收记录](release-0.10.1.md) · [首次接入飞书和切回 DSH 的问答引用](channel-onboarding.md) · [版本说明](../../releases/v0.10.1.md)
+
+本次发布使用 `e941b83644bd`。已验证原客户端中的飞书双向续聊、三 Bot 群聊和切回 DSH 的问答引用。安装后请完整退出并重开 DSH。
 
 **[0.10.0 正式版](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.0)** · [npm](https://www.npmjs.com/package/dsh-botgroup/v/0.10.0) · [来源清单](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/release.json) · [回下载校验](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/PUBLICATION_VERIFICATION.json)
 
-发布包与本页的 `c89519c3bdfa` 相同。下文各阶段的记录保留当时的测试范围和发布状态。
+0.10.0 发布包与本页的 `c89519c3bdfa` 相同。下文各阶段的记录保留当时的测试范围和发布状态。
 
 **[桌面升级与侧栏实测](desktop-rc2.md)** · [上一版原窗口实测](in-place-2026-12-30.md) · [第一阶段实测](live-2026-12-30.md) · [操作指南](guide.md) · [版本说明](../../releases/v0.10.0.md) · [全量改动](changes.md)
 
