@@ -10,9 +10,7 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Walkthrough](#walkthrough) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [Changelog](CHANGELOG.md)
 
-**0.10.1 candidate** · [Feishu setup and returning from Codex](docs/releases/v0.10.1.md) · [Screenshots and verification](docs/acceptance/bot-computer-feishu-2026-12-28/channel-onboarding.md)
-
-**0.10.0** · [Feishu and Bot computers](#0100-feishu-and-bot-computers) · [Release notes and rollback](docs/releases/v0.10.0.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.0) · [npm 0.10.0](https://www.npmjs.com/package/dsh-botgroup/v/0.10.0) · [Download verification](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.0/PUBLICATION_VERIFICATION.json)
+**0.10.1** · [Feishu and Bot computers](#0101-feishu-and-bot-computers) · [Codex handoff and upgrade](docs/releases/v0.10.1.md) · [GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.1) · [npm 0.10.1](https://www.npmjs.com/package/dsh-botgroup/v/0.10.1) · [Download verification](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.1/PUBLICATION_VERIFICATION.json)
 
 ## Walkthrough
 
@@ -123,14 +121,14 @@ Open **Execution details** to see who wrote the implementation and tests, which 
 
 For a group discussion, try a [three-round review of a refund policy](#try-a-red-blue-review).
 
-## 0.10.0 Feishu and Bot computers
+## 0.10.1 Feishu and Bot computers
 
 Open **Bots → My Bots**, choose a Bot and open **Settings**. Both options below are off by default.
 
 - **Message channels.** Pair one or more Feishu apps through `@xmanrui/dsh-im` and grant access by sender and conversation. Continue the same Bot conversation in DSH. Check **Send to** before replying. Choose **DSH only** to keep the message local or select one authorized DM, group or topic. Feishu uses the DSH model approved for the channel, even when local messages use Codex.
 - **Bot computer.** Give the Bot a local Docker environment with its own storage. Try “Use your computer to run the tests and save the results.” Open **Tasks and results** to review the output. Installing tools and using the computer from Feishu each require permission. Your project directory stays separate.
 
-**0.10.1 candidate · Connecting Feishu for the first time**
+**Connecting Feishu for the first time** · [Screenshots and setup guide in Chinese](docs/acceptance/bot-computer-feishu-2026-12-28/channel-onboarding.md)
 
 1. Go to **Bot settings → Message channels**. If every app is already linked, add a dedicated app. Each Feishu app can serve one Bot.
 2. Select **Open Feishu settings** or use **DSH Settings → IM bots → Feishu**. Scan with Feishu or connect an existing app manually. Check the requested permissions and app visibility first. The QR flow may request group messages without an @mention.
@@ -468,7 +466,7 @@ The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup).
 
 | Download | Checksum from the same release | macOS verification |
 | --- | --- | --- |
-| Versioned, e.g. `dsh-botgroup-0.10.0.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
+| Versioned, e.g. `dsh-botgroup-0.10.1.tgz` | `SHA256SUMS` | `shasum -a 256 -c SHA256SUMS` |
 | Fixed name `dsh-bot.tgz` | `dsh-bot.tgz.sha256` | `shasum -a 256 -c dsh-bot.tgz.sha256` |
 
 ### Upgrade and migration
@@ -497,6 +495,7 @@ Removed sessions go to `$DSH_HOME/dsh-bot-session-recovery/`. Protect these pote
 
 ## Validation and limits
 
+- [0.10.1 desktop checks](docs/acceptance/bot-computer-feishu-2026-12-28/release-0.10.1.md) covered bringing selected Codex turns back to DSH, two-way Feishu conversations, three-Bot groups and reuse of installed tools. The existing app and grants stayed in place. We fully restarted DSH after both installations.
 - [0.10.0 desktop checks](docs/acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md) on macOS with DSH `0.4.0-rc.2` covered Codex reuse, replies across Feishu and DSH, Docker tasks and 14 dispatches in groups of three and five Bots. We used one live Feishu app and a test adapter for the second. We did not test live Claude Code login or a Windows desktop upgrade.
 - [0.9.1 live checks (in Chinese)](docs/releases/v0.9.1.md#091-验证范围) ran on macOS with DSH `0.4.0-rc.1`. With DeepSeek-V4.1-Flash for every member, the five projects started in empty directories and passed all 57 tests on their first runs. We also checked 1,456 parking fee inputs on each of Node.js 22 and 26.
 - When the developer used Qwen3.5-9B, one of three trials delivered. One failed and one was cancelled. Results depend on the model and tool permissions.

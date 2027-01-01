@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.10.1（候选版）
+## 0.10.1
 
-[版本说明与回退](docs/releases/v0.10.1.md) · [操作图解](docs/acceptance/bot-computer-feishu-2026-12-28/channel-onboarding.md)
+[GitHub Release](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.1) · [npm 0.10.1](https://www.npmjs.com/package/dsh-botgroup/v/0.10.1) · [版本说明与回退](docs/releases/v0.10.1.md) · [操作图解](docs/acceptance/bot-computer-feishu-2026-12-28/channel-onboarding.md)
 
 - 消息通道按添加机器人、绑定应用、配对授权分步引导。飞书配置可以在 Bot 设置里打开。区分无应用、已占用、离线和读取失败，说明「仅 DSH」与私聊同步的区别。
 - 从 Codex 等执行引擎切回 DSH 时可逐轮查看、按需勾选。支持原生引用的宿主将多轮问答收成一条引用，发送下一条消息时才带上。
