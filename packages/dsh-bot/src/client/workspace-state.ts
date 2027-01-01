@@ -1,5 +1,6 @@
 import type { ComputerMethods,ChannelMethods } from '../shared/channel-contract.js';
 import type { Context } from '@deepseek-ai/cordis';
+import type { ReactElement } from 'react';
 import type { RemoteResult } from '@deepseek-ai/dsh-typert-protocol';
 import type { BotKey } from '../shared/integrations.js';
 import { graphResultSchema, type GraphStatus } from '../shared/reference-memory.js';
@@ -9,13 +10,20 @@ const unwrap = <T>(r: RemoteResult<T>): T => {
   if (!r.ok) throw r.error;
   return r.value;
 };
+/** Optional public dsh-im panel. Credential fields and their state stay with its owner. */
+interface ImPanel {
+  readonly version: number;
+  render(props: { preferredSectionId: string }): ReactElement | null;
+}
 declare module '@deepseek-ai/cordis' {
   interface Context {
+    dshImClient?: ImPanel;
     'remote.dshBot.computer'?: ComputerMethods;
     'remote.dshBot.channels'?: ChannelMethods;
   }
 }
 export interface WorkspaceActions {
+  imPanel?(): ImPanel | undefined;
   computer?:ComputerMethods['request'];
   channels?:ChannelMethods['request'];
   workspace(input: Parameters<WorkspaceMethods['request']>[0]): ReturnType<WorkspaceMethods['request']>;
@@ -41,6 +49,10 @@ export function createWorkspaceActions(
   return {
     workspace,
     graph,
+    imPanel() {
+      const panel = ctx.get('dshImClient');
+      return panel?.version === 1 && typeof panel.render === 'function' ? panel : undefined;
+    },
     async computer(input) {
       const remote=ctx.get('remote.dshBot.computer');
       if(!remote)throw new Error('Computer unavailable');

@@ -12,13 +12,13 @@ import {
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots';
 import { hasOperationCode } from '../../shared/operation-errors.js';
 import {
-  agyVariant, engineName, executorNames, baseChoice, handoffPrefix, dispatchIntro, remainingTaskChars,
+  agyVariant, engineName, executorNames, maxReturnedExchanges, baseChoice, handoffPrefix, dispatchIntro, remainingTaskChars,
   type Executor, type ContextChoice, type DispatchPage, type RuntimeSource,
 } from '../../shared/external-dispatch.js';
 import type { BotRecord } from '../../shared/schema.js';
 import { engineDirectory, engineSelection } from '../engine-defaults.js';
 import type { DispatchActions } from './ExternalDispatch.js';
-import { codexSetupError } from '../main-chat-draft.js';
+import { canQuote, codexSetupError } from '../main-chat-draft.js';
 import { selectedAcp, AcpSwitch,type AcpChoice} from './AcpSwitch.js';
 import { HistorySelection } from './HistorySelection.js';
 import { AntigravityHelp } from './AntigravityHelp.js';
@@ -136,7 +136,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
   const [fresh, setFresh] = useState(false);
   const [bringBack, setBringBack] = useState<string[]>([]);
   const completed = (page?.rows ?? []).filter(r => r.chatId && r.chatId === page?.preference?.id &&
-    r.state === 'completed' && r.output && r.userText && r.timelineCommandId).reverse();
+    r.userText && r.timelineCommandId && canQuote(r, bot, sessionId)).reverse();
   const selectedRows = completed.filter(r => bringBack.includes(r.id));
   const [work, setWork] = useState(!resetSharing && (page?.chat?.includeInstructions ?? defaultWork));
   const [revision] = useState(bot.updatedAt);
@@ -226,6 +226,26 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
     // Opening the Antigravity card is passive. Only an explicit check starts agy.
     if(other&&!resolved.match&&selected!=='antigravity'&&product?.login&&product.status!=='missing')void probe();
   });
+  function attachSelection(after: DispatchPage) {
+    const first = selectedRows[0];
+    if (!first || after.preference || after.historical || after.sessionId !== sessionId ||
+        selectedRows.length !== bringBack.length) return false;
+    const engine = engineName(first);
+    const verified = selectedRows.every(old => after.rows.some(row =>
+      row.id === old.id && row.executor === old.executor && engineName(row) === engine &&
+      row.chatId === previous && row.timelineCommandId === old.timelineCommandId &&
+      row.userText === old.userText && row.memoryEpoch === old.memoryEpoch && row.output === old.output &&
+      canQuote(row, bot, sessionId)
+    ));
+    if (!verified) return false;
+    const pairs = selectedRows.map(row =>
+      `${t('materials.you')} · ${row.userText}\n${bot.name} · ${row.output}`);
+    return actions.insertQuote?.(bot, sessionId, pairs.join('\n\n'), {
+      label: t(pairs.length === 1 ? 'engine.returnOne' : 'engine.returnMany', { engine, count: pairs.length }),
+      heading: t('materials.quote', { engine }),
+    });
+  }
+
   async function apply() {
     if (lock.current || !page || stale || failed || (target === 'codex' && (!available || tooLong))) return;
     lock.current = true;
@@ -235,11 +255,7 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
       if (target === 'dsh') {
         if (previous) {
           const after = await store.request({ op: 'closeChat', sessionId, chatId: previous, ...(bringBack.length ? { bringBack } : {}) });
-          if (bringBack.length && (selectedRows.length !== bringBack.length ||
-              selectedRows.some(old => !after.rows.some(row => row.id === old.id && row.executor === old.executor && row.chatId === old.chatId && row.state === 'completed' &&
-                row.userText === old.userText && row.memoryEpoch === old.memoryEpoch && row.output === old.output)) ||
-              !actions.insertQuote?.(bot, sessionId, selectedRows.map(r =>
-                `${t('materials.quote', { engine: engineName(r) })}\n${t('materials.you')} · ${r.userText}\n${bot.name} · ${r.output}`).join('\n\n')))) {
+          if (bringBack.length && !attachSelection(after)) {
             setError('engine.quoteFailed');
             return;
           }
@@ -566,14 +582,22 @@ export function EngineDialog({ bot, sessionId, actions, store, page, failed, ini
           </>}
           <p className={styles.sectionNote}>{t('engine.dsh')}</p>
           {page?.features?.returnQuotes !== false && !!completed.length && actions.insertQuote && <>
-            <h3 className={styles.sectionTitle}>{t('engine.bringBack')}</h3>
-            <p className={styles.sectionNote}>{t('timeline.nativeCopy')}</p>
-            {completed.map((row, index) => <details key={row.id} className={styles.sourcesDetails} open={index === completed.length - 1}>
-              <summary>{t('engine.pair', { count: index + 1 })} · {row.userText?.slice(0, 45)}</summary>
-              <pre className={styles.excerpt}>{row.userText}{'\n'}{bot.name} · {row.output}</pre>
-              <Checkbox checked={bringBack.includes(row.id)} disabled={busy || (bringBack.length >= 32 && !bringBack.includes(row.id))} label={t('engine.includePair')}
+            <div className={styles.historyControls}>
+              <h3 className={styles.sectionTitle}>{t('engine.bringBack')}</h3>
+              <span className={styles.sectionNote} role="status">{t('engine.selectedPairs', { count: selectedRows.length, total: completed.length })}</span>
+            </div>
+            <p className={styles.sectionNote}>{t('timeline.nativeCopy')} {t(actions.compactQuotes?.(sessionId) ? 'timeline.inspect' : 'timeline.legacyCopy')}</p>
+            {bringBack.length >= maxReturnedExchanges && completed.length > maxReturnedExchanges &&
+              <p role="status" className={styles.sectionNote}>{t('engine.returnLimit', { count: maxReturnedExchanges })}</p>}
+            {completed.map((row, index) => <div key={row.id} className={styles.returnRow}>
+              <Checkbox checked={bringBack.includes(row.id)} disabled={busy || (bringBack.length >= maxReturnedExchanges && !bringBack.includes(row.id))}
+                label={`${t('engine.pair', { count: index + 1 })} · ${row.userText?.slice(0, 80).replace(/\s+/g, ' ')}`}
                 onChange={yes => setBringBack(ids => yes ? [...ids, row.id] : ids.filter(id => id !== row.id))} />
-            </details>)}
+              <details className={styles.sourcesDetails}>
+                <summary>{t('engine.viewPair')}</summary>
+                <pre className={styles.excerpt}>{t('materials.you')} · {row.userText}{'\n'}{bot.name} · {row.output}</pre>
+              </details>
+            </div>)}
           </>}
         </section>
       </div>

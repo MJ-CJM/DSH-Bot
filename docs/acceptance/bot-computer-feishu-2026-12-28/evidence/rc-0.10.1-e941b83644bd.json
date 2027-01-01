@@ -1,0 +1,769 @@
+{
+  "version": "0.10.1",
+  "distribution": "local-candidate",
+  "sha256": "e941b83644bd5f9028b0eff6be7063c3ed2c05855c643d3faf4a3687077ff421",
+  "bytes": 5672959,
+  "baseline": {
+    "version": "0.10.0",
+    "sha256": "c89519c3bdfa73a29feb93990fa8164cd13616e3caab2d6077189c36105731c3"
+  },
+  "archive": {
+    "files": 1534,
+    "oldFiles": 1534,
+    "added": 0,
+    "removed": 0,
+    "different": 517,
+    "changedManifestKeys": [
+      "version"
+    ],
+    "licensesIdentical": true
+  },
+  "hostModules": 496,
+  "check": {
+    "files": 409,
+    "tests": 5054,
+    "typecheck": "PASS",
+    "lintInfos": 43,
+    "changedLintFiles": 37,
+    "focusedSubset": 181,
+    "release": 6,
+    "tooling": 91,
+    "locale": {
+      "uniqueUiKeys": 3749,
+      "changedKeys": 61,
+      "placeholderConflicts": 0,
+      "duplicateKeys": 0
+    }
+  },
+  "diagnostics": {
+    "earlierBuild": "Cancellation expiry in test fixture at 1300 ms load, passed with shipping defaults and explicit dispatch readiness. No production timeout changed.",
+    "registryRetries": [
+      "channel jobs: computer-download",
+      "runtime: computer-download 8.3.4, then 8.3.5",
+      "default sources PASS"
+    ],
+    "hostStop": "Two isolated journey shutdowns timed out at 30 s while concurrent checks were running. Both scenarios passed twice without changing the package or deadline.",
+    "idleRepeat": {
+      "full-zh": {
+        "hostExit": 0,
+        "checks": 19,
+        "shutdownMs": 2247
+      },
+      "cold-zh": {
+        "hostExit": 0,
+        "checks": 16,
+        "shutdownMs": 11807
+      }
+    }
+  },
+  "coldUpgrade": [
+    "seed",
+    "upgrade",
+    "reopen",
+    "restore"
+  ],
+  "dsh": "0.4.0-rc.2",
+  "im": "5.16.1",
+  "isolated": {
+    "total": 139,
+    "modelAndFeishu": "loopback",
+    "scenarios": {
+      "onboard-zh": {
+        "result": "PASS",
+        "hostExit": 0,
+        "checks": [
+          "Host-ready",
+          "channel-roster-owner-only",
+          "create-three-bots-no-model-three-mains-directly-under-Bots",
+          "empty-mains-named-and-visible-reopen-from-sidebar-and-Bot-directory",
+          "native-DSH-first-turn",
+          "switch-to-Codex-checked-directory-default-no-history-two-turns",
+          "same-main-Codex-activity-without-private-text",
+          "selected-one-native-quote-and-explicit-followup",
+          "im-panel-configure-return-and-confirm-pair",
+          "local-default-and-explicit-dm-sync-without-outbound",
+          "native-reply-quote-removal-without-extra-message",
+          "onboarding-complete"
+        ],
+        "count": 12,
+        "fixtureReplies": 2,
+        "shutdownMs": 4048
+      },
+      "onboard-en": {
+        "result": "PASS",
+        "hostExit": 0,
+        "checks": [
+          "Host-ready",
+          "channel-roster-owner-only",
+          "create-three-bots-no-model-three-mains-directly-under-Bots",
+          "empty-mains-named-and-visible-reopen-from-sidebar-and-Bot-directory",
+          "native-DSH-first-turn",
+          "switch-to-Codex-checked-directory-default-no-history-two-turns",
+          "same-main-Codex-activity-without-private-text",
+          "selected-one-native-quote-and-explicit-followup",
+          "im-panel-configure-return-and-confirm-pair",
+          "local-default-and-explicit-dm-sync-without-outbound",
+          "native-reply-quote-removal-without-extra-message",
+          "onboarding-complete"
+        ],
+        "count": 12,
+        "fixtureReplies": 2,
+        "shutdownMs": 11744
+      },
+      "full-zh": {
+        "result": "PASS",
+        "hostExit": 0,
+        "checks": [
+          "Host-ready",
+          "channel-roster-owner-only",
+          "create-three-bots-no-model-three-mains-directly-under-Bots",
+          "empty-mains-named-and-visible-reopen-from-sidebar-and-Bot-directory",
+          "native-DSH-first-turn",
+          "switch-to-Codex-checked-directory-default-no-history-two-turns",
+          "same-main-Codex-activity-without-private-text",
+          "linked-Bot-private-task-dedup-group-topic-skip-unmentioned-and-unapproved",
+          "DSH-Feishu-DM-DSH-same-main-switch-back-to-active-Codex-thread",
+          "bound-Bot-visible-in-three-member-roster-with-same-generation",
+          "mention-only-Feishu-linked-Codex-Bot-with-independent-group-consent",
+          "two-selected-separate-Codex-and-DSH-replies-third-silent",
+          "everyone-three-deliveries-one-reply-each",
+          "temporary-audience-clears-unlinked-member-can-reply-alone",
+          "cancel-one-then-round-next-turn-completes",
+          "shared-bot-two-DSH-groups-separate-histories-no-Feishu-outbound",
+          "main-ids-unchanged-no-broadcast",
+          "verified-identity-grants-counts-local-and-channel-archives-redaction",
+          "journey-ready-for-restart"
+        ],
+        "count": 19,
+        "fixtureReplies": 7,
+        "shutdownMs": 29913
+      },
+      "cold-zh": {
+        "result": "PASS",
+        "hostExit": 0,
+        "checks": [
+          "Host-ready",
+          "channel-roster-owner-only",
+          "bound-Bot-visible-in-three-member-roster-with-same-generation",
+          "restart-quiet-history-intact-Codex-group-asks-for-read-access-again",
+          "restored-main-native-turn-without-stale-collaboration-warning",
+          "SDK-reconnected-no-task-replay",
+          "restart-Feishu-history-Codex-source-model-and-workspace-reused-no-repeat",
+          "two-bindings-one-member-unlink-second-keeps-default-and-roster",
+          "remove-and-readd-linked-Bot-without-model-or-channel-activity",
+          "same-DM-and-topic-ids-two-Bots-two-apps-dedup-wrong-mention-ignored",
+          "continuation-returns-to-second-Bot-only-original-main-intact",
+          "two-linked-members-one-unlinked-correct-authors-and-badges-no-broadcast",
+          "sixteen-distinct-replies-no-seventeenth-member-no-broadcast-peak-4",
+          "main-ids-unchanged-no-broadcast",
+          "same-ids-distinct-generations-timelines-and-exact-peer-markers",
+          "verified-identity-grants-counts-local-and-channel-archives-redaction"
+        ],
+        "count": 16,
+        "fixtureReplies": 6,
+        "shutdownMs": 6918
+      },
+      "multi": {
+        "result": "PASS",
+        "hostExit": 0,
+        "checks": [
+          "Host-ready",
+          "web-en-light-1260",
+          "web-zh-dark-980",
+          "exclusive-consumer",
+          "Bot-settings-auto-select-only-account-pair-sync",
+          "DM-chat-automatic-task-dedup-progress",
+          "group-mention-topic-summary",
+          "one-entry-in-recent",
+          "destination-primary-group-visibility-escape",
+          "Bot-main-DM-and-group-topic-only-permitted-replies",
+          "DSH-to-DM-to-DSH-context-and-replies",
+          "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+          "dock-switch-does-not-send-or-change-default",
+          "open-this-Bot-channel-settings",
+          "feishu-main-directly-under-bots-without-private-folder",
+          "switch-away-and-open-titled-nonblank-native-main-by-id",
+          "only-eligible-binding-identified-no-synthetic-target",
+          "two-same-name-apps-pair-independently-move-default-and-switch",
+          "same-nickname-and-binding-code-in-settings-picker-and-main",
+          "narrow-current-chat-and-account-visible",
+          "multi-channel-menu-fits-480",
+          "two-SDK-sockets-identical-sender-chat-message-ids-independent-reply-and-context",
+          "manage-current-binding-without-moving-default",
+          "unlink-default-clears-it-and-keeps-other-live",
+          "group-versus-topic-no-automatic-group-delivery",
+          "unbind-no-fallback",
+          "nonblank-native-main-one-empty-turn-no-inference",
+          "one-Bot-main-no-replay-no-raw-text",
+          "redacted-native-sessions"
+        ],
+        "count": 29,
+        "fixtureReplies": 18,
+        "shutdownMs": 2472
+      },
+      "multi-en": {
+        "result": "PASS",
+        "hostExit": 0,
+        "checks": [
+          "Host-ready",
+          "web-en-light-1260",
+          "exclusive-consumer",
+          "Bot-settings-auto-select-only-account-pair-sync",
+          "DM-chat-automatic-task-dedup-progress",
+          "group-mention-topic-summary",
+          "one-entry-in-recent",
+          "destination-primary-group-visibility-escape",
+          "Bot-main-DM-and-group-topic-only-permitted-replies",
+          "DSH-to-DM-to-DSH-context-and-replies",
+          "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+          "dock-switch-does-not-send-or-change-default",
+          "open-this-Bot-channel-settings",
+          "feishu-main-directly-under-bots-without-private-folder",
+          "switch-away-and-open-titled-nonblank-native-main-by-id",
+          "only-eligible-binding-identified-no-synthetic-target",
+          "two-same-name-apps-pair-independently-move-default-and-switch",
+          "same-nickname-and-binding-code-in-settings-picker-and-main",
+          "narrow-current-chat-and-account-visible",
+          "multi-channel-menu-fits-480",
+          "two-SDK-sockets-identical-sender-chat-message-ids-independent-reply-and-context",
+          "manage-current-binding-without-moving-default",
+          "unlink-default-clears-it-and-keeps-other-live",
+          "group-versus-topic-no-automatic-group-delivery",
+          "unbind-no-fallback",
+          "nonblank-native-main-one-empty-turn-no-inference",
+          "one-Bot-main-no-replay-no-raw-text",
+          "redacted-native-sessions"
+        ],
+        "count": 28,
+        "fixtureReplies": 18,
+        "shutdownMs": 7311
+      },
+      "local-turn": {
+        "result": "PASS",
+        "hostExit": 0,
+        "checks": [
+          "Host-ready",
+          "web-en-light-1260",
+          "web-zh-dark-980",
+          "exclusive-consumer",
+          "Bot-settings-auto-select-only-account-pair-sync",
+          "DM-chat-automatic-task-dedup-progress",
+          "group-mention-topic-summary",
+          "one-entry-in-recent",
+          "destination-primary-group-visibility-escape",
+          "Bot-main-DM-and-group-topic-only-permitted-replies",
+          "DSH-to-DM-to-DSH-context-and-replies",
+          "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+          "dock-switch-does-not-send-or-change-default",
+          "open-this-Bot-channel-settings",
+          "feishu-main-directly-under-bots-without-private-folder",
+          "switch-away-and-open-titled-nonblank-native-main-by-id",
+          "native-draft-survives-switch-no-copy-to-DM",
+          "native-send-no-platform-echo-still-accepts-inbound",
+          "unbind-no-fallback",
+          "nonblank-native-main-one-empty-turn-no-inference",
+          "single-user-turn-only-in-native-main",
+          "one-Bot-main-no-replay-no-raw-text",
+          "redacted-native-sessions"
+        ],
+        "count": 23,
+        "fixtureReplies": 12,
+        "shutdownMs": 26073
+      }
+    },
+    "codexCli": {
+      "artifact": "0.10.1",
+      "sha256": "e941b83644bd5f9028b0eff6be7063c3ed2c05855c643d3faf4a3687077ff421",
+      "version": "codex-cli 0.172.0",
+      "signedIn": false,
+      "rejectedUnsignedBinding": true,
+      "remoteProvider": false,
+      "provider": "127.0.0.1",
+      "apiKey": false,
+      "actualCliTurns": 2,
+      "sameEphemeralThread": true,
+      "sandbox": {
+        "type": "readOnly",
+        "networkAccess": false
+      },
+      "exits": [
+        {
+          "code": 0,
+          "signal": null
+        },
+        {
+          "code": 0,
+          "signal": null
+        }
+      ],
+      "errors": []
+    },
+    "docker": {
+      "version": "29.10.2",
+      "channelJobs": "PASS",
+      "runs": {
+        "runtime-final": {
+          "result": "PASS",
+          "checks": [
+            "ownerOnly",
+            "sharedImage",
+            "failedReport",
+            "offlineHost",
+            "identity",
+            "isolation",
+            "npm",
+            "separateVersions",
+            "noNewInstall",
+            "toolVisibilityAfterPauseRestartResume",
+            "pauseResume",
+            "builtins",
+            "unpinnedToExact",
+            "badInstall",
+            "rebuild",
+            "stop",
+            "lease",
+            "relink"
+          ]
+        },
+        "faults": {
+          "result": "PASS",
+          "checks": [
+            "npm-offline-reuse",
+            "policy",
+            "altered",
+            "offline",
+            "broken",
+            "full",
+            "cancel",
+            "incompatible-denied",
+            "incompatible-drift"
+          ]
+        },
+        "upgrade": {
+          "result": "PASS",
+          "checks": [
+            "prior-package-produced-output",
+            "new-host-sees-running-legacy-manager-without-assuming-new-tools",
+            "old-main-explicit-chat-on-legacy-manager-no-history-no-relabel",
+            "same-identity-history-and-byte-identical-file-no-replay",
+            "new-main-direct-chat-one-tool-job-one-file",
+            "old-host-can-still-read-new-manager"
+          ]
+        },
+        "slow": {
+          "result": "PASS",
+          "checks": [
+            "prior-package-produced-output",
+            "new-host-sees-running-legacy-manager-without-assuming-new-tools",
+            "old-main-explicit-chat-on-legacy-manager-no-history-no-relabel",
+            "same-identity-history-and-byte-identical-file-no-replay",
+            "delayed-rebuild-keeps-identity-history-and-file",
+            "new-main-direct-chat-one-tool-job-one-file",
+            "old-host-can-still-read-new-manager"
+          ]
+        }
+      },
+      "preservedOriginalVolumes": true,
+      "legacyManagerBaseline": "0.9.1",
+      "directUpgrade": {
+        "from": "0.10.0",
+        "to": "0.10.1",
+        "fixture": "Release-only variant of tests/computer-upgrade.mjs using a manager with built-in tools and an identical recipe.",
+        "fixtureSha256": "94ad419ec64775e9cf78a7ee132d931ac549198b2500673ac71ea099a634b591",
+        "verifiedFilesPerPackage": 1534,
+        "containerAndVolumeIdsUnchanged": true,
+        "runs": {
+          "direct": {
+            "result": "PASS",
+            "checks": [
+              "prior-package-produced-output",
+              "same-0.10.0-live-manager-retains-image-and-builtins",
+              "current-main-on-0.10.0-manager-one-tool-job-one-file",
+              "same-identity-history-and-byte-identical-file-no-replay",
+              "current-main-on-0.10.1-manager-one-tool-job-one-file",
+              "old-host-can-still-read-new-manager"
+            ],
+            "imageUnchanged": true,
+            "builtins": 47,
+            "testedPlatform": "linux/arm64",
+            "modelCalls": 3,
+            "rebuildMs": null
+          },
+          "with-delay": {
+            "result": "PASS",
+            "checks": [
+              "prior-package-produced-output",
+              "same-0.10.0-live-manager-retains-image-and-builtins",
+              "current-main-on-0.10.0-manager-one-tool-job-one-file",
+              "same-identity-history-and-byte-identical-file-no-replay",
+              "delayed-rebuild-keeps-identity-history-and-file",
+              "current-main-on-0.10.1-manager-one-tool-job-one-file",
+              "old-host-can-still-read-new-manager"
+            ],
+            "imageUnchanged": true,
+            "builtins": 47,
+            "testedPlatform": "linux/arm64",
+            "modelCalls": 3,
+            "rebuildMs": 32338
+          }
+        }
+      },
+      "totalWithChannel": 54
+    }
+  },
+  "period": "2026-12-31 / 2027-01-01 UTC+8",
+  "source": {
+    "base": "dfcbadb677b9fee8814d5b0e78d549bc88ee33f0",
+    "committed": false,
+    "published": false
+  },
+  "desktop": {
+    "host": "macOS DSH 0.4.0-rc.2",
+    "im": "5.16.1",
+    "codex": "0.172.0",
+    "models": [
+      "DeepSeek-V4.1-Flash",
+      "gpt-6-astra"
+    ],
+    "stages": [
+      {
+        "package": "681c03ef9b4bc7a9e68ee3bc9a60de55b30a91f9bbce68fc580e2e717f1a1323",
+        "superseded": true,
+        "from": "0.10.0",
+        "inProcessReload": "FAIL: stale schema protection",
+        "normalRestart": "PASS",
+        "groupTests": [
+          "G1",
+          "G2",
+          "G2B",
+          "G3"
+        ],
+        "privateTests": [
+          "F1",
+          "F2",
+          "F3",
+          "F4",
+          "F5"
+        ],
+        "roomTests": [
+          "R1",
+          "R2",
+          "R3",
+          "R4"
+        ],
+        "handoffRounds": 1
+      },
+      {
+        "package": "e941b83644bd5f9028b0eff6be7063c3ed2c05855c643d3faf4a3687077ff421",
+        "archiveChangesFromPrevious": 7,
+        "normalRestart": "PASS",
+        "groupTests": [
+          "G4",
+          "G5",
+          "G6"
+        ],
+        "privateTests": [
+          "F6",
+          "F7",
+          "F8"
+        ],
+        "roomTests": [
+          "R5",
+          "R6"
+        ],
+        "handoffRounds": 2
+      }
+    ],
+    "installedFilesMatched": 1534,
+    "sessionPrefixUnchanged": true,
+    "sameBindingsDestinationsAndRules": true,
+    "unchangedComputerAndOtherPackages": true,
+    "backupComparisons": 2,
+    "sqliteQuickCheck": "PASS",
+    "retiredTestBots": 20,
+    "retiredTestGroups": 9,
+    "remainingRetiredHomesOrFiles": 0,
+    "newTests": {
+      "bots": 2,
+      "localGroups": 1,
+      "members": 3
+    },
+    "intentionalGroupDenials": 2,
+    "messages": {
+      "done": 12,
+      "denied": 2
+    },
+    "channelReceipts": {
+      "sent": 22
+    },
+    "newUnknown": 0,
+    "oldUnknownNotRetried": true,
+    "privateComputerOutputsVerified": 4,
+    "checks": {
+      "realModels": true,
+      "onlyOriginalProfile": true,
+      "newChannelTurns": 14,
+      "primary": {
+        "dsh": [
+          "187",
+          "199",
+          "305"
+        ],
+        "external": [
+          [
+            "211",
+            "182"
+          ],
+          [
+            "323",
+            "294"
+          ]
+        ],
+        "quotesOnExplicitSend": [
+          0,
+          1,
+          1
+        ],
+        "selectedPairs": [
+          0,
+          1,
+          2
+        ],
+        "unselectedExcluded": true,
+        "reverseSelectionPreservedChronology": true,
+        "withoutComputer": "未创建"
+      },
+      "group": [
+        {
+          "tag": "G1",
+          "members": 3,
+          "codex": 1,
+          "linkedVisible": true,
+          "nativeContextRows": 0,
+          "question": null,
+          "expected": "197",
+          "numericMatches": 3,
+          "result": "PASS"
+        },
+        {
+          "tag": "G2",
+          "members": 2,
+          "codex": 1,
+          "linkedVisible": true,
+          "nativeContextRows": 0,
+          "question": null,
+          "expected": "24",
+          "numericMatches": 1,
+          "result": "FAIL before fix"
+        },
+        {
+          "tag": "G2B",
+          "members": 2,
+          "codex": 1,
+          "linkedVisible": true,
+          "nativeContextRows": 4,
+          "question": "G1",
+          "expected": "24",
+          "numericMatches": 2,
+          "result": "PASS"
+        },
+        {
+          "tag": "G3",
+          "members": 1,
+          "codex": 0,
+          "linkedVisible": true,
+          "nativeContextRows": 3,
+          "question": "G2B",
+          "expected": "19",
+          "numericMatches": 1,
+          "result": "PASS"
+        },
+        {
+          "tag": "G4",
+          "members": 2,
+          "codex": 1,
+          "linkedVisible": true,
+          "nativeContextRows": 4,
+          "question": "G1",
+          "expected": "20",
+          "numericMatches": 2,
+          "result": "PASS"
+        },
+        {
+          "tag": "G5",
+          "members": 3,
+          "codex": 1,
+          "linkedVisible": true,
+          "nativeContextRows": 3,
+          "question": "G4",
+          "expected": "187",
+          "numericMatches": 3,
+          "result": "PASS"
+        },
+        {
+          "tag": "G6",
+          "members": 1,
+          "codex": 0,
+          "linkedVisible": true,
+          "nativeContextRows": 4,
+          "question": "G5",
+          "expected": "159",
+          "numericMatches": 1,
+          "result": "PASS"
+        }
+      ],
+      "feishu": [
+        {
+          "tag": "F1",
+          "scope": "dm",
+          "action": "computer",
+          "outcome": "113"
+        },
+        {
+          "tag": "F2",
+          "scope": "dm",
+          "action": "chat",
+          "outcome": "129"
+        },
+        {
+          "tag": "F3",
+          "scope": "dm",
+          "action": "chat",
+          "outcome": "91"
+        },
+        {
+          "tag": "F4",
+          "scope": "dm",
+          "action": "computer",
+          "outcome": "7.0.0|3|107"
+        },
+        {
+          "tag": "F5",
+          "scope": "dm",
+          "action": "computer",
+          "outcome": "73"
+        },
+        {
+          "tag": "R1",
+          "scope": "group",
+          "action": "chat",
+          "outcome": "135"
+        },
+        {
+          "tag": "R2",
+          "scope": "group",
+          "action": "chat",
+          "outcome": "143"
+        },
+        {
+          "tag": "R3",
+          "scope": "group",
+          "action": "computer",
+          "outcome": "denied"
+        },
+        {
+          "tag": "R4",
+          "scope": "group",
+          "action": "computer",
+          "outcome": "denied"
+        },
+        {
+          "tag": "F6",
+          "scope": "dm",
+          "action": "computer",
+          "outcome": "79"
+        },
+        {
+          "tag": "F7",
+          "scope": "dm",
+          "action": "chat",
+          "outcome": "91"
+        },
+        {
+          "tag": "F8",
+          "scope": "dm",
+          "action": "chat",
+          "outcome": "74"
+        },
+        {
+          "tag": "R5",
+          "scope": "group",
+          "action": "chat",
+          "outcome": "127"
+        },
+        {
+          "tag": "R6",
+          "scope": "group",
+          "action": "chat",
+          "outcome": "141"
+        }
+      ],
+      "docker": {
+        "jobs": [
+          {
+            "tag": "F1",
+            "package": "tabulate@0.9.0",
+            "platform": "linux/arm64",
+            "exits": [
+              0
+            ],
+            "reusedExistingEnvironment": true,
+            "file": "f1.txt",
+            "bytes": 80,
+            "contentHashMatchesReceipt": true
+          },
+          {
+            "tag": "F4",
+            "package": "is-number@7.0.0",
+            "platform": "linux/arm64",
+            "exits": [
+              1,
+              0
+            ],
+            "reusedExistingEnvironment": true,
+            "file": "f4.txt",
+            "bytes": 12,
+            "contentHashMatchesReceipt": true
+          },
+          {
+            "tag": "F5",
+            "package": "pytest@8.3.5",
+            "platform": "linux/arm64",
+            "exits": [
+              0
+            ],
+            "reusedExistingEnvironment": true,
+            "file": "f5.txt",
+            "bytes": 98,
+            "contentHashMatchesReceipt": true
+          },
+          {
+            "tag": "F6",
+            "package": "tabulate@0.9.0",
+            "platform": "linux/arm64",
+            "exits": [
+              0
+            ],
+            "reusedExistingEnvironment": true,
+            "file": "f6.txt",
+            "bytes": 76,
+            "contentHashMatchesReceipt": true
+          }
+        ],
+        "sameEnvironmentAcrossRestart": true
+      }
+    },
+    "dockerProbe": {
+      "pollMs": 2500,
+      "survivedPoll": true,
+      "updatedOnExplicitCheck": true
+    },
+    "excluded": [
+      "new tenant app or QR provisioning",
+      "live second Feishu application",
+      "other assistant engines on desktop",
+      "in-place hot switching without restart",
+      "public release and remote CI"
+    ]
+  }
+}

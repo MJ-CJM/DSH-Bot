@@ -324,7 +324,7 @@ export function BotsTab({ page, model }: { page: BotsPageProps; model: BotsPageM
         </RetainedPanel>}
         {page.management?.channels && <RetainedPanel active={settingsPanel === 'channels'}>
           <ChannelsPanel key={`${bot.id}:${bot.createdAt}:${requestId ?? ''}`} bot={bot} request={page.management.channels}
-            initialChannel={destination?.channelId}
+            initialChannel={destination?.channelId} imPanel={page.management.imPanel}
             active={panel === 'settings' && settingsPanel === 'channels'} t={t} onOpenSession={page.onOpenSession} />
         </RetainedPanel>}
         {page.models && <RetainedPanel active={settingsPanel === 'capabilities'}>

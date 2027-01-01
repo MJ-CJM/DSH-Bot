@@ -7,7 +7,7 @@ import { bot, button, click } from './helpers.js';
 import { ExternalDispatchPanel, type DispatchActions } from '../../src/client/components/ExternalDispatch.js';
 import { invalidateMainChats, mainChatState } from '../../src/client/main-chat-state.js';
 import { insertNativeQuote, publishMainChatQuote, watchMainChatQuote } from '../../src/client/main-chat-handoff.js';
-import { draftKey, writeDraft } from '../../src/client/main-chat-draft.js';
+import { draftKey, readDraft, writeDraft } from '../../src/client/main-chat-draft.js';
 import type { DispatchPage, DispatchRow } from '../../src/shared/external-dispatch.js';
 import type { Context } from '@deepseek-ai/cordis';
 const owner = bot({id: 'researcher', name: 'Researcher', allowedExecutors: ['codex']});
@@ -106,7 +106,7 @@ it('explicit quotation only populates a draft and never starts a task', async ()
   await click(button(f.el, 'timeline.quote'));
   await click(button(f.el, 'timeline.all'));
   await click(button(f.el, 'timeline.toDraft'));
-  expect(f.copy).toHaveBeenCalledWith(owner, 'main', 'synthetic result');
+  expect(f.copy).toHaveBeenCalledWith(owner, 'main', 'synthetic result', { label: 'timeline.replyQuote' });
   expect(f.request.mock.calls.every(([,op]) => (op as {op:string}).op === 'list')).toBe(true);
 });
 it('keeps historical task cards read only and drops all content after failed reauthorization', async () => {
@@ -153,4 +153,38 @@ it('uses a native quoted block, preserves existing text and refuses a different 
   writeDraft(key,{target:'dsh',after:''});
   expect(insertNativeQuote(ctx,owner,'main','ask codex to edit\nsecond line')).toBe(true);
   expect(setDraft).toHaveBeenCalledExactlyOnceWith('> ask codex to edit\n> second line\n\nmy question');
+});
+it('uses a single atomic DSH quote, without rewriting the draft or falling back on refusal', () => {
+  const key = draftKey(owner, 'pending');
+  const state = { phase: 'plain', attachmentIds: [] as string[], draft: '' };
+  const setDraft = vi.fn();
+  const insertQuote = vi.fn(() => {
+    expect(readDraft(key)?.target).toBe('dsh');
+    return false;
+  });
+  const input = { state: { getSnapshot: () => state }, setDraft, insertQuote };
+  const ctx = { get: (name: string) => name === 'sessions'
+    ? { binding: () => ({ ctx: {} }) } : { input: { for: () => input } } } as unknown as Context;
+  const text = 'first question\nfirst answer\n\nsecond question\nsecond answer';
+  const label = 'Codex · 2 exchanges';
+  const attach = () => insertNativeQuote(ctx, owner, 'pending', text, { label, heading: 'From Codex' });
+  expect(attach()).toBe(false);
+  expect(readDraft(key)).toBeUndefined();
+  insertQuote.mockReturnValue(true);
+  expect(attach()).toBe(true);
+  expect(insertQuote).toHaveBeenLastCalledWith(`From Codex\n${text}`, { label, title: 'From Codex', body: text });
+  expect(readDraft(key)).toEqual({ target: 'dsh', after: '' });
+  state.draft = 'my existing question';
+  expect(attach()).toBe(true);
+  state.phase = 'sending';
+  expect(attach()).toBe(false);
+  state.phase = 'plain';
+  state.attachmentIds.push('attachment');
+  expect(attach()).toBe(false);
+  state.attachmentIds = [];
+  writeDraft(key, { target: 'another-engine', after: '' });
+  expect(attach()).toBe(false);
+  expect(insertQuote).toHaveBeenCalledTimes(3);
+  expect(setDraft).not.toHaveBeenCalled();
+  writeDraft(key);
 });

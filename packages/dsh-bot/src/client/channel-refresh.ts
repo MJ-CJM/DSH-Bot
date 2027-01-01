@@ -1,5 +1,5 @@
-// Only the channel view and Bot settings can request a route change. No
-// message text, access token or raw address is passed through this signal.
+// Omitted route refreshes the catalog. An empty route reveals the local DSH
+// draft after an explicit quote. Never pass text, tokens or raw addresses.
 type Listener = (sessionId?: string, route?: string) => void;
 const listeners = new Set<Listener>();
 

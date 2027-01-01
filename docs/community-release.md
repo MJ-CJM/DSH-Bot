@@ -16,14 +16,16 @@ scripts/pnpm check:format
 scripts/pnpm check
 ```
 
-0.10.0 使用独立的候选目录。将同一份包用于安装、升级、回退和最终发布准备。保留公开的旧版原包。
+[0.10.1 候选版](releases/v0.10.1.md)保留 0.10.0 公开原包作为升级基线。给每次构建单独创建目录。安装、升级、回退和发布准备都使用同一份候选。
 
 ```sh
 mkdir -p "$PWD/dist"
-release_candidate_dir=$(mktemp -d "$PWD/dist/release-0.10.0-XXXXXX")
+version=$(node -p 'require("./packages/dsh-bot/package.json").version')
+release_candidate_dir=$(mktemp -d "$PWD/dist/release-$version-XXXXXX")
 scripts/pnpm -C packages/dsh-bot pack --pack-destination "$release_candidate_dir"
-node scripts/verify-package.mjs "$release_candidate_dir/dsh-botgroup-0.10.0.tgz"
-scripts/pnpm release:prepare "$release_candidate_dir/dsh-botgroup-0.10.0.tgz"
+artifact="$release_candidate_dir/dsh-botgroup-$version.tgz"
+node scripts/verify-package.mjs "$artifact"
+scripts/pnpm release:prepare "$artifact"
 ```
 
 生成的 `dist/release-candidates/v<version>-<hash>/` 包含版本包、同字节 `dsh-bot.tgz`、两份单文件校验和、`release.json`、发布说明、审核清单和社区目录 YAML。该命令拒绝重复覆盖，不创建标签或发布；`runtimeAcceptance` 默认未运行，必须补上本次同包证据。同包复验完成后，将 `docs/releases/v<version>.md` 的已核对正文复制为候选目录的 `RELEASE_NOTES.md`，核对两份文件一致。确认后使用原包上传。
@@ -34,7 +36,14 @@ MIT 许可证及第三方告知须保留。包内只包含 files 白名单；不
 
 开发依赖参考锁定 DSH `0.2.1-rc.2`。使用仓库隔离 `DSH_HOME="$PWD/.dsh-dev"` 和 `scripts/dsh`；各实际运行器进一步隔离 profile／存储，完整 Host 串行运行。源码检查、真实 Host＋合成模型、Browser、桌面及真实模型质量分别报告。
 
-0.10.0 只打包 `dsh-botgroup`。日常桌面已验证 DSH `0.4.0-rc.2`。先前的 `0.9.1` 仅适配到 `0.4.0-rc.1`。回退时请配套使用旧版宿主和升级前的数据副本。后台任务、群复核用量和本地提醒的验收方法见[测试指南](testing.md#background-work-and-follow-up)。
+0.10.1 仍然只打包 `dsh-botgroup`。日常桌面已验证 DSH `0.4.0-rc.2`。先前的 `0.9.1` 仅适配到 `0.4.0-rc.1`。回退时请配套使用旧版宿主和升级前的数据副本。后台任务、群复核用量和本地提醒的验收方法见[测试指南](testing.md#background-work-and-follow-up)。
+
+在 macOS 上，先准备 `0.4.0-rc.2` 的 DSH CLI 和离线依赖，核对 0.10.0 公开原包后放到本工作树内的 `.dsh-dev/baseline/`。在上一步的同一终端执行以下命令，核对升级、重开和完整回退的结果。脚本拒绝仓库外路径和摘要不符的基线。[本包验收](acceptance/bot-computer-feishu-2026-12-28/release-0.10.1.md)
+
+```sh
+DSH_HOME="$PWD/.dsh-dev" node scripts/v080-upgrade.mjs \
+  "$PWD/.dsh-dev/baseline/dsh-botgroup-0.10.0.tgz" "$artifact"
+```
 
 此前 0.7.4 的同包 Host、浏览器、冷启动与公开 0.7.3 升级结果见[历史发版验收](verification/v074-release.md)。后续候选继续使用同一冻结包验证相应组合。隔离 profile 安装/定向回退工具见[迁移说明](verification/native-workspace-migration.md)。缺少最终同包证据时保持未验收，不因打包成功公布支持。
 

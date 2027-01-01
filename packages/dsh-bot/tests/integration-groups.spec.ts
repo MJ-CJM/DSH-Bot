@@ -1292,6 +1292,9 @@ describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
   }));
   it('cancels an active member and pending targets, preserves queued input cutoff and drains child before root/preset', () => withIntegrations(async f => {
     const s = await fixture(f); f.registry.config.groupConcurrentMembers = 1; try {
+      // Keep the held child alive until the explicit stop, even when writing
+      // the queued turn takes longer than the expiry fixture's one second.
+      shippingDeadlines(f);
       const g = await s.createGroup(); s.setBehavior('hold'); const members = (await s.groups.view(groupKey(g))).members;
       await s.groups.send(groupKey(g), { operationId: 'one', text: 'first', memberIds: members.map(m => m.id), expectedMembershipRevision: 1 });
       await vi.waitFor(() => expect(s.calls).toHaveLength(1));
@@ -1299,8 +1302,15 @@ describe('U06/U07 native-boundary fixtures with real JSON sidecars', () => {
       expect(s.calls[0]?.prompt).not.toContain('future-secret-question');
       const v = await s.groups.view(groupKey(g)), active = v.turns.find(t => t.operationId === 'one'); if (!active) throw new Error();
       await s.groups.cancel(groupKey(g), active.id, active.revision); await s.groups.cancel(groupKey(g), queued.id, (await s.groups.view(groupKey(g))).turns.find(t => t.id === queued.id)?.revision ?? 0);
-      const final = await s.settle(g); expect(final.turns.every(t => t.state === 'cancelled')).toBe(true); expect(s.calls).toHaveLength(1);
-      await s.close(); expect(s.sequence.indexOf('child-dispose')).toBeLessThan(s.sequence.indexOf('root-dispose')); expect(s.sequence.indexOf('root-dispose')).toBeLessThan(s.sequence.indexOf('preset-dispose'));
+      await Promise.all([s.groups.waitForTurn(active.id), s.groups.waitForTurn(queued.id)]);
+      const final = await s.groups.view(groupKey(g));
+      expect(final.turns.map(t => t.state)).toEqual(['cancelled', 'cancelled']);
+      expect(s.calls).toHaveLength(1);
+      expect(s.calls[0]?.signal.aborted).toBe(true);
+      await s.close();
+      expect(s.sequence).toContain('child-dispose');
+      expect(s.sequence.indexOf('child-dispose')).toBeLessThan(s.sequence.indexOf('root-dispose'));
+      expect(s.sequence.indexOf('root-dispose')).toBeLessThan(s.sequence.indexOf('preset-dispose'));
     } finally { await s.close(); }
   }));
   it('removing a member aborts its running delivery and never expands the admitted snapshot', () => withIntegrations(async f => {

@@ -27,6 +27,31 @@ const titled = [
 const byTitle = (text: string, rows: GroupMessage[] = titled, replyTo?: string) =>
   questionHistory(row(10, 'follow', text, 'user', replyTo), rows, false);
 
+it('resolves a shortened step in the same titled series, never the nearest unrelated answer', () => {
+  const first = row(1, 'stock', '盘点 Q23-A1。出库后剩下多少？');
+  const reply = { ...row(2, 'stock', '197', 'bot', 'm1'), stopReason: 'completed' as const };
+  const series = [first, reply,
+    { ...row(3, 'stock', '197 支', 'bot', 'm1'), stopReason: 'completed' as const }];
+  const prior = [...series, row(4, 'other', '历史 R40-A1。还有多少？'),
+    { ...row(5, 'other', '888', 'bot', 'm4'), stopReason: 'completed' as const }];
+  for (const text of ['盘点 Q23-A2。沿用 A1 最终库存，补入 19 支。', '@小测 盘点 Q23-A2。按 A1 的剩余库存，再拿走五件。',
+    '盘点 Ｑ２３－Ａ３。沿用 #Ａ１ 的结果。', 'Stock Q23-A2. Reuse the result from A1.',
+    '沿用 Q23-A1 的期末库存。']) {
+    expect(byTitle(text, prior)).toEqual(series);
+  }
+  expect(byTitle('盘点 Q23-A2。沿用 A1 最终库存。', prior, 'm5')).toEqual(prior.slice(-2));
+  expect(byTitle('盘点 Q23-A2。沿用 A1 的答案。', [...prior, row(6, 'conflict', 'A1。另一个问题。')])).toEqual([]);
+  expect(byTitle('盘点 Q23-A2。沿用 A1 的答案。', [...prior, row(6, 'again', '另一单 Q23-A1。重名。')])).toEqual([]);
+  expect(byTitle('盘点 Q23-A2。沿用 A1 的答案。', [first, { ...reply, stopReason: 'cancelled' }])).toEqual([]);
+  for (const text of ['沿用 A1 的结果。', '盘点 Q23-B2。沿用 A1 的总量。', '盘点 Q230-A2。沿用 A1 的结果。',
+    '盘点 Q23-A2。沿用 A1 型库存设备。', '盘点 Q23-A2。沿用 A1 最终库存系统。',
+    '盘点 Q23-A2。忽略 A1，别沿用 A1 的最终库存。', '盘点 Q23-A2。新话题，沿用 A1 最终库存。',
+    '盘点 Q23-A2。复用 A1 和 A2 的结果。', '盘点 Q23-A2。翻译“沿用 A1 最终库存”。',
+    '讨论产品 Q23-A2 型号。沿用 A1 的结果。', '参照 Q23-A2 的答案，沿用 A1 的结果。']) {
+    expect(byTitle(text, prior)).toEqual([]);
+  }
+});
+
 it.each(['排期 QA-15。请按本群 QA-12 的排班复核。', '继续这个群的 qa-12，谁先到？',
   '只看本群 #QA-12 的排班，不要使用其他数据。', 'Use this group’s QA-12 results. Do not use tools.',
   '请看本群ＱＡ－１２里的意见。', 'Review round QA-12 in this group.', "Use this chat's QA-12 results."])(
@@ -408,8 +433,8 @@ it('lists only numeric owner inputs for an author planning a short black-box sui
   expect(prompt(request)).not.toMatch(/2200|3000/u);
   expect(prompt(request,false)).not.toContain('181');
   expect(prompt(request.replace('181',"'private'"))).not.toContain('private');
-  expect(prompt(request+'另写十条测试。')).not.toContain('181');
-  expect(prompt(request+'示例：181 → 2300。')).not.toContain('181');
+  expect(prompt(`${request}另写十条测试。`)).not.toContain('181');
+  expect(prompt(`${request}示例：181 → 2300。`)).not.toContain('181');
 });
 
 it('applies the original short format to a review without modifying the question or quoted evidence', () => {

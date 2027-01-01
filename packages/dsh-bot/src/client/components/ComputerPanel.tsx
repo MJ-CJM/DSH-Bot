@@ -20,6 +20,31 @@ import styles from '../styles/bot-services.module.css';
 type Locale = PropsLocale<'dsh-bot'>;
 type Action = ComputerInput['action'];
 type Send = (action: Action, revision?: number) => Promise<ComputerView | undefined>;
+
+// An unconfigured Bot's status does not probe Docker. Keep the result of the
+// explicit check with this Bot's creation form, independently of status polls.
+function DockerCheck({ send, t }: Locale & { send: Send }) {
+  const [last, setLast] = useState<{ time: string; platform?: string }>();
+  const check = async () => {
+    setLast(undefined);
+    const result = await send({ kind: 'check' });
+    if (result?.state === 'absent' && (result.platform || result.issue === 'computer-docker')) {
+      setLast({ time: new Date().toLocaleTimeString(), platform: result.issue ? undefined : result.platform });
+    }
+  };
+  return (
+    <>
+      <button type="button" onClick={() => void check()}>{t('pc.check')}</button>
+      {last && (
+        <span role="status">
+          {t('pc.lastCheck', { time: last.time })} ·{' '}
+          {last.platform ? <>{t('pc.available')} · {last.platform}</> : t('pc.dockerUnavailable')}
+        </span>
+      )}
+    </>
+  );
+}
+
 function Settings({
   initial,
   rev,
@@ -124,9 +149,7 @@ function Settings({
           >
             {t('pc.create')}
           </button>
-          <button type="button" onClick={() => void send({ kind: 'check' })}>
-            {t('pc.check')}
-          </button>
+          <DockerCheck t={t} send={send} />
         </div>
       )}
     </section>
@@ -344,7 +367,7 @@ export function ComputerPanel({
           {view ? t(`pc.${view.state}`) : t('opt.loading')}
         </span>
       </header>
-      {(failed || view?.issue) && (
+      {(failed || (view?.issue && !(view.state === 'absent' && view.issue === 'computer-docker'))) && (
         <div role="alert">
           {failed ? t('opt.error') : issueText(t, view?.issue)}
           <button type="button" onClick={() => void send({ kind: 'status' })}>
@@ -359,11 +382,6 @@ export function ComputerPanel({
               <h3>{t('pc.docker')}</h3>
               <p>{t('pc.intro')}</p>
               <p>{t('pc.first')}</p>
-              {view.platform && (
-                <p role="status">
-                  {t('pc.available')} · {view.platform}
-                </p>
-              )}
               <Settings
                 initial={{ ...computerDefaults, useDesktop: true }}
                 create

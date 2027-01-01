@@ -17,7 +17,7 @@ const rowsFor = async dir => Object.values((await tables(dir, 'dsh_bot_main_sess
 const identity = bot => ({ botId: bot.id, botCreatedAt: bot.createdAt });
 
 export async function runChannelGroupJourney({
-  dir, page, wait, checks, showBots, admin, local, resume, desktop, snapshot, capacity, linkedMembers, main, t, click, tab, button, text,
+  dir, page, wait, checks, showBots, admin, local, resume, desktop, snapshot, capacity, linkedMembers, main, t, click, tab, button, text, onboarding,
 }) {
   const note = name => { checks.push(name); console.log('PASS', name); };
   const shot = name => snapshot((resume ? 'cold-' : '') + name, page);
@@ -207,6 +207,11 @@ export async function runChannelGroupJourney({
     await sync.waitFor();
     await delay(200);
   };
+  if (onboarding) {
+    const { checkOnboarding } = await import('./channel-onboarding.mjs');
+    return checkOnboarding({ page, main, t, local, primary, other: participants[1], dialog, select, btn,
+      note, shot, wait, pair, openChannels, openSession, switchTo, sync, channelInput, journal: () => journalOf(dir) });
+  }
   if (!resume) {
     await openChannels();
     await text('channels.off').waitFor();

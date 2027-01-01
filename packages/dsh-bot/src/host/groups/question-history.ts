@@ -47,8 +47,8 @@ function quantityFollowup(text: string) {
 const roomLabel = /(?:(?:本群|这个群|该群)(?:里|中)?的?\s*|\bthis (?:group|chat)(?:['’]s)?\s+(?:(?:round|message|question|task|item)\s+)?)#?([a-z][a-z0-9_-]{1,31})(?![a-z0-9_-]|\.\w)|\b(?:round|message|question|task|item)\s+#?([a-z][a-z0-9_-]{1,31})\s+(?:in|from|of) this (?:group|chat)\b/gu;
 const excluded = /(?:忽略|跳过|排除|(?:^|[\s,。.!?:;]|请|千万)(?:别|勿)|不(?:要|用|看|按|再|参考|采用)|无需|无须)[^,。.!?:;\n]{0,12}$|\b(?:ignore|skip|exclude|not|don['’]t)\b[^,。.!?:;\n]{0,24}$/u;
 const anotherLabel = /^\s*(?:和|与|或|、|and |or )\s*#?[a-z][a-z0-9_-]{0,29}\d/u;
-const resultLabel = /(?:沿用|复用|承接|接着用|继续用|基于|[只仅]使?用)\s*#?([a-z][a-z0-9_-]{1,31})(?![a-z0-9_-]|\.\w)/gu;
-const resultNoun = /^\s*的?\s*(?:结果|结论|答[案复]|回答|回复|余量|余额|余数|剩余量|剩余数|剩下的|总(?:数|量|和|额|价)|合计|小计)/u;
+const resultLabel = /(?:沿用|复用|承接|接着用|继续用|基于|按|[只仅]使?用)\s*#?([a-z][a-z0-9_-]{1,31})(?![a-z0-9_-]|\.\w)/gu;
+const resultNoun = /^\s*的?\s*(?:结果|结论|答[案复]|回答|回复|余量|余额|余数|剩余量|剩余数|剩下的|总(?:数|量|和|额|价)|合计|小计|(?:最终|剩余|期末)库存[量数]?(?=$|[\s,。.!?:;]))/u;
 // A baseline may be qualified ("after dispatch"). Keep it within one
 // clause, require an outcome and an explicit baseline, and never consume
 // a second identifier or an unrelated product description.
@@ -78,9 +78,27 @@ function namedReference(instruction: string) {
   return label ? { label } : undefined;
 }
 
+function titleLabel(heading: string) {
+  const title = /^([^\n。.!?:,;>"“‘「『\x60]{1,96})[。.!?:,;\n]/u.exec(heading)?.[1]?.trimEnd();
+  if (!title || namedReference(title)) return;
+  return /(?:^|\s)#?([a-z][a-z0-9_-]*)$/u.exec(title)?.[1];
+}
+
+// A heading such as Project-A2 may refer to Project-A1 as A1. Require
+// the current owner to name the same series. Never search by suffix.
+function seriesLabel(text: string, label: string) {
+  const step = /^([a-z]+)\d+$/u.exec(label)?.[1];
+  if (!step) return;
+  const current = titleLabel(text.slice(0, 192).normalize('NFKC').toLowerCase().trimStart());
+  if (!current || current.length > 32) return;
+  const series = /^(.+[-_])([a-z]+)\d+$/u.exec(current);
+  if (series?.[2] === step) return series[1] + label;
+}
+
 // Only a completed reply to this owner message can authenticate an
 // opening salutation. A comma in arbitrary prose does not introduce a title.
-function namedHistory(label: string, history: GroupMessage[]) {
+function namedHistory(label: string, history: GroupMessage[], text: string) {
+  const qualified = seriesLabel(text, label);
   const byOwner = new Map<string, GroupMessage[]>();
   for (const reply of history) {
     if (!reply.replyTo || reply.authorKind !== 'bot' || reply.stopReason !== 'completed' ||
@@ -100,8 +118,8 @@ function namedHistory(label: string, history: GroupMessage[]) {
     const recipient = address?.[1]?.trimEnd();
     const heading = address && recipient && replies?.some(reply =>
       reply.speaker?.name.normalize('NFKC').toLowerCase() === recipient) ? opening.slice(address[0].length) : opening;
-    const title = /^([^\n。.!?:,;>"“‘「『\x60]{1,96})[。.!?:,;\n]/u.exec(heading)?.[1]?.trimEnd();
-    if (!title || /(?:^|\s)#?([a-z][a-z0-9_-]*)$/u.exec(title)?.[1] !== label || namedReference(title)) continue;
+    const title = titleLabel(heading);
+    if (!title || (title !== label && title !== qualified)) continue;
     if (selected || !row.turnId || row.hasNonText || row.attachments?.length || !replies?.length) return [];
     selected = [row, ...replies];
   }
@@ -148,7 +166,7 @@ export function questionHistory(question: GroupMessage, history: GroupMessage[],
   if (scope === 'unmarked') return fallback === 'conversation' ? history : [];
   if (scope === 'fresh') return [];
   if (scope === 'transcript') return history;
-  if (typeof scope === 'object') return namedHistory(scope.label, history);
+  if (typeof scope === 'object') return namedHistory(scope.label, history, question.text);
   const target = scope === 'quote' ? history.find(row => row.id === question.replyTo)
     : history.findLast(row => row.authorKind === 'user');
   if (!target) return [];

@@ -13,6 +13,7 @@ for (const file of [old, next]) assert.ok(file.startsWith(root + '/'));
 // Pin each published baseline to its corresponding target. Never derive
 // the expected candidate from the supplied filename or an unverified archive.
 const releases = new Map([
+  ['c89519c3bdfa73a29feb93990fa8164cd13616e3caab2d6077189c36105731c3', ['0.10.0', '0.10.1']],
   ['972dde00166e0e94682c05db1de5951840a27e8d394ba29ea3c70af144c1dbae', ['0.9.1', '0.10.0']],
   ['e35af4f8c03007057b73c1f012ac40a560ed27d172e0e5fc833e1276930f9d46', ['0.7.10', '0.8.0']],
   ['9d851953d1cfa5067b985e0f9f1d4eb2cc4bed298dbd6508fa5b7c95e1213bbd', ['0.9.0', '0.9.1']],

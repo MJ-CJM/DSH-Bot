@@ -1,0 +1,248 @@
+{
+  "date": "2026-12-31",
+  "base": "dfcbadb677b9fee8814d5b0e78d549bc88ee33f0",
+  "build": "local development",
+  "sha256": "de2f01b8d0aee0cab70154d27ae80d54b0526b8dc72da1c1bcfd31fd171a5347",
+  "hostVersion": "0.4.0-rc.2",
+  "imVersion": "5.16.1",
+  "feishu": "loopback",
+  "models": "fixtures",
+  "codexCli": {
+    "version": "codex-cli 0.172.0",
+    "apiKey": false,
+    "remoteProvider": false,
+    "actualCliTurns": 2,
+    "sameEphemeralThread": true,
+    "rejectedUnsignedBinding": true
+  },
+  "flows": [
+    {
+      "scenario": "onboard-zh",
+      "checks": [
+        "Host-ready",
+        "channel-roster-owner-only",
+        "create-three-bots-no-model-three-mains-directly-under-Bots",
+        "empty-mains-named-and-visible-reopen-from-sidebar-and-Bot-directory",
+        "native-DSH-first-turn",
+        "switch-to-Codex-checked-directory-default-no-history-two-turns",
+        "same-main-Codex-activity-without-private-text",
+        "selected-one-native-quote-and-explicit-followup",
+        "im-panel-configure-return-and-confirm-pair",
+        "local-default-and-explicit-dm-sync-without-outbound",
+        "native-reply-quote-removal-without-extra-message",
+        "onboarding-complete"
+      ],
+      "fixtureReplies": 2,
+      "shutdownMs": 1806,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "scenario": "onboard-en",
+      "checks": [
+        "Host-ready",
+        "channel-roster-owner-only",
+        "create-three-bots-no-model-three-mains-directly-under-Bots",
+        "empty-mains-named-and-visible-reopen-from-sidebar-and-Bot-directory",
+        "native-DSH-first-turn",
+        "switch-to-Codex-checked-directory-default-no-history-two-turns",
+        "same-main-Codex-activity-without-private-text",
+        "selected-one-native-quote-and-explicit-followup",
+        "im-panel-configure-return-and-confirm-pair",
+        "local-default-and-explicit-dm-sync-without-outbound",
+        "native-reply-quote-removal-without-extra-message",
+        "onboarding-complete"
+      ],
+      "fixtureReplies": 2,
+      "shutdownMs": 3020,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "scenario": "full-zh",
+      "checks": [
+        "Host-ready",
+        "channel-roster-owner-only",
+        "create-three-bots-no-model-three-mains-directly-under-Bots",
+        "empty-mains-named-and-visible-reopen-from-sidebar-and-Bot-directory",
+        "native-DSH-first-turn",
+        "switch-to-Codex-checked-directory-default-no-history-two-turns",
+        "same-main-Codex-activity-without-private-text",
+        "linked-Bot-private-task-dedup-group-topic-skip-unmentioned-and-unapproved",
+        "DSH-Feishu-DM-DSH-same-main-switch-back-to-active-Codex-thread",
+        "bound-Bot-visible-in-three-member-roster-with-same-generation",
+        "mention-only-Feishu-linked-Codex-Bot-with-independent-group-consent",
+        "two-selected-separate-Codex-and-DSH-replies-third-silent",
+        "everyone-three-deliveries-one-reply-each",
+        "temporary-audience-clears-unlinked-member-can-reply-alone",
+        "cancel-one-then-round-next-turn-completes",
+        "shared-bot-two-DSH-groups-separate-histories-no-Feishu-outbound",
+        "main-ids-unchanged-no-broadcast",
+        "verified-identity-grants-counts-local-and-channel-archives-redaction",
+        "journey-ready-for-restart"
+      ],
+      "fixtureReplies": 7,
+      "shutdownMs": 1231,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "scenario": "cold-zh",
+      "checks": [
+        "Host-ready",
+        "channel-roster-owner-only",
+        "bound-Bot-visible-in-three-member-roster-with-same-generation",
+        "restart-quiet-history-intact-Codex-group-asks-for-read-access-again",
+        "restored-main-native-turn-without-stale-collaboration-warning",
+        "SDK-reconnected-no-task-replay",
+        "restart-Feishu-history-Codex-source-model-and-workspace-reused-no-repeat",
+        "two-bindings-one-member-unlink-second-keeps-default-and-roster",
+        "remove-and-readd-linked-Bot-without-model-or-channel-activity",
+        "same-DM-and-topic-ids-two-Bots-two-apps-dedup-wrong-mention-ignored",
+        "continuation-returns-to-second-Bot-only-original-main-intact",
+        "two-linked-members-one-unlinked-correct-authors-and-badges-no-broadcast",
+        "sixteen-distinct-replies-no-seventeenth-member-no-broadcast-peak-4",
+        "main-ids-unchanged-no-broadcast",
+        "same-ids-distinct-generations-timelines-and-exact-peer-markers",
+        "verified-identity-grants-counts-local-and-channel-archives-redaction"
+      ],
+      "fixtureReplies": 6,
+      "shutdownMs": 4663,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "scenario": "multi",
+      "checks": [
+        "Host-ready",
+        "web-en-light-1260",
+        "web-zh-dark-980",
+        "exclusive-consumer",
+        "Bot-settings-auto-select-only-account-pair-sync",
+        "DM-chat-automatic-task-dedup-progress",
+        "group-mention-topic-summary",
+        "one-entry-in-recent",
+        "destination-primary-group-visibility-escape",
+        "Bot-main-DM-and-group-topic-only-permitted-replies",
+        "DSH-to-DM-to-DSH-context-and-replies",
+        "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+        "dock-switch-does-not-send-or-change-default",
+        "open-this-Bot-channel-settings",
+        "feishu-main-directly-under-bots-without-private-folder",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "only-eligible-binding-identified-no-synthetic-target",
+        "two-same-name-apps-pair-independently-move-default-and-switch",
+        "same-nickname-and-binding-code-in-settings-picker-and-main",
+        "narrow-current-chat-and-account-visible",
+        "multi-channel-menu-fits-480",
+        "two-SDK-sockets-identical-sender-chat-message-ids-independent-reply-and-context",
+        "manage-current-binding-without-moving-default",
+        "unlink-default-clears-it-and-keeps-other-live",
+        "group-versus-topic-no-automatic-group-delivery",
+        "unbind-no-fallback",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "one-Bot-main-no-replay-no-raw-text",
+        "redacted-native-sessions"
+      ],
+      "fixtureReplies": 18,
+      "shutdownMs": 1101,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "scenario": "multi-en",
+      "checks": [
+        "Host-ready",
+        "web-en-light-1260",
+        "exclusive-consumer",
+        "Bot-settings-auto-select-only-account-pair-sync",
+        "DM-chat-automatic-task-dedup-progress",
+        "group-mention-topic-summary",
+        "one-entry-in-recent",
+        "destination-primary-group-visibility-escape",
+        "Bot-main-DM-and-group-topic-only-permitted-replies",
+        "DSH-to-DM-to-DSH-context-and-replies",
+        "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+        "dock-switch-does-not-send-or-change-default",
+        "open-this-Bot-channel-settings",
+        "feishu-main-directly-under-bots-without-private-folder",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "only-eligible-binding-identified-no-synthetic-target",
+        "two-same-name-apps-pair-independently-move-default-and-switch",
+        "same-nickname-and-binding-code-in-settings-picker-and-main",
+        "narrow-current-chat-and-account-visible",
+        "multi-channel-menu-fits-480",
+        "two-SDK-sockets-identical-sender-chat-message-ids-independent-reply-and-context",
+        "manage-current-binding-without-moving-default",
+        "unlink-default-clears-it-and-keeps-other-live",
+        "group-versus-topic-no-automatic-group-delivery",
+        "unbind-no-fallback",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "one-Bot-main-no-replay-no-raw-text",
+        "redacted-native-sessions"
+      ],
+      "fixtureReplies": 18,
+      "shutdownMs": 1057,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    },
+    {
+      "scenario": "local-turn",
+      "checks": [
+        "Host-ready",
+        "web-en-light-1260",
+        "web-zh-dark-980",
+        "exclusive-consumer",
+        "Bot-settings-auto-select-only-account-pair-sync",
+        "DM-chat-automatic-task-dedup-progress",
+        "group-mention-topic-summary",
+        "one-entry-in-recent",
+        "destination-primary-group-visibility-escape",
+        "Bot-main-DM-and-group-topic-only-permitted-replies",
+        "DSH-to-DM-to-DSH-context-and-replies",
+        "explicit-group-topic-identity-draft-isolation-and-DSH-only",
+        "dock-switch-does-not-send-or-change-default",
+        "open-this-Bot-channel-settings",
+        "feishu-main-directly-under-bots-without-private-folder",
+        "switch-away-and-open-titled-nonblank-native-main-by-id",
+        "native-draft-survives-switch-no-copy-to-DM",
+        "native-send-no-platform-echo-still-accepts-inbound",
+        "unbind-no-fallback",
+        "nonblank-native-main-one-empty-turn-no-inference",
+        "single-user-turn-only-in-native-main",
+        "one-Bot-main-no-replay-no-raw-text",
+        "redacted-native-sessions"
+      ],
+      "fixtureReplies": 12,
+      "shutdownMs": 475,
+      "exit": {
+        "code": 0,
+        "signal": null
+      }
+    }
+  ],
+  "totalChecks": 139,
+  "screenshots": {
+    "return-choose.png": "ae03ed07d9f19c34e78d31afd4e84fe92070967e96e1706b498a0938de1a7cbe",
+    "return-preview.png": "0473b16a3f76cce34a8a71faa15202b3f6d3361b5e8669e76912a0e8902207dd",
+    "setup-bind.png": "b5375271edaba40707f32d842371b182bf9f92680f0a05bcc26ae4cd3be29541",
+    "setup-im.png": "f1fcd6716f6882f08a1cf959d69a6f7ce5ce4cc662107736545be908c5e0b04f",
+    "setup-occupied.png": "6ac0c73647687e1db86e9b005790e4a6a4f43950dfc6b9456d3a2b3a542d2ef9",
+    "setup-pair.png": "e41b79d4a0210f63ad710e7690ca896e3e15105f507d5c465b328aa90f87ba2a",
+    "setup-authorized.png": "b61207a8b5fc221a4ad421cd5b7279c8ffc6a6d16719286ad1046ec99d19e9c5",
+    "setup-steps.png": "d1017941ae0456e5dfc327395e61fcd573167e8b1aea10c66d05e10249169bc4",
+    "setup-narrow-en.png": "66b4489391d1579132910f076b0926a7987fb50f0cc658e0cee668119e317297"
+  }
+}

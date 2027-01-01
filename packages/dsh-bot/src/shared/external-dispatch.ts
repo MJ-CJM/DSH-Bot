@@ -88,6 +88,7 @@ const chatView = chatInspection.omit({ inspectionId: true, context: true }).exte
 const historyWindow = {
   cursor: z.string().max(64).optional(), visible: z.array(z.string().max(512)).max(1024).optional(),
 };
+export const maxReturnedExchanges = 32;
 export const dispatchOperation = z.discriminatedUnion('op', [
   z.strictObject({ op: z.literal('list'), group: groupTarget.optional(), sessionId: z.string().min(1).optional(), ...historyWindow, known: z.string().max(64).optional() }),
   z.strictObject({ op: z.literal('readMaterials'), sessionId: z.string().min(1), chatId: z.uuid() }),
@@ -100,7 +101,7 @@ export const dispatchOperation = z.discriminatedUnion('op', [
     includeRole: z.boolean().optional(), includeInstructions: z.boolean().optional(), expectedBotRevision: z.number().optional(),
     expectedAccount: z.string().min(1).optional(), expectedModel: z.string().min(1).optional(), replaceChatId: z.uuid().optional(),
     inspectionId: z.string().min(1).optional(), restart: z.literal(true).optional() }),
-  z.strictObject({ op: z.literal('closeChat'), bringBack: z.array(z.uuid()).max(32).optional(), sessionId: z.string().min(1), chatId: z.uuid() }),
+  z.strictObject({ op: z.literal('closeChat'), bringBack: z.array(z.uuid()).max(maxReturnedExchanges).optional(), sessionId: z.string().min(1), chatId: z.uuid() }),
   z.strictObject({ op: z.literal('prepare'), group: groupTarget.optional(), chatId: z.uuid().optional(), includeRole: z.boolean().optional(), receipt: receiptSelection.optional(), sessionId: z.string().min(1), executor, messageId: z.string().min(1).max(256).optional(), access: access.optional(), directory: z.string().min(1), text: z.string().min(1).max(65536), includeInstructions: z.boolean() }),
   z.strictObject({ op: z.literal('planChat'), previewOnly: z.literal(true).optional(), omit: omittedMemories, engine: executor.optional(), sessionId: z.string().min(1), chatId: z.uuid(), operationId: z.uuid(), text: z.string().min(1).max(65536), receipt: receiptSelection.optional() }),
   z.strictObject({ op: z.literal('rememberChat'), independent: z.literal(true).optional(), sessionId: z.string().min(1), id: z.uuid(), content: z.string().trim().min(1).max(2048), epoch: z.number().int().nonnegative() }),

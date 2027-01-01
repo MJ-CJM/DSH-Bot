@@ -205,3 +205,94 @@
 .channelSelect {
   flex: 1 1 16rem;
 }
+
+.channelSteps {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  padding: 0 0 12px;
+  margin: 0;
+  border-bottom: 1px solid var(--dsw-alias-border-l3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: 12px;
+  list-style: none;
+}
+.channelSteps li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.channelSteps span {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.channelSteps [aria-current="step"] {
+  font-weight: 600;
+  color: var(--dsw-alias-label-primary);
+}
+.channelSteps [aria-current="step"] span {
+  background: var(--dsw-alias-label-primary);
+  color: var(--dsw-alias-label-primary-foreground);
+}
+.connectionActions {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.connectionActions:empty {
+  display: none;
+}
+.panel [data-channel-setup] .actions > p {
+  flex: 1 0 100%;
+}
+.setupHelp {
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  padding-top: 8px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary);
+}
+.setupHelp :is(a, summary) {
+  color: var(--dsw-alias-label-primary);
+}
+.setupHelp ol {
+  margin: 0;
+  padding-inline-start: 1.5em;
+}
+.setupHelp li {
+  padding-block: 3px;
+}
+.scopeList {
+  padding-inline-start: 0;
+  list-style: none;
+}
+.scopeList code {
+  color: var(--dsw-alias-label-primary);
+}
+.imDialog.imDialog {
+  width: min(980px, 100%);
+}
+.imDialog > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--dsw-alias-bg-layer-1);
+  flex-wrap: wrap;
+}
+.imPanel {
+  padding: 14px 18px 20px;
+  min-width: 0;
+  overflow: auto;
+}
+@container (max-width: 390px) {
+  .channelSteps {
+    gap: 8px 12px;
+  }
+  .channelSteps li {
+    gap: 4px;
+  }
+}
