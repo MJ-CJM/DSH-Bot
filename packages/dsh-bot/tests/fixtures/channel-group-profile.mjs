@@ -52,6 +52,12 @@ export async function startJourney(ctx, dir, events, Peer, signal) {
       const transcript = JSON.stringify(opts.messages);
       assert.doesNotMatch(transcript, /来自飞书的接话|来自客户端的接话|请整理回归清单|退出后不可访问|未点名|河流私信|河流接话|河流话题|鸢尾话题|点名另一位|DSH-[A-F0-9]{12}/);
       const key = [...transcript.matchAll(/JA-[A-Z]+/g)].at(-1)?.[0];
+      if (process.env.FS_ONBOARDING && transcript.includes('FOLLOWUP')) {
+        assert.match(transcript, /repeat/);
+        assert.match(transcript, /TURN_RECEIPT CODEXONLY/);
+        assert.doesNotMatch(transcript, /remember CODEXONLY/);
+        await events({ returnedSelection: true });
+      }
       await events({ native: true, session: opts.sessionId, key, provider: opts.provider, model: opts.model });
       assert.ok(key, 'Unexpected automatic native request');
       assert.equal(opts.provider, 'dp-b6b');

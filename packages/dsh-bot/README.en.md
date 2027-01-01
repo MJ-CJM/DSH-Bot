@@ -10,7 +10,7 @@ English · [中文](README.md)
 
 [Install or upgrade](#installation-and-compatibility) · [Meet the Bots](#meet-chief-sidekick-and-tally) · [DSH plugin community](https://awesome-dsh-plugin.com/p/MJ-CJM/DSH-Bot--packages-dsh-bot/) · [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases) · [npm](https://www.npmjs.com/package/dsh-botgroup) · [Changelog](https://github.com/MJ-CJM/DSH-Bot/blob/main/CHANGELOG.md)
 
-## 0.10.0 · One Bot conversation across DSH and Feishu
+## 0.10.1 · One Bot conversation across DSH and Feishu
 
 On desktop hosts that support workspace environments, open **Workspaces → Bots** and select a Bot directly. Bots assigned to a project stay in that project. The **Execution engine** menu remembers the project for this Bot and the last confirmed source and model for each engine. Check the connection and confirm. Choose write access and any materials to share separately.
 
@@ -18,6 +18,12 @@ Both options below are off by default. Enable either one in the Bot’s settings
 
 - **Message channels** connect a Feishu app through the optional `@xmanrui/dsh-im` plugin. Chat or assign tasks in Feishu and continue in the Bot’s main conversation in DSH. Pair and authorize each app separately. **Send to** selects a single destination. Two-way direct messages were tested on DSH `0.4.0-rc.1` and `0.4.0-rc.2` with IM `5.16.1`.
 - **Bot computer** runs programs, checks results and keeps files in local Docker storage. The initial build needs Docker, disk space and network access. Ask the Bot to “use your computer to run the tests” in chat. Project access, on-demand installs and requests from Feishu each follow their own permissions.
+
+**Connecting Feishu for the first time**
+
+1. Go to **Bot settings → Message channels**. If every app is already linked, add a dedicated app. Each Feishu app can serve one Bot.
+2. Select **Open Feishu settings** or use **DSH Settings → IM bots → Feishu**. Scan with Feishu or connect an existing app manually. Check the requested permissions and app visibility first. The QR flow may request group messages without an @mention.
+3. Once the app is online, choose **Return and check**, verify its identity and confirm the binding. Generate a pairing code, send it to the bot in a Feishu DM, then verify the sender in DSH and select **Save and enable**. Pair a group separately using an @mention.
 
 **Which group members are linked to Feishu?** Look for **Linked to Feishu** when creating a group, viewing members, picking respondents or typing @. A count indicates multiple apps bound to one Bot. The Bot still occupies one seat. Its own replies show its current link. DSH keeps group messages in that group. To send a task to Feishu, choose a recipient in the Bot’s main conversation. Codex access to a group folder is authorized separately.
 
@@ -207,7 +213,7 @@ Choose Claude Code, OpenCode, Codex or Antigravity for individual Bots. You can 
 
 1. Open **Bots → Advanced settings → Execution engine → Enable external engines**. The switch covers all Bots in the current DSH profile. Finish active external work before switching it off. Settings and history stay in place.
 2. Check CLI versions in **Setup guide**. After installation or sign-in, select **Detect again**. Choose and authorize an engine in each Bot’s direct chat. Switch, follow up, stop or inspect usage in the same conversation. For a single coding task, choose an executor that supports dispatch and check the task, directory and permissions. The main chat keeps its engine. A temporary read-only grant covers forwarding your exact words. Rewriting or editing files requires confirmation.
-3. Review the role, instructions, history and memories under **Context**. Preview the materials supported by the engine before sharing. A one-turn grant closes its thread after that turn. Changing the selection cannot recall material already sent. On returning to DSH, copy selected text into a draft for review.
+3. Review the role, instructions, history and memories under **Context**. Preview the materials supported by the engine before sharing. A one-turn grant closes its thread after that turn. Changing the selection cannot recall material already sent. When switching back to DSH, select only the exchanges you want to quote. On supported hosts, hover over the compact quote to review the text or click × to remove it. Older hosts insert plain text. Switching sends nothing.
 4. **Authorize ordinary groups separately.** They follow each member’s engine by default. Explicit group or member model overrides use DSH. Group threads do not automatically import private chats or memories. To involve external teammates, choose one responder, draft the task and click **@ External team**. Review each recipient before sending. **All external participants are read-only for this turn.** Check execution details for actual deliveries and results.
 
 ### Built-in connections for coding agents

@@ -130,7 +130,7 @@ export function ManagementWorkspace({
           )}
           {management?.channels && selection.bot && (
             <RetainedPanel active={tab === 'channels'} id={`${uid}-channels-panel`} labelledBy={`${uid}-channels`}>
-              <ChannelsPanel onOpenSession={onOpenSession} bot={selection.bot} request={management.channels} t={t} active={tab==='channels'} />
+              <ChannelsPanel onOpenSession={onOpenSession} bot={selection.bot} request={management.channels} imPanel={management.imPanel} t={t} active={tab==='channels'} />
             </RetainedPanel>
           )}
           {management && (

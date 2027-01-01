@@ -15,7 +15,7 @@ export function useBotService<A extends { kind: string }, V extends { revision: 
   const [view, setView] = useState<V>();
   const pollMs = typeof interval === 'number' ? interval : interval(view);
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState(false);
+  const [failedAction, setFailedAction] = useState<string>();
   const generation = useRef(0),
     saving = useRef(false),
     polling = useRef(false),
@@ -30,7 +30,7 @@ export function useBotService<A extends { kind: string }, V extends { revision: 
       else {
         saving.current = true;
         setBusy(true);
-        setFailed(false);
+        setFailedAction(undefined);
       }
       const gen = ++generation.current;
       const manual = action !== reading.current;
@@ -45,12 +45,12 @@ export function useBotService<A extends { kind: string }, V extends { revision: 
         rev.current = result.value.revision;
         setView(result.value);
         if (!read || manual) mutationError.current = false;
-        if (!mutationError.current) setFailed(false);
+        if (!mutationError.current) setFailedAction(undefined);
         return result.value;
       } catch {
         if (gen === generation.current) {
           mutationError.current = !read;
-          setFailed(true);
+          setFailedAction(action.kind);
         }
       } finally {
         if (read) polling.current = false;
@@ -79,5 +79,5 @@ export function useBotService<A extends { kind: string }, V extends { revision: 
     },
     []
   );
-  return { view, send, busy, failed };
+  return { view, send, busy, failed: failedAction !== undefined, failedAction };
 }

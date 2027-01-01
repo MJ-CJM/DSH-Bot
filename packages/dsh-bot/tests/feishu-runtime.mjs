@@ -28,6 +28,8 @@ assert.ok(packageSource === pkg || packageSource.startsWith(`${dev}/`));
 const desktop = process.argv.includes('--desktop');
 const journey = process.argv.includes('--journey');
 const resume = process.env.DSH_BOT_JOURNEY_RESTORE;
+const onboarding = process.argv.includes('--onboarding');
+if (onboarding) assert.ok(journey && !desktop && !resume, 'Use --onboarding with a fresh isolated web journey');
 const capacity = process.argv.includes('--capacity');
 if (capacity) assert.ok(journey && resume, 'Use --capacity when restarting a completed --journey');
 const linkedMembers = process.argv.includes('--linked-members');
@@ -194,6 +196,7 @@ const local = await platform({ helpId }),
     DP_NETWORK_RECEIPT: join(dir, 'denials.jsonl'),
     DSH_IM_FAKE_ONLY: '1',
     FS_JOURNEY: journey ? (resume ? 'resume' : 'create') : '',
+    FS_ONBOARDING: onboarding ? '1' : '',
     FS_MIGRATION: legacy ? 'legacy' : reopen ? 'reopen' : '',
     FS_LOCAL_TURN: computerQuestions ? 'computer' : localTurn ? '1' : '',
     ...(process.env.DSH_BOT_DSH_BIN ? { DSH_BOT_DSH_BIN: process.env.DSH_BOT_DSH_BIN } : {}),
@@ -454,7 +457,7 @@ try {
   if (journey) {
     const { runChannelGroupJourney } = await import('./fixtures/channel-group-browser.mjs');
     await runChannelGroupJourney({
-      ...view, dir, page, wait, checks, showBots, admin, local, resume, desktop, snapshot, capacity, linkedMembers,
+      ...view, dir, page, wait, checks, showBots, admin, local, resume, desktop, snapshot, capacity, linkedMembers, onboarding,
     });
     assert.deepEqual(issues, []);
     assert.deepEqual(local.errors, []);
@@ -1352,7 +1355,11 @@ try {
       checks.push('same-main-all-keys-once-archive-prior-no-repeat-inference');
     }
   }
-  if (success && journey) {
+  if (success && onboarding) {
+    assert.equal(journal.filter((e) => e.native).length, 2);
+    assert.ok(journal.some((e) => e.returnedSelection));
+    assert.ok(checks.includes('onboarding-complete'));
+  } else if (success && journey) {
     const { verifyChannelGroupLogs } = await import('./fixtures/channel-group-audit.mjs');
     journeySummary = await verifyChannelGroupLogs({ dir, journal, checks, resume, capacity, linkedMembers });
     redactedSessions = journeySummary.redactedSessions;

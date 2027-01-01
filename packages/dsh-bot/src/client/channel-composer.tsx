@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useSyncExternalStore } from 'react';
 import { maxDesktopText, type SyncInput } from '../shared/channel-chat.js';
 import { hasCredential } from '../shared/secrets.js';
 import { Destination, LocalDestination, type DestinationProps } from './channel-destination.js';
-import { inputFor } from './codex-main-chat.js';
+import { inputFor } from './main-chat-handoff.js';
 import { channelDraft } from './channel-draft.js';
 import { watchChannelRoutes } from './channel-refresh.js';
 import type { BotCatalog } from './state.js';
@@ -178,17 +178,24 @@ export function registerChannelComposer(
                 void store.refresh();
               };
               let timer: ReturnType<typeof setTimeout> | undefined;
+              let choice = 0;
               const stop = watchChannelRoutes((id, target) => {
                 if (id && id !== sessionId) return;
                 clearTimeout(timer);
-                if (target) {
-                  if (store.get().routes.some((r) => r.id === target)) store.choose(target);
-                  else void store.refresh().then(() => store.choose(target));
-                } else timer = setTimeout(update, 50);
+                if (target === undefined) {
+                  timer = setTimeout(update, 50);
+                  return;
+                }
+                const ticket = ++choice;
+                if (!target || store.get().routes.some((r) => r.id === target)) store.choose(target);
+                else void store.refresh().then(() => {
+                  if (ticket === choice) store.choose(target);
+                });
               });
               update();
               window.addEventListener('focus', update);
               return () => {
+                choice++;
                 stop();
                 clearTimeout(timer);
                 window.removeEventListener('focus', update);

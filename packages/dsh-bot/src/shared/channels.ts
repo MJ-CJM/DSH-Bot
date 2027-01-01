@@ -156,6 +156,8 @@ export const channelView = z.strictObject({
   defaultVersion: z.int().nonnegative().optional(),
   syncSubject: uid.optional(),
   choices: z.array(channelAccount).optional(),
+  // Discovery only. Keep other Bots' app names, identifiers and owners private.
+  hasBoundAccounts: z.boolean().optional(),
   code: z.string().max(64).optional(),
   until: z.int().optional(),
   candidate: subject.optional(),

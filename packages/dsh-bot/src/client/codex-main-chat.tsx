@@ -10,7 +10,7 @@ import {
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client';
-import type { InputState, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client';
+import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client';
 import type { SessionId } from '@deepseek-ai/dsh-session/types';
 import type { BotCatalog, BotCatalogEntry } from './state.js';
 import type { DispatchActions } from './components/ExternalDispatch.js';
@@ -23,20 +23,13 @@ import { mainChatState, useMainChatState } from './main-chat-state.js';
 import { codexSetupError, draftBudget, draftKey, quotationSource, knownMain, lastOperation, payloadFingerprint, readDraft,
   rememberMain, reserveOperation, sendDisposition, writeDraft, type Quotation } from './main-chat-draft.js';
 import { canSendPlan, SessionMaterials, TurnMaterials, useTurnMaterials } from './main-chat-materials.js';
-import { watchMainChatQuote } from './main-chat-handoff.js';
+import { inputFor, nativeBinding, watchMainChatQuote } from './main-chat-handoff.js';
 import { hasOperationCode } from '../shared/operation-errors.js';
 import { useStyleSheet } from './use-style-sheet.js';
 import css from './styles/main-chat.module.css?inline';
 import styles from './styles/main-chat.module.css';
 
 type Locale = PropsLocale<'dsh-bot'>;
-function nativeBinding(ctx: Context, id: string) {
-  return (ctx.get('sessions') as unknown as ISessions | undefined)?.binding(id as SessionId);
-}
-export function inputFor(ctx: Context, id: string): SessionInput | undefined {
-  const scope = nativeBinding(ctx, id)?.ctx;
-  return scope && ctx.get('conversation')?.input.for(scope);
-}
 function Composer({ entry, sessionId, actions, ctx, t, routeChanged }: Locale & {
   entry: BotCatalogEntry; sessionId: string; actions: DispatchActions; ctx: Context; routeChanged(): void;
 }) {

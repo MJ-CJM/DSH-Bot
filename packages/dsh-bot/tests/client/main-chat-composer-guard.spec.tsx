@@ -43,8 +43,9 @@ async function mount(withRoute: boolean | 'blank-dsh' = false, delegated = true,
   let loseReply = false;
   type Refusal = 'lost' | 'invalid' | 'projection' | 'sign-in' | 'projected';
   let refusal: Refusal | undefined;
+  const insertQuote = vi.fn<NonNullable<DispatchActions['insertQuote']>>(() => true);
   const actions: DispatchActions = {
-    engines, workStatus,
+    engines, workStatus, insertQuote,
     workQuery:text=>text==='研究员的进度'?{topic:'progress',bot:owner}:undefined,
     allow: async () => {},
     watch: fn => { changes.add(fn); return () => changes.delete(fn); },
@@ -138,7 +139,7 @@ async function mount(withRoute: boolean | 'blank-dsh' = false, delegated = true,
   };
   const renderLeft = () => act(async () => { root.render(<LeftControl sessionId="main" t={k => k} />); });
   return { el, render, renderLeft, patch, patchChat, refuse: (reason: Refusal) => { refusal = reason; }, toggle, calls, previews, select, snapshot, reserve, addReceipt, revoke, key: draftKey(record, 'main'), lose: () => { loseReply = true; },
-    pause, setDraft, input: () => requireValue(el.querySelector('textarea')) };
+    pause, setDraft, insertQuote, input: () => requireValue(el.querySelector('textarea')) };
 }
 it('reserves only a freshly opened main while a warm catalog still omits the new Bot', async () => {
   const app = await mount();
@@ -285,6 +286,29 @@ it('keeps a revoked Codex draft out of DSH and restores the native composer afte
   await click(button(app.el, 'engine.adoptDraft'));
   expect(app.select({sessionId: 'main'})).toBeNull();
   expect(app.calls.filter(op => op.op !== 'list').map(op => op.op)).toEqual(['closeChat']);
+});
+
+it('offers collapsed opt-in exchanges and attaches the selected ones once in conversation order', async () => {
+  const app = await mount(true);
+  const bot = requireValue(app.snapshot.entries[0]).bot;
+  const rows = ['new', 'middle', 'old'].map(id => ({
+    id, sessionId: 'main', bot: { botId: bot.id, botCreatedAt: bot.createdAt },
+    executor: 'codex', state: 'completed', timelineCommandId: id, chatId: 'A',
+    userText: `${id} question`, output: `${id} reply`, memoryEpoch: 1,
+  } as DispatchRow));
+  await app.patch({ rows });
+  const dialog = await menu(app, 'DSH');
+  const check = (id: string) => requireValue([...dialog.querySelectorAll('label')]
+    .find(el => el.textContent?.includes(`${id} question`))?.querySelector('input'));
+  expect(check('old').checked).toBe(false);
+  expect(dialog.querySelectorAll('details:not([open]) pre')).toHaveLength(3);
+  await click(check('new'));
+  await click(check('old'));
+  expect(app.insertQuote).not.toHaveBeenCalled();
+  await click(button(dialog, 'engine.useDsh'));
+  expect(app.insertQuote).toHaveBeenCalledExactlyOnceWith(bot, 'main',
+    'materials.you · old question\nResearcher · old reply\n\nmaterials.you · new question\nResearcher · new reply', { label: 'engine.returnMany', heading: 'materials.quote' });
+  expect(app.calls.filter(op => op.op !== 'list')).toMatchObject([{ op: 'closeChat', bringBack: ['new', 'old'] }]);
 });
 
 it('renders a single engine menu button in the native composer without a duplicate plus button and uses a primary send button in Codex mode', async () => {
@@ -1133,4 +1157,27 @@ it('lets the owner deliberately add shared context after reviewing a remembered 
   expect(app.calls.find(op => op.op === 'openChat')).toMatchObject({
     includeRole: true, includeInstructions: false, choice: { history: [], memories: [] },
   });
+});
+
+it('never preselects history and explains the return limit without hiding the choice to deselect', async () => {
+  const app = await mount(true);
+  const bot = requireValue(app.snapshot.entries[0]).bot;
+  const rows = Array.from({ length: 33 }, (_, n) => ({
+    id: `row-${n}`, sessionId: 'main', bot: { botId: bot.id, botCreatedAt: bot.createdAt },
+    executor: 'codex', state: 'completed', timelineCommandId: `done-${n}`, chatId: 'A',
+    userText: `question-${n}`, output: `reply-${n}`, memoryEpoch: 1,
+  } as DispatchRow));
+  await app.patch({ rows });
+  const dialog = await menu(app, 'DSH');
+  const fields = [...dialog.querySelectorAll<HTMLInputElement>('label input[type=checkbox]')];
+  expect(fields).toHaveLength(33);
+  expect(fields.some(field => field.checked)).toBe(false);
+  for (const checkbox of fields.slice(0, 32)) await click(checkbox);
+  expect(dialog.textContent).toContain('engine.returnLimit');
+  expect(requireValue(fields.at(-1)).disabled).toBe(true);
+  await click(requireValue(fields[0]));
+  expect(requireValue(fields.at(-1)).disabled).toBe(false);
+  await click(button(dialog, 'actions.cancel'));
+  expect(app.insertQuote).not.toHaveBeenCalled();
+  expect(app.calls.some(op => op.op === 'closeChat')).toBe(false);
 });

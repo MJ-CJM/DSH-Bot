@@ -10,13 +10,15 @@ import {
   policy,
   type ChannelInput,
   type ChannelView,
-  type PlatformInfo,
   type Modes,
   type Policy,
   type Subject,
 } from '../../shared/channels.js';
 import type { ChannelMethods } from '../../shared/channel-contract.js';
 import { useStyleSheet } from '../use-style-sheet.js';
+import type { WorkspaceActions } from '../workspace-state.js';
+import { ChannelConnect } from './ChannelConnect.js';
+import { ChannelSetup, ChannelSteps } from './ChannelSetup.js';
 import { useBotService } from './use-bot-service.js';
 import { useSettingsDraft, useSettingsLeave } from './SettingsNavigation.js';
 import css from '../styles/bot-services.module.css?inline';
@@ -25,133 +27,8 @@ import styles from '../styles/bot-services.module.css';
 type Locale = PropsLocale<'dsh-bot'>;
 type Action = ChannelInput['action'];
 type Send = (action: Action, revision?: number) => Promise<ChannelView | undefined>;
-type Navigation = { onOpenSession?: (id: string) => Promise<void> };
+type Navigation = { imPanel?: WorkspaceActions['imPanel']; onOpenSession?: (id: string) => Promise<void> };
 type Panel = Locale & Navigation & { view: ChannelView; bot: BotRecord; send: Send };
-function Connect(props: Panel) {
-  const { view, t } = props;
-  const [chosen, choose] = useState<string>();
-  const all = view.platforms ?? [];
-  const platform = all.find((p) => p.id === chosen) ?? all.find((p) => p.availability === 'ready') ?? all[0];
-  if (!platform) return <p>{t('channels.noAdapter')}</p>;
-  return (
-    <>
-      {all.length > 1 && (
-        <label>
-          {t('channels.platform')}
-          <select data-channel-platform="" value={platform.id} onChange={(e) => choose(e.currentTarget.value)}>
-            {all.map((p) => (
-              <option key={p.id} value={p.id}>
-                {localized(t, p.name)}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <AddAccount key={platform.id} {...props} platform={platform} />
-    </>
-  );
-}
-function AddAccount({ platform, view, bot, send, t }: Panel & { platform: PlatformInfo }) {
-  const [list, show] = useState<ChannelView['choices']>();
-  const [selected, select] = useState('');
-  const [trusted, trust] = useState(false);
-  const app = list?.find((a) => a.botId === selected);
-  const fingerprint = app?.fingerprint;
-  return (
-    <section className={styles.card}>
-      <h3>
-        {localized(t, platform.name)} · {t('channels.connect')}
-      </h3>
-      <p>{t('channels.intro', { name: bot.name })}</p>
-      <details open={platform.availability !== 'ready' || list?.length === 0}>
-        <summary>{t('channels.setup')}</summary>
-        <p>{localized(t, platform.setup)}</p>
-      </details>
-      {platform.availability === 'ready' && (
-        <>
-          <div className={styles.actions}>
-            <button
-              type="button"
-              onClick={async () => {
-                const choices = (await send({ kind: 'discover', platform: platform.id }))?.choices;
-                const ready = choices?.filter((a) => a.ready && a.fingerprint && a.connected);
-                select(ready?.length === 1 ? (ready[0]?.botId ?? '') : '');
-                trust(false);
-                show(choices);
-              }}
-            >
-              {t('channels.discover')}
-            </button>
-          </div>
-          {list &&
-            (!list.length ? (
-              <p role="status">{t('channels.empty')}</p>
-            ) : (
-              <>
-                <label>
-                  {t('channels.account')}
-                  <select
-                    value={selected}
-                    onChange={(e) => {
-                      select(e.currentTarget.value);
-                      trust(false);
-                    }}
-                  >
-                    <option value="">{t('channels.pick')}</option>
-                    {list.map((a) => (
-                      <option value={a.botId} key={a.botId} disabled={!a.ready || !a.fingerprint || !a.connected}>
-                        {a.name ?? a.botId} · {a.botId} ·{' '}
-                        {t(
-                          !a.ready
-                            ? 'channels.incompatible'
-                            : a.connected
-                              ? 'channels.connected'
-                              : 'channels.disconnected'
-                        )}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {app && fingerprint && (
-                  <>
-                    <small>
-                      {t('channels.fingerprint')} · <code>{app.fingerprint}</code>
-                    </small>
-                    <p>{localized(t, platform.takeover)}</p>
-                    <label>
-                      <input type="checkbox" checked={trusted} onChange={(e) => trust(e.currentTarget.checked)} />
-                      {localized(t, platform.trust)}
-                    </label>
-                    <div className={styles.actions}>
-                      <button
-                        type="button"
-                        className={styles.primary}
-                        disabled={!trusted}
-                        onClick={() =>
-                          void send(
-                            {
-                              kind: 'bind',
-                              platform: platform.id,
-                              account: app.botId,
-                              fingerprint,
-                              internalOnly: true,
-                            },
-                            view.revision
-                          )
-                        }
-                      >
-                        {t('channels.bind', { name: bot.name })}
-                      </button>
-                    </div>
-                  </>
-                )}
-              </>
-            ))}
-        </>
-      )}
-    </section>
-  );
-}
 const dateValue = (n?: number) =>
   n ? new Date(n - new Date(n).getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '';
 function Who({ person, t }: Locale & { person: Subject }) {
@@ -554,9 +431,15 @@ function Linked(props: Panel) {
       ? view.channels?.find((c) => c.id === view.primary?.channelId)
       : undefined;
   if (!app) return null;
+  const name = app.name || selected?.account || app.botId;
+  const firstChat = view.rules.find(({ person, policy }) =>
+    policy.modes.chat !== 'deny' && (policy.expires ?? Infinity) > Date.now() &&
+    !view.records.some((r) => !r.fromDesktop && r.person.id === person.id)
+  );
   return (
     <>
       <section className={styles.card}>
+        {!view.rules.length && <ChannelSteps t={t} step={3} />}
         <div className={styles.title}>
           <strong>{channelTitle(t, selected) || app.name || app.botId}</strong>
           <details>
@@ -585,6 +468,22 @@ function Linked(props: Panel) {
             </div>
           </>
         )}
+        {adapter && (
+          <div className={styles.connectionActions}>
+            <ChannelSetup
+              t={t}
+              platform={adapter}
+              imPanel={props.imPanel}
+              linked={{ name, state: view.state }}
+              onReturn={() => void send({ kind: 'status' })}
+            />
+          </div>
+        )}
+        {view.state === 'connected' && !view.until && !view.candidate && firstChat && (
+          <p className={styles.summary} role="status">
+            {t(firstChat.person.kind === 'dm' ? 'channels.tryDm' : 'channels.tryGroup', { name, platform: adapter ? localized(t, adapter.name) : selected?.platform ?? '' })}
+          </p>
+        )}
         {(direct.length > 0 || view.syncSubject) && (
           <div className={styles.stack}>
             <label>
@@ -604,8 +503,12 @@ function Linked(props: Panel) {
                 ))}
               </select>
             </label>
-            <p>{other ? t('channels.otherDefault', { name: channelTitle(t, other) }) : t('channels.syncHint')}</p>
-            {view.syncSubject &&
+            <p>
+              {other
+                ? t('channels.otherDefault', { name: channelTitle(t, other) })
+                : t(view.syncSubject ? 'channels.syncHint' : 'channels.syncLocalHint')}
+            </p>
+            {view.syncSubject && firstChat?.person.id !== view.syncSubject &&
               !view.records.some((r) => !r.fromDesktop && r.person.id === view.syncSubject && r.nativeSessionId) && (
                 <p role="status">{t('channels.firstMessage')}</p>
               )}
@@ -618,16 +521,16 @@ function Linked(props: Panel) {
             )}
           </summary>
           <div className={styles.stack}>
-            <p>
+            {!view.candidate && <p>
               {t(
                 adapter && !adapter.scopes.includes('group')
                   ? 'channels.noGroup'
                   : adapter && !adapter.scopes.includes('dm')
                     ? 'channels.noDm'
                     : 'channels.pairHint',
-                { name: bot.name }
+                { name: bot.name, app: name }
               )}
-            </p>
+            </p>}
             {view.until && !view.candidate && (
               <>
                 {pair?.until === view.until ? (
@@ -731,6 +634,7 @@ function ActiveChannel({
   request,
   t,
   active = true,
+  imPanel,
   onOpenSession,
 }: Options & { initial?: string; change(id: string): void }) {
   useStyleSheet('bot-services', css);
@@ -738,7 +642,7 @@ function ActiveChannel({
   const leave = useSettingsLeave();
   const scope = useRef<Pick<ChannelInput, 'channelId' | 'defaultVersion'>>(initial ? { channelId: initial } : {});
   const scoped = useCallback((input: ChannelInput) => request({ ...input, ...scope.current }), [request]);
-  const { view, send, busy, failed } = useBotService<Action, ChannelView>(
+  const { view, send, busy, failed, failedAction } = useBotService<Action, ChannelView>(
     bot,
     scoped,
     { kind: 'status' },
@@ -765,7 +669,7 @@ function ActiveChannel({
           {view ? t(`channels.${view.state}`) : t('opt.loading')}
         </span>
       </header>
-      {failed && (
+      {failed && failedAction !== 'discover' && (
         <div role="alert">
           {t('channels.errorHint')}{' '}
           <button type="button" onClick={() => void send({ kind: 'status' })}>
@@ -802,9 +706,9 @@ function ActiveChannel({
             </div>
           )}
           {view.account && !adding ? (
-            <Linked onOpenSession={onOpenSession} key={view.channelId} bot={bot} t={t} view={view} send={send} />
+            <Linked imPanel={imPanel} onOpenSession={onOpenSession} key={view.channelId} bot={bot} t={t} view={view} send={send} />
           ) : (
-            <Connect bot={bot} t={t} view={view} send={send} />
+            <ChannelConnect active={active} imPanel={imPanel} bot={bot} t={t} view={view} send={send} />
           )}
         </fieldset>
       )}

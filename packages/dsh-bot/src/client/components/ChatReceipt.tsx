@@ -135,7 +135,8 @@ export function QuoteResult({ bot, sessionId, page, actions, row, t, onAttached 
           fresh.preference && fresh.preference.id !== target || !source || source.state !== 'completed' ||
           source.bot.botId !== bot.id || source.bot.botCreatedAt !== bot.createdAt || source.sessionId !== sessionId ||
           !excerpt.trim() || !source.output?.includes(excerpt) || source.memoryEpoch !== row.memoryEpoch) throw new Error('Stale receipt');
-      const attached = target === 'dsh' ? actions.insertQuote?.(bot, sessionId, excerpt)
+      const attached = target === 'dsh' ? actions.insertQuote?.(bot, sessionId, excerpt,
+        { label: t('timeline.replyQuote', { engine: engineName(source) }) })
         : publishMainChatQuote(sessionId, target, { id: row.id, excerpt });
       if (!attached) throw new Error('Input unavailable');
       setSelection(undefined); onAttached?.();
@@ -151,7 +152,7 @@ export function QuoteResult({ bot, sessionId, page, actions, row, t, onAttached 
         <div className={styles.previousBody}>
           <strong>{engineName(row)} · {row.directory} → {bot.name} · {target === 'dsh' ? 'DSH' : engineName(page.preference??{})}</strong>
           {page.chat && <span>{page.chat.account} · {page.chat.directory} · {t(`dispatch.${page.chat.access}`)}</span>}
-          <p>{t(target === 'dsh' ? 'timeline.nativeCopy' : 'timeline.attachNote')}</p>
+          <p>{t(target !== 'dsh' ? 'timeline.attachNote' : actions.compactQuotes?.(sessionId) ? 'timeline.inspect' : 'timeline.legacyCopy')}</p>
           <pre className={styles.source}>{row.output}</pre>
           <label htmlFor={id}>{t('mainChat.excerpt')}</label>
           <textarea className={styles.excerpt} id={id} value={selection.excerpt} disabled={busy}

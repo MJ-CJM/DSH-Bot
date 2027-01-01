@@ -9,6 +9,49 @@ import en from '../../locale/en.json';
 import zh from '../../locale/zh.json';
 import { computerDefaults, liveComputerView, type ComputerView } from '../../src/shared/computer.js';
 
+it.each(['en', 'zh'] as const)('%s keeps the last Docker check through polling until rechecked or the Bot changes', async language => {
+  const { ui: t } = language === 'en' ? en : zh;
+  const app = await mountClient([bot({ id: 'alpha', name: 'Alpha' }), bot({ id: 'beta', name: 'Beta' })],
+    language, undefined, {}, loadBuiltClient());
+  const { container, remote } = app;
+  const visible = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
+  try {
+    await openSettings(app, language);
+    const absent: ComputerView = { state: 'absent', revision: 0, jobs: [], tools: [] };
+    remote.computer.request.mockResolvedValue({ ok: true, value: absent });
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    await click(button(container, t['pc.tab']));
+    const poll = async () => {
+      const count = remote.computer.request.mock.calls.length;
+      await act(async () => { await vi.advanceTimersByTimeAsync(5100); });
+      expect(remote.computer.request).toHaveBeenCalledTimes(count + 2);
+      expect(remote.computer.request).toHaveBeenLastCalledWith(expect.objectContaining({ action: { kind: 'status' } }));
+    };
+    remote.computer.request.mockResolvedValueOnce({ ok: true, value: { ...absent, platform: 'linux/arm64' } });
+    await click(button(container, t['pc.check']));
+    expect(container.textContent).toContain(t['pc.available']);
+    await poll();
+    expect(container.textContent).toContain('linux/arm64');
+    remote.computer.request.mockResolvedValueOnce({ ok: true, value: { ...absent, issue: 'computer-docker' } });
+    await click(button(container, t['pc.check']));
+    expect(container.textContent).not.toContain('linux/arm64');
+    await poll();
+    expect(container.textContent).toContain(t['pc.dockerUnavailable']);
+    remote.computer.request.mockResolvedValueOnce({ ok: true, value: { ...absent, platform: 'linux/amd64' } });
+    await click(button(container, t['pc.check']));
+    expect(container.textContent).not.toContain(t['pc.dockerUnavailable']);
+    expect(container.textContent).toContain('linux/amd64');
+    await fill(field(container, t['integrations.bot']), 'beta');
+    await vi.waitFor(() => expect(container.textContent).toContain(t['pc.title'].replace('{name}', 'Beta')));
+    expect(container.textContent).not.toContain(t['pc.available']);
+    expect(container.textContent).not.toContain('linux/amd64');
+  } finally {
+    await app.dispose();
+    vi.useRealTimers();
+    visible.mockRestore();
+  }
+});
+
 it.each(['en', 'zh'] as const)('%s distinguishes tool installation from verification on a live task', async language => {
   const t = (language === 'en' ? en : zh).ui;
   const app = await mountClient([bot({ id: 'alpha', name: 'Alpha' })], language, undefined, {}, loadBuiltClient());
@@ -256,3 +299,186 @@ it.each(['zh', 'en'] as const)(
     }
   }
 );
+
+it.each(['zh', 'en'] as const)('%s guides setup from occupied to offline to explicit binding in the IM panel', async language => {
+  const t = (language === 'zh' ? zh : en).ui;
+  const app = await mountClient([bot({ id: 'beta', name: 'Beta' })], language, undefined, {}, loadBuiltClient());
+  const { ctx, container, remote } = app;
+  const platform = t['providers.feishu.name'];
+  const render = vi.fn(() => <div data-im-panel="">Native IM settings</div>);
+  const release = ctx.provide('dshImClient', { version: 1, render });
+  let step = 0;
+  const account = { botId: 'second', name: 'Private', fingerprint: 'a'.repeat(64), ready: true, connected: false };
+  remote.channels.request.mockImplementation(async ({ action }) => ({
+    ok: true,
+    value: {
+      revision: 0, state: 'off', rules: [], records: [],
+      platforms: [{ ...feishuAdapter.info, availability: 'ready' }],
+      ...(action.kind !== 'discover' ? {} : {
+        hasBoundAccounts: true,
+        choices: step === 0 ? [] : [{ ...account, connected: step === 2 }],
+      }),
+    },
+  }));
+  try {
+    await openSettings(app, language);
+    expect(remote.channels.request).not.toHaveBeenCalled();
+    await click(button(container, t['channels.tab']));
+    expect(remote.channels.request.mock.calls.map(([arg]) => arg.action.kind)).toEqual(['status', 'discover']);
+    const setup = requireValue(container.querySelector('[data-channel-setup]'));
+    expect(setup.textContent).toContain(t['channels.occupied'].replace('{platform}', platform).replace('{name}', 'Beta'));
+    expect(setup.querySelector('[aria-current="step"]')?.textContent).toContain(t['channels.prepare']);
+    expect(setup.querySelector('a')?.href).toBe('https://open.feishu.cn/app');
+    expect(setup.textContent).toContain('im.message.receive_v1');
+    expect(render).not.toHaveBeenCalled();
+    await click(button(container, t['channels.configure'].replace('{platform}', platform)));
+    expect(render).toHaveBeenCalledExactlyOnceWith({ preferredSectionId: 'feishu' });
+    expect(container.querySelector('[data-im-panel]')).toBeTruthy();
+    step = 1;
+    await click(button(container, t['channels.backCheck']));
+    expect(container.querySelector('[data-im-panel]')).toBeNull();
+    expect(setup.textContent).toContain(t['channels.offlineHint'].replace('{platform}', platform));
+    expect(setup.querySelector('select')?.disabled).toBe(true);
+    expect(setup.querySelector('input[type=checkbox]')).toBeNull();
+    step = 2;
+    await click(button(container, t['channels.discover']));
+    expect(setup.querySelector('[aria-current="step"]')?.textContent).toContain(t['channels.connect']);
+    expect(field(container, t['channels.account']).value).toBe('second');
+    const bind = () => button(container, t['channels.bind'].replace('{name}', 'Beta'));
+    expect(bind().disabled).toBe(true);
+    await click(field(container, t['providers.feishu.trust']));
+    expect(bind().disabled).toBe(false);
+    await click(button(container, t['channels.discover']));
+    expect(bind().disabled).toBe(true);
+    expect(remote.channels.request.mock.calls.every(([arg]) => ['status', 'discover'].includes(arg.action.kind))).toBe(true);
+  } finally {
+    release();
+    await app.dispose();
+  }
+});
+
+it.each(['zh', 'en'] as const)('%s keeps the computer install policy separate from plugin setup', async language => {
+  const t = (language === 'zh' ? zh : en).ui;
+  const app = await mountClient([bot({ id: 'alpha', name: 'Alpha' })], language, undefined, {}, loadBuiltClient());
+  const { container, remote } = app;
+  const candidate = { id: 'c'.repeat(32), kind: 'dm' as const, actor: 'fixture', conversation: 'direct' };
+  remote.channels.request.mockImplementation(async () => ({
+    ok: true,
+    value: {
+      revision: 1, state: 'connected', rules: [], records: [], candidate,
+      platforms: [{ ...feishuAdapter.info, availability: 'ready' }],
+      account: { botId: 'test', connected: true, ready: true },
+    },
+  }));
+  try {
+    await openSettings(app, language);
+    await click(button(container, t['channels.tab']));
+    const pairing = requireValue(container.querySelector('[data-channel-pair]'));
+    await click(button(pairing, t['channels.withComputer']));
+    await click(requireValue(pairing.querySelector<HTMLElement>('[data-channel-advanced] summary')));
+    const setting = field(pairing, t['channels.install']);
+    expect(setting).toMatchObject({ type: 'checkbox', checked: true });
+    expect(setting.closest('label')?.textContent).not.toContain('{platform}');
+    await click(setting);
+    await click(button(pairing, t['channels.enable']));
+    expect(remote.channels.request).toHaveBeenLastCalledWith(expect.objectContaining({
+      action: { kind: 'save', subjectId: candidate.id, policy: expect.objectContaining({ install: false }) },
+    }));
+  } finally {
+    await app.dispose();
+  }
+});
+
+it.each(['missing', 'incompatible'] as const)('%s adapters guide users to the right plugin without account queries', async availability => {
+  const t = en.ui;
+  const app = await mountClient([bot({ id: 'alpha', name: 'Alpha' })], 'en', undefined, {}, loadBuiltClient());
+  const { container, remote } = app;
+  const sample = {
+    ...feishuAdapter.info, availability, id: 'sample', name: { en: 'Sample', zh: '示例' },
+    setup: { en: 'Use sample settings.', zh: '请打开示例设置。' },
+  };
+  remote.channels.request.mockImplementation(async () => ({
+    ok: true,
+    value: {
+      revision: 0, state: availability, records: [], rules: [],
+      platforms: [{ ...feishuAdapter.info, availability }, sample],
+    },
+  }));
+  try {
+    await openSettings(app);
+    await click(button(container, t['channels.tab']));
+    const panel = requireValue(container.querySelector('[data-bot-channels]'));
+    expect(panel.textContent).toContain(t[availability === 'missing' ? 'providers.feishu.install' : 'providers.feishu.upgrade']);
+    await fill(requireValue(panel.querySelector<HTMLSelectElement>('[data-channel-platform]')), 'sample');
+    const hint = t[availability === 'missing' ? 'channels.installPlugin' : 'channels.upgradePlugin'];
+    expect(panel.textContent).toContain(hint.replace('{platform}', 'Sample'));
+    expect(panel.textContent).toContain(sample.setup.en);
+    expect(panel.textContent).not.toContain('@xmanrui/dsh-im');
+    expect(remote.channels.request.mock.calls.map(([input]) => input.action.kind)).toEqual(['status']);
+  } finally {
+    await app.dispose();
+  }
+});
+
+it('shows the exact setup path if the IM panel is unavailable, without guessing a channel', async () => {
+  const t = zh.ui;
+  const app = await mountClient([bot({ id: 'alpha', name: 'Alpha' })], 'zh', undefined, {}, loadBuiltClient());
+  const { container, remote } = app;
+  const render = vi.fn(() => null);
+  const release = app.ctx.provide('dshImClient', { version: 2, render });
+  remote.channels.request.mockImplementation(async () => ({
+    ok: true,
+    value: { revision: 0, state: 'off', rules: [], records: [], choices: [],
+      platforms: [{ ...feishuAdapter.info, availability: 'ready' }] },
+  }));
+  try {
+    await openSettings(app, 'zh');
+    await click(button(container, t['channels.tab']));
+    expect(container.textContent).toContain(t['providers.feishu.setup']);
+    expect(container.textContent).toContain(t['channels.empty'].replaceAll('{platform}', t['providers.feishu.name']).replace('{name}', 'Alpha'));
+    expect(container.querySelector('[data-channel-configure]')).toBeNull();
+    expect(render).not.toHaveBeenCalled();
+  } finally {
+    release();
+    await app.dispose();
+  }
+});
+
+it('reports failed discovery separately from an empty account list and rechecks duplicate names', async () => {
+  const t = en.ui;
+  const app = await mountClient([bot({ id: 'alpha', name: 'Alpha' })], 'en', undefined, {}, loadBuiltClient());
+  const { container, remote } = app;
+  let retry = false;
+  remote.channels.request.mockImplementation(async ({ action }) => {
+    if (action.kind === 'discover' && !retry) throw Error('No account catalog');
+    return { ok: true, value: {
+      revision: 0, state: 'off', rules: [], records: [],
+      platforms: [{ ...feishuAdapter.info, availability: 'ready' }],
+      choices: ['one', 'two'].map((botId, i) => ({
+        botId, name: 'Same title', ready: true, connected: true, fingerprint: (i ? 'a' : 'b').repeat(64),
+      })),
+    } };
+  });
+  try {
+    await openSettings(app);
+    await click(button(container, t['channels.tab']));
+    const setup = requireValue(container.querySelector('[data-channel-setup]'));
+    expect(setup.querySelector('[role="alert"]')?.textContent)
+      .toBe(t['channels.lookupFailed'].replace('{platform}', t['providers.feishu.name']));
+    expect(container.textContent).not.toContain(t['channels.errorHint']);
+    retry = true;
+    await click(button(container, t['channels.discover']));
+    const select = requireValue(setup.querySelector('select'));
+    expect(select.value).toBe('');
+    expect(new Set([...select.options].map(option => option.text)).size).toBe(3);
+    await fill(select, 'one');
+    await click(field(container, t['providers.feishu.trust']));
+    expect(button(container, t['channels.bind'].replace('{name}', 'Alpha')).disabled).toBe(false);
+    await fill(select, 'two');
+    expect(button(container, t['channels.bind'].replace('{name}', 'Alpha')).disabled).toBe(true);
+    expect(setup.querySelector('details code')?.textContent).toBe('two');
+    expect(remote.channels.request.mock.calls.map(([arg]) => arg.action.kind)).toEqual(['status', 'discover', 'discover']);
+  } finally {
+    await app.dispose();
+  }
+});

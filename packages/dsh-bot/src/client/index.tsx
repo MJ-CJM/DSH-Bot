@@ -1,11 +1,11 @@
-import { inputFor } from './codex-main-chat.js';
+import { refreshChannelRoutes } from './channel-refresh.js';
 import { sessionStatusStore } from './session-status.js';
 import { registerWorkCards,type WorkActions } from './work-status.js';
 import { resolveWork } from '../shared/work-status.js';
 import { locateReceipt, revealForm } from './receipt-locator.js';
 import { proactiveStatusSchema } from '../shared/proactive/protocol.js';
 import { invalidateMainChats, mainChatState, onReceiptInvalidated, watchMainChatInvalidations } from './main-chat-state.js';
-import { insertNativeQuote } from './main-chat-handoff.js';
+import { inputFor, insertNativeQuote } from './main-chat-handoff.js';
 import { dispatchOwner } from './model-catalog-state.js';
 import { registerCodexMainChat } from './codex-main-chat.js';
 import { registerChannelComposer } from './channel-composer.js';
@@ -653,10 +653,15 @@ export async function apply(ctx: Context, options: Partial<Config> = {}): Promis
         return result;
       },
       owner: (session, anchor) => dispatchOwner(ctx, session, anchor),
-      insertQuote: (bot, session, excerpt) => {
+      compactQuotes: session => typeof inputFor(ctx, session)?.insertQuote === 'function',
+      insertQuote: (bot, session, excerpt, display) => {
         if (!catalog.getSnapshot().entries.some(row => row.bot.id === bot.id &&
           row.bot.createdAt === bot.createdAt && row.status?.mainSessionId === session)) return false;
-        return insertNativeQuote(ctx, bot, session, excerpt);
+        if (!insertNativeQuote(ctx, bot, session, excerpt, display)) return false;
+        // A user who explicitly quotes into DSH should see the local draft,
+        // even if a channel composer was covering it. Keep that draft separate.
+        refreshChannelRoutes(session, '');
+        return true;
       },
       allow: async (bot, allowedExecutors) => { await mutate(() => remote().update(bot.id, {
         expectedCreatedAt: bot.createdAt, expectedUpdatedAt: bot.updatedAt, allowedExecutors,

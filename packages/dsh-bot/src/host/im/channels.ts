@@ -561,9 +561,10 @@ export class MessageChannels {
               (b.account.botId === id || (fingerprint && b.account.fingerprint === fingerprint))
           );
         if (action.kind === 'discover') {
-          const accounts = (await im.listBots()).filter((item) => item.channel === platform && !taken(item.botId));
+          const accounts = (await im.listBots()).filter((item) => item.channel === platform);
           const choices: NonNullable<ChannelView['choices']> = [];
           for (const { botId } of accounts) {
+            if (taken(botId)) continue;
             const candidate = await describe(im, botId, platform).catch(() => ({
               botId,
               connected: false,
@@ -572,7 +573,11 @@ export class MessageChannels {
             }));
             if (!taken(botId, candidate.fingerprint)) choices.push(candidate);
           }
-          return { ...this.view(bot, channelId), choices };
+          return {
+            ...this.view(bot, channelId),
+            choices,
+            ...(choices.length < accounts.length ? { hasBoundAccounts: true } : {}),
+          };
         }
         const account = await describe(im, action.account, platform);
         assertAllowed(

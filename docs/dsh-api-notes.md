@@ -2885,3 +2885,11 @@ Host 按操作区分权限。带 chatId 的 Codex 主聊仍核对当前 Bot、�
 - [主会话](../packages/dsh-bot/src/host/main-session.ts)只在插件启动时用已有的 `ctx.agents.get` 记录已加载实例的弱引用。目录读取会核对同一实例、代次、主会话和预设。仅旧实例确实缺少本代运行绑定时才在 [Bot 状态](../packages/dsh-bot/src/shared/remote-contract.ts) 返回 `detached`。[输入区](../packages/dsh-bot/src/client/bot-main-guard.tsx)通过已有的 `conversation.composer` 槽显示恢复指引，原生待审批交互仍优先。冷会话、正确绑定的实例和后续新加载的实例不受这项检查影响。
 - [旧会话守卫](../packages/dsh-bot/src/host/memory/admission.ts)在关闭后拒绝继续使用失效上下文，保留本进程已领取的输入，且不访问已关闭的记忆域。原生 `agent/inbox/spliced` 实测记录到正常退出时移除一条暂停输入。因此不能承诺跨退出保留队列。请先复制待发文本，重启后核对原会话。插件不额外持久化私聊原文或自动重发。
 - [实机验收](acceptance/bot-computer-feishu-2026-12-28/desktop-rc2.md)单列原生退出和插件侧验证。未依赖 DSH 内部模块、私有进程状态或在运行中的 Agent 上重挂预设。
+
+### 2026-12-31 · 引擎问答引用和 IM 机器人配置
+
+- **公开输入接口。** 对照 `@deepseek-ai/dsh-client-ui-conversation` 的 `0.4.0-rc.1` 和 `0.4.0-rc.2` 发布包，`SessionInput.insertQuote(text, summary?)` 返回是否接受本次编辑。通过 `sessions.binding(sessionId).ctx` 和 `conversation.input.for(scope)` 取得当前会话的输入接口。`@deepseek-ai/dsh-client-ui-primitives` 的 `QuoteSummary` 支持行内标签、预览标题和正文。宿主处理悬停预览、整体移除、撤销、草稿保留和最终 Markdown 引用。预览正文使用 `body` 保留问答分行，标题与正文组成实际交给宿主的文本。插件只保存草稿归属，不另存引用原文。
+- **兼容和边界。** 开发依赖 `0.2.1-rc.2` 未声明该方法。[引用桥接](../packages/dsh-bot/src/client/main-chat-handoff.ts)按能力判断。旧宿主只在无引用对象、无附件、无待确认操作及目标匹配时调用 `setDraft`。新版拒绝插入时不覆盖草稿。选中问答仍由 Host 在 `closeChat` 时复核来源，Client 只接受同一 Bot、会话、执行段与版本的相同原文。成功后只在当前会话显示本地输入框，外部通道的收件人和未发送文字各自保留。
+- **可选的 IM 客户端。** [dsh-im 5.16.1 公开接入约定](https://github.com/xmanrui/dsh-im/blob/v5.16.1/docs/client-integration.md)定义 `ctx.get('dshImClient')`。仅当服务版本为 1 且用户点击配置时调用 `render({ preferredSectionId: 'feishu' })`，由 DSH 自带的 Modal 承载。其他平台需在客户端登记相应栏目。未提供兼容服务时保留设置路径。未调用 `setSettingsVisible`，未接管设置入口、登录或密钥。公开 Host `dshIm` 仍独立负责收发。
+- **发现和绑定。** 选中新增通道页才发起 `discover`，查看已绑定通道和普通状态轮询不会查询候选列表。以同一平台下的账号 ID 和指纹去重。[dsh-im 的机器人标识](https://github.com/xmanrui/dsh-im/blob/v5.16.1/PROACTIVE_DELIVERY.md) `botId` 是不透明的调用标识，界面把它和手动接入所需的平台 App ID 分开标注。可选的 `hasBoundAccounts` 只表示有已绑定的应用被过滤，其他 Bot 的名称、账号和权限不会随标记传给界面。返回配置页后重新发现，清除上次确认。绑定继续校验指纹、接收能力、在线状态、组织内使用声明和版本。
+- **运行验证。** [开发版界面验收](acceptance/bot-computer-feishu-2026-12-28/channel-onboarding.md)使用 `0.4.0-rc.2` 的隔离 Web Host 与正式 IM 插件。界面测试中的飞书租户、凭据、模型和 Codex 子进程均为本地测试替身。另用本机 Codex CLI 单独核验登录拒绝和两轮线程复用，响应来自本机模拟端点。本轮没有修改日常桌面或真实应用。旧版简化路径由组件测试覆盖。

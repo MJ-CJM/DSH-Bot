@@ -1,3 +1,4 @@
+import type { QuoteDisplay } from '../main-chat-handoff.js';
 import { codexSetupError } from '../main-chat-draft.js';
 import { mainChatState, useMainChatState } from '../main-chat-state.js';
 import { ExecutionDetails, QuoteResult, Recovery, RunStatus } from './ChatReceipt.js';
@@ -18,7 +19,8 @@ export interface DispatchActions {
   workQuery?(text:string):import('../../shared/work-status.js').WorkQuery|undefined;
   engines?(operation:import('../../shared/acp.js').AcpOperation):Promise<import('../../shared/acp.js').EngineDirectory>;
   owner?(sessionId: string, anchor: { commandId?: string; messageId?: string }): Promise<BotKey>;
-  insertQuote?(bot: BotRecord, sessionId: string, excerpt: string): boolean;
+  compactQuotes?(sessionId: string): boolean;
+  insertQuote?(bot: BotRecord, sessionId: string, excerpt: string, display: QuoteDisplay): boolean;
   request(owner: BotKey, operation: DispatchOperation): Promise<DispatchPage>;
   allow(bot: BotRecord, allowed: Executor[]): Promise<void>;
   pickDirectory?: () => Promise<string | null>;

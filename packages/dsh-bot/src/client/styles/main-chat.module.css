@@ -455,6 +455,30 @@ dialog.taskDialog {
   cursor: pointer;
 }
 
+.returnRow {
+  display: grid;
+  align-items: start;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--dsw-alias-border-l3);
+  overflow-wrap: anywhere;
+}
+
+.returnRow > details[open] {
+  display: contents;
+}
+
+.returnRow summary {
+  line-height: 1.6;
+}
+
+.returnRow pre {
+  grid-column: 1 / -1;
+  max-height: 12rem;
+  overflow: auto;
+}
+
 .sourcesList {
   display: grid;
   gap: 4px;

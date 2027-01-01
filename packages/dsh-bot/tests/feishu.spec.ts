@@ -22,6 +22,24 @@ it('preserves explicitly configured legacy budgets and normalizes them to one ch
   expect(() => Config({ feishuChannel: { botDailyCalls: 0 } })).toThrow();
 });
 
+it('explains occupied apps without revealing another Bot or an alias of its app', () =>
+  runFixture(async (f) => {
+    const discover = () => f.act({ kind: 'discover', platform: 'feishu' }, 'beta');
+    expect((await discover()).hasBoundAccounts).toBeUndefined();
+    await f.bind();
+    expect(await discover()).toMatchObject({ hasBoundAccounts: true, choices: [{ botId: 'second' }] });
+    const fingerprint = required(f.im.apps.get('first'));
+    f.im.apps.set('second', fingerprint);
+    f.im.describeBot.mockClear();
+    const result = await discover();
+    expect(result).toMatchObject({ hasBoundAccounts: true, choices: [] });
+    expect(f.im.describeBot).not.toHaveBeenCalledWith('first');
+    expect(JSON.stringify(result)).not.toContain(fingerprint);
+    expect(JSON.stringify(result)).not.toContain('App first');
+    expect((await f.view('beta')).hasBoundAccounts).toBeUndefined();
+    await expect(f.bind('beta', 'second')).rejects.toThrow();
+  }));
+
 it(
   'F1 uses a native Agent and single-use outbound grants for a conversation and a deliverable with no computer',
   () =>
