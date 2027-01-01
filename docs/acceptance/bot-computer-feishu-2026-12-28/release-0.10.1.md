@@ -6,6 +6,8 @@
 
 **正式发布核对通过。** [GitHub](https://github.com/MJ-CJM/DSH-Bot/releases/tag/v0.10.1) 与 [npm](https://www.npmjs.com/package/dsh-botgroup/v/0.10.1) 的安装包均为下表的交付包。见[公开下载校验记录](https://github.com/MJ-CJM/DSH-Bot/releases/download/v0.10.1/PUBLICATION_VERIFICATION.json)。下文和逐项 JSON 保留提交前的测量及当时的发布状态。
 
+**发布后安装复测。** 在 DSH `0.4.0-rc.2` 的隔离 Web 配置中，npm 的 `latest` 已指向 `0.10.1`，但只填 `dsh-botgroup` 时，pnpm `11.28.5` 当次仍选中 `0.10.0`。指定 `dsh-botgroup@0.10.1` 全新安装和从该旧版升级均通过，分别核对了全部 1,534 个文件。使用 GitHub 固定名包全新安装也通过。两端回下载的版本包均通过了隔离环境的升级、重开和完整回退测试。
+
 | 安装包 | SHA-256 | 验证范围 |
 | --- | --- | --- |
 | 0.10.0 正式包 | `c89519c3bdfa73a29feb93990fa8164cd13616e3caab2d6077189c36105731c3` | 升级基线 |

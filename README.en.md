@@ -459,6 +459,8 @@ The npm package is [`dsh-botgroup`](https://www.npmjs.com/package/dsh-botgroup).
 
 ### Install or upgrade
 
+For npm installs, specify `dsh-botgroup@0.10.1`. Just after a release, DSH may still select the previous version if you enter only the package name. The steps below use the prebuilt GitHub archive.
+
 1. **Back up first.** Before upgrading, finish tasks, save drafts, note queued messages and quit all clients and Hosts using the profile. Back up the plugin and dependencies, complete DSH profile and data, sessions, memories, custom storage, external projects and any Bot computer volumes.
 2. **Check versions.** Read the compatibility notes on [GitHub Releases](https://github.com/MJ-CJM/DSH-Bot/releases). Download the prebuilt plugin and its checksum file from the same release. Skip the source archives. The community listing may update later.
 3. **Install the plugin.** Use **Plugins → Add plugin → Install third-party plugin** to select the verified tgz. Enable it as prompted, fully quit DSH and reopen it. Keep your existing storage path, Bots, groups and data.
